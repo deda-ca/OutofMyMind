@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { describeSettings, type Setting } from '../src/config.ts';
+import { buildConfig, describeSettings, type Setting } from '../src/config.ts';
 import { checkConfigText, writeConfigExample } from '../src/utility/config-editor.ts';
 import { CONFIG_BACKUPS_KEPT, versionOf } from '../src/models/config.ts';
 import type { ConfigSaved, ConfigView } from '../src/types/index.ts';
@@ -126,7 +127,7 @@ async function setup(): Promise<(url: string, init?: RequestInit) => Promise<Res
     return (url, init = {}) => fetch(`${t!.url}${url}`, { ...init, headers: { 'Content-Type': 'application/json', authorization: `Bearer ${jwt}`, ...init.headers } });
 }
 
-const backups = () => fs.readdirSync(path.join(t!.dir, 'config-backups')).sort();
+const backups = () => fs.readdirSync(path.join(t!.dir, 'backups', 'config')).sort();
 
 describe('the config routes', () => {
     it('need the access token', async () => {
@@ -161,7 +162,7 @@ describe('the config routes', () => {
         expect(fs.readFileSync(t!.configFile, 'utf8')).toBe(text);
         expect(fs.statSync(t!.configFile).mode & 0o777).toBe(0o600);
         expect(backups()).toEqual([saved.backup]);
-        expect(fs.readFileSync(path.join(t!.dir, 'config-backups', saved.backup!), 'utf8')).toBe(before.text);
+        expect(fs.readFileSync(path.join(t!.dir, 'backups', 'config', saved.backup!), 'utf8')).toBe(before.text);
         // No temporary file left beside it.
         expect(fs.readdirSync(t!.dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
@@ -184,13 +185,13 @@ describe('the config routes', () => {
         expect(stale.status).toBe(409);
         expect(await stale.json()).toMatchObject({ key: 'api.config.changed' });
         expect(fs.readFileSync(t!.configFile, 'utf8')).toBe(`${text}\n`);
-        expect(fs.existsSync(path.join(t!.dir, 'config-backups'))).toBe(false);
+        expect(fs.existsSync(path.join(t!.dir, 'backups', 'config'))).toBe(false);
     });
 
     it(`keeps the newest ${CONFIG_BACKUPS_KEPT} copies`, async () => {
         const call = await setup();
-        const dir = path.join(t!.dir, 'config-backups');
-        fs.mkdirSync(dir);
+        const dir = path.join(t!.dir, 'backups', 'config');
+        fs.mkdirSync(dir, { recursive: true });
         for (let day = 1; day <= CONFIG_BACKUPS_KEPT + 2; day++) fs.writeFileSync(path.join(dir, `config-200001${String(day).padStart(2, '0')}-120000.jsonc`), '{}');
         fs.writeFileSync(path.join(dir, 'notes.txt'), 'kept');
 
@@ -205,5 +206,29 @@ describe('the config routes', () => {
         expect(left).not.toContain('config-20000101-120000.jsonc');
         expect(left).not.toContain('config-20000103-120000.jsonc');
         expect(left).toContain('config-20000104-120000.jsonc');
+    });
+
+    it('keeps the copies in backup.configDir: by default the config folder inside the backups folder, wherever that is', async () => {
+        const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-configdir-'));
+        try {
+            const configDir = (backup: object) => buildConfig({ log: { output: [] }, backup }, { baseDir: base }).backup.configDir;
+            expect(configDir({})).toBe(path.join(base, 'backups', 'config'));
+            expect(configDir({ dir: '/mnt/zips' })).toBe('/mnt/zips/config');
+            expect(configDir({ configDir: './copies' })).toBe(path.join(base, 'copies'));
+        } finally {
+            fs.rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    it('saves the copy where backup.configDir says', async () => {
+        t = await startTestServer({ backup: { configDir: './copies/config' } });
+        const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
+        const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
+        const { jwt } = (await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string };
+        const headers = { 'Content-Type': 'application/json', authorization: `Bearer ${jwt}` };
+        const { version } = (await (await fetch(`${t.url}/config`, { headers })).json()) as ConfigView;
+        const saved = (await (await fetch(`${t.url}/config`, { method: 'PUT', headers, body: JSON.stringify({ text: '{ "env": "test" }', version }) })).json()) as ConfigSaved;
+        expect(fs.readdirSync(path.join(t.dir, 'copies', 'config'))).toEqual([saved.backup]);
+        expect(fs.existsSync(path.join(t.dir, 'backups', 'config'))).toBe(false);
     });
 });

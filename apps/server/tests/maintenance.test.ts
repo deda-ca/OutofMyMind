@@ -94,11 +94,15 @@ describe('config', () => {
                 interval: 86_400_000,
                 time: '03:30',
                 dir: path.join(base, 'data', 'backups'),
+                configDir: path.join(base, 'data', 'backups', 'config'),
                 keep: { daily: 14, weekly: 8, monthly: 12 },
                 exclude: ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp'].map((item) => path.join(base, 'data', item))
             });
             // A backup folder set in the file is from the file's folder.
-            expect(buildConfig({ log: { output: [] }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup.dir).toBe('/mnt/backups');
+            const moved = buildConfig({ log: { output: [] }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup;
+            expect(moved.dir).toBe('/mnt/backups');
+            // The config editor's copies follow it.
+            expect(moved.configDir).toBe('/mnt/backups/config');
         } finally {
             fs.rmSync(base, { recursive: true, force: true });
         }

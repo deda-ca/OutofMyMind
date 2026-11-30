@@ -51,6 +51,6 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         log: new LogModel({ logger: rootLogger, log: config.log }),
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
-        config: new ConfigModel({ file: config.file, logger: log('Config') })
+        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') })
     };
 }

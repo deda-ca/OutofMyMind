@@ -16,7 +16,7 @@ import { useRestart } from './common/restart.ts';
 
 // Admin → Configuration (docs/config-editor.md): the server's own config file, opened as it is on disk. Change it in the
 // form or the source; the server checks it by its own rules as you type. Save writes it over the file, after the server
-// keeps a copy of the old one in config-backups/. The new settings apply when the server restarts. Ported from JustWash v4.
+// keeps a copy of the old one in the config backups folder (backup.configDir). The new settings apply when the server restarts. Ported from JustWash v4.
 
 /** How long after the last edit the text is checked. */
 const CHECK_DELAY_MS = 500;

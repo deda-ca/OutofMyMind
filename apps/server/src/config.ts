@@ -194,6 +194,11 @@ const BackupSchema = z
             .default('03:30')
             .meta({ kind: 'time', description: "The time of the daily backup, HH:MM in the server's time zone." }),
         dir: Text.optional().meta({ description: "Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.", example: './backups' }),
+        configDir: Text.optional().meta({
+            description:
+                "Where the config editor keeps a copy of the config file before each save (relative: from the config file's folder). Default: the config folder inside dir, <dataDir>/backups/config.",
+            example: './backups/config'
+        }),
         keep: z
             .object({
                 daily: int(1).default(14).meta({ description: 'Days of copies kept, counting back from the newest.' }),
@@ -487,6 +492,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
     const fromBase = (value: string) => path.resolve(baseDir, value);
 
     const dataDir = fromBase(e.dataDir);
+    const backupDir = e.backup.dir ? fromBase(e.backup.dir) : path.join(dataDir, DATA_PATHS.backups);
     const keyEncryptionFile = path.join(dataDir, DATA_PATHS.keyEncryptionFile);
     const { secret, created } = ensureKeyEncryptionSecret(keyEncryptionFile);
     if (created) console.warn(`Generated a key encryption secret in ${keyEncryptionFile}. Back it up: without it, the signing keys in the database can't be read.`);
@@ -536,7 +542,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             enabled: e.backup.enabled,
             interval: e.backup.interval,
             time: e.backup.time,
-            dir: e.backup.dir ? fromBase(e.backup.dir) : path.join(dataDir, DATA_PATHS.backups),
+            dir: backupDir,
+            configDir: e.backup.configDir ? fromBase(e.backup.configDir) : path.join(backupDir, 'config'),
             keep: Object.freeze({ ...e.backup.keep }),
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
         }),

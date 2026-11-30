@@ -10,13 +10,12 @@ import type { ConfigSave, ConfigSaved, ConfigView } from '../types/index.ts';
 /** How many copies of the config file the backup folder keeps. */
 export const CONFIG_BACKUPS_KEPT = 20;
 
-/** The backup folder's name, beside the config file. */
-export const CONFIG_BACKUP_DIR = 'config-backups';
-
 /** What the config model receives. */
 export interface ConfigContext {
     /** The config file the server started with; null when the configuration was built in code (tests). */
     file: string | null;
+    /** Where the copies of it go (`backup.configDir`). */
+    dir: string;
     logger: Logger;
     /** The clock. Tests replace it. */
     now?: () => Date;
@@ -38,16 +37,18 @@ function backupName(dir: string, at: Date): string {
 
 /**
  * Admin → Configuration (docs/config-editor.md): reads the server's own config file, checks a text by the server's rules,
- * and saves it over the file after copying the old one to `config-backups/` beside it. Saving changes nothing in the
+ * and saves it over the file after copying the old one to the config backup folder (`backup.configDir`, by default `backups/config/` in the data folder). Saving changes nothing in the
  * running server: the new settings apply at the next start (Restart server, docs/restart.md).
  */
 export class ConfigModel {
     private readonly file: string | null;
+    private readonly dir: string;
     private readonly logger: Logger;
     private readonly now: () => Date;
 
     constructor(ctx: ConfigContext) {
         this.file = ctx.file;
+        this.dir = ctx.dir;
         this.logger = ctx.logger;
         this.now = ctx.now ?? (() => new Date());
     }
@@ -58,9 +59,9 @@ export class ConfigModel {
 
     public stop(): void {}
 
-    /** The folder the copies go to: `config-backups/` beside the config file. */
-    public get backupDir(): string | null {
-        return this.file ? path.join(path.dirname(this.file), CONFIG_BACKUP_DIR) : null;
+    /** The folder the copies go to: `backup.configDir`. */
+    public get backupDir(): string {
+        return this.dir;
     }
 
     /** The config file's text and version, every setting, and the example. */
@@ -91,7 +92,7 @@ export class ConfigModel {
         const warnings = issues.filter((issue) => issue.level === 'warning');
         if (current === input.text) return { version: input.version, backup: null, issues: warnings };
 
-        const dir = this.backupDir!;
+        const dir = this.dir;
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         const backup = backupName(dir, this.now());
         const mode = fs.statSync(file).mode & 0o777;

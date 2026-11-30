@@ -107,6 +107,9 @@
         "time": "03:30",
         // Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.
         // "dir": "./backups"
+        // Where the config editor keeps a copy of the config file before each save (relative: from the config file's
+        // folder). Default: the config folder inside dir, <dataDir>/backups/config.
+        // "configDir": "./backups/config"
         // How many copies are kept. A copy stays if any tier keeps it.
         "keep": {
             // Days of copies kept, counting back from the newest.

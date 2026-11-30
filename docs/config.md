@@ -47,6 +47,7 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `backup.enabled` | `true`       | Run the scheduled backups. Off: "Back up now" and the command line still work. See [Backup](backup.md).        |
 | `backup.interval`, `.time` | `1d`, `03:30` | How often, and the time of day of a daily backup (server time).                                    |
 | `backup.dir`   | `<dataDir>/backups` | Where the zips go.                                                                                       |
+| `backup.configDir` | `<backup.dir>/config` | Where the config editor keeps a copy of the config file before each save (the 20 newest). It follows `backup.dir` when only that is set. See [Config editor](config-editor.md#saving). |
 | `backup.keep.daily`, `.weekly`, `.monthly` | `14`, `8`, `12` | Days, Sundays and months of zips kept.                                             |
 | `backup.exclude` | `logs`, `backups`, `server.lock`, `.admin-password`, `db.json.tmp` | Paths in the data folder left out of the zip.                   |
 | `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |
@@ -62,7 +63,7 @@ Fixed layout under `dataDir`:
 | `.key-encryption.key`      | Encrypts the signing key in `db.json`. Created on first start. **Back it up**: without it the key can't be read. |
 | `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
-| `config-backups/`          | The copies the config editor keeps of `config.jsonc` before each save, the 20 newest (beside the config file). See [Config editor](config-editor.md#saving). |
+| `backups/config/`          | The copies the config editor keeps of `config.jsonc` before each save, the 20 newest: the `config` folder inside the backups folder, unless `backup.configDir` is set. See [Config editor](config-editor.md#saving). |
 | `logs/…`                   | The log files (`logs-<date>.log`), when `log.output` includes `file`; the folder is that of `log.file`. |
 | `logs/restart.log`         | The relaunch helper's output and the relaunched server's console, after a restart under plain `node` ([Restart](restart.md#the-relaunch-helper)). |
 | `backups/`                 | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md). |

@@ -43,13 +43,13 @@ Ported from JustWash v4's config editor (`docs/config-editor.md` there), with on
 1. **Errors refuse it**: `422 api.config.invalid` (with the count). Warnings don't.
 2. **A file changed since it was opened refuses it**: `version` is the SHA-256 of the text `GET /config` returned. If the file on disk no longer matches (edited by hand, or saved from another tab), the answer is `409 api.config.changed` and nothing is written. Reload, then make the changes again.
 3. **The same text** writes nothing and keeps no copy (`backup: null`).
-4. **The copy**: the file as it was is copied to `config-backups/config-<YYYYMMDD>-<HHMMSS>.jsonc` (UTC) beside the config file (in the data folder when the file is there), mode `600`, in a `700` folder. A second save in the same second gets `-2`, `-3`, … The **20** newest copies are kept; older ones are deleted. Other files in the folder are left alone.
+4. **The copy**: the file as it was is copied to `config-<YYYYMMDD>-<HHMMSS>.jsonc` (UTC) in the config backup folder, mode `600`, in a `700` folder. The folder is the `backup.configDir` setting; by default it is the `config` folder inside the backups folder (`<dataDir>/backups/config/`, or `<backup.dir>/config/` when `backup.dir` is set). A second save in the same second gets `-2`, `-3`, … The **20** newest copies are kept; older ones are deleted. Other files in the folder are left alone.
 5. **The write**: the new text goes to `<file>.<pid>.tmp` with the file's own mode, which is then renamed over the file, so the file is never half written.
 6. The answer is `{ version, backup, issues }`: the new version (the page keeps editing from it), the copy's name, and the warnings left. The save is logged (module `Config`) with the copy's name, never the text.
 
 Saving changes nothing in the running server: it read its configuration at start-up. The page then shows "Saved. The new settings apply when the server restarts." with **Restart now**.
 
-**To undo a save**, copy a file from `config-backups/` over `config.jsonc` (or paste its text into the Source tab and save), then restart. The copies are in the data folder, so the scheduled [backup](backup.md) zips include them.
+**To undo a save**, copy a file from the config backup folder over `config.jsonc` (or paste its text into the Source tab and save), then restart. The folder is inside the backups folder, which the scheduled [backup](backup.md) zips leave out, so a zip holds the current `config.jsonc` but not these older copies. The zips of `data-<date>.zip` and the pruning don't touch the `config` folder: only `data-*.zip` files are zips.
 
 ## Server
 
