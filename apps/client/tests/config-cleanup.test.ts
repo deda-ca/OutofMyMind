@@ -14,7 +14,7 @@ function edited(): string {
     text = setSetting(text, ['env'], 'production');
     text = setSetting(text, ['auth', 'user', 'email'], 'you@example.com');
     text = setSetting(text, ['port'], '$' + '{JARVIS_PORT}');
-    text = setSetting(text, ['log', 'level'], 'info');
+    text = setSetting(text, ['log', 'level'], 'debug');
     return text;
 }
 
@@ -27,7 +27,7 @@ describe('removeUnused', () => {
 
     test('keeps only the values set, with their descriptions', () => {
         const text = removeUnused(edited(), settings);
-        expect(parseConfig(text).value).toEqual({ env: 'production', port: '$' + '{JARVIS_PORT}', auth: { user: { email: 'you@example.com' } }, log: { level: 'info' } });
+        expect(parseConfig(text).value).toEqual({ env: 'production', port: '$' + '{JARVIS_PORT}', auth: { user: { email: 'you@example.com' } }, log: { level: 'debug' } });
         expect(text).toContain('// The environment the server runs as.');
         expect(text).toContain('// The lowest level logged.');
         expect(text).not.toContain('"tls"');
@@ -41,8 +41,8 @@ describe('removeUnused', () => {
     });
 
     test('the last setting of a section: the comma before it goes', () => {
-        const text = removeUnused('{\n    "log": {\n        "level": "info",\n        "console": true\n    }\n}\n', settings);
-        expect(text).toBe('{\n    "log": {\n        "level": "info"\n    }\n}\n');
+        const text = removeUnused('{\n    "log": {\n        "level": "debug",\n        "fileLimit": 14\n    }\n}\n', settings);
+        expect(text).toBe('{\n    "log": {\n        "level": "debug"\n    }\n}\n');
     });
 });
 

@@ -50,7 +50,7 @@ describe('checkStart', () => {
     function dataFolder(env: string, config: object): string {
         const dir = temp();
         fs.writeFileSync(path.join(dir, '.env'), `JARVIS_CONFIG_FILE=./config.jsonc\n${env}`);
-        fs.writeFileSync(path.join(dir, 'config.jsonc'), JSON.stringify({ env: 'test', log: { console: false }, ...config }));
+        fs.writeFileSync(path.join(dir, 'config.jsonc'), JSON.stringify({ env: 'test', log: { output: [] }, ...config }));
         return path.join(dir, '.env');
     }
 

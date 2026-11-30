@@ -33,12 +33,12 @@ describe('GET /maintenance', () => {
     });
 
     it('returns the backups, the server and the storage', async () => {
-        const jwt = await setup({ log: { console: false, file: './logs/jarvis.log' } });
+        const jwt = await setup({ log: { output: ['file'] } });
         const response = await fetch(`${t.url}/maintenance`, { headers: { authorization: `Bearer ${jwt}` } });
         expect(response.status).toBe(200);
         const view = (await response.json()) as MaintenanceView;
         expect(view.backup).toMatchObject({ enabled: true, running: false, lastRun: null, dir: path.join(t.dir, 'backups'), keep: { daily: 14, weekly: 8, monthly: 12 }, copies: { count: 0 } });
-        expect(view.server).toMatchObject({ env: 'test', domain: 'localhost', node: process.versions.node, logLevel: 'debug' });
+        expect(view.server).toMatchObject({ env: 'test', domain: 'localhost', node: process.versions.node, logLevel: 'info' });
         expect(typeof view.server.version).toBe('string');
         expect(view.storage.database.bytes).toBe(fs.statSync(path.join(t.dir, 'db.json')).size);
         expect(view.storage.dataDir).toMatchObject({ complete: true });
@@ -88,7 +88,7 @@ describe('config', () => {
     it('backup defaults, and paths from the data folder', () => {
         const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-config-'));
         try {
-            const config = buildConfig({ log: { console: false }, dataDir: './data' }, { baseDir: base });
+            const config = buildConfig({ log: { output: [] }, dataDir: './data' }, { baseDir: base });
             expect(config.backup).toEqual({
                 enabled: true,
                 interval: 86_400_000,
@@ -98,7 +98,7 @@ describe('config', () => {
                 exclude: ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp'].map((item) => path.join(base, 'data', item))
             });
             // A backup folder set in the file is from the file's folder.
-            expect(buildConfig({ log: { console: false }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup.dir).toBe('/mnt/backups');
+            expect(buildConfig({ log: { output: [] }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup.dir).toBe('/mnt/backups');
         } finally {
             fs.rmSync(base, { recursive: true, force: true });
         }

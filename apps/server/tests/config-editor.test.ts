@@ -39,7 +39,9 @@ describe('describeSettings', () => {
         expect(byPath.get('port')).toMatchObject({ kind: 'int', default: 6080, min: 1, max: 65535 });
         expect(byPath.get('tls')).toMatchObject({ kind: 'bool', default: true });
         expect(byPath.get('auth.password.lockTimeout')).toMatchObject({ kind: 'duration', default: '15min' });
-        expect(byPath.get('log.level')).toMatchObject({ kind: 'enum', default: 'debug', options: expect.arrayContaining(['info', 'error']) });
+        expect(byPath.get('log.level')).toMatchObject({ kind: 'enum', default: 'info', options: expect.arrayContaining(['debug', 'error']) });
+        expect(byPath.get('log.output')).toMatchObject({ kind: 'strings', default: ['console', 'file'] });
+        expect(byPath.get('log.file')).toMatchObject({ kind: 'text', default: './logs/logs.log' });
         expect(byPath.get('backup.time')).toMatchObject({ kind: 'time', default: '03:30' });
         expect(byPath.get('restart')).toMatchObject({ kind: 'enum', default: 'auto', options: ['auto', 'relaunch', 'exit'] });
         expect(byPath.get('auth.user.email')).toMatchObject({ kind: 'email', example: 'you@example.com' });

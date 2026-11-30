@@ -35,7 +35,7 @@ The list is also what the [log viewer](#log-viewer) offers in its Module filter 
 
 ## Options
 
-`createLogger(options)`, all optional. The config's `log` section has the same names (see [Configuration](config.md)).
+`createLogger(options)`, all optional. The config's `log` section has the same names, except that the config's `output` (`["console", "file"]`) picks `console` and whether `file` is used, and its defaults are the app's: `info`, console and file on, `./logs/logs.log` (see [Configuration](config.md)). The table is the logger's own defaults.
 
 | Option       | Default   | Description                                                              |
 | ------------ | --------- | ------------------------------------------------------------------------ |
@@ -114,7 +114,7 @@ Serialization never throws: BigInt becomes a string, a circular reference `"[Cir
 - **`GET /log/stream`**: Server-Sent Events. `levels` is the level per module (`Auth:trace,DB:debug`, `-` for records without a module, `*` for all); `after` and `since` resume a stream. It sends `start` (`startedAt`, the server's `level`, `enabled`, `more`), then the buffered records those levels allow, then each new one as `record` (with `id:` its number in the buffer). It ends when the access token expires, and the page reconnects from the last `id`; a new `startedAt` (the server restarted) replays everything. At most `LOG_STREAMS` (5) are open at once (`429 api.log.streamBusy`); a viewer that can't keep up has records skipped, and the next record carries `dropped`.
 - **Below the server's level.** Asking a module for `trace` while `log.level` is `debug` builds those records for the stream only: they are sent with `live: true`, never written to disk or kept in the buffer, and the page says so.
 - **The page.** Filters (search, level, modules, time range) run in the browser over what's loaded and are kept in the URL; the level and modules also set what the stream asks for. Pause holds new records; Load older reads the files a page at a time; a row opens the record: its fields, any `err` with its stack and causes, and the raw JSON. The page keeps at most 20,000 records and draws 500 rows at a time.
-- **Settings.** `log.bufferSize: 0` turns the viewer off. Without `log.file` there is nothing older than the buffer. The EventSource API can't send the access token, so the client reads the stream with `fetch`.
+- **Settings.** `log.bufferSize: 0` turns the viewer off. Without the file output (`log.output` leaves out `file`) there is nothing older than the buffer. The EventSource API can't send the access token, so the client reads the stream with `fetch`.
 
 ## Rules
 

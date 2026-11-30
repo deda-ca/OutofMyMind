@@ -55,7 +55,7 @@ Starting from `START_ENV` matters: `.env`'s variables are already in the running
     2. Waits the delay.
     3. Starts the same command, detached too, with `START_ENV`.
     4. Waits until the new server's PID is in `server.lock` (up to 60 seconds), then exits. If the new server exits first, it logs its exit code and exits 1.
-- **Output**: `<dataDir>/logs/restart.log`, replaced at each restart. The helper writes a line per step (`relaunch[pid]: …`), and the **new server's console output goes there too**, for as long as it runs. If `log.console` is on, that is a copy of the log: with `log.file` set, consider `log.console: false` for a server you run with plain `node`.
+- **Output**: `<dataDir>/logs/restart.log`, replaced at each restart. The helper writes a line per step (`relaunch[pid]: …`), and the **new server's console output goes there too**, for as long as it runs. With the defaults (`log.output` is `["console", "file"]`) that is a copy of the log file: for a server you run with plain `node`, consider `"output": ["file"]`.
 
 The relaunched server is no longer attached to the terminal it was first started from: stop it with `kill <pid>` (the PID is the first line of `server.lock`). Under `npm run dev` this never happens: watch mode is used.
 

@@ -26,7 +26,7 @@ export interface TestServer {
 export async function startTestServer(settings: Record<string, unknown> = {}): Promise<TestServer> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
     const email = 'admin@example.com';
-    const all = { env: 'test', tls: false, log: { console: false }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings };
+    const all = { env: 'test', tls: false, log: { output: [] }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings };
     // The settings are written to config.jsonc too, so the config editor has a file to read and save.
     const file = path.join(dir, 'config.jsonc');
     fs.writeFileSync(file, `${JSON.stringify(all, null, 4)}\n`, { mode: 0o600 });

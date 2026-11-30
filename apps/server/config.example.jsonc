@@ -78,13 +78,14 @@
 
     // Logging.
     "log": {
-        // The lowest level logged. Use info or higher in production.
-        "level": "debug",
-        // Write logs to the console (stdout/stderr).
-        "console": true,
-        // Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder).
-        // Unset: no file, logs go to the console only.
-        // "file": "./logs/jarvis.log"
+        // The lowest level logged. The log viewer can still ask for lower levels live.
+        "level": "info",
+        // Where the log goes: "console" (stdout and stderr), "file" (the files at `file`), or both. An empty list
+        // writes nowhere, but the log viewer (Admin → Logs) still has the latest records in memory.
+        "output": ["console", "file"],
+        // Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Used
+        // when output includes file.
+        "file": "./logs/logs.log",
         // Size that triggers a log file rotation, e.g. '500k', '10m', '1g'.
         "fileSize": "10m",
         // Time-based log file rotation period.

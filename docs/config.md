@@ -37,9 +37,9 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `auth.token.refreshTokenCookieName` | `JARVIS_SID` | The session cookie. |
 | `auth.token.issuer` | `https://<domain>` | The token's issuer claim. |
 | `rateLimit.auth.limit`, `.window` | `30`, `15min` | Requests to the sign-in routes per IP address in each window, then `429`. `0`: no limit. |
-| `log.level`    | `debug`        | `trace`, `debug`, `info`, `warn`, `error`, `fatal`. Use `info` or higher in production.                        |
-| `log.console`  | `true`         | Write to stdout and stderr.                                                                                   |
-| `log.file`     | none           | Base path of the rotating log files. Unset: console only.                                                     |
+| `log.level`    | `info`         | `trace`, `debug`, `info`, `warn`, `error`, `fatal`. The log viewer can still ask for lower levels live.        |
+| `log.output`   | `["console", "file"]` | Where the log goes: `console` (stdout and stderr), `file`, or both. A list, or a comma-separated string (so a `${NAME}` works). `[]`: nowhere (the log viewer still has the latest records in memory). |
+| `log.file`     | `./logs/logs.log` | Base path of the rotating log files, written as `logs-<date>.log` beside it. Used when `output` includes `file`; it does not turn the file on or off. |
 | `log.fileSize` | `10m`          | Size that rotates the file (`500k`, `10m`, `1g`).                                                              |
 | `log.frequency`| `daily`        | `daily` or `hourly`.                                                                                          |
 | `log.fileLimit`| `14`           | Log files kept.                                                                                               |
@@ -63,7 +63,7 @@ Fixed layout under `dataDir`:
 | `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
 | `config-backups/`          | The copies the config editor keeps of `config.jsonc` before each save, the 20 newest (beside the config file). See [Config editor](config-editor.md#saving). |
-| `logs/…`                   | The log files, when `log.file` points there. |
+| `logs/…`                   | The log files (`logs-<date>.log`), when `log.output` includes `file`; the folder is that of `log.file`. |
 | `logs/restart.log`         | The relaunch helper's output and the relaunched server's console, after a restart under plain `node` ([Restart](restart.md#the-relaunch-helper)). |
 | `backups/`                 | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md). |
 

@@ -77,7 +77,8 @@ function size(defaultValue: string) {
 const UserSchema = z
     .object({
         email: Email.optional().meta({
-            description: "The user's email, and what they sign in with. The user is created on the first start; the generated password is written to <dataDir>/.admin-password: sign in, change it, delete the file. The email and names here are applied at every start.",
+            description:
+                "The user's email, and what they sign in with. The user is created on the first start; the generated password is written to <dataDir>/.admin-password: sign in, change it, delete the file. The email and names here are applied at every start.",
             example: 'you@example.com'
         }),
         firstName: z.string().trim().min(1).max(64).default('Admin').meta({ kind: 'text', description: "The user's first name." }),
@@ -120,7 +121,9 @@ const AuthSchema = z
 function rateLimitEntry(limit: number, window: string, description: string) {
     return z
         .object({
-            limit: int(0).default(limit).meta({ description: `${description} 0: no limit.` }),
+            limit: int(0)
+                .default(limit)
+                .meta({ description: `${description} 0: no limit.` }),
             window: duration(window).meta({ description: 'The window.' })
         })
         .strict()
@@ -148,16 +151,30 @@ const ClientSchema = z
     })
     .strict();
 
+/** Where the log goes. */
+const LOG_OUTPUTS = ['console', 'file'] as const;
+
+/** The places the log goes: a JSON array, or a comma-separated string (from a ${NAME} reference). Empty: nowhere. */
+const LogOutput = z
+    .union([z.array(z.string()), z.string()])
+    .transform((value) => (Array.isArray(value) ? value : value.split(',')).map((item) => item.trim()).filter((item) => item !== ''))
+    .pipe(z.array(z.enum(LOG_OUTPUTS)))
+    .default([...LOG_OUTPUTS])
+    .meta({
+        kind: 'strings',
+        description:
+            'Where the log goes: "console" (stdout and stderr), "file" (the files at `file`), or both. An empty list writes nowhere, but the log viewer (Admin → Logs) still has the latest records in memory.'
+    });
+
 const LogSchema = z
     .object({
         level: z
             .enum(Object.keys(LOG_LEVELS) as [LogLevel, ...LogLevel[]])
-            .default('debug')
-            .meta({ description: 'The lowest level logged. Use info or higher in production.' }),
-        console: Bool.default(true).meta({ description: 'Write logs to the console (stdout/stderr).' }),
-        file: Text.optional().meta({
-            description: "Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Unset: no file, logs go to the console only.",
-            example: './logs/jarvis.log'
+            .default('info')
+            .meta({ description: 'The lowest level logged. The log viewer can still ask for lower levels live.' }),
+        output: LogOutput,
+        file: Text.default('./logs/logs.log').meta({
+            description: "Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Used when output includes file."
         }),
         fileSize: size('10m').meta({ description: "Size that triggers a log file rotation, e.g. '500k', '10m', '1g'." }),
         frequency: z.enum(['daily', 'hourly']).default('daily').meta({ description: 'Time-based log file rotation period.' }),
@@ -213,13 +230,10 @@ export const ConfigFileSchema = z
             description: 'Folder for secrets, TLS files and logs. Back it up. Relative paths are from the config file\'s folder, and "." (the default) is that folder.'
         }),
         domain: Domain.default(DEFAULT_DOMAIN).meta({ description: 'Host name of the site. No scheme or path.' }),
-        restart: z
-            .enum(['auto', 'relaunch', 'exit'])
-            .default('auto')
-            .meta({
-                description:
-                    'How "Restart server" (Admin → Maintenance) brings the server back (docs/restart.md). auto: exit under pm2 or LiteSpeed (which start it again), reload under node --watch, else relaunch. relaunch: a detached helper starts it again. exit: only exit; use it under systemd (with Restart=always), which auto cannot tell from a desktop session.'
-            }),
+        restart: z.enum(['auto', 'relaunch', 'exit']).default('auto').meta({
+            description:
+                'How "Restart server" (Admin → Maintenance) brings the server back (docs/restart.md). auto: exit under pm2 or LiteSpeed (which start it again), reload under node --watch, else relaunch. relaunch: a detached helper starts it again. exit: only exit; use it under systemd (with Restart=always), which auto cannot tell from a desktop session.'
+        }),
         auth: AuthSchema.prefault({}).meta({ description: 'Sign-in: the user, passwords and tokens.' }),
         rateLimit: RateLimitSchema.prefault({}).meta({ description: 'Rate limits on the public routes.' }),
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
@@ -500,14 +514,18 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             token: Object.freeze({ ...e.auth.token, issuer: e.auth.token.issuer ?? `https://${e.domain}` })
         }),
         // Windows are in milliseconds.
-        rateLimit: Object.freeze(Object.fromEntries(Object.entries(e.rateLimit).map(([name, entry]) => [name, Object.freeze({ ...entry })])) as { readonly [K in keyof typeof e.rateLimit]: Readonly<(typeof e.rateLimit)[K]> }),
+        rateLimit: Object.freeze(
+            Object.fromEntries(Object.entries(e.rateLimit).map(([name, entry]) => [name, Object.freeze({ ...entry })])) as {
+                readonly [K in keyof typeof e.rateLimit]: Readonly<(typeof e.rateLimit)[K]>;
+            }
+        ),
         // Unset: the server looks beside its code (see Server).
         client: Object.freeze({ dir: e.client.dir == null ? undefined : fromBase(e.client.dir) }),
-        // Logger options, passed directly to createLogger(). No file output unless log.file is set.
+        // Logger options, passed directly to createLogger(). The file is written only when `output` includes it.
         log: Object.freeze({
             level: e.log.level,
-            console: e.log.console,
-            file: e.log.file ? fromBase(e.log.file) : undefined,
+            console: e.log.output.includes('console'),
+            file: e.log.output.includes('file') ? fromBase(e.log.file) : undefined,
             fileSize: e.log.fileSize,
             frequency: e.log.frequency,
             fileLimit: e.log.fileLimit,

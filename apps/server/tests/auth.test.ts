@@ -145,7 +145,7 @@ describe('changing the password', () => {
 describe('restarting', () => {
     /** A second server on the same data folder, started as `Server.start()` would. */
     async function restart(firstName = 'Ada', lastName = 'Lovelace') {
-        const config = buildConfig({ env: 'test', tls: false, log: { console: false }, auth: { user: { email: t.email, firstName, lastName } } }, { baseDir: t.dir });
+        const config = buildConfig({ env: 'test', tls: false, log: { output: [] }, auth: { user: { email: t.email, firstName, lastName } } }, { baseDir: t.dir });
         const again = new Server({ config });
         await again.db.connect();
         await again.model.auth.start();

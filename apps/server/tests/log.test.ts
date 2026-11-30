@@ -15,7 +15,7 @@ afterEach(async () => {
 
 /** Starts the server with the log at info, and returns an access token for the user. */
 async function setup(settings: Record<string, unknown> = {}): Promise<string> {
-    t = await startTestServer({ log: { console: false, level: 'info' }, ...settings });
+    t = await startTestServer({ log: { output: [], level: 'info' }, ...settings });
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
     const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
     const refresh = await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } });

@@ -118,7 +118,7 @@ Admin → Maintenance (`/admin/maintenance`). Read-only, with two actions: **Bac
 
 - **Backups:** the state (off, never run, last run OK, last run failed, running), the last run's time, duration and error, the next run, the zips on disk and what each tier keeps, the folder, and **Back up now**.
 - **Server:** version and release version, commit, when it was built and started, uptime, domain, address and port, the Node.js and npm versions, environment, log level, and how a restart brings it back (**Restart** row).
-- **Storage:** the disk (free of total), the data folder, and its parts: the database, the logs and the backups. Sizes are counted when the page is opened, each within 1.5 seconds; one that runs out is shown as "at least". The logs line says "No log file" when `log.file` is unset.
+- **Storage:** the disk (free of total), the data folder, and its parts: the database, the logs and the backups. Sizes are counted when the page is opened, each within 1.5 seconds; one that runs out is shown as "at least". The logs line says "No log file" when `log.output` leaves out `file`.
 
 `GET /api/v1/maintenance` reads the page. `POST /api/v1/maintenance/backup` runs a backup and waits for it, then returns the zip's name, the bytes, the names deleted and the time taken (no paths). A run already in progress gets `409` (`api.backup.running`); no room gets `507` (`api.backup.noSpace`), recorded as a failed run.
 

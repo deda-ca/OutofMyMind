@@ -24,7 +24,7 @@ afterEach(async () => {
 
 /** A model on the temporary data folder, its clock the (fake) system time. */
 function setup(backup: Record<string, unknown> = {}, extra: { freeBytes?: (dir: string) => number } = {}) {
-    const config = buildConfig({ env: 'test', log: { console: false }, backup }, { baseDir: dir });
+    const config = buildConfig({ env: 'test', log: { output: [] }, backup }, { baseDir: dir });
     const logger = createLogger({ console: false });
     const model = new BackupModel({
         config: config.backup,
