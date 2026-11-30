@@ -1,0 +1,53 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+import { buildConfig } from '../src/config.ts';
+import { Server } from '../src/server.ts';
+
+/** A server on a temporary data folder, listening on a free port without TLS. */
+export interface TestServer {
+    server: Server;
+    /** The API's base URL: `http://localhost:<port>/api/v1`. */
+    url: string;
+    /** The data folder. */
+    dir: string;
+    /** The user's generated password, read from `.admin-password`. */
+    password: string;
+    /** The user's email. */
+    email: string;
+    close(): Promise<void>;
+}
+
+/** Starts a server for a test: its own data folder, the user created from `settings`, and a free port. */
+export async function startTestServer(settings: Record<string, unknown> = {}): Promise<TestServer> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
+    const email = 'admin@example.com';
+    const config = buildConfig({ env: 'test', tls: false, log: { console: false }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings }, { baseDir: dir });
+    const server = new Server({ config });
+
+    // What `Server.start()` does, minus the lock and the fixed port.
+    await server.db.connect();
+    server.model.system.start();
+    await server.model.auth.start();
+    const listener = http.createServer(server.express);
+    await new Promise<void>((resolve) => listener.listen(0, resolve));
+    const { port } = listener.address() as { port: number };
+
+    return {
+        server,
+        url: `http://localhost:${port}/api/v1`,
+        dir,
+        email,
+        password: fs.readFileSync(path.join(dir, '.admin-password'), 'utf8').split('\n')[1]!,
+        close: async () => {
+            await new Promise((resolve) => listener.close(resolve));
+            server.model.auth.stop();
+            server.removeProcessErrorHandlers?.();
+            await server.db.disconnect();
+            await server.logger.$shutdown();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    };
+}

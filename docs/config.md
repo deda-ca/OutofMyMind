@@ -28,6 +28,15 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `dataDir`      | `.`            | Folder for secrets, TLS files and logs. Back it up.                                                           |
 | `domain`       | `localhost`    | The site's host name. No scheme or path.                                                                       |
 | `client.dir`   | beside the code | The built web client to serve outside `/api`.                                                                 |
+| `auth.user.email` | none        | The user's email, and what they sign in with. The user is created on the first start; the generated password is written to `<dataDir>/.admin-password`. |
+| `auth.user.firstName`, `.lastName` | `Admin`, empty | The user's name. Applied at every start. |
+| `auth.password.minLength` | `8`   | Shortest new password. |
+| `auth.password.maxTries`, `.lockTimeout` | `5`, `15min` | Wrong passwords before sign-in is locked, and for how long. |
+| `auth.token.accessTokenExpiresIn` | `10min` | How long an access token is valid. Must be shorter than `refreshTokenExpiresIn`. |
+| `auth.token.refreshTokenExpiresIn` | `30d` | How long a sign-in lasts. Not extended. |
+| `auth.token.refreshTokenCookieName` | `JARVIS_SID` | The session cookie. |
+| `auth.token.issuer` | `https://<domain>` | The token's issuer claim. |
+| `rateLimit.auth.limit`, `.window` | `30`, `15min` | Requests to the sign-in routes per IP address in each window, then `429`. `0`: no limit. |
 | `log.level`    | `debug`        | `trace`, `debug`, `info`, `warn`, `error`, `fatal`. Use `info` or higher in production.                        |
 | `log.console`  | `true`         | Write to stdout and stderr.                                                                                   |
 | `log.file`     | none           | Base path of the rotating log files. Unset: console only.                                                     |
@@ -43,6 +52,9 @@ Fixed layout under `dataDir`:
 | Path                       | What                                         |
 | -------------------------- | -------------------------------------------- |
 | `tls/server-key.pem`, `tls/server-cert.pem` | The HTTPS key and certificate.  |
+| `db.json`                  | The database: the user's password hash and the signing key. |
+| `.key-encryption.key`      | Encrypts the signing key in `db.json`. Created on first start. **Back it up**: without it the key can't be read. |
+| `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
 | `logs/…`                   | The log files, when `log.file` points there. |
 

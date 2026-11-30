@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import childProcess from 'node:child_process';
 
 import dotenv from 'dotenv';
@@ -7,6 +8,7 @@ import z from 'zod';
 import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
 
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
+import { parseDuration } from './utility/duration.ts';
 
 /** The host name used when `domain` isn't set. */
 const DEFAULT_DOMAIN = 'localhost';
@@ -44,6 +46,23 @@ const Domain = z
     .refine((value) => isDomain(value), 'Expected a domain name, e.g. "localhost"')
     .meta({ kind: 'text' });
 
+/** An email address, trimmed and lower-cased. */
+const Email = z.string().trim().toLowerCase().pipe(z.email()).meta({ kind: 'email' });
+
+/** A duration, e.g. '10min' or '30d' (see parseDuration), above zero, converted to milliseconds. */
+function duration(defaultValue: string) {
+    return (
+        z
+            .string()
+            .trim()
+            .refine((value) => isPositiveDuration(value), 'Expected a duration above zero, e.g. "10min", "30d" or "1h"')
+            .transform((value) => parseDuration(value))
+            .default(parseDuration(defaultValue))
+            // The default as written in the file, not in milliseconds.
+            .meta({ kind: 'duration', default: defaultValue })
+    );
+}
+
 /** A size, e.g. '500k', '10m' or '1g' (see parseSize), above zero. */
 function size(defaultValue: string) {
     return z
@@ -54,6 +73,69 @@ function size(defaultValue: string) {
 }
 
 //////////////// Sections ////////////////
+
+const UserSchema = z
+    .object({
+        email: Email.optional().meta({
+            description: "The user's email, and what they sign in with. The user is created on the first start; the generated password is written to <dataDir>/.admin-password: sign in, change it, delete the file. The email and names here are applied at every start.",
+            example: 'you@example.com'
+        }),
+        firstName: z.string().trim().min(1).max(64).default('Admin').meta({ kind: 'text', description: "The user's first name." }),
+        lastName: z.string().trim().max(64).default('').meta({ kind: 'text', description: "The user's last name." })
+    })
+    .strict();
+
+const PasswordSchema = z
+    .object({
+        minLength: int(1).default(8).meta({ description: 'Minimum length of a new password.' }),
+        maxTries: int(1).default(5).meta({ description: 'Wrong passwords before sign-in is locked.' }),
+        lockTimeout: duration('15min').meta({ description: 'How long sign-in stays locked, and how long a wrong password counts.' })
+    })
+    .strict();
+
+const TokenSchema = z
+    .object({
+        accessTokenExpiresIn: duration('10min').meta({ description: 'How long an access token (API access) is valid. Shorter than refreshTokenExpiresIn.' }),
+        refreshTokenExpiresIn: duration('30d').meta({ description: 'How long a sign-in (the session cookie) lasts. It is not extended.' }),
+        refreshTokenCookieName: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]+$/, 'Letters, digits, _ and - only')
+            .default('JARVIS_SID')
+            .meta({ kind: 'text', description: 'The session cookie name.' }),
+        issuer: Text.optional().meta({ description: 'The token issuer claim. Default: https://<domain>.' })
+    })
+    .strict();
+
+const AuthSchema = z
+    .object({
+        user: UserSchema.prefault({}).meta({ description: 'The one user, who is also the admin.' }),
+        password: PasswordSchema.prefault({}).meta({ description: 'Passwords and sign-in locking.' }),
+        token: TokenSchema.prefault({}).meta({ description: 'Access tokens and the session cookie.' })
+    })
+    .strict();
+
+/** One rate limit: requests per window per IP address; `limit: 0` turns it off. */
+function rateLimitEntry(limit: number, window: string, description: string) {
+    return z
+        .object({
+            limit: int(0).default(limit).meta({ description: `${description} 0: no limit.` }),
+            window: duration(window).meta({ description: 'The window.' })
+        })
+        .strict()
+        .prefault({});
+}
+
+const RateLimitSchema = z
+    .object({
+        auth: rateLimitEntry(30, '15min', 'Requests to the sign-in routes per IP address in each window, then 429.')
+    })
+    .strict();
+
+/** The rate limits with every default applied. */
+export const DEFAULT_RATE_LIMITS = Object.freeze(RateLimitSchema.parse({}));
+
+/** The name of a rate limit. */
+export type RateLimitName = keyof typeof DEFAULT_RATE_LIMITS;
 
 const ClientSchema = z
     .object({
@@ -102,6 +184,8 @@ export const ConfigFileSchema = z
             description: 'Folder for secrets, TLS files and logs. Back it up. Relative paths are from the config file\'s folder, and "." (the default) is that folder.'
         }),
         domain: Domain.default(DEFAULT_DOMAIN).meta({ description: 'Host name of the site. No scheme or path.' }),
+        auth: AuthSchema.prefault({}).meta({ description: 'Sign-in: the user, passwords and tokens.' }),
+        rateLimit: RateLimitSchema.prefault({}).meta({ description: 'Rate limits on the public routes.' }),
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
         log: LogSchema.prefault({}).meta({ description: 'Logging.' })
     })
@@ -109,9 +193,18 @@ export const ConfigFileSchema = z
 
 /** Where things live in the data folder. */
 const DATA_PATHS = {
+    /** The database: the user's password hash and the signing keys. */
+    db: 'db.json',
+    /** The secret that encrypts the private signing keys in the database. Created on first start. */
+    keyEncryptionFile: '.key-encryption.key',
+    /** The user's generated password, written when the server creates them. Delete it after signing in. */
+    adminPasswordFile: '.admin-password',
     /** Path prefix of the TLS files: <prefix>-key.pem and <prefix>-cert.pem. */
     tls: 'tls/server'
 } as const;
+
+/** The minimum length of the key encryption secret. */
+const MIN_SECRET_LENGTH = 32;
 
 /** Whether `value` is a plain object (not an array, not null). */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -252,6 +345,10 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
     const fromBase = (value: string) => path.resolve(baseDir, value);
 
     const dataDir = fromBase(e.dataDir);
+    const keyEncryptionFile = path.join(dataDir, DATA_PATHS.keyEncryptionFile);
+    const { secret, created } = ensureKeyEncryptionSecret(keyEncryptionFile);
+    if (created) console.warn(`Generated a key encryption secret in ${keyEncryptionFile}. Back it up: without it, the signing keys in the database can't be read.`);
+    if (e.auth.token.accessTokenExpiresIn >= e.auth.token.refreshTokenExpiresIn) throw new Error('Invalid configuration: auth.token.accessTokenExpiresIn must be shorter than auth.token.refreshTokenExpiresIn.');
 
     return Object.freeze({
         env: e.env,
@@ -261,6 +358,20 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         tlsPath: path.join(dataDir, DATA_PATHS.tls),
         domain: e.domain,
         dataDir,
+        /** The database file. */
+        dbFile: path.join(dataDir, DATA_PATHS.db),
+        auth: Object.freeze({
+            keyEncryptionFile,
+            keyEncryptionSecret: secret,
+            /** Signs the session ids in the cookie. Derived, so the secret itself is never reused. */
+            sessionIdSigningSecret: deriveSecret(secret, 'session-id'),
+            adminPasswordFile: path.join(dataDir, DATA_PATHS.adminPasswordFile),
+            user: Object.freeze({ email: e.auth.user.email, firstName: e.auth.user.firstName, lastName: e.auth.user.lastName }),
+            password: Object.freeze({ ...e.auth.password }),
+            token: Object.freeze({ ...e.auth.token, issuer: e.auth.token.issuer ?? `https://${e.domain}` })
+        }),
+        // Windows are in milliseconds.
+        rateLimit: Object.freeze(Object.fromEntries(Object.entries(e.rateLimit).map(([name, entry]) => [name, Object.freeze({ ...entry })])) as { readonly [K in keyof typeof e.rateLimit]: Readonly<(typeof e.rateLimit)[K]> }),
         // Unset: the server looks beside its code (see Server).
         client: Object.freeze({ dir: e.client.dir == null ? undefined : fromBase(e.client.dir) }),
         // Logger options, passed directly to createLogger(). No file output unless log.file is set.
@@ -282,6 +393,38 @@ export type Config = ReturnType<typeof buildConfig>;
 /** Whether `value` is a host name: no scheme, path, space, or placeholder. */
 function isDomain(value: string): boolean {
     return value.length > 0 && !/[\s/<>]/.test(value) && !value.includes('://');
+}
+
+/** Whether `value` is a valid duration (see parseDuration) above zero. */
+function isPositiveDuration(value: string): boolean {
+    try {
+        return parseDuration(value) > 0;
+    } catch {
+        return false;
+    }
+}
+
+/** Derives a separate secret (32 bytes, base64) for one purpose from the key encryption secret, so the secret itself is never reused. */
+function deriveSecret(secret: string, purpose: string): string {
+    return Buffer.from(crypto.hkdfSync('sha256', secret, '', purpose, 32)).toString('base64');
+}
+
+/**
+ * Reads the key encryption secret from `file`, or generates one and creates the file (mode 600, folder 700) if it doesn't
+ * exist. Throws if the file holds a secret shorter than 32 characters.
+ */
+export function ensureKeyEncryptionSecret(file: string): { secret: string; created: boolean } {
+    if (fs.existsSync(file)) {
+        const secret = fs.readFileSync(file, 'utf8').trim();
+        if (secret.length < MIN_SECRET_LENGTH) throw new Error(`Invalid key encryption secret in ${file}: expected at least ${MIN_SECRET_LENGTH} characters.`);
+        return { secret, created: false };
+    }
+
+    const secret = crypto.randomBytes(32).toString('base64');
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    // 'wx' fails instead of overwriting if another process created the file first.
+    fs.writeFileSync(file, `${secret}\n`, { mode: 0o600, flag: 'wx' });
+    return { secret, created: true };
 }
 
 /** Whether `size` is a valid logger file size (see parseSize) above zero. */

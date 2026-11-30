@@ -1,0 +1,256 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { promisify } from 'node:util';
+
+import { type Logger, JWT, JwtError, type JwtToken, AppError, StatusCode, generateId, expiresIn } from '../utility/index.ts';
+import { CredentialSchema, PasswordChangeSchema, type Credential, type PasswordChange, type RequestContext, type Session, type User, type UserProfile } from '../types/index.ts';
+import type { Config } from '../config.ts';
+import type { JsonDB } from '../db/index.ts';
+import { AuthKeys } from './auth-keys.ts';
+import { AuthLockout } from './auth-lockout.ts';
+import { AuthSessions } from './auth-sessions.ts';
+
+/** The auth part of the configuration. */
+export type AuthConfig = Config['auth'];
+
+/** What every auth class receives. */
+export interface AuthContext {
+    config: AuthConfig;
+    logger: Logger;
+    db: JsonDB;
+}
+
+/** Password hashing parameters (PBKDF2). */
+const PASSWORD_KEY_DEFAULTS = { iterations: 600_000, keyLength: 32, digest: 'sha512', saltBytes: 16 } as const;
+
+const pbkdf2 = promisify(crypto.pbkdf2);
+
+/** A hashed password: the salt and the hash, both hex. */
+export interface PasswordHash {
+    passwordSalt: string;
+    passwordHash: string;
+}
+
+/** How often the expired sessions and lock counts are dropped. */
+const CLEAN_INTERVAL_MS = 60 * 60_000;
+
+/** What gets hashed when the email isn't the user's, so a wrong email takes as long to refuse as a wrong password. */
+const NO_ONE = { passwordSalt: crypto.randomBytes(16).toString('hex'), passwordHash: crypto.randomBytes(32).toString('hex') };
+
+/**
+ * Authentication for the one user, who is also the admin: there are no roles, permissions or tenants.
+ *
+ * - The user: name and email from the config file, password hash in the database. Created on the first start.
+ * - Sign-in makes a session (in memory) and sets its id as a cookie. With the cookie, `refresh` issues a short-lived
+ *   access token, an RS256 JWT, which the API requires as a bearer token.
+ * - The signing key is in the database. See AuthKeys.
+ */
+export class AuthModel {
+    private readonly config: AuthConfig;
+    private readonly logger: Logger;
+    private readonly db: JsonDB;
+    readonly keys: AuthKeys;
+    readonly sessions: AuthSessions;
+    private readonly lockout: AuthLockout;
+    private timer: NodeJS.Timeout | null = null;
+
+    constructor(ctx: AuthContext) {
+        this.config = ctx.config;
+        this.logger = ctx.logger;
+        this.db = ctx.db;
+        this.keys = new AuthKeys(ctx);
+        this.sessions = new AuthSessions(ctx);
+        this.lockout = new AuthLockout(ctx.config.password.maxTries, ctx.config.password.lockTimeout);
+    }
+
+    /** Makes sure the user and the signing key exist, loads the sessions, and starts the hourly clean-up. The database must be connected. */
+    public async start(): Promise<void> {
+        await this.ensureUser();
+        await this.keys.start();
+        await this.sessions.start();
+        this.timer = setInterval(() => this.clean(), CLEAN_INTERVAL_MS);
+        this.timer.unref();
+    }
+
+    /** Stops the clean-up. */
+    public stop(): void {
+        if (this.timer) clearInterval(this.timer);
+        this.timer = null;
+    }
+
+    /** Drops expired sessions and old lock counts. */
+    private clean(): void {
+        this.lockout.clean();
+        this.sessions
+            .deleteExpired()
+            .then((deleted) => deleted > 0 && this.logger.info({ deleted }, 'Deleted expired sessions'))
+            .catch((error: unknown) => this.logger.error({ err: error }, 'Could not delete the expired sessions'));
+    }
+
+    /**
+     * Creates the user when there is none, from `auth.user` in the config, with a generated password written to
+     * `.admin-password` (mode 600) before the user is saved, so the password is never lost. When there is a user, the
+     * email and names in the config are applied to it, so the config is where they're changed.
+     */
+    private async ensureUser(): Promise<void> {
+        const { email, firstName, lastName } = this.config.user;
+        const stored = (await this.db.auth.user.findAll())[0];
+
+        if (!stored) {
+            if (email == null) {
+                this.logger.warn('There is no user and auth.user.email is not set: nobody can sign in. Set it in the config file and restart.');
+                return;
+            }
+            const password = crypto.randomBytes(18).toString('base64url');
+            fs.writeFileSync(this.config.adminPasswordFile, `${email}\n${password}\n`, { mode: 0o600 });
+            const { passwordSalt, passwordHash } = await AuthModel.hashPassword(password);
+            const now = new Date();
+            await this.db.auth.user.insertOne({ _id: generateId(), email, firstName, lastName, passwordSalt, passwordHash, createdAt: now, passwordChangedAt: now, lastLoginAt: null });
+            this.logger.info({ email }, `Created the user. Their password is in ${this.config.adminPasswordFile}: sign in, change it, delete the file.`);
+            return;
+        }
+
+        if (email != null && (stored.email !== email || stored.firstName !== firstName || stored.lastName !== lastName)) {
+            await this.db.auth.user.replaceOne({ ...stored, email, firstName, lastName });
+            this.logger.info({ email }, 'Updated the user from the config file.');
+        }
+    }
+
+    /** The user's profile. */
+    private profileOf(user: User): UserProfile {
+        return { _id: user._id, email: user.email, firstName: user.firstName, lastName: user.lastName };
+    }
+
+    /**
+     * Signs in with the email and password and creates a session. A wrong email and a wrong password get the same
+     * `401 invalidCredentials` and take as long. `maxTries` wrong passwords lock sign-in for `lockTimeout`
+     * (`429 accountLocked`), and a locked sign-in isn't checked at all, so guessing can't go on.
+     */
+    public async signIn(input: unknown, ipAddress: string, userAgent: string): Promise<{ sessionId: string; session: Session; profile: UserProfile }> {
+        const credential: Credential = CredentialSchema.parse(input);
+        const { email } = credential;
+        if (this.lockout.isLocked(email)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+
+        const user = await this.db.auth.user.findOneByEmail(email);
+        // Always hash, so a wrong email takes as long as a wrong password.
+        const valid = await AuthModel.verifyPassword(credential.password, user ?? NO_ONE);
+        if (!user || !valid) {
+            if (this.lockout.fail(email)) {
+                this.logger.warn({ email, ipAddress }, 'Sign-in locked after too many wrong passwords');
+                throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+            }
+            throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidCredentials');
+        }
+        this.lockout.clear(email);
+
+        const result = await this.sessions.create(user._id, ipAddress, userAgent);
+        await this.db.auth.user.updateLastLoginAt(user._id, new Date());
+        return { ...result, profile: this.profileOf(user) };
+    }
+
+    /** Ends the session of the cookie's id. Access tokens already issued stay valid until they expire. */
+    public async signOut(sessionId: string | undefined): Promise<void> {
+        await this.sessions.delete(sessionId);
+    }
+
+    /** The profile of the session in the cookie. `401 notSignedIn` without one. */
+    public async profile(sessionId: string | undefined): Promise<UserProfile> {
+        const session = this.sessions.get(sessionId);
+        const user = session ? await this.db.auth.user.findOne(session._userId) : null;
+        if (!session || !user) throw new AppError(StatusCode.Unauthorized, 'api.auth.notSignedIn');
+        return this.profileOf(user);
+    }
+
+    /**
+     * Issues an access token for the session in the cookie. A session used from another user agent is ended (a stolen
+     * cookie rarely comes with the same one).
+     */
+    public async refresh(sessionId: string | undefined, userAgent: string): Promise<{ jwt: string }> {
+        const session = this.sessions.get(sessionId);
+        const user = session ? await this.db.auth.user.findOne(session._userId) : null;
+        if (!session || !user) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidSession');
+        if (session.userAgent !== userAgent) {
+            this.logger.warn({ sessionId: session._id }, 'Session used from a different user agent; ended');
+            await this.sessions.delete(sessionId);
+            throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidSession');
+        }
+
+        const key = this.keys.getActive();
+        const token = JWT.encode(
+            { typ: 'access', kid: key._id, alg: 'RS256' },
+            { jti: generateId(), sid: session._id, sub: user._id, iss: this.config.token.issuer, iat: new Date(), exp: expiresIn(this.config.token.accessTokenExpiresIn) },
+            key.privateKeyObject
+        );
+        if (token instanceof JwtError) throw new AppError(StatusCode.ServerError, 'api.auth.signingFailed', { cause: token });
+        return { jwt: token.jwt };
+    }
+
+    /**
+     * Checks the `Authorization: Bearer <jwt>` header and returns who is calling. The token must be ours, unexpired,
+     * for the user, and for a session that still exists, so signing out (or a password change, which ends the other
+     * sessions) ends access within a request, not after the token's ten minutes.
+     */
+    public async authenticate(authHeader: string | undefined | null): Promise<RequestContext> {
+        if (typeof authHeader !== 'string' || authHeader.trim() === '') throw new AppError(StatusCode.Unauthorized, 'api.auth.missingToken');
+        const [scheme, jwt] = authHeader.trim().split(/\s+/);
+        if (!jwt || scheme?.toLowerCase() !== 'bearer') throw new AppError(StatusCode.Unauthorized, 'api.auth.missingToken');
+
+        const token = JWT.decode(jwt);
+        if (token instanceof JwtError) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
+        const key = this.keys.get(token.header.kid);
+        if (!key) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
+        const result = JWT.isValid(token, { typ: 'access', kid: key._id, alg: 'RS256' }, { iss: this.config.token.issuer }, key.publicKeyObject);
+        if (result instanceof JwtError) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
+
+        const { sub, sid } = token.payload;
+        if (sub == null || sid == null || !this.sessions.has(sid) || (await this.db.auth.user.findOne(sub)) == null) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
+        return { userId: sub, sessionId: sid };
+    }
+
+    /**
+     * Sets a new password: the current one must be right (a wrong one counts toward the lock, like at sign-in). Every
+     * other session is ended, so other devices sign in again; the caller's stays.
+     */
+    public async changePassword(ctx: RequestContext, input: unknown): Promise<void> {
+        const { currentPassword, newPassword }: PasswordChange = PasswordChangeSchema(this.config.password.minLength).parse(input);
+        const user = await this.db.auth.user.findOne(ctx.userId);
+        if (!user) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
+
+        const lockKey = user.email.toLowerCase();
+        if (this.lockout.isLocked(lockKey)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+        if (!(await AuthModel.verifyPassword(currentPassword, user))) {
+            if (this.lockout.fail(lockKey)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+            throw new AppError(StatusCode.Forbidden, 'api.auth.wrongPassword');
+        }
+        this.lockout.clear(lockKey);
+
+        const { passwordSalt, passwordHash } = await AuthModel.hashPassword(newPassword);
+        await this.db.auth.user.replaceOne({ ...user, passwordSalt, passwordHash, passwordChangedAt: new Date() });
+        const ended = await this.sessions.deleteOthers(ctx.sessionId);
+        this.logger.info({ ended }, 'Password changed');
+    }
+
+    ///////////////////////////////////
+    // Helper functions
+    ///////////////////////////////////
+
+    /**
+     * Hashes the password with the given salt, or a new random one. Runs on the libuv thread pool, so the event loop keeps
+     * serving other requests while it works.
+     */
+    public static async hashPassword(password: string, salt?: string): Promise<PasswordHash> {
+        const pbkdf = PASSWORD_KEY_DEFAULTS;
+        const passwordSalt = salt ?? crypto.randomBytes(pbkdf.saltBytes).toString('hex');
+        const passwordHash = (await pbkdf2(password, passwordSalt, pbkdf.iterations, pbkdf.keyLength, pbkdf.digest)).toString('hex');
+        return { passwordSalt, passwordHash };
+    }
+
+    /** Whether the password matches the stored hash, compared in constant time. */
+    public static async verifyPassword(password: string, stored: PasswordHash): Promise<boolean> {
+        const { passwordHash } = await AuthModel.hashPassword(password, stored.passwordSalt);
+        const actual = Buffer.from(passwordHash, 'hex');
+        const expected = Buffer.from(stored.passwordHash, 'hex');
+        if (expected.length !== actual.length) return false;
+        return crypto.timingSafeEqual(actual, expected);
+    }
+}

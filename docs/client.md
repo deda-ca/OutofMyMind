@@ -20,9 +20,11 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | File / folder                         | Role                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `main.ts`                             | Loads Bootstrap and Font Awesome CSS and Bootstrap's JS, restores the saved language and theme, registers the router, mounts the app. |
-| `App.vue`                             | The shell: a top bar (brand, theme toggle, language menu) over the page, filling the window.      |
-| `router.ts`                           | Routes. `/` goes to `/admin`; `/admin` is the admin app; anything else is the 404 page.            |
-| `pages/admin/`                        | The admin app: `AdminLayout.vue` (side menu + page), `AdminHomePage.vue` (status + a card per screen), one `Admin<Name>Page.vue` per screen. |
+| `App.vue`                             | The shell: a top bar (brand, theme toggle, language menu, account menu when signed in) over the page, filling the window. |
+| `router.ts`                           | Routes. `/` goes to `/admin`; `/sign-in`; `/admin` is the admin app (a guard sends anyone not signed in to sign-in, and back after); anything else is the 404 page. |
+| `auth.ts`                             | `user` (the signed-in user, kept current by the API client's events), `loadUser()`, `safeRedirect()` (a `?redirect=` that is a path on this site, else home), `initials()`. |
+| `pages/auth/SignInPage.vue`           | The sign-in form.                                                                                 |
+| `pages/admin/`                        | The admin app: `AdminLayout.vue` (side menu + page), `AdminHomePage.vue` (status + a card per screen), `AdminAccountPage.vue` (change password; reached from the account menu, not the side menu), one `Admin<Name>Page.vue` per screen. |
 | `pages/admin/common/admin-sections.ts`| **The list of admin screens.** The sidebar, the home cards and the routes are all generated from it. |
 | `components/SideNavLayout.vue`, `SideNav.vue`, `side-nav.ts` | The collapsible side menu (see below).                                  |
 | `components/PageHeader.vue`           | A screen's title bar: icon, title, and buttons in its slot.                                       |
@@ -42,6 +44,14 @@ Bootstrap 6 has no sidebar component (its `collapse`, `drawer` and `nav-overflow
 
 Pages scroll **inside** the content column: the window never scrolls. A page needs no scrolling code.
 
+## Signing in
+
+- Everything under `/admin` needs a signed-in user: `router.beforeEach` asks `loadUser()` and sends anyone else to `/sign-in?redirect=<where they were going>`. The sign-in page sends a signed-in visitor straight on.
+- `main.ts` listens for the API client's `auth.loggedOut` (the server restarted, or the session ended) and goes to sign-in the same way, so a page that was open when the server restarted lands there, not on an error.
+- **Only a path on this site is followed after sign-in** (`safeRedirect`): `https://…`, `//host` and the like go home.
+- There is no avatar image from a service: a Gravatar request would tell a third party who signs in to a private, local assistant. The account menu shows initials.
+- The password form checks the new password is typed twice and at least 8 characters (the server's default); the server enforces its own `auth.password.minLength`.
+
 ## Adding a screen
 
 See [Adding a module](adding-a-module.md#7-client-screen). In short: an item in `admin-sections.ts`, its text in `en.ts`, its page in `ADMIN_PAGES` in `router.ts`.
@@ -50,10 +60,9 @@ See [Adding a module](adding-a-module.md#7-client-screen). In short: an item in 
 
 - `t('namespace.domain.leaf')` reads the catalog; the key type is built from `en.ts`, so a misspelled key doesn't compile.
 - **All visible text** comes from the catalog: labels, placeholders, titles, error sentences. Never hard-code a language in a page.
-- `en.ts` is the source of every key. Another language is a file with the same shape, added in `i18n/index.ts` (`messages`, `LOCALES`); the language menu appears once there are two. A missing key falls back to English, then to the raw key (with a console warning).
+- **Jarvis is English only.** `en.ts` is the one catalog: add every new text there, in English, and nowhere else. Don't add other languages or translations. The i18n layer stays because it keeps all text in one place and the keys type-checked, not for translation. (The language menu only shows with two or more catalogs, so it stays hidden.)
 - `{name}` placeholders: `t('api.skill.nameTaken', { name })`. Missing and unexpected params warn in the console.
 - Namespaces: `api` (server error keys), `nav` (the top bar), `ui` (shared widgets), `admin` (the admin app).
-- The choice is stored as `jarvis.locale`.
 
 ## Bootstrap 6
 

@@ -43,16 +43,19 @@ Then export it from **`types/index.ts`**: `export * from './skill.ts';`.
 - **No `.default()` on model fields.** Zod 4 applies defaults inside `.partial()`, so an update that leaves a field out would reset it. Make the field optional in the create schema and set the default in the model.
 - Record ids are positive integers (`IdSchema`). A path param is a string, so routes use `IdParamSchema`, which coerces first.
 - Keep `.max()` limits on every string: they are the only length limit there is.
+- **Dates are `IsoDate`** (`types/common.ts`): a `Date` in code, an ISO string in JSON. The same schema then stores and restores the record in the database, and parses an API body, with no conversion code.
 
 ## 2. Data
 
-Jarvis has **no database yet**, and the choice is open. Until it's made, a model owns its records in memory, behind its own methods. That is deliberate: routes and the client only ever see the model's methods, so adding storage later changes one file per module.
+Jarvis has one small database, `JsonDB` ([Database](database.md)): a JSON file, `db.json`, held in memory and rewritten whole on every change. A model decides where its data lives, behind its own methods, so routes and the client never see how it is stored.
 
 - Keep the storage detail inside the model class (a private `Map`, later a handle to the database).
 - Hand out **copies** (plain objects), never the stored objects, so a caller can't change a record behind the model's back.
 - Don't let the model's public methods mention how the data is stored.
+- **Data that must survive a restart goes in `db.json`.** Add its queries to `JsonDB` (the steps are in [Database → Adding data](database.md#adding-data)), pass `db: JsonDB` to the model's constructor, and call `await this.db.skill.findAll()`, `await this.db.skill.insertOne(skill)`. A model never reads or writes the file. Anything that can be rebuilt stays in memory.
+- The example below keeps its skills in a `Map`, which is lost on a restart: fine for a sketch, wrong for a real skill list.
 
-When a database is added, it will follow the JustWash layout this repository was modelled on: a `db/` folder with a `DB` class, one SQL file per query, a typed accessor per entity (`db.skill.findOne(id)`), soft deletes (`deletedAt`), ids from a generator rather than the database, and `DB.transaction()` for writes that must all happen or none. The model then calls the accessors instead of the `Map`; nothing above it changes. Add that layer's own doc here when it's built.
+Ids come from `generateId()` (`utility/id.ts`): a number that sorts by creation time and stays a safe integer. The example's counter is a stand-in.
 
 ## 3. Model
 
@@ -158,39 +161,48 @@ Rules:
 **`apps/server/src/router.ts`**: map URLs to handlers. A handler parses, calls the model, and answers. No rules of its own.
 
 ```typescript
-// in getRouter():
-router.get('/skill', this.listSkills);
-router.post('/skill', this.createSkill);
-router.get('/skill/:id', this.getSkill);
-router.put('/skill/:id', this.updateSkill);
-router.delete('/skill/:id', this.deleteSkill);
+// in getRouter(), on the `authed` router:
+authed.get('/skill', this.skill.list);
+authed.post('/skill', this.skill.create);
+authed.get('/skill/:id', this.skill.get);
+authed.put('/skill/:id', this.skill.update);
+authed.delete('/skill/:id', this.skill.delete);
 
-// handlers, arrow functions on the class so `this` stays bound:
-private listSkills = (_request: Request, response: Response): void => {
-    response.json(this.model.skill.list());
-};
+// the handlers, in one object per module, so names never clash as the server grows (`auth.get`, `skill.get`):
+private readonly skill = {
+    /** GET /skill */
+    list: (_request: Request, response: Response): void => {
+        response.json(this.model.skill.list());
+    },
 
-private createSkill = (request: Request, response: Response): void => {
-    const input = SkillCreateSchema.parse(request.body);
-    const _id = this.model.skill.create(input);
-    response.status(201).json({ success: true, _id });
-};
+    /** POST /skill */
+    create: (request: Request, response: Response): void => {
+        const input = SkillCreateSchema.parse(request.body);
+        const _id = this.model.skill.create(input);
+        response.status(201).json({ success: true, _id });
+    },
 
-private getSkill = (request: Request, response: Response): void => {
-    response.json(this.model.skill.get(IdParamSchema.parse(request.params.id)));
-};
+    /** GET /skill/:id */
+    get: (request: Request, response: Response): void => {
+        response.json(this.model.skill.get(IdParamSchema.parse(request.params.id)));
+    },
 
-private updateSkill = (request: Request, response: Response): void => {
-    this.model.skill.update(IdParamSchema.parse(request.params.id), SkillUpdateSchema.parse(request.body));
-    response.json({ success: true });
-};
+    /** PUT /skill/:id */
+    update: (request: Request, response: Response): void => {
+        this.model.skill.update(IdParamSchema.parse(request.params.id), SkillUpdateSchema.parse(request.body));
+        response.json({ success: true });
+    },
 
-private deleteSkill = (request: Request, response: Response): void => {
-    this.model.skill.delete(IdParamSchema.parse(request.params.id));
-    response.json({ success: true });
+    /** DELETE /skill/:id */
+    delete: (request: Request, response: Response): void => {
+        this.model.skill.delete(IdParamSchema.parse(request.params.id));
+        response.json({ success: true });
+    }
 };
 ```
 
+- **One object per module.** A module's handlers live together in a `private readonly <domain> = { … }` object on `Routes` (`this.auth.signIn`, `this.system.info`, `this.skill.list`), named for what they do. Don't add loose `listSkills`-style methods to the class. Shared helpers (cookies, the rate limiter) stay as ordinary methods under "Helpers".
+- Handlers are arrow functions, so `this` is the `Routes` instance wherever Express calls them.
 - **Throwing is the error path.** `Schema.parse` throws on bad input, the model throws `AppError`; Express 5 passes either to `expressErrorHandler`. Never wrap a handler in `try`/`catch` just to call `next(error)`, and never use an async-handler wrapper.
 - A handler that awaits is a plain `async` arrow function. **Await or return every promise it starts**: one left running (`void model.send()`) or an error thrown in a callback never reaches Express and ends up in the process error handler instead.
 - **Answer shape.** Lists and records are returned as is. A write returns `{ success: true }`, plus `_id` for a create.
@@ -198,7 +210,7 @@ private deleteSkill = (request: Request, response: Response): void => {
 - Routes are mounted at `/api/v1`, so the URL above is `/api/v1/skill`. URLs are kebab-case.
 - A body that needs more than the default 100 KB gets its own `express.json({ limit })` in `server.ts`, registered **before** the global `express.json()`.
 
-**Security (when sign-in exists).** Authentication, tenant access and permission checks mount once per router, ahead of the routes, so a route can't forget them and each route only names its permission (`this.can('skill.update')`). JustWash's server spec describes the pattern this repository will follow. Until then every route is open: don't expose the server beyond localhost.
+**Security.** A route goes on the `authed` router in `getRouter()` (below `router.use(authed)`), which requires the signed-in user's access token and sets `request.ctx = { userId, sessionId }`. Put a route above it only if it must be public (`/health`, the sign-in routes). There is one user, who is the admin, so there are no roles or permissions to check. See [Authentication](auth.md).
 
 ## 5. Error keys
 
@@ -215,7 +227,7 @@ api: {
 ```
 
 - `{name}` is filled from the error's `params`.
-- With more languages, add the key to **every** catalog. A missing key falls back to English, then to the raw key.
+- Jarvis is English only: `en.ts` is the only catalog, so that is the only place to add it. A missing key shows as the raw key (with a console warning).
 - The shared keys (`api.error.validation`, `badRequest`, `payloadTooLarge`, `unknown`, `network`) already exist.
 
 ## 6. API client
@@ -297,7 +309,7 @@ Every user-visible string, including placeholders and error sentences, comes fro
 ## 8. Tests
 
 - **Model**: `apps/server/tests/models/skill.test.ts`. Create the model with a silent logger (`createLogger({ console: false })`) and call its methods. Test the rules: not found, name taken (case-insensitive), update doesn't reset fields it didn't send, a copy can't change the stored record.
-- **Routes**: build a `Server` with a test config (`buildConfig({ env: 'test', tls: false, log: { console: false } })`), listen on port 0 and `fetch` it, as `tests/health.test.ts` does. Check the status codes and the error `key`s.
+- **Routes**: `startTestServer()` (`tests/helpers.ts`) makes a server on a temporary data folder and a free port, with the user created and its password in `.password`. Sign in, get a token (see `tests/auth.test.ts`), and `fetch` with `Authorization: Bearer`. Check the status codes and the error `key`s, and that the route refuses a call without a token.
 - **API client**: `apps/api/tests/api.test.ts` stubs `fetch`; add the URL, method and body for each new call.
 - **Client**: logic in plain `.ts` files (like `side-nav.ts`) is tested in `apps/client/tests/`; keep the logic out of `.vue` files when you can.
 
@@ -307,7 +319,7 @@ Run everything from the root: `npm run typecheck`, `npm test`, `npm run build`.
 
 1. `types/<domain>.ts`: schemas and inferred types; export from `types/index.ts`.
 2. `models/<domain>.ts`: the model, with `start()` and `stop()`.
-3. `models/index.ts`: export, `Model` interface, `createModels`.
+3. `models/index.ts`: export, `Model` interface, `createModels` (pass `db` if it stores data).
 4. `apps/shared/index.ts`: the name in `LOG_MODULES`.
 5. `server.ts`: `start()` and `stop()` calls.
 6. `router.ts`: routes and handlers.

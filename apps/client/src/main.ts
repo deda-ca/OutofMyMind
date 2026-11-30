@@ -1,6 +1,8 @@
 import { createApp } from 'vue';
+import { Events } from '@jarvis/api';
 
 import App from './App.vue';
+import { api } from './api/index.ts';
 import { restoreLocale } from './i18n/index.ts';
 import { router } from './router.ts';
 import { restoreTheme } from './theme.ts';
@@ -11,4 +13,10 @@ import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 
 restoreLocale();
 restoreTheme();
+// The server no longer knows the session (it restarted, or the session ended): go to sign-in, and come back here after.
+api.on(Events.loggedOut, () => {
+    const current = router.currentRoute.value;
+    if (current.name !== 'sign-in') void router.push({ name: 'sign-in', query: { redirect: current.fullPath } });
+});
+
 createApp(App).use(router).mount('#app');

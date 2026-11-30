@@ -1,3 +1,3 @@
-export { default, default as ApiClient } from './src/api.ts';
+export { default, default as ApiClient, Events } from './src/api.ts';
 export { ApiMethod, ApiError } from './src/types.ts';
-export type { ApiConfig, ApiErrorBody, FetchOptions, Health, Id, SuccessResponse, SystemInfo } from './src/types.ts';
+export type { AccessToken, ApiConfig, ApiErrorBody, AuthEvents, FetchOptions, Health, Id, PasswordChange, SuccessResponse, SystemInfo, UserProfile } from './src/types.ts';

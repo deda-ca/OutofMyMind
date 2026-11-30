@@ -10,6 +10,7 @@ import { loadConfig, loadEnvFile, type Config, getOrCreateTlsCredentials } from 
 import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock } from './utility/index.ts';
 import { Routes, version } from './router.ts';
 import { type Model, createModels } from './models/index.ts';
+import { JsonDB } from './db/index.ts';
 
 /** How long `destroy()` waits for requests in progress before cutting their connections. */
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -32,6 +33,8 @@ export class Server {
     logger: Logger;
     /** The server's own logger (module `Server`). */
     log: Logger;
+    /** The database: one JSON file. */
+    db: JsonDB;
     /** The routes. */
     routes: Routes;
     /** The models. */
@@ -59,8 +62,10 @@ export class Server {
         // an earlier server so they're never registered twice.
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
+        // Create the database; it is read when the server starts.
+        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }));
         // Create the models; they start with the server.
-        this.model = createModels(this.config, this.logger, version);
+        this.model = createModels(this.config, this.logger, this.db, version);
         // Create the routes.
         this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model });
 
@@ -109,8 +114,10 @@ export class Server {
 
     /** Starts the models and listens. Runs while the lock is held. */
     private async startServices() {
-        // Start the models.
+        // Read the database, then start the models (the auth model needs it).
+        await this.db.connect();
         this.model.system.start();
+        await this.model.auth.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -144,7 +151,10 @@ export class Server {
         this.logger.endStreams();
         await this.closeHttpServer();
         // Stop the models.
+        this.model.auth.stop();
         this.model.system.stop();
+        // After the models: a write in line finishes first.
+        await this.db.disconnect();
         this.lock.release();
         // Remove the process error listeners.
         this.removeProcessErrorHandlers?.();

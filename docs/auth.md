@@ -1,0 +1,83 @@
+# Authentication
+
+Jarvis has **one user, who is also the admin**. There are no roles, permissions, tenants or registration: signed in means allowed to do everything.
+
+- **Source:** `apps/server/src/models/auth*.ts`, `apps/server/src/db/` ([Database](database.md)), `apps/server/src/router.ts`
+- **Client:** `apps/api/src/api.ts` (the `auth` group, token handling), `apps/client/src/auth.ts`, `pages/auth/SignInPage.vue`
+
+## What is stored where
+
+| What                         | Where                                                  | Lifetime                          |
+| ---------------------------- | ------------------------------------------------------ | --------------------------------- |
+| The user's email and name    | `config.jsonc` (`auth.user`)                           | Applied to the user at every start |
+| The user's password          | `db.json`: a salted PBKDF2 hash, never the password    | Until changed                     |
+| The signing key              | `db.json`: RSA key pair, private key encrypted         | Until rotation exists: forever    |
+| The key's encryption secret  | `.key-encryption.key` (a separate file)                | Forever. **Back it up.**          |
+| Sessions                     | `db.json` (the hash of the session id, never the id), and memory | Until sign-out or expiry; a restart keeps them |
+| When a session was last used | Memory only (writing it would rewrite the file on every token refresh) | Until restart          |
+| Failed-sign-in counts        | Memory only                                            | `lockTimeout`                     |
+
+Everything is under the data folder (`dataDir`, `.data/` in development), and everything in it is read from paths relative to the config file. The database, the key file and the password file are mode `600`.
+
+A restart does **not** sign anyone out: the sessions are loaded back from `db.json` (the expired ones are dropped), and the access tokens still verify because the key survived. Everything that could be used to sign in is out of reach of a stolen `db.json` alone: it holds only the SHA-256 of each session id, and the cookie also needs the signing secret in `.key-encryption.key`, a separate file, to be accepted.
+
+## The user
+
+On start, `AuthModel.ensureUser()`:
+
+1. **No user yet, and `auth.user.email` set:** creates one with a random 24-character password. The email and password are written to `<dataDir>/.admin-password` (mode `600`) **before** the user is saved, so the password is never lost. The log says where it is.
+2. **No user and no email:** logs a warning; nobody can sign in. Set the email and restart.
+3. **A user exists:** the email and names in the config are applied to it, so the config is where they change. The password is only ever changed through the API.
+
+Sign in with the generated password, change it on the Account page, then delete `.admin-password`.
+
+## Sign-in, sessions and tokens
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    C->>S: POST /auth/sign-in {email, password}
+    S-->>C: Set-Cookie JARVIS_SID (HttpOnly) + profile
+    C->>S: GET /auth/refresh (cookie)
+    S-->>C: access token (JWT, 10 min)
+    C->>S: GET /system/info (Authorization: Bearer jwt)
+    S-->>C: 200
+```
+
+- **Sign-in** checks the password in constant time and always hashes, so a wrong email takes as long as a wrong password, and both get `401 api.auth.invalidCredentials`. `auth.password.maxTries` (5) wrong passwords lock sign-in for `lockTimeout` (15 min): `429 api.auth.accountLocked`. A locked sign-in isn't checked at all, so guessing can't continue.
+- **Session id** (the cookie): a random value and an expiry, signed with HMAC-SHA256 (a secret derived from the key encryption secret), so a forged or expired id is refused before any lookup. The server keeps only its SHA-256, so neither the file nor a memory dump can be replayed.
+- **At most 20 sessions** (`MAX_SESSIONS`): signing in past that ends the oldest, so the file can't grow.
+- **Cookie:** `JARVIS_SID`, `HttpOnly`, `SameSite=Strict`, `Secure` when the browser sees HTTPS (the server's own TLS, or a proxy in front), path `/api/v1/auth/` so it is only sent to the auth routes. With `rememberMe` it lasts until the session expires (`refreshTokenExpiresIn`, 30 days, not extended); without, until the browser closes.
+- **Access token:** an RS256 JWT (`typ: access`) signed by the newest key, valid for `accessTokenExpiresIn` (10 min). Claims: `sub` (the user), `sid` (the session), `jti`, `iss`, `iat`, `exp`. The client keeps it in memory, renews it a minute before it expires, and sends it as `Authorization: Bearer <jwt>`.
+- **A used session from another user agent is ended**: a stolen cookie rarely comes with the same one.
+- **Sign-out** deletes the session. The token it issued is refused at once too, because `authenticate` also checks that the token's session still exists (a token otherwise lives its ten minutes).
+
+## Routes
+
+Under `/api/v1`:
+
+| Route                | Auth   | Action                                                                                          |
+| -------------------- | ------ | ----------------------------------------------------------------------------------------------- |
+| `GET /health`        | none   | Status and version.                                                                             |
+| `POST /auth/sign-in` | none, rate limited | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.            |
+| `DELETE /auth/sign-out` | none | Ends the session, clears the cookie.                                                           |
+| `GET /auth/profile`  | cookie | The signed-in user. `401 api.auth.notSignedIn` without a session.                               |
+| `GET /auth/refresh`  | cookie, rate limited | `{ jwt }`. `401 api.auth.invalidSession` when the session is gone.                |
+| `PUT /auth/password` | bearer | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
+| everything else      | bearer | Needs a valid access token.                                                                      |
+
+`Routes.getRouter()` registers the public routes first, then mounts one `authed` router with `authenticate` on it. **A new route goes on `authed` unless it must be public**, so it can't forget the check. `authenticate` sets `request.ctx = { userId, sessionId }`.
+
+## The database (`db.json`)
+
+Models never touch the file: they call `JsonDB`'s queries (`db.auth.user`, `db.auth.key`, `db.auth.session`), which keep `db.json` in memory and write it whole on every change. How that works and how to add data: [Database](database.md).
+
+- `AuthKeys` loads the keys at start and creates the first one when there are none.
+- `AuthSessions` loads the sessions at start into a map, answers every request from it, and writes through on change: sign-in, sign-out, a password change (the other sessions), the cap, and the hourly clean-up of expired ones.
+
+## Not done yet
+
+- **Key rotation.** One key signs, forever. `AuthKeys` already holds a list and tokens carry the key id (`kid`), so rotation is: create a new key, keep the old ones verifying until their tokens expire, delete them after.
+- **Session list and "sign out everywhere".** Only a password change ends other sessions. (The stored sessions already have the IP address and user agent for it.)
+- **A set-password flow** to replace the `.admin-password` file (needs email).

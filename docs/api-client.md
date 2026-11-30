@@ -10,6 +10,8 @@ const health = await api.health();
 const info = await api.system.info();
 ```
 
+Most calls need the signed-in user's access token. The client gets and renews it itself (see [Authentication](auth.md)); a call that must not send one (`health`, the sign-in routes) passes `{ bearerToken: false }`.
+
 The web client creates one instance (`apps/client/src/api/index.ts`) with `baseUrl: '/api/v1'`; in development Vite proxies `/api` to the server.
 
 ## Files
@@ -38,6 +40,11 @@ The web client creates one instance (`apps/client/src/api/index.ts`) with `baseU
 
 The full walk-through is [Adding a module](adding-a-module.md#6-api-client).
 
-## When sign-in exists
+## Sessions and tokens
 
-JustWash's client holds the signed-in profile, emits `auth.authenticated` and `auth.loggedOut` events, and fetches short-lived access tokens per tenant, refreshed a minute before they expire and shared between concurrent calls. Add that to `ApiClient` (as a `bearerToken` option on `fetch`, and an `auth` group) when auth is built, rather than in each screen.
+- **`api.auth`**: `signIn(email, password, rememberMe?)`, `signOut()`, `getProfile()`, `refresh()`, `changePassword({ currentPassword, newPassword })`.
+- **The token** is kept in memory, renewed a minute before it expires, and shared between calls made together: they trigger one refresh, not many. `getAccessToken()` is the one place that does it.
+- **A refused token** (`401`) is dropped and the call retried once with a new one. If the session itself is gone (the server restarted, or it expired), the refresh fails with `401`, the client forgets the user and emits **`auth.loggedOut`**.
+- **Events:** `api.on(Events.authenticated, (profile) => …)` and `api.on(Events.loggedOut, () => …)`. The web client listens to keep `user` current and to go to the sign-in page.
+- **`api.userProfile`** is the profile from the last sign-in or `getProfile`.
+- The session is a cookie the browser handles. There is no cookie handling for Node: a script using this client from Node would need to carry the cookie itself.

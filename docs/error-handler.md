@@ -86,7 +86,7 @@ z.string().refine((name) => name.length <= 100, { message: 'api.skill.nameTooLon
 Registered last, after the routes and the client: `this.express.use(expressErrorHandler(this.logger.child({ module: 'Routes' })))` in `server.ts`.
 
 - Converts with `toAppError()` and sends `toClientResponse()` with the status code.
-- **Server errors:** logged at `error` with `id`, `statusCode`, `key`, `method`, `url`, `userId` (from `request.ctx`, once sign-in exists), `ip` and the original error (with its stack trace) as `err`.
+- **Server errors:** logged at `error` with `id`, `statusCode`, `key`, `method`, `url`, `userId` (from `request.ctx`, set by `authenticate`), `ip` and the original error (with its stack trace) as `err`.
 - **Client errors:** not logged.
 - **Response already started:** logged (`error`, or `warn` for a client error), then the connection is closed.
 - **Sending fails:** the connection is closed. Not logged, so a client can't flood the log.
@@ -104,7 +104,7 @@ Each is logged with its own ID. After an uncaught exception Node can't safely co
 
 ## Shared i18n keys
 
-Add to every client locale (`apps/client/src/i18n`; today only English).
+In the client's catalog, `apps/client/src/i18n/en.ts`. Jarvis is English only: there are no other locales.
 
 | Key                         | Meaning                                      |
 | --------------------------- | -------------------------------------------- |

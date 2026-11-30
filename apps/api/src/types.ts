@@ -20,6 +20,34 @@ export interface SuccessResponse {
     success: true;
 }
 
+/** The signed-in user, as `POST /auth/sign-in` and `GET /auth/profile` return it. */
+export interface UserProfile {
+    _id: Id;
+    email: string;
+    firstName: string;
+    lastName: string;
+}
+
+/** Body of `PUT /auth/password`. */
+export interface PasswordChange {
+    currentPassword: string;
+    newPassword: string;
+}
+
+/** An access token and when it expires (ms since 1970), read from the token itself. */
+export interface AccessToken {
+    jwt: string;
+    exp: number;
+}
+
+/** The events the client emits. */
+export type AuthEvents = {
+    /** Signed in, or the profile was read. */
+    'auth.authenticated': (profile: UserProfile) => void;
+    /** Signed out, or the server no longer knows the session (it restarted, or the session expired). */
+    'auth.loggedOut': () => void;
+};
+
 /** `GET /health`. */
 export interface Health {
     status: 'ok';
@@ -50,6 +78,8 @@ export interface ApiErrorBody {
 
 /** Options for `ApiClient.fetch`. */
 export interface FetchOptions {
+    /** When false, the call does not send an access token (the health check and the sign-in routes). Defaults to true. */
+    bearerToken?: boolean;
     query?: Record<string, string | number | boolean>;
     /** The answer is a file: resolved as an ArrayBuffer instead of JSON. */
     binary?: boolean;

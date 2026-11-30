@@ -38,7 +38,7 @@ flowchart LR
 | # | Layer          | Where                                       | Responsibility                                                              |
 | - | -------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
 | 1 | Types          | `apps/server/src/types/<domain>.ts`         | Zod schemas; every type is inferred from them. The shape of the data.       |
-| 2 | Data           | inside the model (for now)                  | Where records live. No database yet; see [Data](adding-a-module.md#2-data). |
+| 2 | Data           | `apps/server/src/db/`                       | Where records live: one class, `JsonDB`, with queries like `db.auth.user.findOne(id)`, over one JSON file held in memory and written whole. See [Database](database.md). |
 | 3 | Model          | `apps/server/src/models/<domain>.ts`        | The rules. Takes parsed input, returns plain objects, throws `AppError`.    |
 | 4 | Routes         | `apps/server/src/router.ts`                 | URLs, validation, calling the model. No rules of its own.                   |
 | 5 | Error keys     | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                          |
@@ -67,6 +67,7 @@ One **domain** name (singular, camelCase in code, kebab-case in URLs) runs throu
 
 - **Throw, don't return errors.** Expected failures are `AppError(StatusCode.X, 'api.<domain>.<leaf>')`. See [Error handling](error-handler.md).
 - **Keys, never English, cross the wire.** The server sends i18n keys; the client translates them.
+- **Authenticate once, per router.** A route that needs the user goes on the `authed` router, which requires a valid access token and sets `request.ctx`. There are no roles or permissions to check: the one user is the admin. See [Authentication](auth.md).
 - **Validate at the edge.** Routes parse every body and path param with zod. Models trust their input's shape and enforce the rules that need data (uniqueness, existence).
 - **Types come from schemas.** Write the zod schema, infer the type. Don't write both by hand.
 - **Log with a module.** Every class that logs gets a child logger with its `module` name. See [Logger](logger.md).
