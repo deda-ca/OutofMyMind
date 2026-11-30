@@ -1,6 +1,11 @@
 import z from 'zod';
 import { BackupViewSchema } from './backup.ts';
 
+/** How a restart brings the server back (docs/restart.md). */
+const RestartModeSchema = z.enum(['watch', 'exit', 'relaunch']);
+/** What runs the server, when it's recognised. */
+const RunnerSchema = z.enum(['node --watch', 'pm2', 'LiteSpeed', 'Passenger']).nullable();
+
 /** A folder's size: the bytes counted, and whether the whole folder was counted in time. */
 export const SizeSchema = z.object({
     bytes: z.number().int().nonnegative(),
@@ -28,7 +33,9 @@ export const MaintenanceViewSchema = z.object({
         /** The host's first IPv4 address, or null when it has none. */
         address: z.string().nullable(),
         port: z.number().int(),
-        logLevel: z.string()
+        logLevel: z.string(),
+        /** How "Restart server" brings it back (docs/restart.md), and what runs it (null: nothing recognised). */
+        restart: z.object({ mode: RestartModeSchema, runner: RunnerSchema })
     }),
     storage: z.object({
         /** The disk the data folder is on, when the host reports it. */
@@ -43,3 +50,13 @@ export const MaintenanceViewSchema = z.object({
 });
 
 export type MaintenanceView = z.infer<typeof MaintenanceViewSchema>;
+
+/** What `POST /maintenance/restart` returns: how the server comes back, and the start time to wait to change. */
+export const RestartStartedSchema = z.object({
+    mode: RestartModeSchema,
+    runner: RunnerSchema,
+    /** This server's start time: the restart is done once `/health` reports another. */
+    startedAt: z.iso.datetime()
+});
+
+export type RestartStarted = z.infer<typeof RestartStartedSchema>;

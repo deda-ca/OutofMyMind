@@ -7,6 +7,7 @@
     "scripts": {
         "start": "node src/main.ts",
         "backup": "node src/cli/backup.ts",
+        "config-example": "node src/cli/config-example.ts",
         "dev": "node --watch src/main.ts",
         "test": "vitest",
         "test:run": "vitest run --passWithNoTests",

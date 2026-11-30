@@ -22,6 +22,8 @@ export const StatusCode = {
     Conflict: 409,
     /** Request body too large. */
     PayloadTooLarge: 413,
+    /** Well formed, but its content can't be used (e.g. a config file with errors). */
+    UnprocessableEntity: 422,
     /** Rate limited. */
     TooManyRequests: 429,
     /** The disk lacks the room a request needs (e.g. a backup). */

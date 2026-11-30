@@ -59,6 +59,8 @@ export interface Health {
     commit: string | null;
     /** When the deploy was built (ISO), null from a checkout. */
     builtAt: string | null;
+    /** When this server process started (ISO). A restart is done once it changes. */
+    startedAt: string;
 }
 
 /** `GET /system/info`. Dates are ISO strings. */
@@ -128,6 +130,19 @@ export interface Size {
     complete: boolean;
 }
 
+/** How "Restart server" brings the server back: `node --watch` reloads it, a process manager starts it after it exits, or a helper relaunches it. */
+export type RestartMode = 'watch' | 'exit' | 'relaunch';
+
+/** What runs the server, when the server recognises it. */
+export type RestartRunner = 'node --watch' | 'pm2' | 'LiteSpeed' | 'Passenger' | null;
+
+/** `POST /maintenance/restart`: how the server comes back, and the start time to wait to change on `/health`. */
+export interface RestartStarted {
+    mode: RestartMode;
+    runner: RestartRunner;
+    startedAt: string;
+}
+
 /** The Maintenance page: the backups, the server and the storage. */
 export interface MaintenanceView {
     backup: BackupView;
@@ -145,6 +160,8 @@ export interface MaintenanceView {
         address: string | null;
         port: number;
         logLevel: string;
+        /** How "Restart server" brings it back, and what runs it (null: nothing recognised). */
+        restart: { mode: RestartMode; runner: RestartRunner };
     };
     storage: {
         /** The disk the data folder is on, when the host reports it. */
@@ -156,6 +173,57 @@ export interface MaintenanceView {
         logs: Size | null;
         backups: Size;
     };
+}
+
+// --- Config editor (docs/config-editor.md) -----------------------------------
+
+/** What a config setting holds: picks the editor's control. */
+export type ConfigSettingKind = 'bool' | 'int' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
+
+/** One setting of the config file, from the server's schema. */
+export interface ConfigSetting {
+    key: string;
+    /** The path from the top. A list's item fields are relative to the item. */
+    path: string[];
+    kind: ConfigSettingKind;
+    description?: string;
+    /** The default as written in the file; absent when there is none. */
+    default?: unknown;
+    /** An example, for a setting with no default. */
+    example?: unknown;
+    /** For `enum`: the accepted values. */
+    options?: string[];
+    min?: number;
+    max?: number;
+    /** Required (in a list item). */
+    required?: boolean;
+    /** For `section`: its settings. For `list`: the fields of one item. */
+    fields?: ConfigSetting[];
+}
+
+/** One problem with a config file, by the setting's path (`''`: the whole file). */
+export interface ConfigIssue {
+    path: string;
+    message: string;
+    level: 'error' | 'warning';
+}
+
+/** `GET /config`: the server's config file, and what the editor draws its form from. */
+export interface ConfigView {
+    file: string;
+    text: string;
+    /** A hash of the text: a save names it, so it never replaces a file changed since. */
+    version: string;
+    settings: ConfigSetting[];
+    /** config.example.jsonc: every setting with its default. */
+    example: string;
+}
+
+/** `PUT /config`: the file saved. `backup` is the copy of the old one (null when nothing changed); `issues` the warnings left. */
+export interface ConfigSaved {
+    version: string;
+    backup: string | null;
+    issues: ConfigIssue[];
 }
 
 /** A log level, lowest first. */

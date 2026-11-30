@@ -3,6 +3,10 @@ import {
     type AccessToken,
     type AuthEvents,
     type BackupRun,
+    type ConfigIssue,
+    type ConfigSaved,
+    type ConfigView,
+    type RestartStarted,
     type MaintenanceView,
     type PasswordChange,
     type SuccessResponse,
@@ -100,7 +104,7 @@ function queryString(query?: Record<string, string | number | boolean>): string 
  * it expires. There is one user, so one token.
  */
 export default class ApiClient {
-    readonly config: ApiConfig;
+    readonly options: ApiConfig;
 
     /** The profile from the last sign-in or `auth.getProfile`. */
     userProfile: UserProfile | null = null;
@@ -111,7 +115,7 @@ export default class ApiClient {
     private readonly loggedOut = new Set<() => void>();
 
     constructor(config: ApiConfig) {
-        this.config = { baseUrl: config.baseUrl.replace(/\/$/, '') };
+        this.options = { baseUrl: config.baseUrl.replace(/\/$/, '') };
     }
 
     on(name: 'auth.authenticated', listener: (profile: UserProfile) => void): void;
@@ -211,7 +215,22 @@ export default class ApiClient {
     maintenance = {
         get: (): Promise<MaintenanceView> => this.fetch<MaintenanceView>('GET', '/maintenance'),
         /** Runs a backup and waits for it. `409 api.backup.running` while one runs, `507 api.backup.noSpace` without room. */
-        backup: (): Promise<BackupRun> => this.fetch<BackupRun>('POST', '/maintenance/backup')
+        backup: (): Promise<BackupRun> => this.fetch<BackupRun>('POST', '/maintenance/backup'),
+        /**
+         * Restarts the server (docs/restart.md) a moment after answering. `422 api.maintenance.wouldNotStart` when the
+         * server would not start with the config file as it is (nothing happens), `409 api.maintenance.restarting` while
+         * one is under way. Wait for `/health` to report a `startedAt` other than the one returned.
+         */
+        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/maintenance/restart')
+    };
+
+    /** The config editor (docs/config-editor.md): the server's own config file. Saving applies at the next start. */
+    config = {
+        get: (): Promise<ConfigView> => this.fetch<ConfigView>('GET', '/config'),
+        /** Checks a text by the server's rules. No side effects. */
+        validate: (text: string): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/config/validate', { text }),
+        /** Saves over the file after a copy. `422 api.config.invalid` with errors, `409 api.config.changed` when the file changed since `version`. */
+        save: (text: string, version: string): Promise<ConfigSaved> => this.fetch<ConfigSaved>('PUT', '/config', { text, version })
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */
@@ -228,7 +247,7 @@ export default class ApiClient {
             const levels = Object.entries(query.levels)
                 .map(([key, level]) => `${key}:${level}`)
                 .join(',');
-            const url = this.config.baseUrl + '/log/stream' + queryString(definedOnly({ levels, after: query.after, since: query.since }));
+            const url = this.options.baseUrl + '/log/stream' + queryString(definedOnly({ levels, after: query.after, since: query.since }));
             const headers = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
             let response: Response;
             try {
@@ -258,7 +277,7 @@ export default class ApiClient {
      * thrown as an {@link ApiError} with the server's status and key.
      */
     async fetch<T>(method: ApiMethod, path: string, body?: object, options: FetchOptions = {}, retried = false): Promise<T> {
-        const url = this.config.baseUrl + path + queryString(options.query);
+        const url = this.options.baseUrl + path + queryString(options.query);
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (body != null) headers['Content-Type'] = 'application/json';
         if (options.bearerToken !== false) headers.Authorization = `Bearer ${await this.getAccessToken()}`;

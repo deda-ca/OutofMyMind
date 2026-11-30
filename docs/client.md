@@ -29,6 +29,8 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | `components/SideNavLayout.vue`, `SideNav.vue`, `side-nav.ts` | The collapsible side menu (see below).                                  |
 | `components/PageHeader.vue`           | A screen's title bar: icon, title, and buttons in its slot.                                       |
 | `components/PlaceholderPage.vue`      | The "not built yet" screen, shown for any route without a page.                                   |
+| `pages/admin/AdminConfigPage.vue`, `ConfigFields.vue`, `common/config-editor.ts` | Admin → Configuration. See [Config editor](config-editor.md). |
+| `pages/admin/common/restart.ts`, `RestartStatus.vue` | Restart server, on Maintenance and Configuration. See [Restart](restart.md). |
 | `api/index.ts`, `api/errors.ts`       | The shared `ApiClient`, and `errorMessage(error)` (an API error as a translated sentence).        |
 | `i18n/`                               | The catalogs and `t()`. See below.                                                                |
 | `theme.ts`, `icons.ts`, `version.ts`  | Light/dark theme; the icon of each screen; `appVersion` and `appBuild` injected by Vite.          |

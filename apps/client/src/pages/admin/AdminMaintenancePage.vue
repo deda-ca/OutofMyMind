@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { MaintenanceView, Size } from '@jarvis/api';
+import type { MaintenanceView, RestartMode, Size } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
+import RestartStatus from './RestartStatus.vue';
+import { useRestart } from './common/restart.ts';
 import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts, type BackupState } from './common/maintenance.ts';
 
-// Admin → Maintenance (docs/backup.md, Maintenance page): the backups, the server and the storage, and "Back up now".
+// Admin → Maintenance (docs/backup.md, Maintenance page): the backups, the server and the storage, "Back up now", and
+// "Restart server" (docs/restart.md).
 
 const view = ref<MaintenanceView | null>(null);
 const loading = ref(false);
@@ -40,6 +43,14 @@ function sized(size: Size | null): string {
     const { text, partial } = sizeText(size);
     return partial ? t('admin.maintenance.atLeast', { size: text }) : text;
 }
+
+const { status: restartStatus, busy: restarting, restart, dismiss: dismissRestart } = useRestart(() => load());
+
+const RESTART_MODES: Record<RestartMode, TranslationKey> = {
+    watch: 'admin.restart.modeWatch',
+    exit: 'admin.restart.modeExit',
+    relaunch: 'admin.restart.modeRelaunch'
+};
 
 const uptime = computed(() => {
     const parts = uptimeParts(view.value?.server.uptimeSeconds ?? 0);
@@ -87,7 +98,12 @@ onMounted(load);
         <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" @click="load">
             <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('admin.maintenance.refresh') }}
         </button>
+        <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
+            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('admin.restart.button') }}
+        </button>
     </PageHeader>
+
+    <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
 
     <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
     <p v-if="loading && !view" class="fg-2">{{ t('admin.maintenance.loading') }}</p>
@@ -203,6 +219,13 @@ onMounted(load);
                             <tr>
                                 <th scope="row">{{ t('admin.maintenance.logLevel') }}</th>
                                 <td>{{ view.server.logLevel }}</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">{{ t('admin.restart.row') }}</th>
+                                <td>
+                                    {{ t(RESTART_MODES[view.server.restart.mode]) }}
+                                    <div class="fg-2 text-sm">{{ view.server.restart.runner ? t('admin.restart.runner', { runner: view.server.restart.runner }) : t('admin.restart.runnerNone') }}</div>
+                                </td>
                             </tr>
                         </tbody>
                     </table>

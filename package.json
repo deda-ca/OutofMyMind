@@ -17,6 +17,7 @@
         "dev:client": "npm run dev --workspace apps/client",
         "test:scripts": "node --test 'scripts/tests/*.test.ts'",
         "backup": "npm run backup --workspace apps/server -- --env \"$PWD/.data/.env\"",
+        "config-example": "npm run config-example --workspace apps/server",
         "release": "scripts/release.sh",
         "deploy": "scripts/deploy.sh"
     },

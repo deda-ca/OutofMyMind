@@ -1,43 +1,122 @@
+// Generated from the schema in apps/server/src/config.ts by `node apps/server/src/cli/config-example.ts`: edit the
+// schema, not this file. Copy to config.jsonc in the data folder and set its path in JARVIS_CONFIG_FILE (.env). Every
+// key is optional, and the value shown is the default; a setting shown commented out has no default, with an example. A
+// string may refer to an environment variable as ${NAME}, read from .env: keep secrets there, never in this file. See
+// docs/config.md; Admin → Configuration edits the server’s own file (docs/config-editor.md).
 {
-    // The environment the server runs as. One of: development, production, test.
+    // The environment the server runs as.
     "env": "development",
     // The port the server listens on.
     "port": 6080,
     // Serve HTTPS directly (true), or plain HTTP behind a proxy that terminates TLS (false).
     "tls": true,
-    // How many proxies sit in front of the server, or true/false. Off: the direct peer.
+    // Express's trust proxy: how many proxies sit in front of the server, or true/false. Sets request.ip to the
+    // visitor's address. Off: the direct peer.
     "trustProxy": false,
-    // Folder for secrets, TLS files and logs. "." is this file's folder.
+    // Folder for secrets, TLS files and logs. Back it up. Relative paths are from the config file's folder, and "."
+    // (the default) is that folder.
     "dataDir": ".",
     // Host name of the site. No scheme or path.
     "domain": "localhost",
+    // How "Restart server" (Admin → Maintenance) brings the server back (docs/restart.md). auto: exit under pm2 or
+    // LiteSpeed (which start it again), reload under node --watch, else relaunch. relaunch: a detached helper starts it
+    // again. exit: only exit; use it under systemd (with Restart=always), which auto cannot tell from a desktop
+    // session.
+    "restart": "auto",
+
+    // Sign-in: the user, passwords and tokens.
+    "auth": {
+        // The one user, who is also the admin.
+        "user": {
+            // The user's email, and what they sign in with. The user is created on the first start; the generated
+            // password is written to <dataDir>/.admin-password: sign in, change it, delete the file. The email and
+            // names here are applied at every start.
+            // "email": "you@example.com"
+            // The user's first name.
+            "firstName": "Admin",
+            // The user's last name.
+            "lastName": ""
+        },
+        // Passwords and sign-in locking.
+        "password": {
+            // Minimum length of a new password.
+            "minLength": 8,
+            // Wrong passwords before sign-in is locked.
+            "maxTries": 5,
+            // How long sign-in stays locked, and how long a wrong password counts.
+            "lockTimeout": "15min"
+        },
+        // Access tokens and the session cookie.
+        "token": {
+            // How long an access token (API access) is valid. Shorter than refreshTokenExpiresIn.
+            "accessTokenExpiresIn": "10min",
+            // How long a sign-in (the session cookie) lasts. It is not extended.
+            "refreshTokenExpiresIn": "30d",
+            // The session cookie name.
+            "refreshTokenCookieName": "JARVIS_SID"
+            // The token issuer claim. Default: https://<domain>.
+            // "issuer": "https://jarvis.example.com"
+        }
+    },
+
+    // Rate limits on the public routes.
+    "rateLimit": {
+        "auth": {
+            // Requests to the sign-in routes per IP address in each window, then 429. 0: no limit.
+            "limit": 30,
+            // The window.
+            "window": "15min"
+        }
+    },
+
+    // The web client.
     "client": {
-        // The built web client, served on every path outside /api. Default: client/ beside the server code.
+        // The built web client (apps/client/dist), served on every path outside /api (relative: from the config file's
+        // folder). Defaults to client/ beside the server code.
         // "dir": "../apps/client/dist"
     },
+
+    // Logging.
     "log": {
-        // The lowest level logged: trace, debug, info, warn, error, fatal.
+        // The lowest level logged. Use info or higher in production.
         "level": "debug",
+        // Write logs to the console (stdout/stderr).
         "console": true,
-        // Base path of the log files, rotated by fileSize and frequency: jarvis-<date>.log beside it. Unset: console only.
-        "file": "./logs/jarvis.log",
+        // Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder).
+        // Unset: no file, logs go to the console only.
+        // "file": "./logs/jarvis.log"
+        // Size that triggers a log file rotation, e.g. '500k', '10m', '1g'.
         "fileSize": "10m",
+        // Time-based log file rotation period.
         "frequency": "daily",
+        // Number of log files kept.
         "fileLimit": 14,
-        // Latest records kept in memory for the log viewer (Admin → Logs); 0 turns the viewer off.
+        // Number of the latest log records kept in memory for the log viewer (Admin → Logs); 0 turns it off.
         "bufferSize": 5000
     },
-    // Zips of the data folder (docs/backup.md). "Back up now" on the Maintenance page and `npm run backup` work even when off.
+
+    // Backups of the data folder (docs/backup.md).
     "backup": {
+        // Run the scheduled backups. Off: none are scheduled; "Back up now" and the command line still work.
         "enabled": true,
-        // How often; a day runs at `time` (HH:MM, server time) each day.
+        // How often a backup runs. A day ("1d") runs at `time` each day; any other interval runs that long after the
+        // last success.
         "interval": "1d",
+        // The time of the daily backup, HH:MM in the server's time zone.
         "time": "03:30",
-        // Where the zips go. Default: <dataDir>/backups. Another disk is better.
-        // "dir": "./backups",
-        // Days, Sundays and months of zips kept. A zip stays if any of them keeps it.
-        "keep": { "daily": 14, "weekly": 8, "monthly": 12 },
-        // Paths in the data folder left out of the zip.
+        // Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.
+        // "dir": "./backups"
+        // How many copies are kept. A copy stays if any tier keeps it.
+        "keep": {
+            // Days of copies kept, counting back from the newest.
+            "daily": 14,
+            // Copies taken on a Sunday kept, the newest first.
+            "weekly": 8,
+            // Calendar months kept, the newest copy of each.
+            "monthly": 12
+        },
+        // Paths in the data folder left out of the zip (a folder leaves out what is in it). The backup folder is always
+        // left out.
         "exclude": ["logs", "backups", "server.lock", ".admin-password", "db.json.tmp"]
     }
 }

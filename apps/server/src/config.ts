@@ -102,9 +102,11 @@ const TokenSchema = z
             .regex(/^[A-Za-z0-9_-]+$/, 'Letters, digits, _ and - only')
             .default('JARVIS_SID')
             .meta({ kind: 'text', description: 'The session cookie name.' }),
-        issuer: Text.optional().meta({ description: 'The token issuer claim. Default: https://<domain>.' })
+        issuer: Text.optional().meta({ description: 'The token issuer claim. Default: https://<domain>.', example: 'https://jarvis.example.com' })
     })
-    .strict();
+    .strict()
+    // In the schema, so the config editor reports it on the setting.
+    .refine((token) => token.accessTokenExpiresIn < token.refreshTokenExpiresIn, { message: 'Must be shorter than refreshTokenExpiresIn', path: ['accessTokenExpiresIn'] });
 
 const AuthSchema = z
     .object({
@@ -173,7 +175,7 @@ const BackupSchema = z
             .trim()
             .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected a time as HH:MM, e.g. "03:30"')
             .default('03:30')
-            .meta({ kind: 'text', description: "The time of the daily backup, HH:MM in the server's time zone." }),
+            .meta({ kind: 'time', description: "The time of the daily backup, HH:MM in the server's time zone." }),
         dir: Text.optional().meta({ description: "Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.", example: './backups' }),
         keep: z
             .object({
@@ -211,6 +213,13 @@ export const ConfigFileSchema = z
             description: 'Folder for secrets, TLS files and logs. Back it up. Relative paths are from the config file\'s folder, and "." (the default) is that folder.'
         }),
         domain: Domain.default(DEFAULT_DOMAIN).meta({ description: 'Host name of the site. No scheme or path.' }),
+        restart: z
+            .enum(['auto', 'relaunch', 'exit'])
+            .default('auto')
+            .meta({
+                description:
+                    'How "Restart server" (Admin → Maintenance) brings the server back (docs/restart.md). auto: exit under pm2 or LiteSpeed (which start it again), reload under node --watch, else relaunch. relaunch: a detached helper starts it again. exit: only exit; use it under systemd (with Restart=always), which auto cannot tell from a desktop session.'
+            }),
         auth: AuthSchema.prefault({}).meta({ description: 'Sign-in: the user, passwords and tokens.' }),
         rateLimit: RateLimitSchema.prefault({}).meta({ description: 'Rate limits on the public routes.' }),
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
@@ -218,6 +227,94 @@ export const ConfigFileSchema = z
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' })
     })
     .strict();
+
+//////////////// Settings description ////////////////
+
+// Read by the config editor (docs/config-editor.md), which draws its form from it, and by `writeConfigExample`, which
+// writes config.example.jsonc. Ported from JustWash v4.
+
+/** What a setting holds, for the config editor's controls and the example file. */
+export type SettingKind = 'bool' | 'int' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
+
+/** One setting of the config file, from the schema's metadata (see `describeSettings`). */
+export interface Setting {
+    key: string;
+    /** The path from the top, e.g. ['auth', 'token', 'issuer']. A list's item fields are relative to the item. */
+    path: string[];
+    kind: SettingKind;
+    description?: string;
+    /** The default, as written in the file. Absent: none. */
+    default?: unknown;
+    /** An example value, for a setting with no default. */
+    example?: unknown;
+    /** For `enum`: the accepted values. */
+    options?: string[];
+    min?: number;
+    max?: number;
+    /** Required (in a list item). */
+    required?: boolean;
+    /** For `section`: its settings. For `list`: the fields of one item. */
+    fields?: Setting[];
+}
+
+/** The zod internals the walk reads. */
+interface ZodNode {
+    _zod: { def: { type: string; innerType?: ZodNode; shape?: Record<string, ZodNode>; element?: ZodNode; entries?: Record<string, string>; format?: string; defaultValue?: unknown } };
+}
+
+/** One setting, from its schema: the wrappers (default, prefault, optional) unwrapped, their metadata merged, the kind read. */
+function describeSetting(schema: ZodNode, key: string, path: string[]): Setting {
+    // Each wrapper may carry metadata; the outer one wins.
+    const meta: Record<string, unknown> = {};
+    let node = schema;
+    let fallback: unknown;
+    let required = true;
+    for (;;) {
+        for (const [name, value] of Object.entries(z.globalRegistry.get(node as never) ?? {})) if (!(name in meta)) meta[name] = value;
+        const def = node._zod.def;
+        if (def.type === 'default' || def.type === 'prefault') {
+            fallback ??= def.defaultValue;
+            required = false;
+        } else if (def.type !== 'optional') break;
+        if (def.type === 'optional') required = false;
+        node = def.innerType!;
+    }
+
+    const def = node._zod.def;
+    const setting: Setting = { key, path, kind: 'json' };
+    if (def.type === 'object') {
+        setting.kind = 'section';
+        setting.fields = Object.entries(def.shape!).map(([name, child]) => describeSetting(child, name, [...path, name]));
+    } else if (def.type === 'array' && def.element!._zod.def.type === 'object') {
+        setting.kind = 'list';
+        setting.fields = Object.entries(def.element!._zod.def.shape!).map(([name, child]) => describeSetting(child, name, [name]));
+    } else if (def.type === 'array') setting.kind = 'strings';
+    else if (def.type === 'enum') {
+        setting.kind = 'enum';
+        setting.options = Object.values(def.entries!);
+    } else if (def.type === 'boolean') setting.kind = 'bool';
+    else if (def.type === 'number') setting.kind = 'int';
+    else if (def.type === 'string') setting.kind = def.format === 'email' ? 'email' : 'text';
+    if (typeof meta.kind === 'string') setting.kind = meta.kind as SettingKind;
+
+    if (typeof meta.description === 'string') setting.description = meta.description;
+    const value = 'default' in meta ? meta.default : fallback;
+    if (value !== undefined && setting.kind !== 'section') setting.default = value;
+    if (meta.example !== undefined) setting.example = meta.example;
+    for (const name of ['min', 'max'] as const) if (typeof meta[name] === 'number') setting[name] = meta[name];
+    if (required && setting.kind !== 'section') setting.required = true;
+    return setting;
+}
+
+/** Every setting of the config file, as a tree of sections, from the schema's metadata. */
+export function describeSettings(): Setting[] {
+    return describeSetting(ConfigFileSchema as unknown as ZodNode, '', []).fields!;
+}
+
+/** Whether a string refers to an environment variable, `${NAME}` (`$$` is a literal `$`). */
+export function hasReference(value: string): boolean {
+    return /\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(value.replace(/\$\$/g, ''));
+}
 
 /** Where things live in the data folder. */
 const DATA_PATHS = {
@@ -290,7 +387,7 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
  * the file's folder, and `dataDir` defaults to that folder.
  */
 export function loadConfigFile(file: string, env: NodeJS.ProcessEnv = process.env): Config {
-    return buildConfig(readConfigFile(file, env), { baseDir: path.dirname(path.resolve(file)) });
+    return buildConfig(readConfigFile(file, env), { baseDir: path.dirname(path.resolve(file)), file });
 }
 
 /** The .env file: `envPath`, else DOTENV_PATH or DOTENV_CONFIG_PATH, else `.env`; a relative one from the working directory. */
@@ -367,8 +464,9 @@ function parseSettings(settings: Record<string, unknown>): z.infer<typeof Config
  *
  * @param options.baseDir The folder relative paths (`dataDir`, `log.file`) are resolved from, and the default
  * `dataDir`: the config file's folder (see `loadConfigFile`). Defaults to the working directory.
+ * @param options.file The config file the settings were read from, for the config editor; none when built in code.
  */
-export function buildConfig(settings: Record<string, unknown>, options: { baseDir?: string } = {}) {
+export function buildConfig(settings: Record<string, unknown>, options: { baseDir?: string; file?: string } = {}) {
     const e = parseSettings(settings);
     const baseDir = path.resolve(options.baseDir ?? process.cwd());
     /** A path from the config file, absolute. A relative one is from `baseDir`. */
@@ -378,9 +476,10 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
     const keyEncryptionFile = path.join(dataDir, DATA_PATHS.keyEncryptionFile);
     const { secret, created } = ensureKeyEncryptionSecret(keyEncryptionFile);
     if (created) console.warn(`Generated a key encryption secret in ${keyEncryptionFile}. Back it up: without it, the signing keys in the database can't be read.`);
-    if (e.auth.token.accessTokenExpiresIn >= e.auth.token.refreshTokenExpiresIn) throw new Error('Invalid configuration: auth.token.accessTokenExpiresIn must be shorter than auth.token.refreshTokenExpiresIn.');
 
     return Object.freeze({
+        /** The config file the settings came from (absolute); null when built in code (tests). */
+        file: options.file ? path.resolve(options.file) : null,
         env: e.env,
         port: e.port,
         tls: e.tls,
@@ -422,7 +521,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             dir: e.backup.dir ? fromBase(e.backup.dir) : path.join(dataDir, DATA_PATHS.backups),
             keep: Object.freeze({ ...e.backup.keep }),
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
-        })
+        }),
+        restart: e.restart
     });
 }
 

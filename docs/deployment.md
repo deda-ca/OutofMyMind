@@ -47,7 +47,7 @@ Steps:
 
 ## First setup of a host
 
-The first start is by hand, since the script only replaces code. Make `<appRoot>/data/` with `.env` and `config.jsonc` (see [Configuration](config.md)), set `DOTENV_CONFIG_PATH` and `JARVIS_CONFIG_FILE` for the process, and start `app/app.js` under pm2, systemd, or the cPanel Node app. `/health` reports `commit: null` until the first deploy has written `build.json`.
+The first start is by hand, since the script only replaces code. Make `<appRoot>/data/` with `.env` and `config.jsonc` (see [Configuration](config.md)), set `DOTENV_CONFIG_PATH` and `JARVIS_CONFIG_FILE` for the process, and start `app/app.js` under pm2, systemd, or the cPanel Node app. **Restart server** on the Maintenance page relies on the manager to start the server again after it exits: pm2 does by default (don't list `0` in `stop_exit_codes`); under systemd set `"restart": "exit"` in the config file and `Restart=always` in the unit ([Restart](restart.md)). `/health` reports `commit: null` until the first deploy has written `build.json`.
 
 The server backs up `<appRoot>/data/` itself, daily at 03:30 into `data/backups/` (see [Backup](backup.md)); no cron job is needed. Those zips are on the same disk: pull them to another machine for a copy that survives the host. A backup now, on the host: `cd <appRoot>/app && node src/cli/backup.ts --env ../data/.env`.
 

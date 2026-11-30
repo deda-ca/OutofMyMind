@@ -27,6 +27,15 @@ export default {
         backup: {
             running: 'A backup is already running. Wait for it to finish.',
             noSpace: 'There is not enough free disk space for a backup.'
+        },
+        maintenance: {
+            restarting: 'The server is already restarting.',
+            wouldNotStart: 'Not restarted: the server would not start with its configuration as it is. {error}'
+        },
+        config: {
+            invalid: 'Not saved: the file has {count} errors. Fix them first.',
+            changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
+            noFile: 'The server has no config file to edit.'
         }
     },
     nav: {
@@ -56,6 +65,63 @@ export default {
             changed: 'Your password was changed.'
         },
         home: { title: 'Admin', lead: 'Manage Jarvis from here.' },
+        restart: {
+            button: 'Restart server',
+            now: 'Restart now',
+            confirm: 'Restart the server now? It stops for a few seconds, and live log views reconnect.',
+            waiting: 'Restarting… waiting for the server to answer again.',
+            done: 'The server has restarted.',
+            timeout: 'The server did not answer within {seconds} seconds. Check that it is running, and look at logs/restart.log and the server log in the data folder.',
+            close: 'Close',
+            row: 'Restart',
+            modeWatch: 'node --watch reloads it',
+            modeExit: 'It exits, and its process manager starts it again',
+            modeRelaunch: 'A helper process starts it again',
+            runner: 'Run by {runner}',
+            runnerNone: 'Run by plain node'
+        },
+        config: {
+            reload: 'Reload',
+            reloadTitle: 'Read the config file from the server again',
+            reloadConfirm: 'Discard the changes not saved, and read the file again?',
+            example: 'Start from example',
+            exampleTitle: 'Replace the text with config.example.jsonc: every setting with its default',
+            exampleConfirm: 'Replace the text with the example? Nothing is saved until you press Save.',
+            save: 'Save',
+            saveBlocked: 'Fix the errors to save.',
+            saved: 'Saved. The new settings apply when the server restarts.',
+            savedBackup: 'The old file is in config-backups/{name}.',
+            edited: 'Not saved',
+            changed: '{count} changed',
+            changedTitle: '{count} settings in here are not at their default.',
+            note: 'Save keeps a copy of the old file in config-backups/.',
+            checking: 'Checking…',
+            valid: 'No problems found.',
+            errors: '{count} errors',
+            warnings: '{count} warnings',
+            tabSettings: 'Settings',
+            tabSource: 'Source',
+            fixSource: 'The source is not valid JSONC: fix it in the Source tab to use the form.',
+            expandAll: 'Expand all',
+            collapseAll: 'Collapse all',
+            general: 'General',
+            none: 'Default (none)',
+            defaultValue: 'Default ({value})',
+            required: 'required',
+            fromEnv: '.env',
+            reset: 'Reset',
+            resetTitle: 'Remove the setting from the file, so its default applies',
+            add: 'Add',
+            item: 'Item {index}',
+            remove: 'Remove',
+            removeComments: 'Remove comments',
+            removeCommentsTitle: 'Remove every comment, including the commented-out settings',
+            removeUnused: 'Remove unused',
+            removeUnusedTitle: 'Remove the commented-out settings, the settings at their default, and the sections left empty',
+            undo: 'Undo',
+            leaveConfirm: 'Leave without saving your changes?',
+            close: 'Close'
+        },
         maintenance: {
             refresh: 'Refresh',
             loading: 'Loading…',

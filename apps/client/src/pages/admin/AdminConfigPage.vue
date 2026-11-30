@@ -1,0 +1,309 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
+import type { ConfigIssue, ConfigSetting } from '@jarvis/api';
+import { api } from '../../api/index.ts';
+import { errorMessage } from '../../api/errors.ts';
+import { t } from '../../i18n/index.ts';
+import PageHeader from '../../components/PageHeader.vue';
+import { ICONS } from '../../icons.ts';
+import ConfigFields from './ConfigFields.vue';
+import ChangedBadge from './ChangedBadge.vue';
+import RestartStatus from './RestartStatus.vue';
+import { changedCount, issueCounts, parseConfig, removeComments, removeUnused, setSetting, type SettingPath } from './common/config-editor.ts';
+import { GENERAL, collapseUntilChosen, isCollapsed, openAround, sectionKeys, setAllCollapsed, toggleCollapsed } from './common/config-collapse.ts';
+import { useRestart } from './common/restart.ts';
+
+// Admin → Configuration (docs/config-editor.md): the server's own config file, opened as it is on disk. Change it in the
+// form or the source; the server checks it by its own rules as you type. Save writes it over the file, after the server
+// keeps a copy of the old one in config-backups/. The new settings apply when the server restarts. Ported from JustWash v4.
+
+/** How long after the last edit the text is checked. */
+const CHECK_DELAY_MS = 500;
+
+const settings = ref<ConfigSetting[]>([]);
+/** config.example.jsonc, from the server. */
+const example = ref('{\n}\n');
+/** The config file's path on the server. */
+const file = ref('');
+const text = ref('');
+/** The version of the file the text was opened from: a save names it, so it never replaces a file changed since. */
+const version = ref('');
+const edited = ref(false);
+const tab = ref<'settings' | 'source'>('settings');
+const loading = ref(false);
+const saving = ref(false);
+const error = ref('');
+/** After a save: the copy of the old file, until the server restarts. */
+const saved = ref<{ backup: string | null } | null>(null);
+const issues = ref<ConfigIssue[]>([]);
+const checking = ref(false);
+/** The text before the last cleanup, while the text is still what the cleanup left. */
+const undo = ref<{ before: string; after: string } | null>(null);
+const canUndo = computed(() => undo.value != null && undo.value.after === text.value);
+
+const {
+    status: restartStatus,
+    busy: restarting,
+    restart,
+    dismiss: dismissRestart
+} = useRestart(() => {
+    saved.value = null;
+});
+
+/** Opens or closes every card and every section in them. */
+function setAll(open: boolean) {
+    setAllCollapsed(open, [GENERAL, ...sectionKeys(settings.value)]);
+}
+
+const parsed = computed(() => parseConfig(text.value));
+const counts = computed(() => issueCounts(issues.value));
+const topLevel = computed(() => settings.value.filter((setting) => setting.kind !== 'section'));
+const sections = computed(() => settings.value.filter((setting) => setting.kind === 'section'));
+const canSave = computed(() => edited.value && !saving.value && !checking.value && counts.value.errors === 0 && version.value !== '');
+
+/** Reads the config file from the server, asking first when there are edits not saved. */
+async function load(ask = true) {
+    if (ask && edited.value && !window.confirm(t('admin.config.reloadConfirm'))) return;
+    loading.value = true;
+    error.value = '';
+    try {
+        const view = await api.config.get();
+        settings.value = view.settings;
+        example.value = view.example;
+        // Opened here for the first time: everything collapsed, so the badges show where the changes are.
+        collapseUntilChosen([GENERAL, ...sectionKeys(view.settings)]);
+        file.value = view.file;
+        version.value = view.version;
+        text.value = view.text;
+        edited.value = false;
+        undo.value = null;
+    } catch (err) {
+        error.value = errorMessage(err);
+    } finally {
+        loading.value = false;
+    }
+}
+
+/** Replaces the text with config.example.jsonc. Saving it still keeps a copy of the file on disk. */
+function startFromExample() {
+    if (!window.confirm(t('admin.config.exampleConfirm'))) return;
+    text.value = example.value;
+    edited.value = true;
+}
+
+async function save() {
+    if (!canSave.value) return;
+    saving.value = true;
+    error.value = '';
+    try {
+        const result = await api.config.save(text.value, version.value);
+        version.value = result.version;
+        edited.value = false;
+        saved.value = { backup: result.backup };
+        issues.value = result.issues;
+    } catch (err) {
+        error.value = errorMessage(err);
+    } finally {
+        saving.value = false;
+    }
+}
+
+/** A cleanup of the Source tab: applied to the text, with Undo. */
+function cleanup(change: (text: string) => string) {
+    const before = text.value;
+    const after = change(before);
+    if (after === before) return;
+    text.value = after;
+    undo.value = { before, after };
+    edited.value = true;
+}
+
+function undoCleanup() {
+    if (!canUndo.value) return;
+    text.value = undo.value!.before;
+    undo.value = null;
+}
+
+/** A change from the form: written into the text, comments kept. */
+function setValue(path: SettingPath, value: unknown) {
+    text.value = setSetting(text.value, path, value);
+    edited.value = true;
+}
+
+/** Shows the setting an issue is about. */
+async function showIssue(issue: ConfigIssue) {
+    tab.value = 'settings';
+    openAround(issue.path);
+    await nextTick();
+    document.getElementById(`cfg-${issue.path}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// The check: by the server, a moment after the last edit. A newer check makes an older answer stale.
+let timer: ReturnType<typeof setTimeout> | undefined;
+let checkId = 0;
+watch(text, () => {
+    clearTimeout(timer);
+    checking.value = true;
+    timer = setTimeout(() => void check(), CHECK_DELAY_MS);
+});
+
+async function check() {
+    const id = ++checkId;
+    checking.value = true;
+    try {
+        const result = await api.config.validate(text.value);
+        if (id === checkId) issues.value = result.issues;
+    } catch (err) {
+        if (id === checkId) issues.value = [{ path: '', message: errorMessage(err), level: 'error' }];
+    } finally {
+        if (id === checkId) checking.value = false;
+    }
+}
+
+onBeforeRouteLeave(() => !edited.value || window.confirm(t('admin.config.leaveConfirm')));
+
+onMounted(() => void load(false));
+onBeforeUnmount(() => clearTimeout(timer));
+</script>
+
+<template>
+    <PageHeader :title="t('admin.nav.config')" :icon="ICONS.config">
+        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('admin.config.reloadTitle')" @click="load()">
+            <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('admin.config.reload') }}
+        </button>
+        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('admin.config.exampleTitle')" @click="startFromExample">
+            <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('admin.config.example') }}
+        </button>
+        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('admin.config.saveBlocked') : undefined" @click="save">
+            <span v-if="saving" class="spinner-border spinner-sm me-1" aria-hidden="true"></span>
+            <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('admin.config.save') }}
+        </button>
+        <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
+            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('admin.restart.button') }}
+        </button>
+    </PageHeader>
+
+    <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
+    <div v-if="error" class="alert theme-danger d-flex align-items-start gap-2" role="alert">
+        <span class="flex-grow-1">{{ error }}</span>
+        <button type="button" class="btn-close" :aria-label="t('admin.config.close')" @click="error = ''"></button>
+    </div>
+    <div v-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
+        <span class="flex-grow-1">
+            {{ t('admin.config.saved') }}
+            <template v-if="saved.backup">{{ t('admin.config.savedBackup', { name: saved.backup }) }}</template>
+        </span>
+        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="restarting" @click="restart">
+            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('admin.restart.now') }}
+        </button>
+    </div>
+
+    <div v-if="file" class="d-flex flex-wrap align-items-center gap-2 mb-2 text-sm">
+        <span class="font-monospace text-break">{{ file }}</span>
+        <span v-if="edited" class="badge theme-warning">{{ t('admin.config.edited') }}</span>
+        <span class="fg-2 ms-auto">{{ t('admin.config.note') }}</span>
+    </div>
+
+    <template v-if="settings.length > 0">
+        <!-- The check -->
+        <div class="mb-3">
+            <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('admin.config.checking') }}</div>
+            <div v-else-if="issues.length === 0" class="alert theme-success py-2 mb-0">{{ t('admin.config.valid') }}</div>
+            <div v-else class="alert py-2 mb-0" :class="counts.errors > 0 ? 'theme-danger' : 'theme-warning'">
+                <div class="fw-semibold mb-1">{{ t('admin.config.errors', { count: counts.errors }) }} · {{ t('admin.config.warnings', { count: counts.warnings }) }}</div>
+                <ul class="mb-0 text-sm ps-3">
+                    <li v-for="(issue, index) in issues" :key="index">
+                        <a v-if="issue.path" href="#" class="font-monospace" @click.prevent="showIssue(issue)">{{ issue.path }}</a>
+                        {{ issue.message }}
+                    </li>
+                </ul>
+            </div>
+        </div>
+
+        <ul class="nav nav-tabs mb-3">
+            <li class="nav-item">
+                <button type="button" class="nav-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">{{ t('admin.config.tabSettings') }}</button>
+            </li>
+            <li class="nav-item">
+                <button type="button" class="nav-link" :class="{ active: tab === 'source' }" @click="tab = 'source'">{{ t('admin.config.tabSource') }}</button>
+            </li>
+        </ul>
+
+        <!-- Settings: the form -->
+        <div v-if="tab === 'settings'">
+            <div v-if="parsed.errors.length > 0" class="alert theme-warning">{{ t('admin.config.fixSource') }}</div>
+            <template v-else>
+                <div class="d-flex gap-2 mb-2">
+                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(true)">
+                        <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('admin.config.expandAll') }}
+                    </button>
+                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(false)">
+                        <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('admin.config.collapseAll') }}
+                    </button>
+                </div>
+                <section class="card mb-3">
+                    <div
+                        class="card-header"
+                        role="button"
+                        tabindex="0"
+                        :aria-expanded="!isCollapsed(GENERAL)"
+                        @click="toggleCollapsed(GENERAL)"
+                        @keydown.enter.prevent="toggleCollapsed(GENERAL)"
+                        @keydown.space.prevent="toggleCollapsed(GENERAL)"
+                    >
+                        <h2 class="h6 mb-0">
+                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(GENERAL) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ t('admin.config.general') }}
+                            <ChangedBadge :count="changedCount(topLevel, parsed.value)" />
+                        </h2>
+                    </div>
+                    <div v-show="!isCollapsed(GENERAL)" class="card-body">
+                        <ConfigFields :fields="topLevel" :base="[]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
+                    </div>
+                </section>
+                <section v-for="section in sections" :key="section.key" class="card mb-3">
+                    <div
+                        class="card-header"
+                        role="button"
+                        tabindex="0"
+                        :aria-expanded="!isCollapsed(section.key)"
+                        @click="toggleCollapsed(section.key)"
+                        @keydown.enter.prevent="toggleCollapsed(section.key)"
+                        @keydown.space.prevent="toggleCollapsed(section.key)"
+                    >
+                        <h2 class="h6 mb-0 font-monospace">
+                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(section.key) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ section.key }}
+                            <ChangedBadge :count="changedCount(section.fields ?? [], parsed.value, [section.key])" />
+                        </h2>
+                        <div v-if="section.description" class="text-sm fg-2 ps-4">{{ section.description }}</div>
+                    </div>
+                    <div v-show="!isCollapsed(section.key)" class="card-body">
+                        <ConfigFields :fields="section.fields ?? []" :base="[section.key]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
+                    </div>
+                </section>
+            </template>
+        </div>
+
+        <!-- Source: the text -->
+        <div v-else>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!parsed.value" :title="t('admin.config.removeCommentsTitle')" @click="cleanup(removeComments)">
+                    <i class="fa-solid fa-comment-slash me-1" aria-hidden="true"></i>{{ t('admin.config.removeComments') }}
+                </button>
+                <button
+                    type="button"
+                    class="btn-outline theme-secondary btn-sm"
+                    :disabled="!parsed.value"
+                    :title="t('admin.config.removeUnusedTitle')"
+                    @click="cleanup((value) => removeUnused(value, settings))"
+                >
+                    <i class="fa-solid fa-broom me-1" aria-hidden="true"></i>{{ t('admin.config.removeUnused') }}
+                </button>
+                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!canUndo" @click="undoCleanup">
+                    <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('admin.config.undo') }}
+                </button>
+            </div>
+            <textarea v-model="text" class="form-control font-monospace text-sm" rows="32" spellcheck="false" :aria-label="t('admin.config.tabSource')" @input="edited = true"></textarea>
+        </div>
+    </template>
+</template>

@@ -4,7 +4,7 @@ The server's settings live in a JSONC file whose shape is the configuration obje
 
 ## Loading
 
-- The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`.
+- The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`. Once the server runs, Admin → Configuration edits the file ([Config editor](config-editor.md)); a change applies at the next start ([Restart](restart.md)).
 - **JSONC**: JSON with comments and trailing commas.
 - **Secrets come from `.env`.** Any string may refer to an environment variable as `${NAME}`; write `$$` for a literal `$`. An unset variable fails start-up and every unset one is listed.
 - **Unknown keys are ignored with a warning**, so a removed or misspelled setting doesn't stop a deploy. A typo therefore keeps its default: read the warnings after a change.
@@ -49,6 +49,7 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `backup.dir`   | `<dataDir>/backups` | Where the zips go.                                                                                       |
 | `backup.keep.daily`, `.weekly`, `.monthly` | `14`, `8`, `12` | Days, Sundays and months of zips kept.                                             |
 | `backup.exclude` | `logs`, `backups`, `server.lock`, `.admin-password`, `db.json.tmp` | Paths in the data folder left out of the zip.                   |
+| `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |
 
 ### Data directory
 
@@ -61,7 +62,9 @@ Fixed layout under `dataDir`:
 | `.key-encryption.key`      | Encrypts the signing key in `db.json`. Created on first start. **Back it up**: without it the key can't be read. |
 | `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
+| `config-backups/`          | The copies the config editor keeps of `config.jsonc` before each save, the 20 newest (beside the config file). See [Config editor](config-editor.md#saving). |
 | `logs/…`                   | The log files, when `log.file` points there. |
+| `logs/restart.log`         | The relaunch helper's output and the relaunched server's console, after a restart under plain `node` ([Restart](restart.md#the-relaunch-helper)). |
 | `backups/`                 | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md). |
 
 ## Adding a setting
@@ -69,6 +72,6 @@ Fixed layout under `dataDir`:
 1. Add it to its section's schema in `config.ts` with `.default()` and `.meta({ description })`. Use the leaf helpers (`Bool`, `int`, `Text`, `Domain`, `size`) so strings from `${NAME}` work.
 2. A new section: a schema, then `name: Schema.prefault({}).meta({ description })` in `ConfigFileSchema`, which is `.strict()`.
 3. Expose it in `buildConfig`'s result, with paths made absolute through `fromBase`.
-4. Add it to `config.example.jsonc` and to the table above.
+4. Regenerate `config.example.jsonc` (`npm run config-example`; a test fails until you do) and add it to the table above. The config editor picks it up from the schema: its description, default and `example` are what the form shows.
 5. **Rule:** a section matches the options of the class or function that uses it, so it is passed straight through (`createLogger(config.log)`), with no reshaping at the call site.
 6. A secret is never written in the file: the file holds `"${JARVIS_NAME}"` and `.env` holds the value.

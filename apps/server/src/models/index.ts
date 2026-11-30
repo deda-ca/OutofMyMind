@@ -7,6 +7,7 @@ import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
 import { BackupModel } from './backup.ts';
 import { MaintenanceModel } from './maintenance.ts';
+import { ConfigModel } from './config.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -14,6 +15,7 @@ export * from './auth.ts';
 export * from './log.ts';
 export * from './backup.ts';
 export * from './maintenance.ts';
+export * from './config.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -26,6 +28,8 @@ export interface Model {
     backup: BackupModel;
     /** The Maintenance page's data: the backups, the server and the storage. */
     maintenance: MaintenanceModel;
+    /** Admin → Configuration: the server's config file, read, checked and saved (docs/config-editor.md). */
+    config: ConfigModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -46,6 +50,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
         log: new LogModel({ logger: rootLogger, log: config.log }),
         backup,
-        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system })
+        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
+        config: new ConfigModel({ file: config.file, logger: log('Config') })
     };
 }

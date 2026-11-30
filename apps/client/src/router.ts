@@ -17,6 +17,7 @@ import { ADMIN_SECTIONS } from './pages/admin/common/admin-sections.ts';
  */
 const ADMIN_PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'admin-logs': () => import('./pages/admin/AdminLogsPage.vue'),
+    'admin-config': () => import('./pages/admin/AdminConfigPage.vue'),
     'admin-maintenance': () => import('./pages/admin/AdminMaintenancePage.vue')
 };
 

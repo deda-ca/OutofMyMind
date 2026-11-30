@@ -3,14 +3,18 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 
 import type { Config } from '../config.ts';
-import { build, version, type Logger } from '../utility/index.ts';
+import { AppError, StatusCode, build, version, type Logger } from '../utility/index.ts';
+import { checkStart, detectRunner, restartMode, restartProcess, type RestartMode } from '../utility/restart.ts';
 import { diskSpace, hostAddress } from '../utility/backup.ts';
-import type { MaintenanceView, Size } from '../types/index.ts';
+import type { MaintenanceView, RestartStarted, Size } from '../types/index.ts';
 import type { BackupModel } from './backup.ts';
 import type { SystemModel } from './system.ts';
 
 /** How long one folder's size may take before it's shown as "at least". */
 const SIZE_BUDGET_MS = 1500;
+
+/** How long after answering "Restart server" the restart begins, so the answer reaches the browser first. */
+const RESTART_DELAY_MS = 500;
 
 /** What the maintenance model receives. */
 export interface MaintenanceContext {
@@ -18,6 +22,10 @@ export interface MaintenanceContext {
     config: Config;
     backup: BackupModel;
     system: SystemModel;
+    /** Restarts the process (docs/restart.md). Tests replace it. */
+    restart?: (mode: RestartMode) => void;
+    /** Whether the server would start again: the error it would fail with, or null. Tests replace it. */
+    checkStart?: () => string | null;
 }
 
 /** The admin Maintenance page's data: the backups, the server, and the storage. Read on request; nothing is kept. */
@@ -26,19 +34,56 @@ export class MaintenanceModel {
     private readonly config: Config;
     private readonly backup: BackupModel;
     private readonly system: SystemModel;
+    private readonly restartProcess: (mode: RestartMode) => void;
+    private readonly checkStart: () => string | null;
+    /** The restart about to begin, between the answer and the restart itself. */
+    private restartTimer: NodeJS.Timeout | null = null;
 
     constructor(ctx: MaintenanceContext) {
         this.logger = ctx.logger;
         this.config = ctx.config;
         this.backup = ctx.backup;
         this.system = ctx.system;
+        const options = { lockFile: path.join(ctx.config.dataDir, 'server.lock'), logFile: path.join(ctx.config.dataDir, 'logs', 'restart.log') };
+        this.restartProcess = ctx.restart ?? ((mode) => restartProcess(mode, options));
+        this.checkStart = ctx.checkStart ?? (() => checkStart());
     }
 
     public start(): void {
         this.logger.debug('Maintenance model started.');
     }
 
-    public stop(): void {}
+    public stop(): void {
+        if (this.restartTimer) clearTimeout(this.restartTimer);
+        this.restartTimer = null;
+    }
+
+    /**
+     * "Restart server" (docs/restart.md). First checks that the server would start again, with .env and the config file
+     * as they are now: if not, nothing happens (`422 api.maintenance.wouldNotStart`, with the error). Then, a moment after
+     * answering, restarts the process in the mode the `restart` setting picks. A second call while one is under way is
+     * `409 api.maintenance.restarting`.
+     */
+    public restart(): RestartStarted {
+        if (this.restartTimer) throw new AppError(StatusCode.Conflict, 'api.maintenance.restarting');
+        const problem = this.checkStart();
+        if (problem !== null) {
+            this.logger.warn({ error: problem }, 'Not restarting: the server would not start with the config file as it is.');
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.maintenance.wouldNotStart', { params: { error: problem } });
+        }
+        const mode = restartMode(this.config.restart);
+        const runner = detectRunner();
+        this.logger.warn({ mode, runner }, 'Restarting the server (Admin → Maintenance).');
+        this.restartTimer = setTimeout(() => {
+            try {
+                this.restartProcess(mode);
+            } catch (error) {
+                this.restartTimer = null;
+                this.logger.error({ err: error }, 'The restart failed; the server keeps running.');
+            }
+        }, RESTART_DELAY_MS);
+        return { mode, runner, startedAt: this.system.info().startedAt };
+    }
 
     /** The page's data. Sizes are counted now, within a time budget each. */
     public async get(): Promise<MaintenanceView> {
@@ -67,7 +112,8 @@ export class MaintenanceModel {
                 domain: config.domain,
                 address: hostAddress(),
                 port: config.port,
-                logLevel: config.log.level
+                logLevel: config.log.level,
+                restart: { mode: restartMode(config.restart), runner: detectRunner() }
             },
             storage: { disk: diskOf(config.dataDir), dataDir, database, logs, backups }
         };

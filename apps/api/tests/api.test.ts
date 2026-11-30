@@ -53,7 +53,7 @@ afterEach(() => {
 
 describe('ApiClient', () => {
     it('strips a trailing slash from the base URL', () => {
-        expect(client().config.baseUrl).toBe(BASE);
+        expect(client().options.baseUrl).toBe(BASE);
     });
 
     it('gets the health without a token', async () => {
@@ -257,8 +257,39 @@ describe('maintenance', () => {
         ]);
     });
 
+    it('restarts the server', async () => {
+        const started = { mode: 'relaunch', runner: null, startedAt: '2026-11-30T12:00:00.000Z' };
+        const seen = withToken(() => json(started));
+        expect(await client().maintenance.restart()).toEqual(started);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['POST', `${BASE}/maintenance/restart`, undefined]]);
+    });
+
     it('throws a backup already running as its key', async () => {
         withToken(() => json({ statusCode: 409, key: 'api.backup.running' }, 409));
         await expect(client().maintenance.backup()).rejects.toMatchObject({ statusCode: 409, key: 'api.backup.running' });
+    });
+});
+
+describe('config', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('reads, checks and saves the config file', async () => {
+        const seen = withToken((call) =>
+            json(call.method === 'GET' ? { text: '{}' } : call.method === 'POST' ? { issues: [] } : { version: 'v2', backup: 'config-20261130-120000.jsonc', issues: [] })
+        );
+        const api = client();
+        expect(await api.config.get()).toEqual({ text: '{}' });
+        expect(await api.config.validate('{ "port": 1 }')).toEqual({ issues: [] });
+        expect(await api.config.save('{ "port": 1 }', 'v1')).toEqual({ version: 'v2', backup: 'config-20261130-120000.jsonc', issues: [] });
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/config`, undefined],
+            ['POST', `${BASE}/config/validate`, JSON.stringify({ text: '{ "port": 1 }' })],
+            ['PUT', `${BASE}/config`, JSON.stringify({ text: '{ "port": 1 }', version: 'v1' })]
+        ]);
+    });
+
+    it('throws a file changed since it was read as its key', async () => {
+        withToken(() => json({ statusCode: 409, key: 'api.config.changed' }, 409));
+        await expect(client().config.save('{}', 'old')).rejects.toMatchObject({ statusCode: 409, key: 'api.config.changed' });
     });
 });

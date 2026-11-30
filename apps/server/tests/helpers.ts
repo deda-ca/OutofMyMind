@@ -17,6 +17,8 @@ export interface TestServer {
     password: string;
     /** The user's email. */
     email: string;
+    /** The config file: the settings, as JSON. */
+    configFile: string;
     close(): Promise<void>;
 }
 
@@ -24,7 +26,11 @@ export interface TestServer {
 export async function startTestServer(settings: Record<string, unknown> = {}): Promise<TestServer> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
     const email = 'admin@example.com';
-    const config = buildConfig({ env: 'test', tls: false, log: { console: false }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings }, { baseDir: dir });
+    const all = { env: 'test', tls: false, log: { console: false }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings };
+    // The settings are written to config.jsonc too, so the config editor has a file to read and save.
+    const file = path.join(dir, 'config.jsonc');
+    fs.writeFileSync(file, `${JSON.stringify(all, null, 4)}\n`, { mode: 0o600 });
+    const config = buildConfig(all, { baseDir: dir, file });
     const server = new Server({ config });
 
     // What `Server.start()` does, minus the lock and the fixed port.
@@ -40,6 +46,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         url: `http://localhost:${port}/api/v1`,
         dir,
         email,
+        configFile: file,
         password: fs.readFileSync(path.join(dir, '.admin-password'), 'utf8').split('\n')[1]!,
         close: async () => {
             await new Promise((resolve) => listener.close(resolve));

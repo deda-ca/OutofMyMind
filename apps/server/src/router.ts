@@ -5,7 +5,7 @@ import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, LOG_STREAMS } from './models/index.ts';
-import { LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
+import { ConfigSaveSchema, ConfigValidateSchema, LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
@@ -18,13 +18,15 @@ const LOG_STREAM_BACKLOG = 1024 * 1024;
 /** This router class contains all the routes for the api server. */
 export class Routes {
     private readonly logger: Logger;
-    private readonly config: Config;
+    private readonly settings: Config;
     private readonly model: Model;
+
+    // The configuration is `settings` here: `config` is the config editor's handlers.
 
     /** Creates a new router. */
     constructor(params: { logger: Logger; config: Config; model: Model }) {
         this.logger = params.logger.child({ module: 'Routes' satisfies LogModule });
-        this.config = params.config;
+        this.settings = params.config;
         this.model = params.model;
     }
 
@@ -56,13 +58,19 @@ export class Routes {
         // The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now".
         authed.get('/maintenance', this.maintenance.get);
         authed.post('/maintenance/backup', this.maintenance.backup);
+        // Restart server (docs/restart.md).
+        authed.post('/maintenance/restart', this.maintenance.restart);
+        // The config editor (docs/config-editor.md): the server's own config file, checked and saved.
+        authed.get('/config', this.config.get);
+        authed.post('/config/validate', this.config.validate);
+        authed.put('/config', this.config.save);
 
         return router;
     }
 
     /** GET /health */
     private healthCheck = (_request: Request, response: Response): void => {
-        const body: HealthResponse = { status: 'ok', version, repoVersion: build.repoVersion, commit: build.commit, builtAt: build.builtAt };
+        const body: HealthResponse = { status: 'ok', version, repoVersion: build.repoVersion, commit: build.commit, builtAt: build.builtAt, startedAt: this.model.system.info().startedAt };
         response.json(body);
     };
 
@@ -178,6 +186,30 @@ export class Routes {
         /** POST /maintenance/backup: runs a backup now and waits for it. `409` while one runs, `507` without room. */
         backup: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.backup.runNow());
+        },
+
+        /** POST /maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
+        restart: (_request: Request, response: Response): void => {
+            response.json(this.model.maintenance.restart());
+        }
+    };
+
+    /** The config editor's handlers (docs/config-editor.md). The request bodies hold the file: never logged. */
+    private readonly config = {
+        /** GET /config: the config file's text and version, every setting, and the example. */
+        get: (_request: Request, response: Response): void => {
+            response.json(this.model.config.get());
+        },
+
+        /** POST /config/validate: `{ text }` → `{ issues }`, by the server's rules. No side effects. */
+        validate: (request: Request, response: Response): void => {
+            const { text } = ConfigValidateSchema.parse(request.body);
+            response.json({ issues: this.model.config.validate(text) });
+        },
+
+        /** PUT /config: `{ text, version }`. Saves over the file after a copy; `422` with errors, `409` when it changed since. */
+        save: (request: Request, response: Response): void => {
+            response.json(this.model.config.save(ConfigSaveSchema.parse(request.body)));
         }
     };
 
@@ -187,26 +219,26 @@ export class Routes {
 
     /** The session id in the cookie, if any. */
     private sessionCookie(request: Request): string | undefined {
-        const value: unknown = request.cookies?.[this.config.auth.token.refreshTokenCookieName];
+        const value: unknown = request.cookies?.[this.settings.auth.token.refreshTokenCookieName];
         return typeof value === 'string' ? value : undefined;
     }
 
     /** Whether the browser sees HTTPS: the server's own TLS, or a proxy in front of it that ends TLS. */
     private get secureCookie(): boolean {
-        return this.config.tls || this.config.trustProxy !== false;
+        return this.settings.tls || this.settings.trustProxy !== false;
     }
 
     private setSessionCookie(response: Response, sessionId: string, expires?: Date): void {
-        response.cookie(this.config.auth.token.refreshTokenCookieName, sessionId, { httpOnly: true, secure: this.secureCookie, sameSite: 'strict', path: SESSION_COOKIE_PATH, expires });
+        response.cookie(this.settings.auth.token.refreshTokenCookieName, sessionId, { httpOnly: true, secure: this.secureCookie, sameSite: 'strict', path: SESSION_COOKIE_PATH, expires });
     }
 
     private clearSessionCookie(response: Response): void {
-        response.clearCookie(this.config.auth.token.refreshTokenCookieName, { httpOnly: true, secure: this.secureCookie, sameSite: 'strict', path: SESSION_COOKIE_PATH });
+        response.clearCookie(this.settings.auth.token.refreshTokenCookieName, { httpOnly: true, secure: this.secureCookie, sameSite: 'strict', path: SESSION_COOKIE_PATH });
     }
 
     /** A rate limiter from the config's `rateLimit` section (`limit: 0` is none): per IP address, then `429 api.error.tooManyRequests`. */
     private rateLimiter(name: RateLimitName, options: Partial<Pick<RateLimitOptions, 'keyGenerator' | 'skipSuccessfulRequests' | 'skipFailedRequests'>> = {}) {
-        const { limit, window } = this.config.rateLimit[name] ?? DEFAULT_RATE_LIMITS[name];
+        const { limit, window } = this.settings.rateLimit[name] ?? DEFAULT_RATE_LIMITS[name];
         if (limit === 0) return (_request: Request, _response: Response, next: NextFunction) => next();
         return rateLimit({
             windowMs: window,

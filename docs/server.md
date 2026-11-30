@@ -14,8 +14,10 @@
 | `src/db/`                 | `JsonDB`: keeps `db.json` in memory and writes it whole on every change, and holds the queries models call (`db.auth.…`). See [Database](database.md). |
 | `src/models/`             | One class per domain, plus `index.ts` with the `Model` interface and `createModels`. `auth*.ts` is sign-in, sessions, the signing key and password hashing. |
 | `src/types/`              | Zod schemas and their inferred types, per domain. `express.d.ts` adds `request.ctx`.                         |
-| `src/utility/`            | `logger.ts`, `error.ts` (`AppError` and the error handlers), `duration.ts`, `instance-lock.ts`, `id.ts` (record ids), `jwt.ts`, `build.ts` (the version and `build.json`), `backup.ts` and `zip.ts` ([Backup](backup.md)). |
+| `src/utility/`            | `logger.ts`, `error.ts` (`AppError` and the error handlers), `duration.ts`, `instance-lock.ts`, `id.ts` (record ids), `jwt.ts`, `build.ts` (the version and `build.json`), `backup.ts` and `zip.ts` ([Backup](backup.md)), `config-editor.ts` (the config check and the example, [Config editor](config-editor.md)), `restart.ts` ([Restart](restart.md)). |
 | `src/cli/backup.ts`       | The command line backup (`npm run backup`). In `src/` so a deploy ships it. |
+| `src/cli/relaunch.ts`     | The relaunch helper that starts the server again after Restart server under plain `node`. See [Restart](restart.md). |
+| `src/cli/config-example.ts` | Writes `config.example.jsonc` from the schema (`npm run config-example`). See [Config editor](config-editor.md). |
 | `index.ts`                | The package's public exports.                                                                                |
 | `tests/`                  | Vitest tests.                                                                                                |
 
@@ -39,6 +41,8 @@
 `destroy()`, on SIGTERM or SIGINT (a second signal, or 15 seconds, exits at once): ends live log streams, closes the HTTP server (idle connections at once, requests in progress get 10 seconds), stops the models (waiting for a backup in progress), waits for any database write in line, releases the lock, removes the process error handlers. `main.ts` then flushes the log and exits.
 
 Stop models in the reverse order of starting them, and before anything they depend on closes.
+
+**Restart server** (Admin → Maintenance) goes through the same shutdown: the server sends itself SIGTERM (or, under `node --watch`, the watcher does), and the process manager, the watcher or the relaunch helper starts it again. See [Restart](restart.md).
 
 ## Serving the client
 

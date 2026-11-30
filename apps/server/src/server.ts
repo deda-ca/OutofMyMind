@@ -75,6 +75,8 @@ export class Server {
         // Behind a proxy, request.ip is the visitor's address taken from X-Forwarded-For.
         this.express.set('trust proxy', this.config.trustProxy);
         this.express.use(cookieParser());
+        // The config editor sends the whole file: up to MAX_CONFIG_TEXT characters, escaped. Before the global parser.
+        this.express.use('/api/v1/config', express.json({ limit: '512kb' }));
         this.express.use(express.json());
 
         // Add the routes.
@@ -121,6 +123,7 @@ export class Server {
         this.model.log.start();
         this.model.backup.start();
         this.model.maintenance.start();
+        this.model.config.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -154,6 +157,7 @@ export class Server {
         this.logger.endStreams();
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
+        this.model.config.stop();
         this.model.maintenance.stop();
         await this.model.backup.stop();
         this.model.log.stop();
