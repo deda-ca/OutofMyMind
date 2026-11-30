@@ -112,7 +112,7 @@ onMounted(load);
         <div class="grid grid-cols-1 lg:grid-cols-2">
             <!-- Backups -->
             <section class="card" aria-labelledby="maintenance-backups">
-                <div class="card-header d-flex align-items-center justify-content-between gap-2">
+                <div class="card-header flex-row align-items-center justify-content-between gap-2">
                     <h2 id="maintenance-backups" class="h6 fw-semibold mb-0"><i :class="ICONS.backups" class="me-2 fg-primary" aria-hidden="true"></i>{{ t('admin.maintenance.backups') }}</h2>
                     <span class="badge" :class="STATE_THEMES[state]">{{ t(STATE_LABELS[state]) }}</span>
                 </div>

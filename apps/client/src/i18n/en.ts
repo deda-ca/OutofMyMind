@@ -41,7 +41,6 @@ export default {
     nav: {
         brand: { name: 'Jarvis' },
         theme: { toggle: 'Switch between light and dark' },
-        language: { title: 'Language' },
         link: { admin: 'Admin', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
     },
     ui: {

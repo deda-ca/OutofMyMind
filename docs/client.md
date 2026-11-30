@@ -20,7 +20,8 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | File / folder                         | Role                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `main.ts`                             | Loads Bootstrap and Font Awesome CSS and Bootstrap's JS, restores the saved language and theme, registers the router, mounts the app. |
-| `App.vue`                             | The shell: a top bar (brand, theme toggle, language menu, account menu when signed in) over the page, filling the window. |
+| `App.vue`                             | The shell: the page, filling the window. There is no top bar: the side menu's top row has the icon, the theme and the user (see below). |
+| `components/AccountMenu.vue`          | The theme switch and the signed-in user's menu (Account, Sign out), in the side menu's top row. |
 | `router.ts`                           | Routes. `/` goes to `/admin`; `/sign-in`; `/admin` is the admin app (a guard sends anyone not signed in to sign-in, and back after); anything else is the 404 page. |
 | `auth.ts`                             | `user` (the signed-in user, kept current by the API client's events), `loadUser()`, `safeRedirect()` (a `?redirect=` that is a path on this site, else home), `initials()`. |
 | `pages/auth/SignInPage.vue`           | The sign-in form.                                                                                 |
@@ -40,7 +41,7 @@ Keep logic out of `.vue` files when it can be tested on its own: put it in a `.t
 
 ## The admin shell
 
-`SideNavLayout` is a full-height row: the menu on the left, `<router-view />` on the right. The menu shows its labels, or only its icons (the **rail**). It starts as a rail below 992px; the bars button switches and the choice is remembered in the browser (`jarvis.sideNav.mode`). Each group heading collapses its group (remembered per menu), a collapsed group still shows the open page's link, and a count badge becomes a dot in the rail.
+`SideNavLayout` is a full-height row: the menu on the left, `<router-view />` on the right. The menu's **top row** is the app's only bar, to keep the screen compact: the bars button (expand or collapse the menu), then the layout's `actions` slot (`AccountMenu`: the theme switch and the user's menu). There is no Jarvis icon or name. In the rail they stack in the same order and the user's menu opens to the right; the menu has a z-index above the pages' sticky table headers. The menu shows its labels, or only its icons (the **rail**). It starts as a rail below 992px; the bars button switches and the choice is remembered in the browser (`jarvis.sideNav.mode`). Each group heading collapses its group (remembered per menu), a collapsed group still shows the open page's link, and a count badge becomes a dot in the rail.
 
 Bootstrap 6 has no sidebar component (its `collapse`, `drawer` and `nav-overflow` don't make an icon rail), so this is ours.
 
@@ -62,9 +63,9 @@ See [Adding a module](adding-a-module.md#7-client-screen). In short: an item in 
 
 - `t('namespace.domain.leaf')` reads the catalog; the key type is built from `en.ts`, so a misspelled key doesn't compile.
 - **All visible text** comes from the catalog: labels, placeholders, titles, error sentences. Never hard-code a language in a page.
-- **Jarvis is English only.** `en.ts` is the one catalog: add every new text there, in English, and nowhere else. Don't add other languages or translations. The i18n layer stays because it keeps all text in one place and the keys type-checked, not for translation. (The language menu only shows with two or more catalogs, so it stays hidden.)
+- **Jarvis is English only.** `en.ts` is the one catalog: add every new text there, in English, and nowhere else. Don't add other languages or translations. The i18n layer stays because it keeps all text in one place and the keys type-checked, not for translation.
 - `{name}` placeholders: `t('api.skill.nameTaken', { name })`. Missing and unexpected params warn in the console.
-- Namespaces: `api` (server error keys), `nav` (the top bar), `ui` (shared widgets), `admin` (the admin app).
+- Namespaces: `api` (server error keys), `nav` (the app's own bar: brand, theme, account), `ui` (shared widgets), `admin` (the admin app).
 
 ## Bootstrap 6
 

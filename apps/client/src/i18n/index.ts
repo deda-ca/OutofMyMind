@@ -2,7 +2,7 @@ import { ref } from 'vue';
 import { createI18n, type ThreeLevelKeys } from './i18n.ts';
 import en from './en.ts';
 
-// Add a catalog (fr.ts, es.ts) here and in LOCALES, and the language menu appears. A missing key falls back to English.
+// Jarvis is English only (en.ts is the one catalog): i18n keeps the text in one place and the keys type-checked.
 const messages = { en };
 const i18n = createI18n(messages, 'en');
 

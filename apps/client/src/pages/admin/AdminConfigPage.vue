@@ -148,12 +148,33 @@ watch(text, () => {
     timer = setTimeout(() => void check(), CHECK_DELAY_MS);
 });
 
+/** How long "No problems found" stays before it goes by itself. */
+const VALID_SHOWN_MS = 5000;
+const validShown = ref(false);
+let validTimer: ReturnType<typeof setTimeout> | undefined;
+
+function hideValid() {
+    clearTimeout(validTimer);
+    validShown.value = false;
+}
+
+/** Shows "No problems found" for a few seconds. */
+function showValid() {
+    hideValid();
+    validShown.value = true;
+    validTimer = setTimeout(hideValid, VALID_SHOWN_MS);
+}
+
 async function check() {
     const id = ++checkId;
     checking.value = true;
+    hideValid();
     try {
         const result = await api.config.validate(text.value);
-        if (id === checkId) issues.value = result.issues;
+        if (id === checkId) {
+            issues.value = result.issues;
+            if (result.issues.length === 0) showValid();
+        }
     } catch (err) {
         if (id === checkId) issues.value = [{ path: '', message: errorMessage(err), level: 'error' }];
     } finally {
@@ -164,7 +185,10 @@ async function check() {
 onBeforeRouteLeave(() => !edited.value || window.confirm(t('admin.config.leaveConfirm')));
 
 onMounted(() => void load(false));
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => {
+    clearTimeout(timer);
+    clearTimeout(validTimer);
+});
 </script>
 
 <template>
@@ -209,7 +233,12 @@ onBeforeUnmount(() => clearTimeout(timer));
         <!-- The check -->
         <div class="mb-3">
             <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('admin.config.checking') }}</div>
-            <div v-else-if="issues.length === 0" class="alert theme-success py-2 mb-0">{{ t('admin.config.valid') }}</div>
+            <template v-else-if="issues.length === 0">
+                <div v-if="validShown" class="alert theme-success d-flex align-items-center gap-2 py-2 mb-0" role="status">
+                    <span class="flex-grow-1">{{ t('admin.config.valid') }}</span>
+                    <button type="button" class="btn-close" :aria-label="t('admin.config.close')" @click="hideValid"></button>
+                </div>
+            </template>
             <div v-else class="alert py-2 mb-0" :class="counts.errors > 0 ? 'theme-danger' : 'theme-warning'">
                 <div class="fw-semibold mb-1">{{ t('admin.config.errors', { count: counts.errors }) }} · {{ t('admin.config.warnings', { count: counts.warnings }) }}</div>
                 <ul class="mb-0 text-sm ps-3">

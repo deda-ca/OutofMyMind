@@ -8,6 +8,9 @@ import { t } from '../i18n/index.ts';
  * A full-height app section with a side menu on the left and the page on the right. The menu shows its labels, or only
  * its icons (the rail: each link keeps its name as a tooltip and for screen readers). By default the rail is used below
  * the lg breakpoint (992px). The three-bar button switches between the two and remembers the choice in this browser.
+ *
+ * The menu's top row is the app's only bar: the three-bar button, then the `actions` slot (the theme and the user,
+ * given `rail`). In the rail they stack.
  */
 defineProps<{
     /** The menu's element ID; unique per layout. */
@@ -62,10 +65,10 @@ function toggle() {
 <template>
     <div class="d-flex flex-grow-1 overflow-hidden">
         <nav :id="navId" class="side-nav d-flex flex-column flex-shrink-0 border-end bg-1 overflow-auto" :class="{ 'is-rail': rail }" :aria-label="title">
-            <div class="d-flex p-2" :class="rail ? 'justify-content-center' : 'justify-content-end'">
+            <div class="d-flex align-items-center gap-1 p-2 border-bottom" :class="{ 'flex-column': rail }">
                 <button
                     type="button"
-                    class="btn-outline theme-secondary btn-sm"
+                    class="btn-text btn-icon btn-sm"
                     :aria-expanded="!rail"
                     :aria-controls="navId"
                     :aria-label="rail ? t('ui.sideNav.expand') : t('ui.sideNav.collapse')"
@@ -74,6 +77,7 @@ function toggle() {
                 >
                     <i class="fa-solid fa-bars" aria-hidden="true"></i>
                 </button>
+                <slot name="actions" :rail="rail" />
             </div>
             <SideNav :nav-id="navId" :sections="sections" :rail="rail" />
         </nav>
