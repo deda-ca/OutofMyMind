@@ -1,0 +1,18 @@
+# Jarvis Documentation
+
+Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. Start with the architecture, then follow [Adding a module](adding-a-module.md), which walks one feature through every layer from the data to the client screen.
+
+## Contents
+
+- [Architecture](architecture.md): the apps, how a request travels, and the naming rules that tie the layers together.
+- [Adding a module](adding-a-module.md): the step-by-step guide. Types, data, model, routes, error keys, the API client, then the client screen. **Read this before adding a feature.**
+- [Server](server.md): the server's files, start-up and shutdown order, and the entry points.
+- [Configuration](config.md): the JSONC config file, `.env`, validation, and how to add a setting.
+- [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
+- [Logger](logger.md): usage, levels, modules, rotation.
+- [API client](api-client.md): `@jarvis/api`, the typed client the web client uses.
+- [Client](client.md): the Vue app, its layout, Bootstrap 6 conventions, i18n, and adding a screen.
+
+## Where these came from
+
+The structure follows the JustWash v4 server and client. What Jarvis does not have yet, and where the guide says so: a database, authentication and tenants. Models hold their own data for now, behind the model's methods, so a data layer can be added without touching routes or the client.

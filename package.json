@@ -9,10 +9,12 @@
         "doc": "docs"
     },
     "scripts": {
-        "dev": "concurrently -n server,client -c blue,green \"npm run dev -w @jarvis/server\" \"npm run dev -w @jarvis/client\"",
+        "dev": "concurrently -k -n server,client -c blue,green \"npm run dev:server\" \"sleep 2 && npm run dev:client\"",
         "build": "npm run build -w @jarvis/client",
         "typecheck": "npm run typecheck --workspaces --if-present",
-        "test": "npm run test:run --workspaces --if-present"
+        "test": "npm run test:run --workspaces --if-present",
+        "dev:server": "DOTENV_CONFIG_PATH=\"$PWD/.data/.env\" npm run dev --workspace apps/server",
+        "dev:client": "npm run dev --workspace apps/client"
     },
     "private": true,
     "workspaces": [

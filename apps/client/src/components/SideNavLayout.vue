@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import SideNav from './SideNav.vue';
+import type { SideNavSection } from './side-nav.ts';
+import { t } from '../i18n/index.ts';
+
+/**
+ * A full-height app section with a side menu on the left and the page on the right. The menu shows its labels, or only
+ * its icons (the rail: each link keeps its name as a tooltip and for screen readers). By default the rail is used below
+ * the lg breakpoint (992px). The three-bar button switches between the two and remembers the choice in this browser.
+ */
+defineProps<{
+    /** The menu's element ID; unique per layout. */
+    navId: string;
+    /** The menu's name: the panel's label. */
+    title: string;
+    sections: readonly SideNavSection[];
+}>();
+
+/** Shared by every menu in this browser: the app shows one menu at a time. Absent: follow the window width. */
+const STORAGE_KEY = 'jarvis.sideNav.mode';
+const NARROW = '(max-width: 991.98px)';
+
+function readMode(): 'rail' | 'expanded' | null {
+    try {
+        const value = window.localStorage.getItem(STORAGE_KEY);
+        return value === 'rail' || value === 'expanded' ? value : null;
+    } catch {
+        return null; // Storage blocked: the menu follows the window width.
+    }
+}
+
+function writeMode(mode: 'rail' | 'expanded') {
+    try {
+        window.localStorage.setItem(STORAGE_KEY, mode);
+    } catch {
+        // Storage blocked: the choice lasts until reload.
+    }
+}
+
+/** The saved choice, or `null` while the window width decides. */
+const mode = ref(readMode());
+const query = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW) : null;
+// Read during setup, so a narrow window never shows the full menu first.
+const narrow = ref(query?.matches ?? false);
+const onResize = () => {
+    narrow.value = query?.matches ?? false;
+};
+
+onMounted(() => query?.addEventListener('change', onResize));
+onUnmounted(() => query?.removeEventListener('change', onResize));
+
+/** Whether the menu is the icon strip right now. */
+const rail = computed(() => (mode.value == null ? narrow.value : mode.value === 'rail'));
+
+function toggle() {
+    mode.value = rail.value ? 'expanded' : 'rail';
+    writeMode(mode.value);
+}
+</script>
+
+<template>
+    <div class="d-flex flex-grow-1 overflow-hidden">
+        <nav :id="navId" class="side-nav d-flex flex-column flex-shrink-0 border-end bg-1 overflow-auto" :class="{ 'is-rail': rail }" :aria-label="title">
+            <div class="d-flex p-2" :class="rail ? 'justify-content-center' : 'justify-content-end'">
+                <button
+                    type="button"
+                    class="btn-outline theme-secondary btn-sm"
+                    :aria-expanded="!rail"
+                    :aria-controls="navId"
+                    :aria-label="rail ? t('ui.sideNav.expand') : t('ui.sideNav.collapse')"
+                    :title="rail ? t('ui.sideNav.expand') : t('ui.sideNav.collapse')"
+                    @click="toggle"
+                >
+                    <i class="fa-solid fa-bars" aria-hidden="true"></i>
+                </button>
+            </div>
+            <SideNav :nav-id="navId" :sections="sections" :rail="rail" />
+        </nav>
+
+        <!-- A column as tall as the window: the page header stays put, and a page that is taller scrolls here. -->
+        <div class="flex-grow-1 p-4 d-flex flex-column overflow-auto">
+            <router-view />
+        </div>
+    </div>
+</template>
+
+<style scoped>
+.side-nav {
+    width: 15rem;
+}
+
+.side-nav.is-rail {
+    width: 3.5rem;
+}
+</style>

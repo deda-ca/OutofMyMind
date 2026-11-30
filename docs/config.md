@@ -1,0 +1,56 @@
+# Configuration
+
+The server's settings live in a JSONC file whose shape is the configuration object (`Config`, built in `apps/server/src/config.ts`). It is validated when the server starts.
+
+## Loading
+
+- The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`.
+- **JSONC**: JSON with comments and trailing commas.
+- **Secrets come from `.env`.** Any string may refer to an environment variable as `${NAME}`; write `$$` for a literal `$`. An unset variable fails start-up and every unset one is listed.
+- **Unknown keys are ignored with a warning**, so a removed or misspelled setting doesn't stop a deploy. A typo therefore keeps its default: read the warnings after a change.
+- Numbers and booleans may be written as strings (`"6080"`, `"yes"`), so a `${NAME}` works anywhere.
+- **Validation.** An invalid value stops start-up with `Invalid configuration:` and every problem listed by its path.
+- Relative paths in the file (`dataDir`, `log.file`, `client.dir`) are resolved from the file's own folder, and `dataDir` defaults to that folder.
+- The result is read-only (`Object.freeze`).
+
+### `.env`
+
+Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env.example`). Read from `DOTENV_CONFIG_PATH` (or `DOTENV_PATH`), else `.env` in the working directory; a variable already in the environment keeps its value. Never committed.
+
+## Settings
+
+| Path           | Default        | Description                                                                                                   |
+| -------------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `env`          | `development`  | `development`, `production` or `test`.                                                                        |
+| `port`         | `6080`         | The port the server listens on (1 to 65535).                                                                  |
+| `tls`          | `true`         | HTTPS directly (`true`), or plain HTTP behind a proxy that ends TLS (`false`). Certificates: `<dataDir>/tls/server-{key,cert}.pem`, generated when missing. |
+| `trustProxy`   | `false`        | Express's `trust proxy`: how many proxies are in front, or `true`/`false`. Sets `request.ip` from `X-Forwarded-For`. |
+| `dataDir`      | `.`            | Folder for secrets, TLS files and logs. Back it up.                                                           |
+| `domain`       | `localhost`    | The site's host name. No scheme or path.                                                                       |
+| `client.dir`   | beside the code | The built web client to serve outside `/api`.                                                                 |
+| `log.level`    | `debug`        | `trace`, `debug`, `info`, `warn`, `error`, `fatal`. Use `info` or higher in production.                        |
+| `log.console`  | `true`         | Write to stdout and stderr.                                                                                   |
+| `log.file`     | none           | Base path of the rotating log files. Unset: console only.                                                     |
+| `log.fileSize` | `10m`          | Size that rotates the file (`500k`, `10m`, `1g`).                                                              |
+| `log.frequency`| `daily`        | `daily` or `hourly`.                                                                                          |
+| `log.fileLimit`| `14`           | Log files kept.                                                                                               |
+| `log.bufferSize`| `5000`        | Latest records kept in memory; `0` turns it off.                                                              |
+
+### Data directory
+
+Fixed layout under `dataDir`:
+
+| Path                       | What                                         |
+| -------------------------- | -------------------------------------------- |
+| `tls/server-key.pem`, `tls/server-cert.pem` | The HTTPS key and certificate.  |
+| `server.lock`              | Keeps a second server off this folder.       |
+| `logs/…`                   | The log files, when `log.file` points there. |
+
+## Adding a setting
+
+1. Add it to its section's schema in `config.ts` with `.default()` and `.meta({ description })`. Use the leaf helpers (`Bool`, `int`, `Text`, `Domain`, `size`) so strings from `${NAME}` work.
+2. A new section: a schema, then `name: Schema.prefault({}).meta({ description })` in `ConfigFileSchema`, which is `.strict()`.
+3. Expose it in `buildConfig`'s result, with paths made absolute through `fromBase`.
+4. Add it to `config.example.jsonc` and to the table above.
+5. **Rule:** a section matches the options of the class or function that uses it, so it is passed straight through (`createLogger(config.log)`), with no reshaping at the call site.
+6. A secret is never written in the file: the file holds `"${JARVIS_NAME}"` and `.env` holds the value.

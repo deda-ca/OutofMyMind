@@ -5,8 +5,8 @@
     "main": "index.ts",
     "type": "module",
     "scripts": {
-        "start": "node index.ts",
-        "dev": "node --watch index.ts",
+        "start": "node src/main.ts",
+        "dev": "node --watch src/main.ts",
         "test": "vitest",
         "test:run": "vitest run --passWithNoTests",
         "typecheck": "tsc -p tsconfig.json"

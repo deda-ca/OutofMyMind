@@ -1,0 +1,73 @@
+# Architecture
+
+## The apps
+
+A single npm-workspaces repository. Each folder under `apps/` is a package.
+
+| Package           | Folder         | Role                                                                                       |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------------ |
+| `@jarvis/shared`  | `apps/shared`  | Code and types used by more than one app (the health response, the log module names).     |
+| `@jarvis/server`  | `apps/server`  | The Express REST API and everything behind it.                                             |
+| `@jarvis/api`     | `apps/api`     | The typed TypeScript client for the REST API. No UI.                                       |
+| `@jarvis/client`  | `apps/client`  | The Vue web client. Talks to the server only through `@jarvis/api`.                        |
+
+Dependencies point one way: `client → api → shared` and `server → shared`. The client never imports the server, and the API client never imports the server. The server and the API client each describe the wire format separately (the server with zod schemas, the client with plain interfaces), and a test or a typecheck keeps them honest.
+
+All packages are TypeScript run as is: Node runs the server's `.ts` files directly (type stripping, so `erasableSyntaxOnly` is on: no enums, no parameter properties), and Vite builds the client. Imports include the `.ts` extension.
+
+## How a request travels
+
+```mermaid
+flowchart LR
+    V[Vue screen] --> A[ApiClient method]
+    A -->|"fetch /api/v1/..."| R[Routes handler]
+    R -->|"Schema.parse"| M[Model method]
+    M --> D[(Data)]
+    M -->|"throws AppError"| E[expressErrorHandler]
+    R -->|"json"| A
+```
+
+1. A screen calls a method on `api` (`api.skill.list()`).
+2. The `ApiClient` sends `fetch('/api/v1/skill')`. In development Vite proxies `/api` to the server; in production the server serves the built client and the API from one origin.
+3. A `Routes` handler parses the body and path with zod and calls a model method.
+4. The model holds the rules: it checks, merges, stores, and throws `AppError` with an i18n key when something is wrong.
+5. The handler answers with JSON. Any thrown error reaches `expressErrorHandler`, which sends `{ statusCode, key, … }`. The `ApiClient` turns that into an `ApiError`, and the screen shows `errorMessage(error)`, the key translated.
+
+## Layers, in the order you build them
+
+| # | Layer          | Where                                       | Responsibility                                                              |
+| - | -------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
+| 1 | Types          | `apps/server/src/types/<domain>.ts`         | Zod schemas; every type is inferred from them. The shape of the data.       |
+| 2 | Data           | inside the model (for now)                  | Where records live. No database yet; see [Data](adding-a-module.md#2-data). |
+| 3 | Model          | `apps/server/src/models/<domain>.ts`        | The rules. Takes parsed input, returns plain objects, throws `AppError`.    |
+| 4 | Routes         | `apps/server/src/router.ts`                 | URLs, validation, calling the model. No rules of its own.                   |
+| 5 | Error keys     | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                          |
+| 6 | API client     | `apps/api/src/`                             | Types and one method per route.                                             |
+| 7 | Client screen  | `apps/client/src/pages/admin/`              | The page, its menu entry and route, its text.                               |
+
+Each layer only talks to the one next to it. A route never reaches into storage, and a screen never calls `fetch` itself.
+
+## Naming rules
+
+One **domain** name (singular, camelCase in code, kebab-case in URLs) runs through every layer. For the domain `skill`:
+
+| Where                | Name                                                                        |
+| -------------------- | --------------------------------------------------------------------------- |
+| Types file           | `types/skill.ts`: `SkillSchema`, `SkillCreateSchema`, `SkillUpdateSchema`   |
+| Model                | `models/skill.ts`: `SkillModel`; `Model.skill`                              |
+| Log module           | `'Skill'` in `LOG_MODULES` (`apps/shared`)                                  |
+| Routes               | `/api/v1/skill`, `/api/v1/skill/:id`                                        |
+| Error keys           | `api.skill.notFound`, `api.skill.nameTaken`                                 |
+| API client           | `api.skill.list()`, `.get(id)`, `.create(input)`, `.update(id, input)`, `.delete(id)` |
+| Admin route name     | `admin-skills` (path `/admin/skills`)                                       |
+| Client page          | `pages/admin/AdminSkillsPage.vue`                                           |
+| Menu / card text     | `admin.nav.skills`, `admin.card.skills`                                     |
+
+## Rules that hold everywhere
+
+- **Throw, don't return errors.** Expected failures are `AppError(StatusCode.X, 'api.<domain>.<leaf>')`. See [Error handling](error-handler.md).
+- **Keys, never English, cross the wire.** The server sends i18n keys; the client translates them.
+- **Validate at the edge.** Routes parse every body and path param with zod. Models trust their input's shape and enforce the rules that need data (uniqueness, existence).
+- **Types come from schemas.** Write the zod schema, infer the type. Don't write both by hand.
+- **Log with a module.** Every class that logs gets a child logger with its `module` name. See [Logger](logger.md).
+- **Config is read-only and validated at start-up.** See [Configuration](config.md).

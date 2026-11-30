@@ -1,0 +1,228 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+
+import type { LogModule } from '@jarvis/shared';
+import { loadConfig, loadEnvFile, type Config, getOrCreateTlsCredentials } from './config.ts';
+import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock } from './utility/index.ts';
+import { Routes, version } from './router.ts';
+import { type Model, createModels } from './models/index.ts';
+
+/** How long `destroy()` waits for requests in progress before cutting their connections. */
+const SHUTDOWN_GRACE_MS = 10_000;
+
+/** Where the built client is looked for when `client.dir` isn't set: `client/` beside the server code (the deployed layout). */
+export const DEFAULT_CLIENT_DIR = path.join(import.meta.dirname, '../client');
+
+/** Hashed build files: their name changes with their content, so browsers may keep them for a year. */
+const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+
+/** The main class for starting the server. This will create and initialize all the different modules. */
+export class Server {
+    /** The validated configuration. */
+    config: Config;
+    /** The express application. */
+    express: express.Application;
+    /** The http or https server. */
+    httpServer: http.Server | https.Server | null = null;
+    /** The root logger: only used to make each module's child logger, and to flush the log on shutdown. */
+    logger: Logger;
+    /** The server's own logger (module `Server`). */
+    log: Logger;
+    /** The routes. */
+    routes: Routes;
+    /** The models. */
+    model: Model;
+
+    /** Keeps a second server off the same data folder (see InstanceLock). Taken in `start()`, released in `destroy()`. */
+    lock: InstanceLock;
+    /** How long `start()` waits for a lock holder it can't stop (see InstanceLock) before failing. */
+    lockWaitMs = 20_000;
+
+    /** Removes the process error listeners added by `processErrorHandler()` in the constructor. */
+    removeProcessErrorHandlers: (() => void) | null = null;
+
+    /**
+     * @param options.config The configuration. Omitted: read from the config file named by JARVIS_CONFIG_FILE, which
+     * refers to the environment (see `create()`).
+     */
+    constructor(options: { config?: Config } = {}) {
+        // Load the configuration.
+        this.config = options.config ?? loadConfig(process.env);
+        // Create the logger.
+        this.logger = createLogger({ ...this.config.log });
+        this.log = this.logger.child({ module: 'Server' satisfies LogModule });
+        // Log errors that escape everything else (unhandled rejections, uncaught exceptions). Replace the listeners of
+        // an earlier server so they're never registered twice.
+        this.removeProcessErrorHandlers?.();
+        this.removeProcessErrorHandlers = processErrorHandler(this.logger);
+        // Create the models; they start with the server.
+        this.model = createModels(this.config, this.logger, version);
+        // Create the routes.
+        this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model });
+
+        this.lock = new InstanceLock(path.join(this.config.dataDir, 'server.lock'), this.log);
+
+        this.express = express();
+        // Behind a proxy, request.ip is the visitor's address taken from X-Forwarded-For.
+        this.express.set('trust proxy', this.config.trustProxy);
+        this.express.use(cookieParser());
+        this.express.use(express.json());
+
+        // Add the routes.
+        this.express.use('/api/v1', this.routes.getRouter());
+        // Everything outside the API is the web client.
+        this.serveClient();
+
+        // Handle app and router errors.
+        this.express.use(expressErrorHandler(this.logger.child({ module: 'Routes' satisfies LogModule })));
+    }
+
+    /** Initialize the server. */
+    async init() {}
+
+    /** Start the server. */
+    async start() {
+        // If the http server is already started, return.
+        if (this.httpServer) return this.log.warn('Server is already started.');
+
+        this.log.info('Starting server.');
+
+        // Only one server per data folder.
+        try {
+            await this.lock.acquire({ waitMs: this.lockWaitMs });
+        } catch (error) {
+            // Also in the log file: the process manager may only keep stderr.
+            this.log.error({ err: error }, 'Could not take the data folder lock; not starting.');
+            throw error;
+        }
+        try {
+            await this.startServices();
+        } catch (error) {
+            this.lock.release();
+            throw error;
+        }
+    }
+
+    /** Starts the models and listens. Runs while the lock is held. */
+    private async startServices() {
+        // Start the models.
+        this.model.system.start();
+
+        // Log the server start.
+        this.log.info(`Starting server on port ${this.config.port}...`);
+        if (this.config.tls) {
+            const { key, cert } = getOrCreateTlsCredentials(this.config.tlsPath);
+            this.httpServer = https.createServer({ key, cert }, this.express);
+        } else {
+            // Plain HTTP behind a TLS-terminating proxy.
+            this.httpServer = http.createServer(this.express);
+        }
+
+        // Start the server.
+        await new Promise<boolean>((resolve, reject) => {
+            this.httpServer!.listen(this.config.port, () => {
+                this.log.info(`Server is running at ${this.config.tls ? 'https' : 'http'}://localhost:${this.config.port}`);
+                resolve(true);
+            });
+            this.httpServer!.on('error', (error: Error) => {
+                this.log.fatal({ error }, `Unable to start the server: ${error.message}`);
+                reject(error);
+            });
+        });
+    }
+
+    /**
+     * Stops the server and all services and listeners: stops taking requests and waits for the ones in progress, then
+     * stops the models. Safe to call twice.
+     */
+    async destroy() {
+        // Live log streams never end on their own: end them, or closing the HTTP server waits on them.
+        this.logger.endStreams();
+        await this.closeHttpServer();
+        // Stop the models.
+        this.model.system.stop();
+        this.lock.release();
+        // Remove the process error listeners.
+        this.removeProcessErrorHandlers?.();
+        this.removeProcessErrorHandlers = null;
+    }
+
+    /**
+     * Serves the built client from `client.dir` (or DEFAULT_CLIENT_DIR): its files, and `index.html` for any other page
+     * so client routes such as /sign-in load. Paths under /api are never the client. Without a built client (in
+     * development, Vite serves it), nothing is served.
+     */
+    private serveClient() {
+        const dir = this.config.client.dir ?? DEFAULT_CLIENT_DIR;
+        const indexFile = path.join(dir, 'index.html');
+        if (!fs.existsSync(indexFile)) {
+            if (this.config.client.dir) this.log.warn({ dir }, 'client.dir has no index.html; the web client is not served.');
+            return;
+        }
+        this.log.info({ dir }, 'Serving the web client.');
+
+        // Express matches routes case-insensitively, so `/API/...` is the API too.
+        const isApi = (url: string) => url.toLowerCase() === '/api' || url.toLowerCase().startsWith('/api/');
+        const files = express.static(dir, {
+            index: false,
+            setHeaders: (response, file) => {
+                const relative = path.relative(dir, file).split(path.sep).join('/');
+                response.setHeader('Cache-Control', relative.startsWith('assets/') ? IMMUTABLE_CACHE : 'no-cache');
+            }
+        });
+        this.express.use((request, response, next) => (isApi(request.path) ? next() : files(request, response, next)));
+
+        // A missing asset (an old build's script) is a 404, not the page: browsers ask for scripts with Accept: */*, and an
+        // open tab reloads on that 404 after a deploy. Another missing file is the page only when a browser opens it as
+        // one (Accept names text/html, e.g. an old site's `/app/laundry/landlord/index.html`); the client sends it home.
+        const isAsset = (url: string) => url.startsWith('/assets/');
+        const isFile = (url: string) => /\.[^/]*$/.test(url);
+        const opensPage = (accept: string | undefined) => accept?.includes('text/html') ?? false;
+        // Any other page: the client's index.html, never cached so a deploy is picked up at once.
+        this.express.use((request, response, next) => {
+            if ((request.method !== 'GET' && request.method !== 'HEAD') || isApi(request.path) || isAsset(request.path) || !request.accepts('html')) return next();
+            if (isFile(request.path) && !opensPage(request.headers.accept)) return next();
+            response.setHeader('Cache-Control', 'no-cache');
+            response.sendFile(indexFile, (error) => error && next(error));
+        });
+    }
+
+    /**
+     * Closes the HTTP server: idle keep-alive connections at once, the rest when their request ends. Connections still
+     * open after `graceMs` are cut.
+     */
+    private async closeHttpServer(graceMs = SHUTDOWN_GRACE_MS) {
+        const httpServer = this.httpServer;
+        if (!httpServer) return;
+        this.httpServer = null;
+        this.log.info('Closing the HTTP server.');
+        const closed = new Promise<void>((resolve) => httpServer.close(() => resolve()));
+        httpServer.closeIdleConnections();
+        const timer = setTimeout(() => {
+            this.log.warn(`Requests still open after ${graceMs}ms; closing their connections.`);
+            httpServer.closeAllConnections();
+        }, graceMs);
+        timer.unref();
+        await closed;
+        clearTimeout(timer);
+    }
+
+    /** Creates and initialize the server and starts if specified. */
+    static async create(options: Partial<{ start: boolean; envPath: string; config: Config }> = {}) {
+        const { start = true, envPath, config } = options;
+
+        // The config file refers to these variables (${NAME}), so they're loaded before it's read. A relative
+        // JARVIS_CONFIG_FILE is from the .env file's folder.
+        console.log('Load ENV variables.');
+        loadEnvFile(envPath);
+        console.log('Creating Server.');
+        const server = new Server({ config });
+        await server.init();
+        if (start) await server.start();
+        return server;
+    }
+}

@@ -1,0 +1,29 @@
+{
+    // The environment the server runs as. One of: development, production, test.
+    "env": "development",
+    // The port the server listens on.
+    "port": 6080,
+    // Serve HTTPS directly (true), or plain HTTP behind a proxy that terminates TLS (false).
+    "tls": true,
+    // How many proxies sit in front of the server, or true/false. Off: the direct peer.
+    "trustProxy": false,
+    // Folder for secrets, TLS files and logs. "." is this file's folder.
+    "dataDir": ".",
+    // Host name of the site. No scheme or path.
+    "domain": "localhost",
+    "client": {
+        // The built web client, served on every path outside /api. Default: client/ beside the server code.
+        // "dir": "../apps/client/dist"
+    },
+    "log": {
+        // The lowest level logged: trace, debug, info, warn, error, fatal.
+        "level": "debug",
+        "console": true,
+        // Base path of the log files. Unset: console only.
+        // "file": "./logs/logs.log",
+        "fileSize": "10m",
+        "frequency": "daily",
+        "fileLimit": 14,
+        "bufferSize": 5000
+    }
+}

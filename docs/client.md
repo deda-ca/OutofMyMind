@@ -1,0 +1,96 @@
+# Client
+
+The Jarvis web client lives in `apps/client`: a single-page Vue app. Layout, components and styling come from Bootstrap. There is no custom design system, and custom CSS stays as small as possible.
+
+## Stack
+
+| Package                                       | Role                                                       |
+| --------------------------------------------- | ---------------------------------------------------------- |
+| [Vue](https://vuejs.org/) 3                   | UI. Mounts on `#app` in `index.html`.                      |
+| [Vue Router](https://router.vuejs.org/)       | Client-side routes (URL paths, not hashes).                |
+| [Bootstrap](https://getbootstrap.com/) 6      | Layout, components, utilities. **Currently an alpha** (`6.0.0-alpha.2`, the `next` tag). |
+| [Font Awesome Free](https://fontawesome.com/) | Icons. One icon set; don't add another.                    |
+
+Those four are the whole UI stack. No Vue plugins, no component wrappers (Bootstrap-for-Vue, the Font Awesome Vue components), no extra icon, CSS or utility packages. Write the rest in the app. Vite and `@vitejs/plugin-vue` are dev tools and add nothing at runtime; `vue-tsc` typechecks `.vue` files.
+
+Vite serves the app at `https://localhost:6081` (HTTPS when the server's certificate exists in `.data/tls/`) and proxies `/api` to the server on port 6080.
+
+## Layout (`apps/client/src`)
+
+| File / folder                         | Role                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `main.ts`                             | Loads Bootstrap and Font Awesome CSS and Bootstrap's JS, restores the saved language and theme, registers the router, mounts the app. |
+| `App.vue`                             | The shell: a top bar (brand, theme toggle, language menu) over the page, filling the window.      |
+| `router.ts`                           | Routes. `/` goes to `/admin`; `/admin` is the admin app; anything else is the 404 page.            |
+| `pages/admin/`                        | The admin app: `AdminLayout.vue` (side menu + page), `AdminHomePage.vue` (status + a card per screen), one `Admin<Name>Page.vue` per screen. |
+| `pages/admin/common/admin-sections.ts`| **The list of admin screens.** The sidebar, the home cards and the routes are all generated from it. |
+| `components/SideNavLayout.vue`, `SideNav.vue`, `side-nav.ts` | The collapsible side menu (see below).                                  |
+| `components/PageHeader.vue`           | A screen's title bar: icon, title, and buttons in its slot.                                       |
+| `components/PlaceholderPage.vue`      | The "not built yet" screen, shown for any route without a page.                                   |
+| `api/index.ts`, `api/errors.ts`       | The shared `ApiClient`, and `errorMessage(error)` (an API error as a translated sentence).        |
+| `i18n/`                               | The catalogs and `t()`. See below.                                                                |
+| `theme.ts`, `icons.ts`, `version.ts`  | Light/dark theme; the icon of each screen; `appVersion` and `appBuild` injected by Vite.          |
+| `tests/`                              | Vitest tests for the logic in plain `.ts` files.                                                  |
+
+Keep logic out of `.vue` files when it can be tested on its own: put it in a `.ts` file beside the component (like `side-nav.ts`) and test that.
+
+## The admin shell
+
+`SideNavLayout` is a full-height row: the menu on the left, `<router-view />` on the right. The menu shows its labels, or only its icons (the **rail**). It starts as a rail below 992px; the bars button switches and the choice is remembered in the browser (`jarvis.sideNav.mode`). Each group heading collapses its group (remembered per menu), a collapsed group still shows the open page's link, and a count badge becomes a dot in the rail.
+
+Bootstrap 6 has no sidebar component (its `collapse`, `drawer` and `nav-overflow` don't make an icon rail), so this is ours.
+
+Pages scroll **inside** the content column: the window never scrolls. A page needs no scrolling code.
+
+## Adding a screen
+
+See [Adding a module](adding-a-module.md#7-client-screen). In short: an item in `admin-sections.ts`, its text in `en.ts`, its page in `ADMIN_PAGES` in `router.ts`.
+
+## i18n
+
+- `t('namespace.domain.leaf')` reads the catalog; the key type is built from `en.ts`, so a misspelled key doesn't compile.
+- **All visible text** comes from the catalog: labels, placeholders, titles, error sentences. Never hard-code a language in a page.
+- `en.ts` is the source of every key. Another language is a file with the same shape, added in `i18n/index.ts` (`messages`, `LOCALES`); the language menu appears once there are two. A missing key falls back to English, then to the raw key (with a console warning).
+- `{name}` placeholders: `t('api.skill.nameTaken', { name })`. Missing and unexpected params warn in the console.
+- Namespaces: `api` (server error keys), `nav` (the top bar), `ui` (shared widgets), `admin` (the admin app).
+- The choice is stored as `jarvis.locale`.
+
+## Bootstrap 6
+
+Bootstrap 6 renamed much of Bootstrap 5. **Don't copy v5 markup**: check a class exists in `node_modules/bootstrap/dist/css/bootstrap.css` first. What this app uses:
+
+| Need                    | Bootstrap 5               | Bootstrap 6 (use this)                                  |
+| ----------------------- | ------------------------- | ------------------------------------------------------- |
+| Background shades       | `bg-body-tertiary`        | `bg-1` … `bg-4`, `bg-body`                              |
+| Muted text              | `text-body-secondary`     | `fg-2` (`fg-1` … `fg-4`), `fg-primary`, `fg-danger`    |
+| Small text              | `small`, `fs-6`           | `text-sm`, `text-xs`, `text-md`, `text-lg`              |
+| Buttons                 | `btn btn-primary`         | `btn-solid theme-primary`, `btn-outline theme-secondary`, `btn-subtle`, `btn-text`, `btn-icon`; sizes `btn-sm`, `btn-lg` |
+| Colours                 | `text-bg-danger`, `alert-danger` | a `theme-*` class: `badge theme-danger`, `alert theme-danger` |
+| Dropdown                | `dropdown`, `data-bs-toggle="dropdown"` | `menu`, `menu-item`, `menu-header`, `menu-divider`, `data-bs-toggle="menu"`, `data-bs-placement="bottom-end"` |
+| Responsive utilities    | `d-md-none`, `col-md-6`   | `md:d-none`, `md:col-6` (prefix, then colon)            |
+| Grid                    | `row` + `col-sm-6 col-lg-4` | `grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`      |
+| Modal, off-canvas       | `modal`, `offcanvas`      | `dialog`, `drawer`                                      |
+| Variables               | `--bs-border-color`       | the same, plus `--bs-bg-1` … `--bs-bg-4`                |
+
+Theme names: `primary`, `secondary`, `success`, `danger`, `warning`, `info`, `accent`, `inverse`. Spacing (`me-2`, `gap-2`, `p-4`), flex (`d-flex`, `align-items-center`), `border-bottom`, `fw-semibold`, `text-truncate`, `vh-100` and the like are unchanged. **There are no print utilities** (`d-print-none`).
+
+Check a class is real before shipping it:
+
+```bash
+grep -c '\.menu-item' node_modules/bootstrap/dist/css/bootstrap.css
+```
+
+The Bootstrap JS comes in `main.ts` as the bundle (it includes the floating-position code the menu needs), so `data-bs-toggle` works with no per-component setup. Use Bootstrap's JavaScript only for a component that needs it (menu, dialog, drawer); keep everything else in Vue.
+
+## UI rules
+
+- Build every screen from Bootstrap components and utilities. Add a stylesheet only where Bootstrap has no class for the job; a component's `<style scoped>` is for that.
+- Icons: Font Awesome (`fa-solid …`), named once in `icons.ts` when a screen has one. Give an icon-only control an `aria-label` and a `title`.
+- Vue owns rendering and interaction; Vue Router owns navigation. There is no Vue i18n or state-management plugin: shared state is a module-level `ref` in a `.ts` file (see `theme.ts`).
+- Browser storage (`localStorage`) is only for conveniences (theme, language, menu state) and is always wrapped in `try`/`catch`: it can be blocked, and the app must still work.
+- Show an API error with `errorMessage(error)`, never `error.message`.
+- A screen lazy-loads (`() => import(…)`) so the first page stays small.
+
+## Build
+
+`npm run build -w @jarvis/client` writes `apps/client/dist`. `__APP_VERSION__` (the root `package.json` version) and `__APP_BUILD__` (the short git commit, build time and mode) are injected by `vite.config.ts` and read through `version.ts`.
