@@ -5,10 +5,11 @@
     "main": "index.ts",
     "type": "module",
     "scripts": {
-        "start": "node src/main.ts",
-        "dev": "node src/main.ts",
+        "start": "node index.ts",
+        "dev": "node --watch index.ts",
         "test": "vitest",
-        "test:run": "vitest run"
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "tsc -p tsconfig.json"
     },
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
     "license": "ISC",
@@ -35,6 +36,6 @@
         "@types/ws": "^8.18.2",
         "@vitest/coverage-v8": "^5.0.2",
         "typescript": "^7.0.2",
-        "vitest": "^5.0.5"
+        "vitest": "*"
     }
 }

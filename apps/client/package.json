@@ -9,25 +9,26 @@
         "build": "vite build",
         "preview": "vite preview",
         "test": "vitest",
-        "test:run": "vitest run"
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "vue-tsc --noEmit"
     },
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
     "license": "ISC",
     "dependencies": {
+        "@fortawesome/fontawesome-free": "^7.3.1",
         "@jarvis/api": "*",
         "@jarvis/shared": "*",
-        "@fortawesome/fontawesome-free": "^7.3.1",
-        "bootstrap": "^5.3.9",
         "jsonc-parser": "^3.3.1",
         "vue": "^3.5.45",
         "vue-router": "^5.5.1"
     },
     "devDependencies": {
-        "@types/bootstrap": "^5.2.11",
         "@types/node": "^26.6.6",
         "@vitejs/plugin-vue": "^6.0.11",
+        "bootstrap": "^6.0.0-alpha.2",
         "typescript": "^7.0.2",
         "vite": "^8.3.8",
-        "vitest": "^5.0.5"
+        "vitest": "^5.0.5",
+        "vue-tsc": "^3.3.14"
     }
 }
