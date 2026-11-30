@@ -45,6 +45,15 @@ All in `json-db.ts`:
 3. **The queries**: an object for it in the class (a new key beside `auth`, or an entity inside it). Read `this.current`, return `copy(...)`, and change data only through `this.update((data) => { … })`. No conversion code: the schema does it.
 4. **Tests.** Add them to `tests/db.test.ts`: round trip, copies, no write on a no-op, survives a reopen.
 
+## Conversations: one file each
+
+Conversations grow, so they are not in `db.json`: each is its own file, `<data>/conversations/<id>.json` (`conversationDir` in the config), behind the same kind of queries, `db.assistant.conversation.*` ([Conversations → Storage](conversations.md#storage-one-json-file-per-conversation)).
+
+- **`JsonFile`** (`db/json-file.ts`) holds the file rules both use: read through the schema (a damaged or invalid file throws, and is never overwritten by it), write checked first, to `<file>.tmp`, renamed into place, mode `600`, writes queued; and `update`, which reads, changes and writes in the queue, so two changes to one conversation both apply. `JsonDB` writes `db.json` through one, and each conversation through another.
+- **Only the summaries are in memory** (the list), built when `connect()` reads every file once. A conversation's messages are read from its file when asked for. Every change rewrites that conversation's file whole, and only that one; a file over 1 MB logs a warning.
+- **A damaged conversation file doesn't stop the server**: it is logged, left out, and left as it is. Only a file named `<id>.json` whose record has that id is read.
+- Ids continue after the largest stored one (`initIdGenerator`), so a clock set back can't reissue one.
+
 ## Later
 
 This is deliberately the simplest thing that works: no interface, one class. If the data outgrows a JSON file, or a second storage is wanted, the queries are already the seam: pull their signatures out into an interface, implement it with the new storage, and construct that in `Server` instead of `JsonDB`. Nothing in `models/` or the routes changes, because they only call `db.auth.…`. JustWash's `db/` (`sqlite.ts`, one SQL file per query, a type map for dates, `DB.transaction()`) is the model for a SQL version; add a `transaction()` when a write must be all-or-nothing.

@@ -339,6 +339,8 @@ export function hasReference(value: string): boolean {
 const DATA_PATHS = {
     /** The database: the user's password hash and the signing keys. */
     db: 'db.json',
+    /** The conversations, one JSON file each (docs/conversations.md). */
+    conversations: 'conversations',
     /** The secret that encrypts the private signing keys in the database. Created on first start. */
     keyEncryptionFile: '.key-encryption.key',
     /** The user's generated password, written when the server creates them. Delete it after signing in. */
@@ -509,6 +511,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         dataDir,
         /** The database file. */
         dbFile: path.join(dataDir, DATA_PATHS.db),
+        /** The conversations folder: one file per conversation. */
+        conversationDir: path.join(dataDir, DATA_PATHS.conversations),
         auth: Object.freeze({
             keyEncryptionFile,
             keyEncryptionSecret: secret,

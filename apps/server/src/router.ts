@@ -5,7 +5,7 @@ import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, LOG_STREAMS } from './models/index.ts';
-import { ConfigSaveSchema, ConfigValidateSchema, LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
+import { ConfigSaveSchema, ConfigValidateSchema, ConversationMessageCreateSchema, ConversationUpdateSchema, IdParamSchema, LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
@@ -64,6 +64,14 @@ export class Routes {
         authed.get('/system/config', this.config.get);
         authed.post('/system/config/validate', this.config.validate);
         authed.put('/system/config', this.config.save);
+        // Conversations (docs/conversations.md).
+        authed.get('/assistant/conversation', this.conversation.list);
+        authed.post('/assistant/conversation', this.conversation.create);
+        authed.get('/assistant/conversation/:id', this.conversation.get);
+        authed.put('/assistant/conversation/:id', this.conversation.update);
+        authed.delete('/assistant/conversation/:id', this.conversation.delete);
+        authed.post('/assistant/conversation/:id/message', this.conversation.send);
+        authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
 
         return router;
     }
@@ -115,6 +123,49 @@ export class Routes {
         changePassword: async (request: Request, response: Response): Promise<void> => {
             await this.model.auth.changePassword(request.ctx!, request.body);
             response.json({ success: true });
+        }
+    };
+
+    /** The conversations' handlers (docs/conversations.md). */
+    private readonly conversation = {
+        /** GET /assistant/conversation: the summaries, pinned first, then the most recent. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.conversation.list());
+        },
+
+        /** POST /assistant/conversation: `{ text }`. A new conversation with its first message, and the reply (`replyError` when it failed). */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const sent = await this.model.conversation.create(ConversationMessageCreateSchema.parse(request.body));
+            response.status(201).json({ success: true, ...sent });
+        },
+
+        /** GET /assistant/conversation/:id: the conversation and its messages. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.conversation.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /assistant/conversation/:id: `{ title?, pinned? }`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.conversation.update(IdParamSchema.parse(request.params.id), ConversationUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/conversation/:id */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.conversation.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/conversation/:id/message: `{ text }`. Saves it, then the reply (`replyError` when it failed; the message is kept). */
+        send: async (request: Request, response: Response): Promise<void> => {
+            const sent = await this.model.conversation.send(IdParamSchema.parse(request.params.id), ConversationMessageCreateSchema.parse(request.body));
+            response.status(201).json({ success: true, ...sent });
+        },
+
+        /** POST /assistant/conversation/:id/reply: asks again for the reply to the last message. `409` when it already has one. */
+        retry: async (request: Request, response: Response): Promise<void> => {
+            const messages = await this.model.conversation.retry(IdParamSchema.parse(request.params.id));
+            response.status(201).json({ success: true, messages });
         }
     };
 

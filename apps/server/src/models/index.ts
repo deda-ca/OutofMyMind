@@ -8,6 +8,7 @@ import { LogModel } from './log.ts';
 import { BackupModel } from './backup.ts';
 import { MaintenanceModel } from './maintenance.ts';
 import { ConfigModel } from './config.ts';
+import { ConversationModel, EchoResponder } from './conversation.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -16,6 +17,7 @@ export * from './log.ts';
 export * from './backup.ts';
 export * from './maintenance.ts';
 export * from './config.ts';
+export * from './conversation.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -30,6 +32,8 @@ export interface Model {
     maintenance: MaintenanceModel;
     /** Admin → Configuration: the server's config file, read, checked and saved (docs/config-editor.md). */
     config: ConfigModel;
+    /** Conversations with Jarvis (docs/conversations.md). */
+    conversation: ConversationModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -51,6 +55,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         log: new LogModel({ logger: rootLogger, log: config.log }),
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
-        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') })
+        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') }),
+        // The reply is an echo until the model is connected: swap the responder here.
+        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EchoResponder() })
     };
 }

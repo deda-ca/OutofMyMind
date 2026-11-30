@@ -6,6 +6,13 @@ import {
     type ConfigIssue,
     type ConfigSaved,
     type ConfigView,
+    type Conversation,
+    type ConversationMessage,
+    type ConversationMessageCreate,
+    type ConversationSent,
+    type ConversationSummary,
+    type ConversationUpdate,
+    type Id,
     type RestartStarted,
     type MaintenanceView,
     type PasswordChange,
@@ -231,6 +238,23 @@ export default class ApiClient {
         validate: (text: string): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/system/config/validate', { text }),
         /** Saves over the file after a copy. `422 api.config.invalid` with errors, `409 api.config.changed` when the file changed since `version`. */
         save: (text: string, version: string): Promise<ConfigSaved> => this.fetch<ConfigSaved>('PUT', '/system/config', { text, version })
+    };
+
+    /** Conversations with Jarvis (docs/conversations.md). */
+    conversation = {
+        /** The summaries: pinned first, then the most recent. */
+        list: (): Promise<ConversationSummary[]> => this.fetch<ConversationSummary[]>('GET', '/assistant/conversation'),
+        /** The conversation and its messages. `404 api.conversation.notFound` when it doesn't exist. */
+        get: (id: Id): Promise<Conversation> => this.fetch<Conversation>('GET', `/assistant/conversation/${id}`),
+        /** A new conversation with its first message, and the reply. A failed reply is `replyError`, not a thrown error. */
+        create: (input: ConversationMessageCreate): Promise<ConversationSent & { _id: Id }> => this.fetch('POST', '/assistant/conversation', input),
+        /** Renames or pins. */
+        update: (id: Id, input: ConversationUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/conversation/${id}`, input),
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/conversation/${id}`),
+        /** Sends a message, and gets the reply. A failed reply is `replyError`, not a thrown error: the message is kept. */
+        send: (id: Id, input: ConversationMessageCreate): Promise<ConversationSent> => this.fetch<ConversationSent>('POST', `/assistant/conversation/${id}/message`, input),
+        /** Asks again for the reply to the last message. `409 api.conversation.nothingToRetry` when it already has one. */
+        retry: (id: Id): Promise<{ success: true; messages: ConversationMessage[] }> => this.fetch('POST', `/assistant/conversation/${id}/reply`)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

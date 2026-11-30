@@ -63,7 +63,7 @@ export class Server {
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
         // Create the database; it is read when the server starts.
-        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }));
+        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), { conversationDir: this.config.conversationDir });
         // Create the models; they start with the server.
         this.model = createModels(this.config, this.logger, this.db, version);
         // Create the routes.
@@ -124,6 +124,7 @@ export class Server {
         this.model.backup.start();
         this.model.maintenance.start();
         this.model.config.start();
+        this.model.conversation.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -157,6 +158,7 @@ export class Server {
         this.logger.endStreams();
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
+        this.model.conversation.stop();
         this.model.config.stop();
         this.model.maintenance.stop();
         await this.model.backup.stop();

@@ -1,0 +1,47 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { renderMarkdown } from '../src/markdown.ts';
+
+describe('renderMarkdown', () => {
+    it('formats GitHub-style Markdown, keeping single line breaks', () => {
+        const html = renderMarkdown('# Title\n\n**bold** and `code`\nnext line\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- one\n- two\n\n```\nblock\n```');
+        expect(html).toContain('<h1>Title</h1>');
+        expect(html).toContain('<strong>bold</strong>');
+        expect(html).toContain('<code>code</code><br>next line');
+        expect(html).toContain('<table>');
+        expect(html).toContain('<li>one</li>');
+        expect(html).toContain('<pre><code>block');
+    });
+
+    it('removes scripts, event handlers, styles and forms', () => {
+        const html = renderMarkdown('<script>alert(1)</script><b onclick="alert(1)" style="color:red">x</b><style>p{}</style><form><input></form><iframe src="https://example.com"></iframe>');
+        expect(html).not.toMatch(/script|onclick|style|form|input|iframe/i);
+        expect(html).toContain('<b>x</b>');
+    });
+
+    it('drops javascript: links and opens the others in a new tab', () => {
+        expect(renderMarkdown('[bad](javascript:alert(1))')).not.toContain('javascript');
+        expect(renderMarkdown('<a href="javascript:alert(1)">bad</a>')).not.toContain('javascript');
+        const good = renderMarkdown('[good](https://example.com/page)');
+        expect(good).toContain('href="https://example.com/page"');
+        expect(good).toContain('target="_blank"');
+        expect(good).toContain('rel="noopener noreferrer"');
+    });
+
+    it('loads nothing from elsewhere: an image becomes a link, and media and SVG are removed', () => {
+        const markdownImage = renderMarkdown('![a cat](https://example.com/cat.png)');
+        expect(markdownImage).not.toContain('<img');
+        expect(markdownImage).toContain('<a href="https://example.com/cat.png"');
+        expect(markdownImage).toContain('>a cat</a>');
+        const raw = renderMarkdown(
+            '<img src="https://example.com/x.png"><video src="https://example.com/v.mp4"></video><svg><image href="https://example.com/i.png"/></svg><p background="https://example.com/b.png">p</p>'
+        );
+        expect(raw).not.toContain('example.com');
+    });
+
+    it('escapes an image description so it cannot add HTML', () => {
+        const html = renderMarkdown('![<b onmouseover=alert(1)>x</b>](https://example.com/a.png)');
+        expect(html).not.toContain('<b');
+        expect(html).toContain('&lt;b onmouseover=alert(1)&gt;x&lt;/b&gt;</a>');
+    });
+});

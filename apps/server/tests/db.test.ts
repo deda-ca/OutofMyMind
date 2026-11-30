@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
-import type { CryptoKey, Session, User } from '../src/types/index.ts';
+import type { Conversation, ConversationMessage, CryptoKey, Session, User } from '../src/types/index.ts';
 
 let dir: string;
 let file: string;
@@ -27,9 +27,27 @@ afterEach(async () => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const user = (): User => ({ _id: 1, email: 'Ada@Example.com', firstName: 'Ada', lastName: 'L', passwordSalt: 's', passwordHash: 'h', createdAt: new Date('2026-01-01T00:00:00Z'), passwordChangedAt: new Date('2026-01-01T00:00:00Z'), lastLoginAt: null });
+const user = (): User => ({
+    _id: 1,
+    email: 'Ada@Example.com',
+    firstName: 'Ada',
+    lastName: 'L',
+    passwordSalt: 's',
+    passwordHash: 'h',
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    passwordChangedAt: new Date('2026-01-01T00:00:00Z'),
+    lastLoginAt: null
+});
 const key = (id: number): CryptoKey => ({ _id: id, algorithm: 'RS256', publicKey: 'pub', privateKey: 'priv', createdAt: new Date('2026-01-02T00:00:00Z') });
-const session = (id: number, expireAt = new Date(Date.now() + 60_000)): Session => ({ _id: id, _userId: 1, hashId: `hash${id}`, ipAddress: '::1', userAgent: 'ua', createdAt: new Date('2026-01-03T00:00:00Z'), expireAt });
+const session = (id: number, expireAt = new Date(Date.now() + 60_000)): Session => ({
+    _id: id,
+    _userId: 1,
+    hashId: `hash${id}`,
+    ipAddress: '::1',
+    userAgent: 'ua',
+    createdAt: new Date('2026-01-03T00:00:00Z'),
+    expireAt
+});
 const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('the file', () => {
@@ -174,5 +192,120 @@ describe('auth.session', () => {
         await db.disconnect();
         db = await open();
         expect((await db.auth.session.findAll()).map((s) => s._id)).toEqual([1]);
+    });
+});
+
+describe('assistant.conversation', () => {
+    const conversationDir = () => path.join(dir, 'conversations');
+    const conversationFile = (id: number) => path.join(conversationDir(), `${id}.json`);
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 14, minute));
+    const message = (id: number, role: 'user' | 'assistant', text: string, minute: number): ConversationMessage => ({ _id: id, role, text, createdAt: at(minute) });
+    const conversation = (id: number, messages: ConversationMessage[] = [message(id + 1, 'user', 'Hello there', 0)]): Conversation => ({
+        _id: id,
+        title: '',
+        pinned: false,
+        createdAt: at(0),
+        updatedAt: messages.at(-1)?.createdAt ?? at(0),
+        messages
+    });
+
+    it('keeps each conversation in its own file, dates as ISO strings, and reads it back', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        const stored = JSON.parse(fs.readFileSync(conversationFile(100), 'utf8'));
+        expect(stored.messages[0].createdAt).toBe('2026-11-30T14:00:00.000Z');
+        expect((fs.statSync(conversationFile(100)).mode & 0o777).toString(8)).toBe('600');
+        expect(onDisk()).not.toHaveProperty('conversations');
+
+        const found = await db.assistant.conversation.findOne(100);
+        expect(found?.messages[0]?.createdAt).toBeInstanceOf(Date);
+        expect(found).toEqual(conversation(100));
+        expect(await db.assistant.conversation.findOne(999)).toBeNull();
+    });
+
+    it('lists summaries: count, first user message as the preview, cut and on one line', async () => {
+        const long = 'word '.repeat(60);
+        await db.assistant.conversation.insertOne(conversation(100, [message(101, 'assistant', 'Hi', 0), message(102, 'user', `Line one\n\n${long}`, 1)]));
+        const [summary] = await db.assistant.conversation.findAllSummaries();
+        expect(summary).toMatchObject({ _id: 100, title: '', pinned: false, messageCount: 2 });
+        expect(summary!.preview.startsWith('Line one word word')).toBe(true);
+        expect(summary!.preview).toHaveLength(120);
+        expect(summary!.preview.endsWith('…')).toBe(true);
+    });
+
+    it('appends messages, moves updatedAt to the last, and renames and pins', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        expect(await db.assistant.conversation.appendMessages(100, [message(102, 'user', 'More', 5), message(103, 'assistant', 'Sure', 6)])).toBe(true);
+        expect(await db.assistant.conversation.update(100, { title: 'Chat', pinned: true })).toBe(true);
+        const found = await db.assistant.conversation.findOne(100);
+        expect(found?.messages.map((m) => m._id)).toEqual([101, 102, 103]);
+        expect(found?.updatedAt).toEqual(at(6));
+        expect(found).toMatchObject({ title: 'Chat', pinned: true });
+        expect((await db.assistant.conversation.findAllSummaries())[0]).toMatchObject({ title: 'Chat', pinned: true, messageCount: 3, updatedAt: at(6) });
+    });
+
+    it('applies two changes made at once to one conversation, losing neither', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await Promise.all(Array.from({ length: 10 }, (_, i) => db.assistant.conversation.appendMessages(100, [message(200 + i, 'user', `m${i}`, i + 1)])));
+        const found = await db.assistant.conversation.findOne(100);
+        expect(found?.messages.map((m) => m._id)).toEqual([101, ...Array.from({ length: 10 }, (_, i) => 200 + i)]);
+        expect(fs.existsSync(`${conversationFile(100)}.tmp`)).toBe(false);
+    });
+
+    it('answers false for a conversation that does not exist, and writes nothing', async () => {
+        expect(await db.assistant.conversation.update(5, { title: 'x' })).toBe(false);
+        expect(await db.assistant.conversation.appendMessages(5, [message(6, 'user', 'x', 0)])).toBe(false);
+        expect(await db.assistant.conversation.deleteOne(5)).toBe(false);
+        expect(fs.existsSync(conversationDir())).toBe(false);
+    });
+
+    it('refuses a taken id, and a change that would make it invalid', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await expect(db.assistant.conversation.insertOne(conversation(100))).rejects.toThrow(/already/);
+        await expect(db.assistant.conversation.insertOne({ ...conversation(300), title: 'x'.repeat(121) })).rejects.toThrow();
+        expect(fs.existsSync(conversationFile(300))).toBe(false);
+        await expect(db.assistant.conversation.appendMessages(100, [message(102, 'user', 'x'.repeat(32_001), 1)])).rejects.toThrow();
+        expect((await db.assistant.conversation.findOne(100))?.messages).toHaveLength(1);
+    });
+
+    it('hands out copies', async () => {
+        const original = conversation(100);
+        await db.assistant.conversation.insertOne(original);
+        original.messages[0]!.text = 'changed outside';
+        const found = await db.assistant.conversation.findOne(100);
+        found!.title = 'changed too';
+        (await db.assistant.conversation.findAllSummaries())[0]!.title = 'and this';
+        expect(await db.assistant.conversation.findOne(100)).toMatchObject({ title: '', messages: [{ text: 'Hello there' }] });
+        expect((await db.assistant.conversation.findAllSummaries())[0]!.title).toBe('');
+    });
+
+    it('deletes a conversation with its file', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await db.assistant.conversation.insertOne(conversation(200));
+        expect(await db.assistant.conversation.deleteOne(100)).toBe(true);
+        expect(fs.existsSync(conversationFile(100))).toBe(false);
+        expect(await db.assistant.conversation.findOne(100)).toBeNull();
+        expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([200]);
+    });
+
+    it('rebuilds the summaries on a reopen', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await db.assistant.conversation.update(100, { title: 'Kept' });
+        await db.disconnect();
+        db = await open();
+        expect(await db.assistant.conversation.findAllSummaries()).toEqual([expect.objectContaining({ _id: 100, title: 'Kept', messageCount: 1 })]);
+    });
+
+    it('leaves out a damaged or mismatched file, leaves it as it is, and still starts', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await db.disconnect();
+        fs.writeFileSync(conversationFile(200), '{ not json');
+        fs.writeFileSync(conversationFile(300), JSON.stringify({ _id: 300, title: '' }));
+        fs.writeFileSync(conversationFile(400), fs.readFileSync(conversationFile(100)));
+        fs.writeFileSync(path.join(conversationDir(), 'notes.txt'), 'ignored');
+        fs.writeFileSync(`${conversationFile(500)}.tmp`, 'ignored');
+        db = await open();
+        expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([100]);
+        expect(await db.assistant.conversation.update(200, { title: 'x' })).toBe(false);
+        expect(fs.readFileSync(conversationFile(200), 'utf8')).toBe('{ not json');
     });
 });

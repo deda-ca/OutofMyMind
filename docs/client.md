@@ -11,7 +11,7 @@ The Jarvis web client lives in `apps/client`: a single-page Vue app. Layout, com
 | [Bootstrap](https://getbootstrap.com/) 6      | Layout, components, utilities. **Currently an alpha** (`6.0.0-alpha.2`, the `next` tag). |
 | [Font Awesome Free](https://fontawesome.com/) | Icons. One icon set; don't add another.                    |
 
-Those four are the whole UI stack. No Vue plugins, no component wrappers (Bootstrap-for-Vue, the Font Awesome Vue components), no extra icon, CSS or utility packages. Write the rest in the app. Vite and `@vitejs/plugin-vue` are dev tools and add nothing at runtime; `vue-tsc` typechecks `.vue` files.
+Those four are the whole UI stack, with one exception: messages are Markdown, formatted by **[marked](https://marked.js.org/)** and cleaned by **[DOMPurify](https://github.com/cure53/DOMPurify)** (`markdown.ts`, `components/MarkdownText.vue`; see [Conversations → Markdown](conversations.md#markdown)). Neither has dependencies of its own. No Vue plugins, no component wrappers (Bootstrap-for-Vue, the Font Awesome Vue components), no extra icon, CSS or utility packages. Write the rest in the app. Vite and `@vitejs/plugin-vue` are dev tools and add nothing at runtime; `vue-tsc` typechecks `.vue` files.
 
 Vite serves the app at `https://localhost:6081` (HTTPS when the server's certificate exists in `.data/tls/`) and proxies `/api` to the server on port 6080.
 
@@ -36,6 +36,7 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | `pages/system/common/restart.ts`, `RestartStatus.vue` | Restart server, on Maintenance and Configuration. See [Restart](restart.md). |
 | `api/index.ts`, `api/errors.ts`       | The shared `ApiClient`, and `errorMessage(error)` (an API error as a translated sentence).        |
 | `i18n/`                               | The catalogs and `t()`. See below.                                                                |
+| `markdown.ts`, `components/MarkdownText.vue` | Markdown to safe HTML, and the component that shows it. |
 | `theme.ts`, `icons.ts`, `version.ts`  | Light/dark theme; the icon of each screen; `appVersion` and `appBuild` injected by Vite.          |
 | `tests/`                              | Vitest tests for the logic in plain `.ts` files.                                                  |
 

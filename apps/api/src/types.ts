@@ -338,3 +338,59 @@ export class ApiError extends Error {
         this.id = body.id;
     }
 }
+
+/** Who wrote a message: the user, or Jarvis (docs/conversations.md). */
+export type ConversationRole = 'user' | 'assistant';
+
+/** One message: its text as written (Markdown). The time is an ISO string. */
+export interface ConversationMessage {
+    _id: Id;
+    role: ConversationRole;
+    text: string;
+    createdAt: string;
+}
+
+/** A conversation with all its messages (`GET /assistant/conversation/:id`). */
+export interface Conversation {
+    _id: Id;
+    /** Empty until named: show the first message instead. */
+    title: string;
+    pinned: boolean;
+    createdAt: string;
+    /** When its last message was added, or it was renamed. */
+    updatedAt: string;
+    messages: ConversationMessage[];
+}
+
+/** A conversation in the list (`GET /assistant/conversation`): no messages. */
+export interface ConversationSummary {
+    _id: Id;
+    title: string;
+    pinned: boolean;
+    createdAt: string;
+    updatedAt: string;
+    messageCount: number;
+    /** The first message from the user, on one line and cut; empty when there is none. */
+    preview: string;
+}
+
+/** Body of `POST /assistant/conversation` and `POST /assistant/conversation/:id/message`. */
+export interface ConversationMessageCreate {
+    text: string;
+}
+
+/** Body of `PUT /assistant/conversation/:id`: a rename or a pin. */
+export interface ConversationUpdate {
+    title?: string;
+    pinned?: boolean;
+}
+
+/**
+ * What sending a message returns: the messages saved (the user's, then the reply). When the reply failed, only the user's
+ * message, and `replyError`, the error's key: the message is kept, and `retry` asks for the reply again.
+ */
+export interface ConversationSent {
+    success: true;
+    messages: ConversationMessage[];
+    replyError?: string;
+}

@@ -15,10 +15,16 @@ import { SECTIONS } from './pages/sections.ts';
  * the placeholder. Load a page lazily: `'assistant-skill': () => import('./pages/assistant/SkillPage.vue')`.
  */
 const PAGES: Record<string, Component | (() => Promise<Component>)> = {
+    'assistant-conversation': () => import('./pages/assistant/ConversationPage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
     'system-log': () => import('./pages/system/LogPage.vue'),
     'system-config': () => import('./pages/system/ConfigPage.vue'),
     'system-maintenance': () => import('./pages/system/MaintenancePage.vue')
+};
+
+/** Params after a screen's path, by route name: a conversation's id (none: a new conversation). */
+const PARAMS: Record<string, string> = {
+    'assistant-conversation': '/:id(\\d+)?'
 };
 
 declare module 'vue-router' {
@@ -47,7 +53,7 @@ export const router = createRouter({
                 // A screen for each item in the side menu: its page from PAGES, or the placeholder until it's built.
                 ...SECTIONS.flatMap((section) =>
                     section.items.map((item) => ({
-                        path: item.path.slice(1),
+                        path: item.path.slice(1) + (PARAMS[item.name] ?? ''),
                         name: item.name,
                         component: PAGES[item.name] ?? PlaceholderPage,
                         meta: { title: item.label, icon: item.icon }

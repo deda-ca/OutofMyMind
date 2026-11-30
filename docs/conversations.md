@@ -1,6 +1,6 @@
 # Conversations
 
-> **Status: specification, agreed.** Nothing here is built yet.
+> **Status: built (text only).** The first version described here is in place; [Later](#later) lists what comes next.
 
 Conversations is the screen where you talk to Jarvis. It replaces the **Live** tab of Jarvis v1 (the `main` branch, `apps/client/src/App.vue` and `components/SessionsPanel.vue`), rebuilt on the v2 architecture.
 
@@ -130,13 +130,13 @@ Each conversation is one JSON file, `<data>/conversations/<id>.json`: the whole 
 | ------------------------------- | ------------------------------------------------------------------------------------ |
 | `list()`                        | Summaries: pinned first, then by `updatedAt`, newest first.                          |
 | `get(id)`                       | The conversation and its messages. Throws `api.conversation.notFound` if it is missing. |
-| `create(input)`                 | A new conversation with its first message (as `send`). Returns its `_id` and both messages. There are no empty conversations. |
+| `create(input)`                 | A new conversation with its first message (as `send`, `replyError` included). Returns its `_id` and the messages. There are no empty conversations. |
 | `update(id, input)`             | Rename or pin. Renaming sets `updatedAt`, pinning doesn't, so pinning doesn't move an item to the top of its group. |
 | `delete(id)`                    | Removes it.                                                                          |
 | `retry(id)`                     | Gets the reply to the last message, when it is the user's and has none. Throws `api.conversation.nothingToRetry` otherwise. |
-| `send(id, input)`               | Saves the user's message first, then gets the reply (see below) and saves it. Returns both. If the reply fails, the user's message stays saved and the error is thrown. |
+| `send(id, input)`               | Saves the user's message first, then gets the reply (see below) and saves it. Returns both. If the reply fails, the user's message stays saved, and the answer carries `replyError` (the error's key) instead of the reply: nothing is thrown, since the message was saved. |
 
-`start()` builds the summaries. `stop()` waits for writes that are still in progress.
+The database builds the summaries when it connects, and waits for the writes in progress when it disconnects. Sends and retries to one conversation run one at a time, so each reply follows its own message.
 
 ### Replies
 
@@ -156,22 +156,22 @@ The first version ships `EchoResponder`, which answers with the message quoted i
 | Method & path                         | Body                     | Answer                                              |
 | ------------------------------------- | ------------------------ | --------------------------------------------------- |
 | `GET /assistant/conversation`         |                          | `ConversationSummary[]`                             |
-| `POST /assistant/conversation`        | `{ text }`               | `201 { success: true, _id, messages: [user, assistant] }`: a new conversation, with its first message |
+| `POST /assistant/conversation`        | `{ text }`               | `201 { success: true, _id, messages: [user, assistant] }`: a new conversation, with its first message; `messages: [user], replyError` when the reply failed |
 | `GET /assistant/conversation/:id`     |                          | `Conversation` (with messages)                      |
 | `PUT /assistant/conversation/:id`     | `{ title?, pinned? }`    | `{ success: true }`                                 |
 | `DELETE /assistant/conversation/:id`  |                          | `{ success: true }`                                 |
-| `POST /assistant/conversation/:id/message` | `{ text }`               | `201 { success: true, messages: [user, assistant] }` |
+| `POST /assistant/conversation/:id/message` | `{ text }`               | `201 { success: true, messages: [user, assistant] }`; `messages: [user], replyError` when the reply failed |
 | `POST /assistant/conversation/:id/reply` |                     | `201 { success: true, messages: [assistant] }`: Retry, when the last message is the user's and has no reply |
 
-Sending a message breaks the usual `{ success, _id }` shape on purpose: the client needs the reply, and returning it saves a second request. When replies are streamed, this route becomes the start of the stream and the shape changes with it.
+Sending a message breaks the usual `{ success, _id }` shape on purpose: the client needs the reply, and returning it saves a second request. A failed reply is part of the answer (`replyError`), not an error status, because the message was saved: for a new conversation, the client would otherwise not learn its id. Only Retry fails with an error, since then nothing was saved. When replies are streamed, this route becomes the start of the stream and the shape changes with it.
 
 ### Error keys
 
-`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
+`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." `api.conversation.replyFailed`: the `replyError` for a reply that failed unexpectedly (a responder that throws an `AppError` passes its own key). An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
 
 ## API client
 
-- `apps/api/src/types.ts`: `Conversation`, `ConversationMessage`, `ConversationRole`, `ConversationSummary`, `ConversationUpdate`, `ConversationMessageCreate`, written as plain interfaces with dates as ISO strings.
+- `apps/api/src/types.ts`: `Conversation`, `ConversationMessage`, `ConversationRole`, `ConversationSummary`, `ConversationUpdate`, `ConversationMessageCreate`, `ConversationSent`, written as plain interfaces with dates as ISO strings.
 - `apps/api/src/api.ts`: `conversation = { list, get, create, update, delete, send, retry }`.
 
 ## Client
@@ -213,13 +213,13 @@ The page fills the space between the menu and the panel and never scrolls as a w
 
 ### The page
 
-- **Header**: the conversation's title, rename and delete buttons, and the panel button.
+- **Header**: the conversation's name (cut with an ellipsis when long), rename (a prompt) and delete buttons, and the panel button.
 - **Transcript**: your messages on the right in a subtle bubble, Jarvis's on the left at full width, both formatted as Markdown. A message's time shows in its `title`, and a time divider appears between messages more than 10 minutes apart (as in v1). The transcript stays scrolled to the bottom while you are there. If you scroll up, a **↓ Latest** button appears. An empty conversation shows a short prompt.
 - **Message box**: a `textarea` that grows to about 8 lines and then scrolls, with **Send** beside it. Enter sends, Shift+Enter starts a new line, and Enter during IME composition doesn't send. Send is disabled while the text is blank or a message is being sent. The box keeps focus after sending.
 
 ### The panel: the conversation list
 
-A **New** button, then the conversations, pinned first. **New** only clears the page: a conversation is saved with its first message, so starting one and walking away leaves nothing behind. Each item shows its title (or, in italics, its first message when it has no title) and its time ("14:30" today, "Nov 27" before) with the number of messages. Pin, rename and delete show on hover or focus. Rename edits the title in place (Enter saves, Esc cancels). Delete asks for confirmation in a Bootstrap `dialog`.
+A **New** button, then the conversations, pinned first. **New** only clears the page: a conversation is saved with its first message, so starting one and walking away leaves nothing behind. Each item shows its title (or, in italics, its first message as plain text, without the Markdown marks, when it has no title) and its time ("14:30" today, "Nov 27" before) with the number of messages. Pin, rename and delete show on hover or focus. Rename edits the title in place (Enter saves, Esc cancels). Delete asks for confirmation (`window.confirm`, as the Configuration page does). Deleting the open conversation shows a new one.
 
 ### Sending
 
@@ -227,7 +227,8 @@ A **New** button, then the conversations, pinned first. **New** only clears the 
 2. In a new conversation, the message goes to `POST /assistant/conversation`, which creates the conversation with it. The URL then switches to `/assistant/conversation/<id>` without adding a history entry.
 3. When the answer arrives, the two saved messages replace the temporary ones. The list moves the conversation to the top.
 4. **If your message wasn't saved** (the server couldn't be reached, or refused it), the temporary messages are removed, your text goes back into the box, and `errorMessage(error)` shows above it. Nothing is lost.
-5. **If your message was saved but the reply failed**, your message stays in the transcript, and the error shows below it with a **Retry** button, which asks for the reply again.
+5. **If your message was saved but the reply failed**, your message stays in the transcript, and the error shows below it with a **Retry** button, which asks for the reply again. A conversation opened later whose last message has no reply shows "This message has no reply yet." with Retry.
+6. While a message is on its way, Send is disabled and Enter does nothing; the text stays in the box.
 
 ### Markdown
 
@@ -236,11 +237,11 @@ Messages are formatted with **[marked](https://marked.js.org/)** (Markdown to HT
 - **marked** runs with GitHub-style Markdown (`gfm: true`) and `breaks: true` (a single line break is kept, as people type in chat). Tables, strikethrough and fenced code come with it.
 - **DOMPurify always runs on marked's output**, because marked passes raw HTML through and a reply can quote anything (a web page, a file). Scripts, event handlers, `javascript:` links, `style`, forms and inputs are removed.
 - **Links** get `target="_blank" rel="noopener noreferrer"` from a DOMPurify hook, on its own DOMPurify instance so other uses aren't changed.
-- **Images aren't loaded.** The same hook turns an `<img>` into a link to it, because loading one would reach a remote site from a private assistant.
+- **Nothing is loaded from elsewhere.** A Markdown image is written as a link to it (a marked renderer), and DOMPurify removes `img`, media, embeds, SVG and MathML, and `style`, `srcset`, `background` and `poster` attributes, since loading any of them would reach a remote site from a private assistant.
 - Results are cached by text, as in v1, since the transcript re-renders often.
 - Code blocks, tables, lists and quotes get the small stylesheet from v1, in `<style scoped>`.
 
-These are the first runtime packages outside the four the [client doc](client.md#stack) allows. The client doc will list them as the one exception.
+The [client doc](client.md#stack) lists them as the exception to its UI stack. `tests/markdown.test.ts` checks these rules in `jsdom` (a dev dependency, for that test only).
 
 ### Files
 
@@ -249,22 +250,23 @@ These are the first runtime packages outside the four the [client doc](client.md
 | `pages/assistant/ConversationPage.vue`          | The page: header, transcript, message box; puts the list in `<SidePanel>`. |
 | `pages/assistant/ConversationList.vue`          | The list and its item actions.                                |
 | `pages/assistant/ConversationTranscript.vue`    | The messages, scroll following, ↓ Latest.                     |
-| `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, send, rename, pin, delete), as a module-level `ref`, calling `api.conversation.*`. No Vue, so it can be tested. |
-| `pages/assistant/common/conversation-format.ts` | Sorting, labels, time dividers, the short time format. Tested. |
+| `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, send, retry, rename, pin, delete): `createConversationStore(api.conversation)`, made by the page when it opens. No components, so it is tested with a fake API. |
+| `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format. Tested. |
 | `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache. |
 
 All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go under `api.conversation.*`.
 
 ## Order of work
 
-Built once, in the order of [Adding a module](adding-a-module.md), with no temporary code to throw away:
+It was built once, in the order of [Adding a module](adding-a-module.md), with no temporary code:
 
-1. **Groundwork: areas.** Move the screens and the API routes to their [areas](#paths-follow-the-menus-areas) (`/system/log`, `/api/v1/system/log`, …), with `sections.ts`, `AppLayout`, the text keys, the API client's URLs, their tests and the docs. Add the right-hand panel to the layout. One change, before anything else, with every test passing. **Done.**
-2. **Storage.** `JsonFile` (and `JsonDB` moved onto it, its tests still passing), then the `db.assistant.conversation.*` queries, with tests: round trip, copies, an invalid record refused, a damaged file skipped and left as is, two writes at once, delete, summaries rebuilt on reopen.
-3. **Server.** Types, `ConversationModel` with `EchoResponder`, routes, error keys, `LOG_MODULES`, `start`/`stop` in `server.ts`, with model and route tests.
-4. **API client.** Types, methods, tests.
-5. **Client.** Markdown, then the page, the list and the transcript, with tests for `conversation.ts`, `conversation-format.ts` and the Markdown rules (no scripts or raw HTML, no `javascript:` links, no remote images).
-6. `npm run typecheck && npm test && npm run build`. Update the docs (client layout and the panel, the marked and DOMPurify exception, database: conversation files) and change this doc's status line.
+1. **Groundwork: areas.** The screens and API routes moved to their [areas](#paths-follow-the-menus-areas), and the layout got its right-hand panel.
+2. **Storage.** `JsonFile`, `JsonDB` moved onto it, and the `db.assistant.conversation.*` queries.
+3. **Server.** Types, `ConversationModel` with `EchoResponder`, routes, error keys, `LOG_MODULES`.
+4. **API client.** Types and methods.
+5. **Client.** Markdown, the page, the list and the transcript.
+
+Each step has its tests: `apps/server/tests/json-file.test.ts`, `db.test.ts` (conversations), `models/conversation.test.ts`, `conversation.test.ts` (routes), `apps/api/tests/api.test.ts`, `apps/client/tests/conversation.test.ts`, `markdown.test.ts`, `side-panel.test.ts`.
 
 ## Later
 

@@ -38,7 +38,7 @@ flowchart LR
 | # | Layer          | Where                                       | Responsibility                                                              |
 | - | -------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
 | 1 | Types          | `apps/server/src/types/<domain>.ts`         | Zod schemas; every type is inferred from them. The shape of the data.       |
-| 2 | Data           | `apps/server/src/db/`                       | Where records live: one class, `JsonDB`, with queries like `db.auth.user.findOne(id)`, over one JSON file held in memory and written whole. See [Database](database.md). |
+| 2 | Data           | `apps/server/src/db/`                       | Where records live: one class, `JsonDB`, with queries like `db.auth.user.findOne(id)`, over one JSON file held in memory and written whole, and one file per conversation. See [Database](database.md). |
 | 3 | Model          | `apps/server/src/models/<domain>.ts`        | The rules. Takes parsed input, returns plain objects, throws `AppError`.    |
 | 4 | Routes         | `apps/server/src/router.ts`                 | URLs, validation, calling the model. No rules of its own.                   |
 | 5 | Error keys     | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                          |

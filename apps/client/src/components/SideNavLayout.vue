@@ -51,8 +51,19 @@ const onResize = () => {
     narrow.value = query?.matches ?? false;
 };
 
-onMounted(() => query?.addEventListener('change', onResize));
-onUnmounted(() => query?.removeEventListener('change', onResize));
+/** Escape closes the panel when it covers the page, wherever the focus is. */
+const onKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && panelShown.value && panelNarrow.value) closeNarrowPanel();
+};
+
+onMounted(() => {
+    query?.addEventListener('change', onResize);
+    window.addEventListener('keydown', onKeydown);
+});
+onUnmounted(() => {
+    query?.removeEventListener('change', onResize);
+    window.removeEventListener('keydown', onKeydown);
+});
 
 /** Whether the menu is the icon strip right now. */
 const rail = computed(() => (mode.value == null ? narrow.value : mode.value === 'rail'));
@@ -92,14 +103,7 @@ function toggle() {
         <!-- The page's right-hand panel (side-panel.ts): a page fills it with <SidePanel>. Always in the page, so the
              panel's content can be moved in; hidden while the page has none, or the person closed it. -->
         <div v-if="panelShown && panelNarrow" class="side-panel-backdrop" aria-hidden="true" @click="closeNarrowPanel"></div>
-        <aside
-            id="side-panel"
-            class="side-panel border-start bg-1"
-            :class="{ 'is-narrow': panelNarrow }"
-            :hidden="!panelShown"
-            :aria-label="t('ui.sidePanel.label')"
-            @keydown.esc="closeNarrowPanel"
-        ></aside>
+        <aside id="side-panel" class="side-panel border-start bg-1" :class="{ 'is-narrow': panelNarrow }" :hidden="!panelShown" :aria-label="t('ui.sidePanel.label')"></aside>
     </div>
 </template>
 

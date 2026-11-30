@@ -2,8 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import z from 'zod';
 
-import type { Logger } from '../utility/index.ts';
-import { CryptoKeySchema, SessionSchema, UserSchema, type CryptoKey, type Id, type Session, type User } from '../types/index.ts';
+import { initIdGenerator, type Logger } from '../utility/index.ts';
+import {
+    ConversationSchema,
+    CryptoKeySchema,
+    SessionSchema,
+    UserSchema,
+    summarizeConversation,
+    type Conversation,
+    type ConversationChange,
+    type ConversationMessage,
+    type ConversationSummary,
+    type CryptoKey,
+    type Id,
+    type Session,
+    type User
+} from '../types/index.ts';
+import { JsonFile } from './json-file.ts';
 
 /**
  * Everything in `db.json`, built from the records' own schemas in `types/`. Those schemas do the conversions: an `IsoDate`
@@ -33,10 +48,20 @@ function emptyDb(): DbData {
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
 const copy = <T>(value: T): T => structuredClone(value);
 
+/** A conversation file larger than this logs a warning on each write: full rewrites may need revisiting. */
+export const CONVERSATION_FILE_WARN_BYTES = 1024 * 1024;
+
+/** A conversation's file name: its id. */
+const CONVERSATION_FILE = /^(\d+)\.json$/;
+
 /**
  * The database: one JSON file, `db.json`. All of it is held in memory and every read comes from memory; a change writes the
  * whole file back (to a temporary file renamed over the old one, so a crash mid-write can't leave half a file). There is
  * little in it, so this stays fast.
+ *
+ * Conversations are kept apart, one file each in the conversations folder (`<id>.json`), because they grow: only their
+ * summaries are in memory, and a change rewrites that one conversation's file. A damaged conversation file is logged and
+ * left out, never overwritten, and doesn't stop the server.
  *
  * Queries are grouped by area, then entity, like `db.auth.user.findOne(id)`, and are async so a slower storage could take
  * its place. Records go in and come out as the types in `types/`, and as copies: changing what you got changes nothing
@@ -45,14 +70,22 @@ const copy = <T>(value: T): T => structuredClone(value);
 export class JsonDB {
     /** The file. */
     readonly file: string;
+    /** The conversations folder: one file per conversation. */
+    readonly conversationDir: string;
     private readonly logger: Logger;
+    private readonly store: JsonFile<typeof DbDataSchema>;
     private current: DbData = emptyDb();
-    /** The writes in line: each runs after the one before, so two never overlap. */
-    private writing: Promise<void> = Promise.resolve();
+    /** Every conversation's summary, by id: the list, without reading the files. */
+    private readonly summaries = new Map<Id, ConversationSummary>();
+    /** Each conversation's file, made when first needed, so its writes share one queue. */
+    private readonly conversationFiles = new Map<Id, JsonFile<typeof ConversationSchema>>();
 
-    constructor(file: string, logger: Logger) {
+    /** `conversationDir` defaults to `conversations` beside the file. */
+    constructor(file: string, logger: Logger, options: { conversationDir?: string } = {}) {
         this.file = file;
+        this.conversationDir = options.conversationDir ?? path.join(path.dirname(file), 'conversations');
         this.logger = logger;
+        this.store = new JsonFile(file, DbDataSchema);
     }
 
     /**
@@ -60,31 +93,26 @@ export class JsonDB {
      * never overwritten, so nothing in it is lost.
      */
     async connect(): Promise<void> {
-        let text: string;
+        let data: DbData | null;
         try {
-            text = fs.readFileSync(this.file, 'utf8');
+            data = await this.store.read();
         } catch (error: unknown) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            throw new Error(`The database ${(error as Error).message}. It was left as is.`, { cause: error });
+        }
+        if (data === null) {
             this.logger.info({ file: this.file }, 'No database file; creating it.');
             this.current = emptyDb();
             await this.save();
-            return;
+        } else {
+            this.current = data;
+            this.logger.debug({ file: this.file }, 'Database loaded.');
         }
-        let json: unknown;
-        try {
-            json = JSON.parse(text);
-        } catch (error: unknown) {
-            throw new Error(`The database ${this.file} is not valid JSON: ${(error as Error).message}. It was left as is.`, { cause: error });
-        }
-        const decoded = DbDataSchema.safeDecode(json as z.input<typeof DbDataSchema>);
-        if (!decoded.success) throw new Error(`The database ${this.file} is not valid: ${z.prettifyError(decoded.error)}. It was left as is.`);
-        this.current = decoded.data;
-        this.logger.debug({ file: this.file }, 'Database loaded.');
+        await this.loadConversations();
     }
 
     /** Waits for the writes in line. Call on shutdown. */
     async disconnect(): Promise<void> {
-        await this.writing;
+        await Promise.all([this.store.settled(), ...[...this.conversationFiles.values()].map((file) => file.settled())]);
     }
 
     /** Sign-in: the user, the signing keys and the sessions. */
@@ -167,6 +195,53 @@ export class JsonDB {
         }
     };
 
+    /** The assistant: conversations, one file each (docs/conversations.md). */
+    readonly assistant = {
+        conversation: {
+            /** Every conversation's summary, in no order. */
+            findAllSummaries: async (): Promise<ConversationSummary[]> => copy([...this.summaries.values()]),
+
+            /** The conversation with its messages, read from its file; `null` when there is no such conversation. */
+            findOne: async (id: Id): Promise<Conversation | null> => (this.summaries.has(id) ? this.conversationFile(id).read() : null),
+
+            /** Throws when the id is taken. */
+            insertOne: async (conversation: Conversation): Promise<Id> => {
+                if (this.summaries.has(conversation._id)) throw new Error(`There is a conversation ${conversation._id} already.`);
+                const stored = copy(conversation);
+                const bytes = await this.conversationFile(stored._id).write(stored);
+                this.conversationWritten(stored, bytes);
+                return stored._id;
+            },
+
+            /** Sets the title, the pin or `updatedAt`; `false` when there is no such conversation. */
+            update: async (id: Id, change: ConversationChange): Promise<boolean> =>
+                this.changeConversation(id, (conversation) => {
+                    if (change.title !== undefined) conversation.title = change.title;
+                    if (change.pinned !== undefined) conversation.pinned = change.pinned;
+                    if (change.updatedAt !== undefined) conversation.updatedAt = new Date(change.updatedAt);
+                }),
+
+            /** Adds messages at the end; `updatedAt` becomes the last one's time. `false` when there is no such conversation. */
+            appendMessages: async (id: Id, messages: ConversationMessage[]): Promise<boolean> => {
+                if (messages.length === 0) return this.summaries.has(id);
+                const added = copy(messages);
+                return this.changeConversation(id, (conversation) => {
+                    conversation.messages.push(...added);
+                    conversation.updatedAt = new Date(added[added.length - 1]!.createdAt);
+                });
+            },
+
+            /** Deletes the conversation and its file; `false` when there is no such conversation. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.summaries.has(id)) return false;
+                this.summaries.delete(id);
+                await this.conversationFile(id).delete();
+                this.conversationFiles.delete(id);
+                return true;
+            }
+        }
+    };
+
     /**
      * The one way the data changes: `change` is applied to a copy, the copy is checked against the schema, and only then
      * does it replace the data and get written. A change that would make the data invalid throws and changes nothing, so a
@@ -180,20 +255,70 @@ export class JsonDB {
         await this.save();
     }
 
-    /** Writes the whole file, after any write already in line. The data is read when its turn comes, so it's the latest. */
-    private save(): Promise<void> {
-        const run = this.writing.then(() => this.write());
-        // The next write waits for this one, whether or not it worked.
-        this.writing = run.catch(() => undefined);
-        return run;
+    /** Writes the whole file, after any write already in line. */
+    private async save(): Promise<void> {
+        await this.store.write(this.current);
     }
 
-    private async write(): Promise<void> {
-        const text = JSON.stringify(DbDataSchema.encode(this.current), null, 4) + '\n';
-        const temp = `${this.file}.tmp`;
-        await fs.promises.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-        // The file holds the password hash and the signing key: the owner only.
-        await fs.promises.writeFile(temp, text, { mode: 0o600 });
-        await fs.promises.rename(temp, this.file);
+    /**
+     * Reads every conversation file once, for the summaries. A file that can't be read, isn't valid, or whose record isn't
+     * the id in its name is logged and left out (and left as it is). Ids continue after the largest found.
+     */
+    private async loadConversations(): Promise<void> {
+        this.summaries.clear();
+        this.conversationFiles.clear();
+        let names: string[];
+        try {
+            names = await fs.promises.readdir(this.conversationDir);
+        } catch (error: unknown) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+            throw error;
+        }
+        let maxId = 0;
+        for (const name of names) {
+            const id = Number(CONVERSATION_FILE.exec(name)?.[1] ?? NaN);
+            if (!Number.isSafeInteger(id) || id <= 0) continue;
+            try {
+                const conversation = await this.conversationFile(id).read();
+                if (conversation === null) continue;
+                if (conversation._id !== id) throw new Error(`it holds conversation ${conversation._id}, not ${id}`);
+                this.summaries.set(id, summarizeConversation(conversation));
+                maxId = Math.max(maxId, id, ...conversation.messages.map((message) => message._id));
+            } catch (error: unknown) {
+                this.conversationFiles.delete(id);
+                this.logger.error({ file: path.join(this.conversationDir, name), err: error }, 'A conversation file could not be read; it is left out, and left as it is.');
+            }
+        }
+        initIdGenerator(maxId);
+        this.logger.debug({ count: this.summaries.size }, 'Conversations loaded.');
+    }
+
+    /** A conversation's file (one per conversation, so its writes share a queue). */
+    private conversationFile(id: Id): JsonFile<typeof ConversationSchema> {
+        let file = this.conversationFiles.get(id);
+        if (!file) {
+            file = new JsonFile(path.join(this.conversationDir, `${id}.json`), ConversationSchema);
+            this.conversationFiles.set(id, file);
+        }
+        return file;
+    }
+
+    /** After a conversation is written: keeps its summary, and warns when its file has grown large. */
+    private conversationWritten(conversation: Conversation, bytes: number): void {
+        this.summaries.set(conversation._id, summarizeConversation(conversation));
+        if (bytes > CONVERSATION_FILE_WARN_BYTES) this.logger.warn({ conversationId: conversation._id, bytes }, 'A conversation file is over 1 MB; every change rewrites it.');
+    }
+
+    /** Changes a stored conversation (read, changed and written in its file's queue). `false` when there is no such conversation. */
+    private async changeConversation(id: Id, change: (conversation: Conversation) => void): Promise<boolean> {
+        if (!this.summaries.has(id)) return false;
+        let changed: Conversation | undefined;
+        const bytes = await this.conversationFile(id).update((conversation) => {
+            change(conversation);
+            changed = conversation;
+        });
+        if (bytes === null || !changed) return false;
+        this.conversationWritten(changed, bytes);
+        return true;
     }
 }

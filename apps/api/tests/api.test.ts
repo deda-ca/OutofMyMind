@@ -293,3 +293,33 @@ describe('config', () => {
         await expect(client().config.save('{}', 'old')).rejects.toMatchObject({ statusCode: 409, key: 'api.config.changed' });
     });
 });
+
+describe('conversation', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken((call) => json(call.method === 'GET' ? [] : { success: true, messages: [] }));
+        const api = client();
+        await api.conversation.list();
+        await api.conversation.get(5);
+        await api.conversation.create({ text: 'Hi' });
+        await api.conversation.update(5, { title: 'Named', pinned: true });
+        await api.conversation.delete(5);
+        await api.conversation.send(5, { text: 'More' });
+        await api.conversation.retry(5);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/conversation`, undefined],
+            ['GET', `${BASE}/assistant/conversation/5`, undefined],
+            ['POST', `${BASE}/assistant/conversation`, JSON.stringify({ text: 'Hi' })],
+            ['PUT', `${BASE}/assistant/conversation/5`, JSON.stringify({ title: 'Named', pinned: true })],
+            ['DELETE', `${BASE}/assistant/conversation/5`, undefined],
+            ['POST', `${BASE}/assistant/conversation/5/message`, JSON.stringify({ text: 'More' })],
+            ['POST', `${BASE}/assistant/conversation/5/reply`, undefined]
+        ]);
+    });
+
+    it('throws a missing conversation as its key', async () => {
+        withToken(() => json({ statusCode: 404, key: 'api.conversation.notFound' }, 404));
+        await expect(client().conversation.get(9)).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
+    });
+});

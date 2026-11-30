@@ -32,6 +32,11 @@ export default {
             restarting: 'The server is already restarting.',
             wouldNotStart: 'Not restarted: the server would not start with its configuration as it is. {error}'
         },
+        conversation: {
+            notFound: 'That conversation no longer exists.',
+            nothingToRetry: 'There is no message waiting for a reply.',
+            replyFailed: 'Jarvis could not reply. Your message is saved: try again.'
+        },
         config: {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
             changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
@@ -232,6 +237,37 @@ export default {
             copy: 'Copy JSON',
             copied: 'Copied.',
             close: 'Close'
+        }
+    },
+    assistant: {
+        conversation: {
+            listTitle: 'Conversations',
+            newButton: 'New',
+            newTitle: 'Start a new conversation',
+            new: 'New conversation',
+            untitled: 'Untitled',
+            noConversations: 'No conversations yet.',
+            messageCount: '{count} messages',
+            messageCountOne: '1 message',
+            pin: 'Pin to the top',
+            unpin: 'Unpin',
+            rename: 'Rename',
+            nameLabel: 'Conversation name',
+            delete: 'Delete',
+            deleteConfirm: 'Delete “{name}”? This can’t be undone.',
+            loading: 'Loading…',
+            start: 'Ask Jarvis anything. Your messages and the replies are formatted as Markdown.',
+            you: 'You',
+            jarvis: 'Jarvis',
+            sending: 'Sending…',
+            thinking: 'Jarvis is thinking…',
+            noReply: 'This message has no reply yet.',
+            retry: 'Retry',
+            latest: 'Latest',
+            messageLabel: 'Message to Jarvis',
+            placeholder: 'Message Jarvis…',
+            send: 'Send',
+            hint: 'Enter sends, Shift+Enter adds a line.'
         }
     }
 } as const;
