@@ -1,6 +1,6 @@
 # Engines and models
 
-> **Status: decided, being built.** Step 1 of the [order of work](#order-of-work) is under way. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
+> **Status: being built.** Step 1 of the [order of work](#order-of-work) (engines: file, processes, routes, screen) is built; step 2 is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
 
 Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are defined in **one hand-edited JSON file**. There is no editor at first.
 
@@ -236,7 +236,7 @@ Read from `~/Programs/AI/audio.cpp` (`app/server/api.md`, `model_specs/qwen3_*.j
 - **Speech-to-text:** `POST /v1/audio/transcriptions` (multipart `file`, `model`), OpenAI-compatible. With `stream=true` and a `mode: "streaming"` model it answers in SSE: `transcript.text.delta` events, then `transcript.text.done`. Qwen3-ASR wants mono 16 kHz; the client records it that way (see [Voice](#voice)).
 - **Live speech-to-text:** `POST /v1/audio/transcriptions/live` takes raw PCM as a chunked request body while it answers, for text that appears while you are still talking. A **browser can't send that** (fetch can't stream a request body over HTTP/1.1), so it needs Jarvis in the middle: browser → WebSocket → Jarvis → chunked request → audio.cpp. That is [Later](#later); the MVP sends the recording when you let go of the button.
 - **Text-to-speech:** `POST /v1/audio/speech` (`model`, `input`, plus model options such as `language`, `instruction`, `voice_ref`, a voice preset). By default it returns a WAV. With a `mode: "streaming"` model and `"response_format": "pcm", "stream_format": "sse"`, it streams `speech.audio.delta` events (base64 PCM) and `speech.audio.done`, so playback starts before the sentence is finished.
-- **Models.** `GET /v1/models` lists the configured ids. **To check:** whether each entry says which task it does. If it doesn't, the `task` declared on `models` in `engines.jsonc` is what tells Jarvis which is the ear and which is the voice; the `voice` settings name them explicitly anyway.
+- **Models.** `GET /v1/models` lists the configured ids, each with its `task` (`asr`, `tts`), `mode`, `family` and `loaded` (checked on the running server). Jarvis reads `asr` as speech-to-text and `tts` as text-to-speech; a `task` declared on `models` in `engines.jsonc` wins.
 - **Health.** `GET /health` → `{ status: "ok", models, version, … }`. With `lazy_load`, models load on first use, so the first sentence spoken after a start is slower.
 - **One job at a time.** Without `--parallel-jobs`, a model busy with one request answers `503` to another, after `busy_timeout_ms`. Jarvis sends speech requests one after another, never in parallel (see [Voice](#voice)).
 
@@ -267,7 +267,9 @@ interface EngineView {
     id: string; name: string; kind: EngineKind;
     managed: boolean;                 // has a command
     status: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unreachable';
-    pid: number | null; startedAt: Date | null; exitCode: number | null;
+    elsewhere: boolean;               // stopped as far as Jarvis knows, but its URL answers: started outside Jarvis
+    outdated: boolean;                // running with what the file no longer says
+    pid: number | null; startedAt: Date | null; exitCode: number | null; error: string | null;
     urls: { openai: string; anthropic?: string };   // through the gateway when it's on: http://jarvis:6081/llama/v1, http://jarvis:6081/llama
     directUrls: { openai: string; anthropic?: string }; // the engine itself: http://127.0.0.1:7001/v1, http://127.0.0.1:7001
     models: EngineModelInfo[];        // last known: discovered, or declared
@@ -277,16 +279,17 @@ interface EngineModelInfo {
     ref: string;                      // "llama/qwen3-8b"
     id: string;                       // "qwen3-8b"
     name: string;
-    task: 'chat' | 'stt' | 'tts';     // declared on `models`, else from the kind (chat kinds: chat)
-    loaded?: boolean;                 // llama.cpp router reports it
+    task: 'chat' | 'stt' | 'tts' | null; // declared on `models`, else reported (audio.cpp's `task`), else the kind's (chat kinds: chat)
+    state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;    // llama.cpp's router and Basalt: `status.value`; audio.cpp: `loaded`
     source: 'engine' | 'file';
 }
 ```
 
 | Method | Does |
 | ------ | ---- |
-| `list()` | Every engine with its status and last-known models. |
-| `start(id)` / `stop(id)` | Throws `api.engine.notFound`, `api.engine.unmanaged`, `api.engine.alreadyRunning`, or `api.engine.portInUse` (something else answers on `url` already). |
+| `start()` / `stop()` | The model's own lifecycle: read the file, take back recorded engines, start the `autoStart` ones, watch them; stop watching (and the engines, with `stopOnExit`). |
+| `list()` | Every engine with its status and models. A running engine's models are asked for when older than 10 s; an engine Jarvis doesn't have running is health-checked when older than 5 s (an unmanaged one is `running` or `unreachable`; a stopped one that answers is `elsewhere`). |
+| `startEngine(id)` / `stopEngine(id)` | Throws `api.engine.notFound`, `api.engine.unmanaged`, `api.engine.alreadyRunning`, `api.engine.notRunning`, `api.engine.portInUse` (something else answers on `url` already), or `api.engine.startFailed` (no such command). |
 | `log(id, after)` | The engine's log file from byte `after` on (at most 256 KB at a time), as lines, and the new offset. The first call (`after` absent) gets the last 64 KB. |
 | `reload()` | Reads the file again. Returns the issues. A running engine keeps running with its old command until it is restarted. Removing an engine from the file stops it. |
 | `catalog()` | Asks every running engine for `GET /v1/models` (2 s timeout, results cached for 10 s) and combines them with the declared models of stopped engines. |
@@ -303,7 +306,7 @@ Jarvis can stop, crash or restart (and under `npm run dev`, `node --watch` resta
 - **Detached, with output to a file.** Each engine is spawned with `detached: true` (its own session and process group, so Ctrl+C in Jarvis's terminal doesn't reach it), stdin closed, and stdout and stderr opened on **`<dataDir>/logs/engines/<id>.log`**. Nothing connects it to Jarvis's process, so it doesn't die with it (an engine writing into a closed pipe would). Each start moves the previous log to `<id>.1.log`. The Engines screen reads the file, so the output is there across restarts too.
 - **Jarvis records what it started**, in `db.json` (`db.ai.engine`): `{ id, pid, startTime, spec, startedAt }` per running engine. `startTime` is the process's start time from `/proc/<pid>/stat`, so a PID reused by another program after a reboot is never mistaken for the engine. `spec` is a hash of the command, arguments, working folder and environment.
 - **At start-up Jarvis takes its engines back.** For each record: if the process is alive and its start time matches, the engine is **adopted**. It is `running` (or `starting` until `/health` answers), and Stop works as for one started in this run. If its `spec` no longer matches `engines.jsonc`, it is shown as **outdated** ("restart to apply"). An engine whose entry was removed from the file is stopped. A record whose process is gone is dropped. Then the `autoStart` engines that aren't running are started.
-- **Port already in use.** Starting an engine whose `url` already answers, and which Jarvis didn't record, fails with `api.engine.portInUse` instead of starting a second copy.
+- **Port already in use.** Starting an engine whose `url` already answers, and which Jarvis didn't record, fails with `api.engine.portInUse` instead of starting a second copy. The list shows such an engine as **Running outside Jarvis** (`elsewhere`), with the models it reports, so a copy started by hand or by the old GUI is visible: stop that copy to manage it from Jarvis.
 - **When Jarvis stops**, the engines are stopped only when `ai.engines.stopOnExit` is on (in `config.jsonc`). Its default is **off in `development`** (saving a file doesn't touch the engines) and **on otherwise** (a shutdown or **Restart server** stops everything, and the `autoStart` engines come back). Either way, a crash leaves them running, and the next start adopts them.
 - **Linux only** for adoption (`/proc`). Elsewhere, a recorded engine that is still alive is adopted by PID alone.
 
@@ -460,7 +463,7 @@ Engines                                  engines.jsonc  [Reload]
 
 Each step is complete and tested before the next, from the server to the API to the client. **Steps 1 to 5 are the [MVP](#mvp).**
 
-1. **Engines: file, processes, routes, screen.** The `engines.jsonc` schema and loader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
+1. ✅ **Engines: file, processes, routes, screen.** The `engines.jsonc` schema and loader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
 2. **Streamed replies.** `catalog()`, `chat()` streaming, the streaming `Responder`, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation.send` with `onDelta`. Tests: deltas arrive in order, the reply is saved at `done`, Stop saves a partial reply and cancels the engine's request, each error key.
 3. **Jarvis speaks.** `speak()`, the sentence cutter and the text clean-up (both pure functions, well tested), `audio` events in the stream, the speaker toggle, Web Audio playback. Tests: sentence cutting on tricky text, speech requests never overlap, Stop ends the speech.
 4. **You speak.** The `AudioWorklet` recorder and WAV encoder, `POST /assistant/voice/transcribe`, `transcribe()`, the microphone button. Tests: the WAV header and down-sampling, the route against the fake engine, empty transcripts.

@@ -12,6 +12,9 @@ import {
     type ConversationSent,
     type ConversationSummary,
     type ConversationUpdate,
+    type EngineListView,
+    type EngineLogView,
+    type EngineReloaded,
     type Id,
     type RestartStarted,
     type MaintenanceView,
@@ -255,6 +258,20 @@ export default class ApiClient {
         send: (id: Id, input: ConversationMessageCreate): Promise<ConversationSent> => this.fetch<ConversationSent>('POST', `/assistant/conversation/${id}/message`, input),
         /** Asks again for the reply to the last message. `409 api.conversation.nothingToRetry` when it already has one. */
         retry: (id: Id): Promise<{ success: true; messages: ConversationMessage[] }> => this.fetch('POST', `/assistant/conversation/${id}/reply`)
+    };
+
+    /** The AI engines (docs/engines.md). */
+    engine = {
+        /** The engines file, its problems, and every engine with its status and models. */
+        list: (): Promise<EngineListView> => this.fetch<EngineListView>('GET', '/ai/engine'),
+        /** Reads the engines file again. Invalid: the issues say why, and the engines stay as they were. */
+        reload: (): Promise<EngineReloaded> => this.fetch<EngineReloaded>('POST', '/ai/engine/reload'),
+        /** Starts an engine; it is `starting` until it answers. `409 api.engine.portInUse`, `api.engine.alreadyRunning`, … */
+        start: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/start`),
+        /** Stops an engine; resolves once it has exited. */
+        stop: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/stop`),
+        /** The engine's output from `after` on; without it, its end. */
+        log: (id: string, after?: number): Promise<EngineLogView> => this.fetch<EngineLogView>('GET', `/ai/engine/${encodeURIComponent(id)}/log`, undefined, { query: definedOnly({ after }) })
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

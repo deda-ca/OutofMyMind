@@ -394,3 +394,85 @@ export interface ConversationSent {
     messages: ConversationMessage[];
     replyError?: string;
 }
+
+/** What an engine is (docs/engines.md, Kinds). */
+export type EngineKind = 'openai' | 'llamacpp' | 'basalt' | 'audiocpp';
+
+/** Where an engine is in its life. `unreachable`: an engine Jarvis doesn't start that isn't answering. */
+export type EngineStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unreachable';
+
+/** What a model is for: chat, speech-to-text or text-to-speech. */
+export type ModelTask = 'chat' | 'stt' | 'tts';
+
+/** A model on an engine. */
+export interface EngineModelInfo {
+    /** `<engine>/<model>`. */
+    ref: string;
+    id: string;
+    name: string;
+    task: ModelTask | null;
+    /** What the engine says about it; null when it doesn't. */
+    state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
+    /** `engine`: reported by the running engine. `file`: declared in the engines file. */
+    source: 'engine' | 'file';
+}
+
+/** An engine's base URLs: OpenAI (`…/v1`) and, when it serves it, Anthropic. */
+export interface EngineUrls {
+    openai: string;
+    anthropic: string | null;
+}
+
+/** One engine, as the Engines screen sees it. `startedAt` is an ISO string. */
+export interface EngineView {
+    id: string;
+    name: string;
+    kind: EngineKind;
+    /** Jarvis starts and stops it (it has a command). */
+    managed: boolean;
+    autoStart: boolean;
+    status: EngineStatus;
+    /** Stopped as far as Jarvis knows, but its URL answers: a copy started outside Jarvis. */
+    elsewhere: boolean;
+    /** Running with what the file no longer says: restart to apply. */
+    outdated: boolean;
+    pid: number | null;
+    startedAt: string | null;
+    /** Why it failed: an i18n key. */
+    error: string | null;
+    exitCode: number | null;
+    urls: EngineUrls;
+    directUrls: EngineUrls;
+    models: EngineModelInfo[];
+}
+
+/** A problem with the engines file, by path (`''`: the whole file). */
+export interface EngineFileIssue {
+    path: string;
+    message: string;
+    level: 'error' | 'warning';
+}
+
+/** `GET /ai/engine`: the engines file, its problems, and every engine. */
+export interface EngineListView {
+    file: string;
+    exists: boolean;
+    issues: EngineFileIssue[];
+    defaultModel: string | null;
+    engines: EngineView[];
+}
+
+/** `GET /ai/engine/:id/log`: the log from an offset on. */
+export interface EngineLogView {
+    text: string;
+    /** Where the next read starts: pass it as `after`. */
+    offset: number;
+    /** The log started over (a new start) since `after`: replace what is shown. */
+    reset: boolean;
+}
+
+/** `POST /ai/engine/reload`: the file's problems now. */
+export interface EngineReloaded {
+    success: true;
+    issues: EngineFileIssue[];
+}

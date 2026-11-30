@@ -9,6 +9,7 @@ import { BackupModel } from './backup.ts';
 import { MaintenanceModel } from './maintenance.ts';
 import { ConfigModel } from './config.ts';
 import { ConversationModel, EchoResponder } from './conversation.ts';
+import { EngineModel } from './engine.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -18,6 +19,7 @@ export * from './backup.ts';
 export * from './maintenance.ts';
 export * from './config.ts';
 export * from './conversation.ts';
+export * from './engine.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -34,6 +36,8 @@ export interface Model {
     config: ConfigModel;
     /** Conversations with Jarvis (docs/conversations.md). */
     conversation: ConversationModel;
+    /** The AI engines: the engines file, starting and stopping them, their models and logs (docs/engines.md). */
+    engine: EngineModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -57,6 +61,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
         config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') }),
         // The reply is an echo until the model is connected: swap the responder here.
-        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EchoResponder() })
+        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EchoResponder() }),
+        engine: new EngineModel({ config: config.ai.engines, db, logger: log('Engine') })
     };
 }

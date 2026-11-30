@@ -125,6 +125,8 @@ export class Server {
         this.model.maintenance.start();
         this.model.config.start();
         this.model.conversation.start();
+        // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
+        await this.model.engine.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -158,6 +160,8 @@ export class Server {
         this.logger.endStreams();
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
+        // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
+        await this.model.engine.stop();
         this.model.conversation.stop();
         this.model.config.stop();
         this.model.maintenance.stop();

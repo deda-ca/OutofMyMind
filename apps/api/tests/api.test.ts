@@ -323,3 +323,31 @@ describe('conversation', () => {
         await expect(client().conversation.get(9)).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
     });
 });
+
+describe('engine', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and query', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.engine.list();
+        await api.engine.reload();
+        await api.engine.start('basalt');
+        await api.engine.stop('basalt');
+        await api.engine.log('basalt');
+        await api.engine.log('basalt', 120);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/ai/engine`, undefined],
+            ['POST', `${BASE}/ai/engine/reload`, undefined],
+            ['POST', `${BASE}/ai/engine/basalt/start`, undefined],
+            ['POST', `${BASE}/ai/engine/basalt/stop`, undefined],
+            ['GET', `${BASE}/ai/engine/basalt/log`, undefined],
+            ['GET', `${BASE}/ai/engine/basalt/log?after=120`, undefined]
+        ]);
+    });
+
+    it('throws a taken port as its key', async () => {
+        withToken(() => json({ statusCode: 409, key: 'api.engine.portInUse', params: { name: 'Basalt', url: 'http://127.0.0.1:5554' } }, 409));
+        await expect(client().engine.start('basalt')).rejects.toMatchObject({ statusCode: 409, key: 'api.engine.portInUse' });
+    });
+});

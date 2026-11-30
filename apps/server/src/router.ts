@@ -5,7 +5,17 @@ import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, LOG_STREAMS } from './models/index.ts';
-import { ConfigSaveSchema, ConfigValidateSchema, ConversationMessageCreateSchema, ConversationUpdateSchema, IdParamSchema, LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
+import {
+    ConfigSaveSchema,
+    ConfigValidateSchema,
+    ConversationMessageCreateSchema,
+    ConversationUpdateSchema,
+    EngineIdParamSchema,
+    EngineLogQuerySchema,
+    IdParamSchema,
+    LogQuerySchema,
+    LogStreamQuerySchema
+} from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
@@ -72,6 +82,12 @@ export class Routes {
         authed.delete('/assistant/conversation/:id', this.conversation.delete);
         authed.post('/assistant/conversation/:id/message', this.conversation.send);
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
+        // The AI engines (docs/engines.md).
+        authed.get('/ai/engine', this.engine.list);
+        authed.post('/ai/engine/reload', this.engine.reload);
+        authed.post('/ai/engine/:id/start', this.engine.start);
+        authed.post('/ai/engine/:id/stop', this.engine.stop);
+        authed.get('/ai/engine/:id/log', this.engine.log);
 
         return router;
     }
@@ -123,6 +139,38 @@ export class Routes {
         changePassword: async (request: Request, response: Response): Promise<void> => {
             await this.model.auth.changePassword(request.ctx!, request.body);
             response.json({ success: true });
+        }
+    };
+
+    /** The engines' handlers (docs/engines.md). */
+    private readonly engine = {
+        /** GET /ai/engine: the engines file, its problems, and every engine with its status and models. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.list());
+        },
+
+        /** POST /ai/engine/reload: reads the engines file again. */
+        reload: async (_request: Request, response: Response): Promise<void> => {
+            const issues = await this.model.engine.reload();
+            response.json({ success: true, issues });
+        },
+
+        /** POST /ai/engine/:id/start: returns once its process runs; it is `starting` until it answers. */
+        start: async (request: Request, response: Response): Promise<void> => {
+            await this.model.engine.startEngine(EngineIdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /ai/engine/:id/stop: returns once it has exited. */
+        stop: async (request: Request, response: Response): Promise<void> => {
+            await this.model.engine.stopEngine(EngineIdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** GET /ai/engine/:id/log?after=<offset>: the engine's output from an offset on (without one, its end). */
+        log: async (request: Request, response: Response): Promise<void> => {
+            const { after } = EngineLogQuerySchema.parse(request.query);
+            response.json(await this.model.engine.log(EngineIdParamSchema.parse(request.params.id), after));
         }
     };
 

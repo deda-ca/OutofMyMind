@@ -5,3 +5,4 @@ export * from './instance-lock.ts';
 export * from './id.ts';
 export * from './jwt.ts';
 export * from './build.ts';
+export * from './process.ts';

@@ -41,6 +41,16 @@ export default {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
             changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
             noFile: 'The server has no config file to edit.'
+        },
+        engine: {
+            notFound: 'There is no engine "{id}" in the engines file.',
+            unmanaged: '{name} has no command in the engines file: Jarvis only talks to it, and cannot start or stop it.',
+            alreadyRunning: '{name} is already running.',
+            notRunning: '{name} is not running.',
+            portInUse: 'Something is already answering at {url}. Stop it, or give {name} another port.',
+            startFailed: '{name} could not be started: {reason}',
+            startTimeout: 'It did not answer its health check in time, so it was stopped. See its log.',
+            exited: 'It stopped on its own. See its log.'
         }
     },
     nav: {
@@ -49,7 +59,7 @@ export default {
         link: { menu: 'Menu', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
     },
     menu: {
-        area: { assistant: 'Assistant', system: 'System' },
+        area: { assistant: 'Assistant', ai: 'AI', system: 'System' },
         item: {
             conversation: 'Conversations',
             skill: 'Skills',
@@ -57,7 +67,8 @@ export default {
             overview: 'Overview',
             log: 'Logs',
             config: 'Configuration',
-            maintenance: 'Maintenance'
+            maintenance: 'Maintenance',
+            engine: 'Engines'
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
@@ -66,7 +77,8 @@ export default {
             overview: "The server's status, and a card for each screen.",
             log: 'What the server has been doing.',
             config: "The server's settings.",
-            maintenance: 'Backups, the server, and its storage.'
+            maintenance: 'Backups, the server, and its storage.',
+            engine: 'The AI engines: start and stop them, their models and their output.'
         }
     },
     ui: {
@@ -268,6 +280,58 @@ export default {
             placeholder: 'Message Jarvis…',
             send: 'Send',
             hint: 'Enter sends, Shift+Enter adds a line.'
+        }
+    },
+    ai: {
+        engine: {
+            file: 'Engines file',
+            noFile: 'There is no engines file yet. Create {file} to add engines: see docs/engines.md.',
+            noEngines: 'The engines file has no engines.',
+            reload: 'Reload',
+            reloaded: 'Engines file reloaded.',
+            refresh: 'Refresh',
+            loading: 'Loading…',
+            issues: 'The engines file has problems:',
+            issuesKept: 'It is not valid, so the engines below are as they were before.',
+            start: 'Start',
+            stop: 'Stop',
+            starting: 'Starting…',
+            stopping: 'Stopping…',
+            notManaged: 'Not started by Jarvis',
+            notManagedHint: 'It has no command in the engines file: Jarvis only talks to it.',
+            autoStart: 'Starts with Jarvis',
+            elsewhere: 'Running outside Jarvis',
+            elsewhereHint: 'Something already answers at its URL, started outside Jarvis. Jarvis can talk to it, but to start and stop it from here, stop that copy first.',
+            outdated: 'Restart to apply',
+            outdatedHint: 'The engines file changed since it started: stop and start it to use the new settings.',
+            pid: 'Process',
+            uptime: 'Running for',
+            uptimeValue: '{days}d {hours}h {minutes}m',
+            uptimeShort: '{hours}h {minutes}m',
+            exitCode: 'Exit code {code}',
+            openai: 'OpenAI',
+            anthropic: 'Anthropic',
+            copy: 'Copy',
+            copied: 'Copied',
+            models: 'Models',
+            noModels: 'No models known. Start it, or list them under "models" in the engines file.',
+            fromFile: 'from the file',
+            showLog: 'Show the log',
+            hideLog: 'Hide the log',
+            logEmpty: 'No output yet.',
+            statusStopped: 'Stopped',
+            statusStarting: 'Starting',
+            statusRunning: 'Running',
+            statusStopping: 'Stopping',
+            statusFailed: 'Failed',
+            statusUnreachable: 'Not answering',
+            modelLoaded: 'loaded',
+            modelLoading: 'loading',
+            modelUnloaded: 'not loaded',
+            modelFailed: 'failed',
+            taskChat: 'chat',
+            taskStt: 'speech to text',
+            taskTts: 'text to speech'
         }
     }
 } as const;

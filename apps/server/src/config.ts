@@ -215,6 +215,26 @@ const BackupSchema = z
     })
     .strict();
 
+const EnginesSchema = z
+    .object({
+        file: Text.optional().meta({
+            description: "The engines file: the AI engines Jarvis starts and talks to (docs/engines.md). Relative: from the config file's folder. Default: <dataDir>/engines.jsonc.",
+            example: './engines.jsonc'
+        }),
+        stopOnExit: Bool.optional().meta({
+            description:
+                'Stop the engines when Jarvis stops (a shutdown or Restart server). A crash never stops them, and the next start takes them back. Default: off in development (so a code reload leaves models loaded), on otherwise.',
+            example: true
+        })
+    })
+    .strict();
+
+const AiSchema = z
+    .object({
+        engines: EnginesSchema.prefault({}).meta({ description: 'The AI engines (llama.cpp, Basalt, audio.cpp, …).' })
+    })
+    .strict();
+
 /**
  * The config file: JSON (JSONC, with comments and trailing commas). Its shape is the configuration (see `Config`),
  * with the derived values left out. Any string may refer to an environment variable as `${NAME}`.
@@ -243,7 +263,8 @@ export const ConfigFileSchema = z
         rateLimit: RateLimitSchema.prefault({}).meta({ description: 'Rate limits on the public routes.' }),
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
-        backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' })
+        backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
+        ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' })
     })
     .strict();
 
@@ -348,7 +369,11 @@ const DATA_PATHS = {
     /** Path prefix of the TLS files: <prefix>-key.pem and <prefix>-cert.pem. */
     tls: 'tls/server',
     /** The backup zips, unless `backup.dir` is set. */
-    backups: 'backups'
+    backups: 'backups',
+    /** The engines file, unless `ai.engines.file` is set (docs/engines.md). */
+    engines: 'engines.jsonc',
+    /** The engines' output, one log file each (docs/engines.md). */
+    engineLogs: 'logs/engines'
 } as const;
 
 /** The minimum length of the key encryption secret. */
@@ -551,7 +576,14 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             keep: Object.freeze({ ...e.backup.keep }),
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
         }),
-        restart: e.restart
+        restart: e.restart,
+        ai: Object.freeze({
+            engines: Object.freeze({
+                file: e.ai.engines.file ? fromBase(e.ai.engines.file) : path.join(dataDir, DATA_PATHS.engines),
+                logDir: path.join(dataDir, DATA_PATHS.engineLogs),
+                stopOnExit: e.ai.engines.stopOnExit ?? e.env !== 'development'
+            })
+        })
     });
 }
 

@@ -3,6 +3,7 @@ export const ICONS = {
     conversation: 'fa-solid fa-comments',
     skill: 'fa-solid fa-wand-magic-sparkles',
     device: 'fa-solid fa-microchip',
+    engine: 'fa-solid fa-brain',
     overview: 'fa-solid fa-gauge',
     log: 'fa-solid fa-scroll',
     config: 'fa-solid fa-sliders',

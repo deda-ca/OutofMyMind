@@ -52,7 +52,7 @@ const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('the file', () => {
     it('is created, with nothing in it, when there is none', () => {
-        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [] });
+        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [] } });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
 
@@ -307,5 +307,23 @@ describe('assistant.conversation', () => {
         expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([100]);
         expect(await db.assistant.conversation.update(200, { title: 'x' })).toBe(false);
         expect(fs.readFileSync(conversationFile(200), 'utf8')).toBe('{ not json');
+    });
+});
+
+describe('ai.engine', () => {
+    it('records a run per engine, replaces it, forgets it, and keeps it across a reopen', async () => {
+        const startedAt = new Date('2026-11-30T12:00:00Z');
+        await db.ai.engine.upsertOne({ id: 'basalt', pid: 100, startTime: '42', spec: 'a', startedAt });
+        await db.ai.engine.upsertOne({ id: 'llama', pid: 200, startTime: null, spec: 'b', startedAt });
+        await db.ai.engine.upsertOne({ id: 'basalt', pid: 300, startTime: '43', spec: 'c', startedAt });
+        const reopened = await open();
+        expect(await reopened.ai.engine.findAll()).toEqual([
+            { id: 'llama', pid: 200, startTime: null, spec: 'b', startedAt },
+            { id: 'basalt', pid: 300, startTime: '43', spec: 'c', startedAt }
+        ]);
+        expect(await db.ai.engine.deleteOne('llama')).toBe(true);
+        expect(await db.ai.engine.deleteOne('llama')).toBe(false);
+        expect((await db.ai.engine.findAll()).map((run) => run.id)).toEqual(['basalt']);
+        await reopened.disconnect();
     });
 });

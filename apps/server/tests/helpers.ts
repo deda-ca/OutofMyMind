@@ -37,6 +37,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     await server.db.connect();
     server.model.system.start();
     await server.model.auth.start();
+    await server.model.engine.start();
     const listener = http.createServer(server.express);
     await new Promise<void>((resolve) => listener.listen(0, resolve));
     const { port } = listener.address() as { port: number };
@@ -51,6 +52,8 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         close: async () => {
             await new Promise((resolve) => listener.close(resolve));
             server.model.auth.stop();
+            // The test env stops the engines (ai.engines.stopOnExit is on outside development).
+            await server.model.engine.stop();
             server.removeProcessErrorHandlers?.();
             await server.db.disconnect();
             await server.logger.$shutdown();

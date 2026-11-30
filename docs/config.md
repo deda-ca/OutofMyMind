@@ -50,6 +50,8 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `backup.configDir` | `<backup.dir>/config` | Where the config editor keeps a copy of the config file before each save (the 20 newest). It follows `backup.dir` when only that is set. See [Config editor](config-editor.md#saving). |
 | `backup.keep.daily`, `.weekly`, `.monthly` | `14`, `8`, `12` | Days, Sundays and months of zips kept.                                             |
 | `backup.exclude` | `logs`, `backups`, `server.lock`, `.admin-password`, `db.json.tmp` | Paths in the data folder left out of the zip.                   |
+| `ai.engines.file` | `<dataDir>/engines.jsonc` | The engines file: the AI engines Jarvis starts and talks to. See [Engines](engines.md). |
+| `ai.engines.stopOnExit` | off in `development`, else on | Stop the engines when Jarvis stops. A crash never stops them; the next start takes them back. See [Engines outlive Jarvis](engines.md#engines-outlive-jarvis). |
 | `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |
 
 ### Data directory
@@ -64,6 +66,8 @@ Fixed layout under `dataDir`:
 | `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
 | `backups/config/`          | The copies the config editor keeps of `config.jsonc` before each save, the 20 newest: the `config` folder inside the backups folder, unless `backup.configDir` is set. See [Config editor](config-editor.md#saving). |
+| `engines.jsonc`            | The AI engines, hand-edited; Reload on AI → Engines reads it again. See [Engines](engines.md). |
+| `logs/engines/<id>.log`    | Each engine's output (the previous start's in `<id>.1.log`). |
 | `logs/…`                   | The log files (`logs-<date>.log`), when `log.output` includes `file`; the folder is that of `log.file`. |
 | `logs/restart.log`         | The relaunch helper's output and the relaunched server's console, after a restart under plain `node` ([Restart](restart.md#the-relaunch-helper)). |
 | `backups/`                 | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md). |

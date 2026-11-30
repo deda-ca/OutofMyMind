@@ -6,6 +6,7 @@ import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
     ConversationSchema,
     CryptoKeySchema,
+    EngineRunSchema,
     SessionSchema,
     UserSchema,
     summarizeConversation,
@@ -14,6 +15,7 @@ import {
     type ConversationMessage,
     type ConversationSummary,
     type CryptoKey,
+    type EngineRun,
     type Id,
     type Session,
     type User
@@ -34,7 +36,9 @@ const DbDataSchema = z.object({
     /** The signing keys. The newest signs; the rest only verify. */
     keys: z.array(CryptoKeySchema),
     /** The sign-ins that haven't expired. Absent in a file from before sessions were kept. */
-    sessions: z.array(SessionSchema).default([])
+    sessions: z.array(SessionSchema).default([]),
+    /** The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md). */
+    ai: z.object({ engines: z.array(EngineRunSchema) }).default({ engines: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -42,7 +46,7 @@ type DbData = z.infer<typeof DbDataSchema>;
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
-    return { version: 1, user: null, keys: [], sessions: [] };
+    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [] } };
 }
 
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
@@ -191,6 +195,26 @@ export class JsonDB {
                 const count = this.current.sessions.filter((session) => session.expireAt <= now).length;
                 if (count > 0) await this.update((data) => void (data.sessions = data.sessions.filter((session) => session.expireAt > now)));
                 return count;
+            }
+        }
+    };
+
+    /** AI: the engines Jarvis started (docs/engines.md). */
+    readonly ai = {
+        engine: {
+            /** Every recorded engine run. */
+            findAll: async (): Promise<EngineRun[]> => copy(this.current.ai.engines),
+
+            /** Records a run, replacing the engine's earlier one. */
+            upsertOne: async (run: EngineRun): Promise<void> => {
+                await this.update((data) => void (data.ai.engines = [...data.ai.engines.filter((item) => item.id !== run.id), copy(run)]));
+            },
+
+            /** Forgets an engine's run; `false` when there was none. */
+            deleteOne: async (id: string): Promise<boolean> => {
+                if (!this.current.ai.engines.some((item) => item.id === id)) return false;
+                await this.update((data) => void (data.ai.engines = data.ai.engines.filter((item) => item.id !== id)));
+                return true;
             }
         }
     };
