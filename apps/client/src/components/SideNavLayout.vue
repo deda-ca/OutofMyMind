@@ -10,7 +10,7 @@ import { t } from '../i18n/index.ts';
  * the lg breakpoint (992px). The three-bar button switches between the two and remembers the choice in this browser.
  *
  * The menu's top row is the app's only bar: the three-bar button, then the `actions` slot (the theme and the user,
- * given `rail`). In the rail they stack.
+ * given `rail`), pushed to the far right. In the rail they stack.
  */
 defineProps<{
     /** The menu's element ID; unique per layout. */
@@ -69,6 +69,7 @@ function toggle() {
                 <button
                     type="button"
                     class="btn-text btn-icon btn-sm"
+                    :class="{ 'me-auto': !rail }"
                     :aria-expanded="!rail"
                     :aria-controls="navId"
                     :aria-label="rail ? t('ui.sideNav.expand') : t('ui.sideNav.collapse')"
