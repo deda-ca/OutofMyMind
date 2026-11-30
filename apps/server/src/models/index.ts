@@ -5,10 +5,15 @@ import type { JsonDB } from '../db/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
+import { BackupModel } from './backup.ts';
+import { MaintenanceModel } from './maintenance.ts';
+import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
 export * from './auth.ts';
 export * from './log.ts';
+export * from './backup.ts';
+export * from './maintenance.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -17,16 +22,30 @@ export interface Model {
     auth: AuthModel;
     /** The log viewer: the latest records, older ones from the files, and live streams (docs/logger.md). */
     log: LogModel;
+    /** The data folder's backups: the schedule, and "Back up now" (docs/backup.md). */
+    backup: BackupModel;
+    /** The Maintenance page's data: the backups, the server and the storage. */
+    maintenance: MaintenanceModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
 export function createModels(config: Config, rootLogger: Logger, db: JsonDB, version: string): Model {
     // Each model logs with its module name (see LOG_MODULES), so the log can be filtered on it.
     const log = (module: LogModule) => rootLogger.child({ module });
+    const system = new SystemModel({ logger: log('System'), config, version });
+    const backup = new BackupModel({
+        config: config.backup,
+        dataDir: config.dataDir,
+        dbFile: config.dbFile,
+        origin: { env: config.env, domain: config.domain, address: hostAddress(), port: config.port },
+        logger: log('Backup')
+    });
     return {
-        system: new SystemModel({ logger: log('System'), config, version }),
+        system,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
         // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
-        log: new LogModel({ logger: rootLogger, log: config.log })
+        log: new LogModel({ logger: rootLogger, log: config.log }),
+        backup,
+        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system })
     };
 }

@@ -12,6 +12,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Configuration](config.md): the JSONC config file, `.env`, validation, and how to add a setting.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
+- [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.
 - [API client](api-client.md): `@jarvis/api`, the typed client the web client uses.
 - [Deployment](deployment.md): `scripts/release.sh` (version, changelog, tag) and `scripts/deploy.sh` (uat and prod targets over SSH).
 - [Client](client.md): the Vue app, its layout, Bootstrap 6 conventions, i18n, and adding a screen.

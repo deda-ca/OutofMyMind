@@ -72,6 +72,92 @@ export interface SystemInfo {
     uptimeSeconds: number;
 }
 
+/** What the last backup run did (docs/backup.md). */
+export interface BackupLastRun {
+    /** When the run ended (ISO). */
+    at: string;
+    ok: boolean;
+    durationMs: number;
+    /** The zip's file name, when it worked. */
+    archive?: string;
+    /** The file names deleted by the pruning. */
+    deleted?: string[];
+    bytes?: number;
+    /** What went wrong, when it didn't. */
+    error?: string;
+}
+
+/** How many copies each backup tier keeps. */
+export interface BackupKeep {
+    daily: number;
+    weekly: number;
+    monthly: number;
+}
+
+/** The backup state on the Maintenance page. */
+export interface BackupView {
+    enabled: boolean;
+    running: boolean;
+    /** The next scheduled run (ISO); null when backups are off. */
+    nextRun: string | null;
+    lastRun: BackupLastRun | null;
+    dir: string;
+    keep: BackupKeep;
+    copies: {
+        count: number;
+        bytes: number;
+        /** The oldest and newest copy's date, `YYYY-MM-DD`. */
+        oldest: string | null;
+        newest: string | null;
+        /** How many dates each tier keeps. */
+        tiers: BackupKeep;
+    };
+}
+
+/** What "Back up now" returns: the zip's name, the names deleted, its bytes and the time taken. */
+export interface BackupRun {
+    archive: string;
+    deleted: string[];
+    bytes: number;
+    durationMs: number;
+}
+
+/** A folder's size: the bytes counted, and whether the whole folder was counted in time. */
+export interface Size {
+    bytes: number;
+    complete: boolean;
+}
+
+/** The Maintenance page: the backups, the server and the storage. */
+export interface MaintenanceView {
+    backup: BackupView;
+    server: {
+        version: string;
+        repoVersion: string | null;
+        commit: string | null;
+        builtAt: string | null;
+        startedAt: string;
+        uptimeSeconds: number;
+        node: string;
+        npm: string | null;
+        env: 'development' | 'production' | 'test';
+        domain: string;
+        address: string | null;
+        port: number;
+        logLevel: string;
+    };
+    storage: {
+        /** The disk the data folder is on, when the host reports it. */
+        disk: { free: number; total: number } | null;
+        /** The data folder, and the parts it holds (inside its total, not added to it). */
+        dataDir: Size;
+        database: Size;
+        /** Null when there's no log file. */
+        logs: Size | null;
+        backups: Size;
+    };
+}
+
 /** A log level, lowest first. */
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 

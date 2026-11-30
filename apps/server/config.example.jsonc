@@ -26,5 +26,18 @@
         "fileLimit": 14,
         // Latest records kept in memory for the log viewer (Admin → Logs); 0 turns the viewer off.
         "bufferSize": 5000
+    },
+    // Zips of the data folder (docs/backup.md). "Back up now" on the Maintenance page and `npm run backup` work even when off.
+    "backup": {
+        "enabled": true,
+        // How often; a day runs at `time` (HH:MM, server time) each day.
+        "interval": "1d",
+        "time": "03:30",
+        // Where the zips go. Default: <dataDir>/backups. Another disk is better.
+        // "dir": "./backups",
+        // Days, Sundays and months of zips kept. A zip stays if any of them keeps it.
+        "keep": { "daily": 14, "weekly": 8, "monthly": 12 },
+        // Paths in the data folder left out of the zip.
+        "exclude": ["logs", "backups", "server.lock", ".admin-password", "db.json.tmp"]
     }
 }

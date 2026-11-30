@@ -164,6 +164,33 @@ const LogSchema = z
     })
     .strict();
 
+const BackupSchema = z
+    .object({
+        enabled: Bool.default(true).meta({ description: 'Run the scheduled backups. Off: none are scheduled; "Back up now" and the command line still work.' }),
+        interval: duration('1d').meta({ description: 'How often a backup runs. A day ("1d") runs at `time` each day; any other interval runs that long after the last success.' }),
+        time: z
+            .string()
+            .trim()
+            .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected a time as HH:MM, e.g. "03:30"')
+            .default('03:30')
+            .meta({ kind: 'text', description: "The time of the daily backup, HH:MM in the server's time zone." }),
+        dir: Text.optional().meta({ description: "Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.", example: './backups' }),
+        keep: z
+            .object({
+                daily: int(1).default(14).meta({ description: 'Days of copies kept, counting back from the newest.' }),
+                weekly: int(1).default(8).meta({ description: 'Copies taken on a Sunday kept, the newest first.' }),
+                monthly: int(1).default(12).meta({ description: 'Calendar months kept, the newest copy of each.' })
+            })
+            .strict()
+            .prefault({})
+            .meta({ description: 'How many copies are kept. A copy stays if any tier keeps it.' }),
+        exclude: z
+            .array(Text)
+            .default(['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp'])
+            .meta({ kind: 'json', description: 'Paths in the data folder left out of the zip (a folder leaves out what is in it). The backup folder is always left out.' })
+    })
+    .strict();
+
 /**
  * The config file: JSON (JSONC, with comments and trailing commas). Its shape is the configuration (see `Config`),
  * with the derived values left out. Any string may refer to an environment variable as `${NAME}`.
@@ -187,7 +214,8 @@ export const ConfigFileSchema = z
         auth: AuthSchema.prefault({}).meta({ description: 'Sign-in: the user, passwords and tokens.' }),
         rateLimit: RateLimitSchema.prefault({}).meta({ description: 'Rate limits on the public routes.' }),
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
-        log: LogSchema.prefault({}).meta({ description: 'Logging.' })
+        log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
+        backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' })
     })
     .strict();
 
@@ -200,7 +228,9 @@ const DATA_PATHS = {
     /** The user's generated password, written when the server creates them. Delete it after signing in. */
     adminPasswordFile: '.admin-password',
     /** Path prefix of the TLS files: <prefix>-key.pem and <prefix>-cert.pem. */
-    tls: 'tls/server'
+    tls: 'tls/server',
+    /** The backup zips, unless `backup.dir` is set. */
+    backups: 'backups'
 } as const;
 
 /** The minimum length of the key encryption secret. */
@@ -383,7 +413,16 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             frequency: e.log.frequency,
             fileLimit: e.log.fileLimit,
             bufferSize: e.log.bufferSize
-        } satisfies LoggerOptions)
+        } satisfies LoggerOptions),
+        // Paths absolute; the interval in milliseconds. The excluded paths are from the data folder.
+        backup: Object.freeze({
+            enabled: e.backup.enabled,
+            interval: e.backup.interval,
+            time: e.backup.time,
+            dir: e.backup.dir ? fromBase(e.backup.dir) : path.join(dataDir, DATA_PATHS.backups),
+            keep: Object.freeze({ ...e.backup.keep }),
+            exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
+        })
     });
 }
 

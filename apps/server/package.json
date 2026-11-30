@@ -6,6 +6,7 @@
     "type": "module",
     "scripts": {
         "start": "node src/main.ts",
+        "backup": "node src/cli/backup.ts",
         "dev": "node --watch src/main.ts",
         "test": "vitest",
         "test:run": "vitest run --passWithNoTests",

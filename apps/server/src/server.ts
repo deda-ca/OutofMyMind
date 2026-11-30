@@ -7,8 +7,8 @@ import cookieParser from 'cookie-parser';
 
 import type { LogModule } from '@jarvis/shared';
 import { loadConfig, loadEnvFile, type Config, getOrCreateTlsCredentials } from './config.ts';
-import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock } from './utility/index.ts';
-import { Routes, version } from './router.ts';
+import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock, version } from './utility/index.ts';
+import { Routes } from './router.ts';
 import { type Model, createModels } from './models/index.ts';
 import { JsonDB } from './db/index.ts';
 
@@ -119,6 +119,8 @@ export class Server {
         this.model.system.start();
         await this.model.auth.start();
         this.model.log.start();
+        this.model.backup.start();
+        this.model.maintenance.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -151,7 +153,9 @@ export class Server {
         // Live log streams never end on their own: end them, or closing the HTTP server waits on them.
         this.logger.endStreams();
         await this.closeHttpServer();
-        // Stop the models.
+        // Stop the models. A backup in progress finishes before the database closes.
+        this.model.maintenance.stop();
+        await this.model.backup.stop();
         this.model.log.stop();
         this.model.auth.stop();
         this.model.system.stop();

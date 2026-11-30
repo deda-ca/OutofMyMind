@@ -241,3 +241,24 @@ describe('log', () => {
         await expect(client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, abort.signal)).resolves.toBeUndefined();
     });
 });
+
+describe('maintenance', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('reads the page and backs up now', async () => {
+        const run = { archive: 'data-2026-11-30-031500.zip', deleted: [], bytes: 10, durationMs: 4 };
+        const seen = withToken((call) => json(call.method === 'POST' ? run : { backup: {} }));
+        const api = client();
+        expect(await api.maintenance.get()).toEqual({ backup: {} });
+        expect(await api.maintenance.backup()).toEqual(run);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/maintenance`, undefined],
+            ['POST', `${BASE}/maintenance/backup`, undefined]
+        ]);
+    });
+
+    it('throws a backup already running as its key', async () => {
+        withToken(() => json({ statusCode: 409, key: 'api.backup.running' }, 409));
+        await expect(client().maintenance.backup()).rejects.toMatchObject({ statusCode: 409, key: 'api.backup.running' });
+    });
+});

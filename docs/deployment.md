@@ -37,7 +37,7 @@ Steps:
 2. **Test:** `npm run typecheck` and `npm test`.
 3. **Build** the client.
 4. **Stage:** the server's `app.js`, `package.json` and `src/`, the built client as `client/`, and `shared/`. The server's dependencies are pinned to the versions installed here and `@jarvis/shared` points at `file:./shared`. A `build.json` (`repoVersion`, `commit`, `builtAt`) is added.
-5. **Upload** with `rsync --delete` to `<appRoot>/app/`. `<appRoot>/data/` (db.json, `.env`, config, logs) is never touched, and neither is the host's `node_modules`, `tmp/` and `.htaccess`.
+5. **Upload** with `rsync --delete` to `<appRoot>/app/`. `<appRoot>/data/` (db.json, `.env`, config, logs, backups) is never touched, and neither is the host's `node_modules`, `tmp/` and `.htaccess`.
 6. **Install** the production dependencies on the host (after the target's `nodeSetup`).
 7. **Restart** with the target's `restart` command, run in the app root.
 8. **Check:** waits up to `healthTimeout` seconds for `<url>/api/v1/health` to report the deployed `commit`. If it doesn't, the last log lines are printed and the deploy fails.
@@ -48,6 +48,8 @@ Steps:
 ## First setup of a host
 
 The first start is by hand, since the script only replaces code. Make `<appRoot>/data/` with `.env` and `config.jsonc` (see [Configuration](config.md)), set `DOTENV_CONFIG_PATH` and `JARVIS_CONFIG_FILE` for the process, and start `app/app.js` under pm2, systemd, or the cPanel Node app. `/health` reports `commit: null` until the first deploy has written `build.json`.
+
+The server backs up `<appRoot>/data/` itself, daily at 03:30 into `data/backups/` (see [Backup](backup.md)); no cron job is needed. Those zips are on the same disk: pull them to another machine for a copy that survives the host. A backup now, on the host: `cd <appRoot>/app && node src/cli/backup.ts --env ../data/.env`.
 
 ## Files
 

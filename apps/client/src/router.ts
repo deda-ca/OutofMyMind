@@ -16,7 +16,8 @@ import { ADMIN_SECTIONS } from './pages/admin/common/admin-sections.ts';
  * placeholder. Load a page lazily: `'admin-skills': () => import('./pages/admin/AdminSkillsPage.vue')`.
  */
 const ADMIN_PAGES: Record<string, Component | (() => Promise<Component>)> = {
-    'admin-logs': () => import('./pages/admin/AdminLogsPage.vue')
+    'admin-logs': () => import('./pages/admin/AdminLogsPage.vue'),
+    'admin-maintenance': () => import('./pages/admin/AdminMaintenancePage.vue')
 };
 
 declare module 'vue-router' {

@@ -1,30 +1,11 @@
-import fs from 'node:fs';
 import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 
 import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
-import { type Logger, AppError, StatusCode } from './utility/index.ts';
+import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, LOG_STREAMS } from './models/index.ts';
 import { LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
-
-/** Reads a JSON file relative to this file, so it doesn't depend on the working directory. Null when it's missing. */
-function readJson(relativePath: string): Record<string, unknown> | null {
-    const file = new URL(relativePath, import.meta.url);
-    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-}
-
-/** The server package version (apps/server/package.json). */
-export const version = readJson('../package.json')!.version as string;
-
-/**
- * What's deployed: written to build.json beside package.json by the deploy script. In a checkout there's no build.json,
- * so the repository version comes from the root package.json and the commit is unknown.
- */
-const build = (readJson('../build.json') ?? { repoVersion: readJson('../../../package.json')?.version ?? null, commit: null, builtAt: null }) as Pick<
-    HealthResponse,
-    'repoVersion' | 'commit' | 'builtAt'
->;
 
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
@@ -72,6 +53,9 @@ export class Routes {
         // The log viewer (docs/logger.md, Log viewer): the latest records or older ones from the files, and live records.
         authed.get('/log', this.log.list);
         authed.get('/log/stream', this.log.stream);
+        // The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now".
+        authed.get('/maintenance', this.maintenance.get);
+        authed.post('/maintenance/backup', this.maintenance.backup);
 
         return router;
     }
@@ -181,6 +165,19 @@ export class Routes {
             });
             // The viewer left while the buffer was being refilled.
             if (ended) close();
+        }
+    };
+
+    /** The Maintenance page's handlers (docs/backup.md). */
+    private readonly maintenance = {
+        /** GET /maintenance: the backups, the server and the storage. */
+        get: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.maintenance.get());
+        },
+
+        /** POST /maintenance/backup: runs a backup now and waits for it. `409` while one runs, `507` without room. */
+        backup: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.backup.runNow());
         }
     };
 

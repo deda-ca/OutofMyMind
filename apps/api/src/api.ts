@@ -2,6 +2,8 @@ import {
     ApiError,
     type AccessToken,
     type AuthEvents,
+    type BackupRun,
+    type MaintenanceView,
     type PasswordChange,
     type SuccessResponse,
     type UserProfile,
@@ -203,6 +205,13 @@ export default class ApiClient {
     system = {
         /** The server's name, version, environment and uptime. */
         info: (): Promise<SystemInfo> => this.fetch<SystemInfo>('GET', '/system/info')
+    };
+
+    /** The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now". */
+    maintenance = {
+        get: (): Promise<MaintenanceView> => this.fetch<MaintenanceView>('GET', '/maintenance'),
+        /** Runs a backup and waits for it. `409 api.backup.running` while one runs, `507 api.backup.noSpace` without room. */
+        backup: (): Promise<BackupRun> => this.fetch<BackupRun>('POST', '/maintenance/backup')
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

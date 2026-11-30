@@ -23,6 +23,10 @@ export default {
         log: {
             streamBusy: 'Too many live log views are open. Close one and try again.',
             streamLevels: 'Unknown module or level: {pair}.'
+        },
+        backup: {
+            running: 'A backup is already running. Wait for it to finish.',
+            noSpace: 'There is not enough free disk space for a backup.'
         }
     },
     nav: {
@@ -52,6 +56,53 @@ export default {
             changed: 'Your password was changed.'
         },
         home: { title: 'Admin', lead: 'Manage Jarvis from here.' },
+        maintenance: {
+            refresh: 'Refresh',
+            loading: 'Loading…',
+            backups: 'Backups',
+            stateOff: 'Off',
+            stateRunning: 'Running',
+            stateNever: 'Never run',
+            stateOk: 'Last run OK',
+            stateFailed: 'Last run failed',
+            lastRun: 'Last run',
+            lastError: 'Error',
+            nextRun: 'Next run',
+            off: 'Off (backup.enabled is false)',
+            copies: 'Copies',
+            copiesCount: '{count} zips, {bytes}',
+            tiers: 'Kept by',
+            tiersValue: '{daily} daily, {weekly} weekly, {monthly} monthly',
+            keepValue: 'keeps {daily} days, {weekly} Sundays, {monthly} months',
+            folder: 'Folder',
+            backUpNow: 'Back up now',
+            backingUp: 'Backing up…',
+            backedUp: 'Backed up to {archive} ({bytes}).',
+            deleted: '{count} old zips deleted.',
+            server: 'Server',
+            version: 'Version',
+            commit: 'Commit',
+            built: 'Built',
+            started: 'Started',
+            uptime: 'Uptime',
+            uptimeValue: '{days}d {hours}h {minutes}m',
+            domain: 'Domain',
+            address: 'Address',
+            node: 'Node.js',
+            npm: 'npm',
+            environment: 'Environment',
+            logLevel: 'Log level',
+            storage: 'Storage',
+            disk: 'Disk',
+            diskFree: '{free} free of {total}',
+            dataFolder: 'Data folder',
+            database: 'Database',
+            logs: 'Logs',
+            noLogFile: 'No log file',
+            backupsFolder: 'Backups',
+            atLeast: 'at least {size}',
+            storageNote: 'The parts are inside the data folder total, unless they are set to live elsewhere.'
+        },
         log: {
             search: 'Search',
             loading: 'Loading…',
@@ -110,7 +161,7 @@ export default {
             devices: 'The microphones and speakers that reach Jarvis.',
             logs: 'What the server has been doing.',
             config: "The server's settings.",
-            maintenance: 'Backups, updates and health.'
+            maintenance: 'Backups, the server, and its storage.'
         },
         status: { title: 'Server', online: 'Online', offline: 'Offline', checking: 'Checking…', version: 'Version', environment: 'Environment', uptime: 'Uptime' }
     }

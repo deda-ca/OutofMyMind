@@ -44,6 +44,11 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `log.frequency`| `daily`        | `daily` or `hourly`.                                                                                          |
 | `log.fileLimit`| `14`           | Log files kept.                                                                                               |
 | `log.bufferSize`| `5000`        | Latest records kept in memory for the log viewer (Admin → Logs); `0` turns it off.                            |
+| `backup.enabled` | `true`       | Run the scheduled backups. Off: "Back up now" and the command line still work. See [Backup](backup.md).        |
+| `backup.interval`, `.time` | `1d`, `03:30` | How often, and the time of day of a daily backup (server time).                                    |
+| `backup.dir`   | `<dataDir>/backups` | Where the zips go.                                                                                       |
+| `backup.keep.daily`, `.weekly`, `.monthly` | `14`, `8`, `12` | Days, Sundays and months of zips kept.                                             |
+| `backup.exclude` | `logs`, `backups`, `server.lock`, `.admin-password`, `db.json.tmp` | Paths in the data folder left out of the zip.                   |
 
 ### Data directory
 
@@ -57,6 +62,7 @@ Fixed layout under `dataDir`:
 | `.admin-password`          | The generated password, until you delete it. |
 | `server.lock`              | Keeps a second server off this folder.       |
 | `logs/…`                   | The log files, when `log.file` points there. |
+| `backups/`                 | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md). |
 
 ## Adding a setting
 

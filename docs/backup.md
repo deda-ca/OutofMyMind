@@ -1,0 +1,146 @@
+# Backup
+
+The server backs up its data folder on a schedule, with no cron job outside it. Each run writes one file: a **zip of the data folder** (the settings, `.env`, the key encryption secret, the certificate and `db.json`), enough to restore a whole install. Zips are kept by three retention tiers. The same backup runs from the Maintenance page ("Back up now") and from the command line.
+
+Taken from JustWash v4 (`docs/backup.md` there), with two changes: the database is `db.json`, zipped as it is (no SQLite snapshot), and a failed run is logged, not emailed (Jarvis sends no email).
+
+Code: `src/utility/backup.ts` (the run, the retention, the due time, the status file), `src/utility/zip.ts` (the zip writer), `src/models/backup.ts` (the schedule and "Back up now"), `src/models/maintenance.ts` (the page's data), `src/cli/backup.ts` (the command line). The types are in `src/types/backup.ts` and `src/types/maintenance.ts`.
+
+## What is backed up
+
+`data-<date>.zip` for a scheduled run; `data-<date>-<HHMMSS>.zip` for a manual one ("Back up now", the command line), so several on one day never replace each other or the scheduled one. `<date>` and the time are UTC. A second scheduled run on the same day replaces that day's zip.
+
+Built from `dataDir` (see [Configuration → Data directory](config.md#data-directory)):
+
+| Path | In the zip | Why |
+| --- | --- | --- |
+| `config.jsonc` | yes | The settings. Secrets are `${NAME}` references. |
+| `.env` | yes | The secrets the config refers to. Without it the config can't start. |
+| `.key-encryption.key` | yes | Without it the signing keys in `db.json` can't be read. |
+| `tls/` | yes | The certificate and key, so a restored server keeps the same certificate. |
+| `db.json` | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not. |
+| `db.json.tmp` | **no** | A write in progress. |
+| `.admin-password` | **no** | Meant to be deleted after the first sign-in. |
+| `logs/` | **no** | Logs are big, and the log viewer covers the recent part. |
+| `backups/` | **no** | Would copy the backups into themselves. The backup folder is always left out, wherever it is. |
+| `server.lock` | **no** | A running process's lock. |
+| `manifest.json` | **replaced** | Each zip gets its own (below). One at the data folder's root is an older backup's, left by a restore: it's left out. |
+
+The **no** rows are `backup.exclude`'s defaults. Symbolic links are not followed or included. A file removed while the backup runs is left out, not a failed backup. The zip is written with mode `600`, in a `700` folder.
+
+**The manifest.** Each zip has a `manifest.json` at its root saying what wrote it, so a backup can be matched to a release before it's restored:
+
+```json
+{
+    "appVersion": "2.0.0",
+    "commit": "38bf0a3…",
+    "dbVersion": 1,
+    "createdAt": "2026-11-30T08:30:00.000Z",
+    "env": "production",
+    "domain": "localhost",
+    "address": "10.0.0.5",
+    "port": 6080
+}
+```
+
+`appVersion` is the server package version; `commit` comes from `build.json` (written by the deploy script; `null` in a checkout); `dbVersion` is `db.json`'s `version`; `env`, `domain` and `port` come from the config; `address` is the host's first IPv4 address (`null` when it has none).
+
+**Secrets.** The zip holds the key encryption secret, `.env` and the password hash. Anyone with a zip can read the signing keys. Keep copies off the host as protected as the host.
+
+## Where and how often
+
+- **Folder:** `backup.dir`, default `<dataDir>/backups`, created with mode `700`.
+- **Frequency:** `backup.interval`, default `1d`; **time:** `backup.time`, default `03:30`, in the server's time zone. A daily backup is due at that time each day.
+- **Missed runs:** if the server was down at the due time, a run starts at start-up. A server that restarts often still gets one copy a day, not one per restart. With no run yet, the first run is the next due time.
+- **Other intervals:** `backup.interval` after the last success (or after start-up, with none). Overdue is due now.
+- **Checks:** the scheduler sleeps until the next due time, checking at least hourly, so a clock change is picked up.
+- **One at a time:** a due run that finds one running waits for it, then checks again.
+- **After a failure:** a failed run doesn't count. The backup stays due and is tried again an hour later, and every hour after that until it works. Each failure is logged at `error`; the first success after one logs that backups are working again.
+
+The schedule counts from the last **successful** run. The status file (`<backup dir>/status.json`) keeps it (`lastSuccess`) and the last run, pass or fail (`lastRun`), so the schedule survives a restart. Without one, the newest zip's time is used. The model also keeps both times in memory, so the schedule moves on even if the status file can't be written.
+
+## How long it is kept
+
+`backup.keep`, three tiers. A zip is kept if any tier keeps it:
+
+- **`daily`** (default `14`): the copies of the last 14 days, counting from the newest copy. A day with no copy takes no place.
+- **`weekly`** (default `8`): the newest 8 copies taken on a Sunday (UTC).
+- **`monthly`** (default `12`): the newest copy of each calendar month within 12 months of the newest copy's month.
+
+The tiers count dates: every copy of a kept date stays (the scheduled one and the manual ones), and a date no tier keeps loses them all. Files in the folder that aren't backups are left alone.
+
+## Configuration
+
+The `backup` section of the config file (see [Configuration](config.md)):
+
+```jsonc
+"backup": {
+    "enabled": true,
+    "interval": "1d",
+    "time": "03:30",
+    // "dir": "./backups",
+    "keep": { "daily": 14, "weekly": 8, "monthly": 12 },
+    "exclude": ["logs", "backups", "server.lock", ".admin-password", "db.json.tmp"]
+}
+```
+
+- `time` is `HH:MM` (24-hour); the keep counts are whole numbers of 1 or more; `exclude` paths are from the data folder.
+- `enabled: false` schedules nothing. "Back up now" and the command line still work.
+- The backup folder can sit anywhere, even outside the data folder (another disk is better); the zip always leaves it out.
+
+## Running
+
+- **Scheduled:** `Server` starts the schedule after the database is read, and `destroy()` waits for a run in progress before the database closes.
+- **One run**, the same for every trigger:
+    1. Reads `db.json` (a missing one fails the run).
+    2. Room check: the free space on the backup folder's disk must be at least twice the size of what goes in the zip. Below that, the run stops before writing anything.
+    3. The zip, written to `<name>.<pid>.partial` and renamed when complete, so an interrupted run never replaces a good zip. A failed zip removes its partial file.
+    4. Pruning, by the tiers.
+    5. The result in `status.json`.
+- **Logging:** module `Backup`. A finished run logs `info` with the zip's name, the bytes, the names deleted, the time taken, and the trigger (`schedule` or `manual`). A failed run logs `error`.
+
+## Command line
+
+```text
+npm run backup                  # from the repository root, on the dev data folder (.data/)
+node src/cli/backup.ts [--env <file>] [--config <file>] [--dir <folder>] [--keep-daily <n>] [--keep-weekly <n>] [--keep-monthly <n>]
+```
+
+- Run from the server's folder (`apps/server`, or `app/` on a host: it ships with `src/`).
+- `--env` names the `.env` file (default `DOTENV_CONFIG_PATH`, else `./.env`); `--config` the config file (default `JARVIS_CONFIG_FILE`, else `./config.jsonc`). Its `backup` section and `dataDir` are used, as on the server.
+- The flags change this run only. The file is never changed.
+- Prints the zip written and the zips deleted, and exits 0. On failure it prints the error and exits 1. `--help` prints the usage.
+- Safe while the server runs: the process ID keeps the partial files apart.
+
+## Maintenance page
+
+Admin → Maintenance (`/admin/maintenance`). Read-only, with one action.
+
+- **Backups:** the state (off, never run, last run OK, last run failed, running), the last run's time, duration and error, the next run, the zips on disk and what each tier keeps, the folder, and **Back up now**.
+- **Server:** version and release version, commit, when it was built and started, uptime, domain, address and port, the Node.js and npm versions, environment, and log level.
+- **Storage:** the disk (free of total), the data folder, and its parts: the database, the logs and the backups. Sizes are counted when the page is opened, each within 1.5 seconds; one that runs out is shown as "at least". The logs line says "No log file" when `log.file` is unset.
+
+`GET /api/v1/maintenance` reads the page. `POST /api/v1/maintenance/backup` runs a backup and waits for it, then returns the zip's name, the bytes, the names deleted and the time taken (no paths). A run already in progress gets `409` (`api.backup.running`); no room gets `507` (`api.backup.noSpace`), recorded as a failed run.
+
+## Restore
+
+Manual; there is no restore tool.
+
+1. Check `manifest.json` (`unzip -p data-<date>.zip manifest.json`). A `dbVersion` newer than the running code knows means the backup is from a newer release: deploy that release (its `appVersion` or `commit`) first.
+2. Stop the server.
+3. Move the current data folder aside. Don't delete it yet.
+4. Unzip `data-<date>.zip` into an empty data folder. For the database only, extract `db.json` and `.key-encryption.key` from the same zip: one doesn't work without the other.
+5. Start the server.
+
+## Tests
+
+- `tests/utility/zip.test.ts`: the zip read back with `unzip` (from JustWash, unchanged).
+- `tests/utility/backup.test.ts`: the tiers, pruning, the due time, the status file, the files in the zip (exclusions, prefixes, symlinks, the backup folder anywhere), and whole runs (contents, manifest, modes, no room, no database, a failed zip leaving nothing behind).
+- `tests/models/backup.test.ts`: "Back up now" (409, 507), the view, and the schedule under fake timers (the time of day, a missed run, the hourly retry, off).
+- `tests/maintenance.test.ts`: the two routes on a real server (401, the page's data, a backup, 409), the `backup` config section, and folder sizes.
+- `tests/cli-backup.test.ts`: the command line as a process.
+- `apps/client/tests/maintenance.test.ts`: the page's formatting and state logic.
+
+## Not done
+
+Left out on purpose: a restore tool, and copying zips off the host from the app (pull them from another machine instead).

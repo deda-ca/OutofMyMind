@@ -29,7 +29,7 @@ const log = (module: LogModule) => rootLogger.child({ module });
 new SkillModel({ logger: log('Skill') });
 ```
 
-The names are `LOG_MODULES` in `apps/shared/index.ts`: today `Server`, `Routes`, `System`, `Auth`, `DB`. A new class that logs adds its name there; `LogModule` is a union of them, so a misspelled name fails to compile, and write it as `{ module: 'X' satisfies LogModule }` where it isn't typed by `log()`. A record without a module is a call that was missed.
+The names are `LOG_MODULES` in `apps/shared/index.ts`: today `Server`, `Routes`, `System`, `Auth`, `DB`, `Backup`, `Maintenance`. A new class that logs adds its name there; `LogModule` is a union of them, so a misspelled name fails to compile, and write it as `{ module: 'X' satisfies LogModule }` where it isn't typed by `log()`. A record without a module is a call that was missed.
 
 The list is also what the [log viewer](#log-viewer) offers in its Module filter and what its live stream accepts (`/log/stream?levels=Skill:trace`), so a module that isn't in it can't be picked or streamed on its own.
 
