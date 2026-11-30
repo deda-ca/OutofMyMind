@@ -1,0 +1,58 @@
+// Targets for scripts/deploy.sh. Copy to scripts/deploy.jsonc (git-ignored) and fill in. See docs/deployment.md.
+//
+// Each key is a target's name: scripts/deploy.sh <name> [vX.Y.Z]. scripts/deploy.sh --list shows them.
+// Every target is reached over SSH with a key (the script never prompts for a password).
+//
+// Settings (defaults in brackets):
+//   tier           uat or prod. A prod target deploys only a release tag on the main branch, with every test.
+//   description    optional, shown by --list.
+//   ssh            user@host, or a Host from ~/.ssh/config.
+//   sshPort        [22]
+//   appRoot        the app root, relative to the SSH user's home folder (or absolute). It holds app/ (the code, replaced
+//                  by each deploy) and data/ (never touched: db.json, .env, config, logs).
+//   url            the site's address: the deploy waits for <url>/api/v1/health to report the new commit.
+//   nodeSetup      ["true"] shell commands that put node and npm on the PATH before npm install.
+//   restart        shell commands that restart the server, run in the app root.
+//   healthTimeout  [60] seconds to wait for /health.
+//   dataDir        ["{app}/data"] the data folder, for the log lines shown when the health check fails.
+//
+// In nodeSetup, restart and dataDir, {app} is the app root and {env} is the tier.
+{
+    // A VPS with pm2: the first start is by hand, in the app root:
+    //   pm2 start app/app.js --name jarvis-uat && pm2 save
+    "uat": {
+        "tier": "uat",
+        "description": "UAT on the VPS (pm2)",
+        "ssh": "deploy@vps.example.com",
+        "appRoot": "jarvis/uat",
+        "url": "https://uat.example.com",
+        // With nvm: "source ~/.nvm/nvm.sh && nvm use 24 >/dev/null". Leave out if Node 24 is already on the PATH.
+        "nodeSetup": "source ~/.nvm/nvm.sh && nvm use 24 >/dev/null",
+        "restart": "pm2 restart jarvis-{env}"
+    },
+
+    // A VPS with systemd: a jarvis-prod.service unit, and a sudoers rule that lets the SSH user restart it without a
+    // password, e.g. deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart jarvis-prod
+    "prod": {
+        "tier": "prod",
+        "description": "Production on the VPS (systemd)",
+        "ssh": "deploy@vps.example.com",
+        "sshPort": 2222,
+        "appRoot": "/srv/jarvis/prod",
+        "url": "https://example.com",
+        "restart": "sudo systemctl restart jarvis-{env}",
+        "healthTimeout": 90
+    },
+
+    // cPanel (CloudLinux Setup Node.js App): the environment is named after the app root and the Node version chosen.
+    "uat-cpanel": {
+        "tier": "uat",
+        "description": "UAT on a cPanel host",
+        "ssh": "cpanel-user@host.example.com",
+        "appRoot": "jarvis/uat",
+        "url": "https://uat.example.com",
+        "nodeSetup": "source nodevenv/{app}/24/bin/activate",
+        // If cloudlinux-selector isn't available: "mkdir -p tmp && touch tmp/restart.txt" (LiteSpeed watches tmp/restart.txt).
+        "restart": "cloudlinux-selector restart --json --interpreter nodejs --app-root {app}"
+    }
+}

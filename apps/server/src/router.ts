@@ -16,6 +16,15 @@ function readJson(relativePath: string): Record<string, unknown> | null {
 /** The server package version (apps/server/package.json). */
 export const version = readJson('../package.json')!.version as string;
 
+/**
+ * What's deployed: written to build.json beside package.json by the deploy script. In a checkout there's no build.json,
+ * so the repository version comes from the root package.json and the commit is unknown.
+ */
+const build = (readJson('../build.json') ?? { repoVersion: readJson('../../../package.json')?.version ?? null, commit: null, builtAt: null }) as Pick<
+    HealthResponse,
+    'repoVersion' | 'commit' | 'builtAt'
+>;
+
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
 
@@ -58,7 +67,6 @@ export class Routes {
         return router;
     }
 
-
     /** GET /system/info */
     private systemInfo = (_request: Request, response: Response): void => {
         response.json(this.model.system.info());
@@ -66,10 +74,9 @@ export class Routes {
 
     /** GET /health */
     private healthCheck = (_request: Request, response: Response): void => {
-        const body: HealthResponse = { status: 'ok', version };
+        const body: HealthResponse = { status: 'ok', version, repoVersion: build.repoVersion, commit: build.commit, builtAt: build.builtAt };
         response.json(body);
     };
-
 
     /**
      * Requires a valid access token and sets `request.ctx` (the user and session). Throws `401` otherwise. Mounted once

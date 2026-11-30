@@ -47,7 +47,7 @@ describe('server', () => {
         const t = await startTestServer();
         const res = await fetch(`${t.url}/health`);
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ status: 'ok' });
+        expect(await res.json()).toMatchObject({ status: 'ok', commit: null });
         await t.close();
     });
 });

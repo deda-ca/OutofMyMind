@@ -59,7 +59,7 @@ Under `/api/v1`:
 
 | Route                | Auth   | Action                                                                                          |
 | -------------------- | ------ | ----------------------------------------------------------------------------------------------- |
-| `GET /health`        | none   | Status and version.                                                                             |
+| `GET /health`        | none   | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout). |
 | `POST /auth/sign-in` | none, rate limited | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.            |
 | `DELETE /auth/sign-out` | none | Ends the session, clears the cookie.                                                           |
 | `GET /auth/profile`  | cookie | The signed-in user. `401 api.auth.notSignedIn` without a session.                               |

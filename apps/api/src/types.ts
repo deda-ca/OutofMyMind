@@ -53,6 +53,12 @@ export interface Health {
     status: 'ok';
     /** The server package's version. */
     version: string;
+    /** The repository's release version. */
+    repoVersion: string | null;
+    /** The deployed commit (`<commit>-dirty` with uncommitted changes), null from a checkout. */
+    commit: string | null;
+    /** When the deploy was built (ISO), null from a checkout. */
+    builtAt: string | null;
 }
 
 /** `GET /system/info`. Dates are ISO strings. */

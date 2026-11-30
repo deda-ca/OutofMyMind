@@ -1,7 +1,14 @@
 /** The response of `GET /api/health`. */
 export interface HealthResponse {
     status: 'ok';
+    /** The server package's version. */
     version: string;
+    /** The repository's release version (the root package.json). */
+    repoVersion: string | null;
+    /** The commit that is deployed, `<commit>-dirty` for a deploy with uncommitted changes, null when run from a checkout. */
+    commit: string | null;
+    /** When the deploy was built (ISO), null when run from a checkout. */
+    builtAt: string | null;
 }
 
 /** The port the API server listens on. */

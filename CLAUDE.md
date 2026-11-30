@@ -8,12 +8,13 @@ The design docs are in [`docs/`](docs/index.md). Before adding a feature, read [
 
 - [Architecture](docs/architecture.md): the apps, the request flow, the naming rules.
 - [Authentication](docs/auth.md), [Database](docs/database.md), [Server](docs/server.md), [Configuration](docs/config.md), [Error handling](docs/error-handler.md), [Logger](docs/logger.md)
-- [API client](docs/api-client.md), [Client](docs/client.md)
+- [API client](docs/api-client.md), [Client](docs/client.md), [Deployment](docs/deployment.md)
 
 ## Commands (from the root)
 
 - `npm run dev`: server and client together. The data folder is `.data/` (`.env`, `config.jsonc`, `tls/`; not committed).
 - `npm run typecheck`, `npm test`, `npm run build`: run all three before calling a change done.
+- `scripts/release.sh` cuts a release (version, changelog, tag); `scripts/deploy.sh <target> [vX.Y.Z]` deploys to a target in `scripts/deploy.jsonc`. Commits must be Conventional Commits (`feat:`, `fix:`, ...) since the release notes read them. See [Deployment](docs/deployment.md).
 
 ## Conventions
 

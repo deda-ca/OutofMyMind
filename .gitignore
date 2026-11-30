@@ -4,3 +4,4 @@ dist
 .env
 apps/server/config.jsonc
 *.log
+scripts/deploy.jsonc
