@@ -1,0 +1,40 @@
+{
+    "name": "@jarvis/server",
+    "version": "2.0.0",
+    "description": "The Jarvis REST API server.",
+    "main": "index.ts",
+    "type": "module",
+    "scripts": {
+        "start": "node src/main.ts",
+        "dev": "node src/main.ts",
+        "test": "vitest",
+        "test:run": "vitest run"
+    },
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "dependencies": {
+        "@jarvis/shared": "*",
+        "cookie-parser": "^1.4.7",
+        "dotenv": "^18.0.9",
+        "express": "^5.3.0",
+        "express-rate-limit": "^8.7.1",
+        "imapflow": "^2.9.1",
+        "jsonc-parser": "^3.3.1",
+        "mailparser": "^3.12.4",
+        "nodemailer": "^10.2.1",
+        "ws": "^8.23.0",
+        "zod": "^4.6.7"
+    },
+    "imports": {},
+    "devDependencies": {
+        "@types/cookie-parser": "^1.4.10",
+        "@types/express": "^5.0.6",
+        "@types/mailparser": "^3.9.0",
+        "@types/node": "^26.6.5",
+        "@types/nodemailer": "^8.0.2",
+        "@types/ws": "^8.18.2",
+        "@vitest/coverage-v8": "^5.0.2",
+        "typescript": "^7.0.2",
+        "vitest": "^5.0.5"
+    }
+}

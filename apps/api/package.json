@@ -1,0 +1,20 @@
+{
+    "name": "@jarvis/api",
+    "version": "2.0.0",
+    "description": "The Jarvis REST API client.",
+    "main": "index.ts",
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run"
+    },
+    "dependencies": {
+        "@jarvis/shared": "*"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^5.0.5"
+    }
+}

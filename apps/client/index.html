@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <script>
+            try {
+                var savedTheme = localStorage.getItem('justwash.theme');
+                if (savedTheme === 'dark' || savedTheme === 'light') document.documentElement.setAttribute('data-bs-theme', savedTheme);
+            } catch {
+                /* Storage can be unavailable. The theme then stays at the default. */
+            }
+        </script>
+        <meta charset="UTF-8" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>JustWash</title>
+    </head>
+    <body>
+        <div id="app"></div>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
