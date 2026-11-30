@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ConfigSetting } from '@jarvis/api';
 import { describeSettings } from '../../server/src/config.ts';
 import { writeConfigExample } from '../../server/src/utility/config-editor.ts';
-import { parseConfig, removeComments, removeUnused, setSetting } from '../src/pages/admin/common/config-editor.ts';
+import { parseConfig, removeComments, removeUnused, setSetting } from '../src/pages/system/common/config-editor.ts';
 
 // The Source tab's cleanups, on the real config.example.jsonc and the server's real settings.
 

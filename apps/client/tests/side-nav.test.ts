@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_SECTIONS } from '../src/pages/admin/common/admin-sections.ts';
+import { SECTIONS } from '../src/pages/sections.ts';
 import { groupBadge, readCollapsed, shownItems, toggleCollapsed, writeCollapsed } from '../src/components/side-nav.ts';
 import { has } from '../src/i18n/index.ts';
 
@@ -22,21 +22,33 @@ describe('side nav', () => {
     });
 
     it('shows only the open page when a group is collapsed', () => {
-        const section = ADMIN_SECTIONS[0]!;
+        const section = SECTIONS[0]!;
         expect(shownItems(section, false, null)).toHaveLength(section.items.length);
         expect(shownItems(section, true, section.items[1]!.name).map((item) => item.name)).toEqual([section.items[1]!.name]);
         expect(groupBadge(section)).toBe(0);
     });
 });
 
-describe('admin sections', () => {
+describe('sections', () => {
     it('has unique route names and translated labels', () => {
-        const items = ADMIN_SECTIONS.flatMap((section) => section.items);
+        const items = SECTIONS.flatMap((section) => section.items);
         expect(new Set(items.map((item) => item.name)).size).toBe(items.length);
-        for (const section of ADMIN_SECTIONS) expect(has(section.header)).toBe(true);
+        for (const section of SECTIONS) expect(has(section.header)).toBe(true);
         for (const item of items) {
             expect(has(item.label)).toBe(true);
             expect(has(item.description)).toBe(true);
         }
+    });
+});
+
+describe('section paths', () => {
+    it('builds each route from its area and domain', () => {
+        for (const section of SECTIONS) {
+            for (const item of section.items) {
+                expect(item.name).toBe(`${section.area}-${item.domain}`);
+                expect(item.path).toBe(`/${section.area}/${item.domain}`);
+            }
+        }
+        expect(SECTIONS.flatMap((section) => section.items.map((item) => item.path))).toContain('/assistant/conversation');
     });
 });

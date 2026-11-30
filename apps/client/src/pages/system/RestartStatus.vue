@@ -17,10 +17,10 @@ const emit = defineEmits<{ dismiss: [] }>();
     >
         <span v-if="status.kind === 'restarting'" class="spinner-border spinner-sm mt-1" aria-hidden="true"></span>
         <span class="flex-grow-1 text-break">
-            <template v-if="status.kind === 'restarting'">{{ t('admin.restart.waiting') }}</template>
-            <template v-else-if="status.kind === 'done'">{{ t('admin.restart.done') }}</template>
+            <template v-if="status.kind === 'restarting'">{{ t('system.restart.waiting') }}</template>
+            <template v-else-if="status.kind === 'done'">{{ t('system.restart.done') }}</template>
             <template v-else>{{ status.message }}</template>
         </span>
-        <button v-if="status.kind !== 'restarting'" type="button" class="btn-close" :aria-label="t('admin.restart.close')" @click="emit('dismiss')"></button>
+        <button v-if="status.kind !== 'restarting'" type="button" class="btn-close" :aria-label="t('system.restart.close')" @click="emit('dismiss')"></button>
     </div>
 </template>

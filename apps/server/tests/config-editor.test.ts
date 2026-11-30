@@ -132,29 +132,29 @@ const backups = () => fs.readdirSync(path.join(t!.dir, 'backups', 'config')).sor
 describe('the config routes', () => {
     it('need the access token', async () => {
         t = await startTestServer();
-        expect((await fetch(`${t.url}/config`)).status).toBe(401);
-        expect((await fetch(`${t.url}/config/validate`, { method: 'POST' })).status).toBe(401);
-        expect((await fetch(`${t.url}/config`, { method: 'PUT' })).status).toBe(401);
+        expect((await fetch(`${t.url}/system/config`)).status).toBe(401);
+        expect((await fetch(`${t.url}/system/config/validate`, { method: 'POST' })).status).toBe(401);
+        expect((await fetch(`${t.url}/system/config`, { method: 'PUT' })).status).toBe(401);
     });
 
-    it('GET /config returns the file, its version, the settings and the example', async () => {
+    it('GET /system/config returns the file, its version, the settings and the example', async () => {
         const call = await setup();
-        const view = (await (await call('/config')).json()) as ConfigView;
+        const view = (await (await call('/system/config')).json()) as ConfigView;
         const text = fs.readFileSync(t!.configFile, 'utf8');
         expect(view).toEqual({ file: t!.configFile, text, version: versionOf(text), settings: describeSettings(), example: writeConfigExample() });
     });
 
-    it('POST /config/validate checks a text', async () => {
+    it('POST /system/config/validate checks a text', async () => {
         const call = await setup();
-        const response = await call('/config/validate', { method: 'POST', body: JSON.stringify({ text: '{ "port": 0 }' }) });
+        const response = await call('/system/config/validate', { method: 'POST', body: JSON.stringify({ text: '{ "port": 0 }' }) });
         expect(await response.json()).toEqual({ issues: [{ path: 'port', message: expect.any(String), level: 'error' }] });
     });
 
-    it('PUT /config saves over the file, after a timestamped copy, and keeps its mode', async () => {
+    it('PUT /system/config saves over the file, after a timestamped copy, and keeps its mode', async () => {
         const call = await setup();
-        const before = (await (await call('/config')).json()) as ConfigView;
+        const before = (await (await call('/system/config')).json()) as ConfigView;
         const text = `// Changed.\n{ "env": "test", "port": 7000, "typo": 1 }\n`;
-        const response = await call('/config', { method: 'PUT', body: JSON.stringify({ text, version: before.version }) });
+        const response = await call('/system/config', { method: 'PUT', body: JSON.stringify({ text, version: before.version }) });
         expect(response.status).toBe(200);
         const saved = (await response.json()) as ConfigSaved;
 
@@ -167,21 +167,21 @@ describe('the config routes', () => {
         expect(fs.readdirSync(t!.dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
         // The same text again writes nothing.
-        const again = (await (await call('/config', { method: 'PUT', body: JSON.stringify({ text, version: saved.version }) })).json()) as ConfigSaved;
+        const again = (await (await call('/system/config', { method: 'PUT', body: JSON.stringify({ text, version: saved.version }) })).json()) as ConfigSaved;
         expect(again.backup).toBeNull();
         expect(backups()).toHaveLength(1);
     });
 
-    it('PUT /config refuses a text with errors, and a file changed since it was read', async () => {
+    it('PUT /system/config refuses a text with errors, and a file changed since it was read', async () => {
         const call = await setup();
-        const { version, text } = (await (await call('/config')).json()) as ConfigView;
+        const { version, text } = (await (await call('/system/config')).json()) as ConfigView;
 
-        const invalid = await call('/config', { method: 'PUT', body: JSON.stringify({ text: '{ "port": "x" }', version }) });
+        const invalid = await call('/system/config', { method: 'PUT', body: JSON.stringify({ text: '{ "port": "x" }', version }) });
         expect(invalid.status).toBe(422);
         expect(await invalid.json()).toMatchObject({ key: 'api.config.invalid', params: { count: 1 } });
 
         fs.writeFileSync(t!.configFile, `${text}\n`);
-        const stale = await call('/config', { method: 'PUT', body: JSON.stringify({ text: '{}', version }) });
+        const stale = await call('/system/config', { method: 'PUT', body: JSON.stringify({ text: '{}', version }) });
         expect(stale.status).toBe(409);
         expect(await stale.json()).toMatchObject({ key: 'api.config.changed' });
         expect(fs.readFileSync(t!.configFile, 'utf8')).toBe(`${text}\n`);
@@ -195,8 +195,8 @@ describe('the config routes', () => {
         for (let day = 1; day <= CONFIG_BACKUPS_KEPT + 2; day++) fs.writeFileSync(path.join(dir, `config-200001${String(day).padStart(2, '0')}-120000.jsonc`), '{}');
         fs.writeFileSync(path.join(dir, 'notes.txt'), 'kept');
 
-        const { version } = (await (await call('/config')).json()) as ConfigView;
-        const saved = (await (await call('/config', { method: 'PUT', body: JSON.stringify({ text: '{ "env": "test" }', version }) })).json()) as ConfigSaved;
+        const { version } = (await (await call('/system/config')).json()) as ConfigView;
+        const saved = (await (await call('/system/config', { method: 'PUT', body: JSON.stringify({ text: '{ "env": "test" }', version }) })).json()) as ConfigSaved;
 
         const left = backups();
         expect(left).toHaveLength(CONFIG_BACKUPS_KEPT + 1);
@@ -226,8 +226,8 @@ describe('the config routes', () => {
         const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
         const { jwt } = (await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string };
         const headers = { 'Content-Type': 'application/json', authorization: `Bearer ${jwt}` };
-        const { version } = (await (await fetch(`${t.url}/config`, { headers })).json()) as ConfigView;
-        const saved = (await (await fetch(`${t.url}/config`, { method: 'PUT', headers, body: JSON.stringify({ text: '{ "env": "test" }', version }) })).json()) as ConfigSaved;
+        const { version } = (await (await fetch(`${t.url}/system/config`, { headers })).json()) as ConfigView;
+        const saved = (await (await fetch(`${t.url}/system/config`, { method: 'PUT', headers, body: JSON.stringify({ text: '{ "env": "test" }', version }) })).json()) as ConfigSaved;
         expect(fs.readdirSync(path.join(t.dir, 'copies', 'config'))).toEqual([saved.backup]);
         expect(fs.existsSync(path.join(t.dir, 'backups', 'config'))).toBe(false);
     });

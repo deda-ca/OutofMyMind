@@ -16,7 +16,7 @@ restoreTheme();
 // The server no longer knows the session (it restarted, or the session ended): go to sign-in, and come back here after.
 api.on(Events.loggedOut, () => {
     const current = router.currentRoute.value;
-    if (current.name !== 'sign-in') void router.push({ name: 'sign-in', query: { redirect: current.fullPath } });
+    if (current.name !== 'auth-sign-in') void router.push({ name: 'auth-sign-in', query: { redirect: current.fullPath } });
 });
 
 createApp(App).use(router).mount('#app');

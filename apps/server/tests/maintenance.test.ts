@@ -25,16 +25,16 @@ async function setup(settings: Record<string, unknown> = {}): Promise<string> {
     return ((await refresh.json()) as { jwt: string }).jwt;
 }
 
-describe('GET /maintenance', () => {
+describe('GET /system/maintenance', () => {
     it('needs the access token', async () => {
         await setup();
-        expect((await fetch(`${t.url}/maintenance`)).status).toBe(401);
-        expect((await fetch(`${t.url}/maintenance/backup`, { method: 'POST' })).status).toBe(401);
+        expect((await fetch(`${t.url}/system/maintenance`)).status).toBe(401);
+        expect((await fetch(`${t.url}/system/maintenance/backup`, { method: 'POST' })).status).toBe(401);
     });
 
     it('returns the backups, the server and the storage', async () => {
         const jwt = await setup({ log: { output: ['file'] } });
-        const response = await fetch(`${t.url}/maintenance`, { headers: { authorization: `Bearer ${jwt}` } });
+        const response = await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } });
         expect(response.status).toBe(200);
         const view = (await response.json()) as MaintenanceView;
         expect(view.backup).toMatchObject({ enabled: true, running: false, lastRun: null, dir: path.join(t.dir, 'backups'), keep: { daily: 14, weekly: 8, monthly: 12 }, copies: { count: 0 } });
@@ -47,15 +47,15 @@ describe('GET /maintenance', () => {
 
     it('logs are null without a log file', async () => {
         const jwt = await setup();
-        const view = (await (await fetch(`${t.url}/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
+        const view = (await (await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
         expect(view.storage.logs).toBeNull();
     });
 });
 
-describe('POST /maintenance/backup', () => {
+describe('POST /system/maintenance/backup', () => {
     it('backs up the data folder, and the page shows it', async () => {
         const jwt = await setup();
-        const response = await fetch(`${t.url}/maintenance/backup`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
+        const response = await fetch(`${t.url}/system/maintenance/backup`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
         expect(response.status).toBe(200);
         const run = (await response.json()) as BackupRun;
         expect(run.archive).toMatch(/^data-.*\.zip$/);
@@ -65,13 +65,13 @@ describe('POST /maintenance/backup', () => {
         // The generated password is left out.
         expect(names).not.toContain('.admin-password');
 
-        const view = (await (await fetch(`${t.url}/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
+        const view = (await (await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
         expect(view.backup).toMatchObject({ lastRun: { ok: true, archive: run.archive }, copies: { count: 1 } });
     });
 
     it('a second click while one runs is 409', async () => {
         const jwt = await setup();
-        const call = () => fetch(`${t.url}/maintenance/backup`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
+        const call = () => fetch(`${t.url}/system/maintenance/backup`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
         // Hold the model's run open, as a slow zip would.
         const model = t.server.model.backup as unknown as { current: Promise<unknown> | null };
         let release!: () => void;

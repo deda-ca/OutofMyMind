@@ -8,5 +8,5 @@ defineProps<{ count: number }>();
 </script>
 
 <template>
-    <span v-if="count > 0" class="badge theme-primary ms-2 fw-normal" :title="t('admin.config.changedTitle', { count })">{{ t('admin.config.changed', { count }) }}</span>
+    <span v-if="count > 0" class="badge theme-primary ms-2 fw-normal" :title="t('system.config.changedTitle', { count })">{{ t('system.config.changed', { count }) }}</span>
 </template>

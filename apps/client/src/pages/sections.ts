@@ -1,0 +1,48 @@
+import type { TranslationKey } from '../i18n/index.ts';
+import type { Ref } from 'vue';
+import { ICONS } from '../icons.ts';
+
+/** One screen: its domain, label, icon, and the one-line description on its Overview card. */
+export interface AppSectionItem {
+    /** The screen's domain, singular: `conversation`, `log`. Its path is `/<area>/<domain>`. */
+    domain: string;
+    /** The route name, `<area>-<domain>`. Built by `section()`. */
+    name: string;
+    /** The path, `/<area>/<domain>`. Built by `section()`. */
+    path: string;
+    label: TranslationKey;
+    icon: string;
+    description: TranslationKey;
+    /** A count next to the label when above 0. */
+    badge?: Readonly<Ref<number>>;
+}
+
+/** A group of screens under a heading: one area of the app (`assistant`, `system`), which starts their paths. */
+export interface AppSection {
+    area: string;
+    header: TranslationKey;
+    items: AppSectionItem[];
+}
+
+/** A section, with each item's route name and path built from the area and its domain. */
+function section(area: string, header: TranslationKey, items: Omit<AppSectionItem, 'name' | 'path'>[]): AppSection {
+    return { area, header, items: items.map((item) => ({ ...item, name: `${area}-${item.domain}`, path: `/${area}/${item.domain}` })) };
+}
+
+/**
+ * The app's screens, grouped by area: the side menu, the Overview page's cards and the router's routes all come from
+ * this list. Add a screen here, then give it a page in router.ts (a PlaceholderPage until it's built).
+ */
+export const SECTIONS: AppSection[] = [
+    section('assistant', 'menu.area.assistant', [
+        { domain: 'conversation', label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
+        { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },
+        { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
+    ]),
+    section('system', 'menu.area.system', [
+        { domain: 'overview', label: 'menu.item.overview', icon: ICONS.overview, description: 'menu.card.overview' },
+        { domain: 'log', label: 'menu.item.log', icon: ICONS.log, description: 'menu.card.log' },
+        { domain: 'config', label: 'menu.item.config', icon: ICONS.config, description: 'menu.card.config' },
+        { domain: 'maintenance', label: 'menu.item.maintenance', icon: ICONS.maintenance, description: 'menu.card.maintenance' }
+    ])
+];

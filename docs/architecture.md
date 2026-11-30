@@ -43,25 +43,28 @@ flowchart LR
 | 4 | Routes         | `apps/server/src/router.ts`                 | URLs, validation, calling the model. No rules of its own.                   |
 | 5 | Error keys     | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                          |
 | 6 | API client     | `apps/api/src/`                             | Types and one method per route.                                             |
-| 7 | Client screen  | `apps/client/src/pages/admin/`              | The page, its menu entry and route, its text.                               |
+| 7 | Client screen  | `apps/client/src/pages/<area>/`             | The page, its menu entry and route, its text.                               |
 
 Each layer only talks to the one next to it. A route never reaches into storage, and a screen never calls `fetch` itself.
 
 ## Naming rules
 
-One **domain** name (singular, camelCase in code, kebab-case in URLs) runs through every layer. For the domain `skill`:
+One **domain** name (singular, camelCase in code, kebab-case in URLs) runs through every layer. Paths also start with the domain's **area**, the group it sits under in the side menu (`assistant`, `system`), so the client and the API share one tree instead of putting everything at the top level. The area is in paths, page folders, text keys and the database's grouping only; elsewhere the domain alone names things, since it is unique across the app. For the domain `skill`, in the area `assistant`:
 
 | Where                | Name                                                                        |
 | -------------------- | --------------------------------------------------------------------------- |
 | Types file           | `types/skill.ts`: `SkillSchema`, `SkillCreateSchema`, `SkillUpdateSchema`   |
 | Model                | `models/skill.ts`: `SkillModel`; `Model.skill`                              |
 | Log module           | `'Skill'` in `LOG_MODULES` (`apps/shared`)                                  |
-| Routes               | `/api/v1/skill`, `/api/v1/skill/:id`                                        |
+| Routes               | `/api/v1/assistant/skill`, `/api/v1/assistant/skill/:id`                    |
 | Error keys           | `api.skill.notFound`, `api.skill.nameTaken`                                 |
 | API client           | `api.skill.list()`, `.get(id)`, `.create(input)`, `.update(id, input)`, `.delete(id)` |
-| Admin route name     | `admin-skills` (path `/admin/skills`)                                       |
-| Client page          | `pages/admin/AdminSkillsPage.vue`                                           |
-| Menu / card text     | `admin.nav.skills`, `admin.card.skills`                                     |
+| Database queries     | `db.assistant.skill.findAll()`                                              |
+| Client route         | `assistant-skill` (path `/assistant/skill`), from `pages/sections.ts`       |
+| Client page          | `pages/assistant/SkillPage.vue`                                             |
+| Menu / card text     | `menu.item.skill`, `menu.card.skill`; the page's own text `assistant.skill.*` |
+
+`auth` is an area too (`/api/v1/auth/*`, `/auth/sign-in`, `/auth/account`), and `/api/v1/health` stays at the top level.
 
 ## Rules that hold everywhere
 

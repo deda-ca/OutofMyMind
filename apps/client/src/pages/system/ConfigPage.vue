@@ -64,7 +64,7 @@ const canSave = computed(() => edited.value && !saving.value && !checking.value 
 
 /** Reads the config file from the server, asking first when there are edits not saved. */
 async function load(ask = true) {
-    if (ask && edited.value && !window.confirm(t('admin.config.reloadConfirm'))) return;
+    if (ask && edited.value && !window.confirm(t('system.config.reloadConfirm'))) return;
     loading.value = true;
     error.value = '';
     try {
@@ -87,7 +87,7 @@ async function load(ask = true) {
 
 /** Replaces the text with config.example.jsonc. Saving it still keeps a copy of the file on disk. */
 function startFromExample() {
-    if (!window.confirm(t('admin.config.exampleConfirm'))) return;
+    if (!window.confirm(t('system.config.exampleConfirm'))) return;
     text.value = example.value;
     edited.value = true;
 }
@@ -182,7 +182,7 @@ async function check() {
     }
 }
 
-onBeforeRouteLeave(() => !edited.value || window.confirm(t('admin.config.leaveConfirm')));
+onBeforeRouteLeave(() => !edited.value || window.confirm(t('system.config.leaveConfirm')));
 
 onMounted(() => void load(false));
 onBeforeUnmount(() => {
@@ -192,55 +192,55 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <PageHeader :title="t('admin.nav.config')" :icon="ICONS.config">
-        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('admin.config.reloadTitle')" @click="load()">
-            <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('admin.config.reload') }}
+    <PageHeader :title="t('menu.item.config')" :icon="ICONS.config">
+        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.reloadTitle')" @click="load()">
+            <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('system.config.reload') }}
         </button>
-        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('admin.config.exampleTitle')" @click="startFromExample">
-            <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('admin.config.example') }}
+        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exampleTitle')" @click="startFromExample">
+            <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('system.config.example') }}
         </button>
-        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('admin.config.saveBlocked') : undefined" @click="save">
+        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('system.config.saveBlocked') : undefined" @click="save">
             <span v-if="saving" class="spinner-border spinner-sm me-1" aria-hidden="true"></span>
-            <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('admin.config.save') }}
+            <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('system.config.save') }}
         </button>
         <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
-            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('admin.restart.button') }}
+            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.button') }}
         </button>
     </PageHeader>
 
     <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
     <div v-if="error" class="alert theme-danger d-flex align-items-start gap-2" role="alert">
         <span class="flex-grow-1">{{ error }}</span>
-        <button type="button" class="btn-close" :aria-label="t('admin.config.close')" @click="error = ''"></button>
+        <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="error = ''"></button>
     </div>
     <div v-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
         <span class="flex-grow-1">
-            {{ t('admin.config.saved') }}
-            <template v-if="saved.backup">{{ t('admin.config.savedBackup', { name: saved.backup }) }}</template>
+            {{ t('system.config.saved') }}
+            <template v-if="saved.backup">{{ t('system.config.savedBackup', { name: saved.backup }) }}</template>
         </span>
         <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="restarting" @click="restart">
-            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('admin.restart.now') }}
+            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.now') }}
         </button>
     </div>
 
     <div v-if="file" class="d-flex flex-wrap align-items-center gap-2 mb-2 text-sm">
         <span class="font-monospace text-break">{{ file }}</span>
-        <span v-if="edited" class="badge theme-warning">{{ t('admin.config.edited') }}</span>
-        <span class="fg-2 ms-auto">{{ t('admin.config.note') }}</span>
+        <span v-if="edited" class="badge theme-warning">{{ t('system.config.edited') }}</span>
+        <span class="fg-2 ms-auto">{{ t('system.config.note') }}</span>
     </div>
 
     <template v-if="settings.length > 0">
         <!-- The check -->
         <div class="mb-3">
-            <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('admin.config.checking') }}</div>
+            <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('system.config.checking') }}</div>
             <template v-else-if="issues.length === 0">
                 <div v-if="validShown" class="alert theme-success d-flex align-items-center gap-2 py-2 mb-0" role="status">
-                    <span class="flex-grow-1">{{ t('admin.config.valid') }}</span>
-                    <button type="button" class="btn-close" :aria-label="t('admin.config.close')" @click="hideValid"></button>
+                    <span class="flex-grow-1">{{ t('system.config.valid') }}</span>
+                    <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="hideValid"></button>
                 </div>
             </template>
             <div v-else class="alert py-2 mb-0" :class="counts.errors > 0 ? 'theme-danger' : 'theme-warning'">
-                <div class="fw-semibold mb-1">{{ t('admin.config.errors', { count: counts.errors }) }} · {{ t('admin.config.warnings', { count: counts.warnings }) }}</div>
+                <div class="fw-semibold mb-1">{{ t('system.config.errors', { count: counts.errors }) }} · {{ t('system.config.warnings', { count: counts.warnings }) }}</div>
                 <ul class="mb-0 text-sm ps-3">
                     <li v-for="(issue, index) in issues" :key="index">
                         <a v-if="issue.path" href="#" class="font-monospace" @click.prevent="showIssue(issue)">{{ issue.path }}</a>
@@ -252,23 +252,23 @@ onBeforeUnmount(() => {
 
         <ul class="nav nav-tabs mb-3">
             <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">{{ t('admin.config.tabSettings') }}</button>
+                <button type="button" class="nav-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">{{ t('system.config.tabSettings') }}</button>
             </li>
             <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: tab === 'source' }" @click="tab = 'source'">{{ t('admin.config.tabSource') }}</button>
+                <button type="button" class="nav-link" :class="{ active: tab === 'source' }" @click="tab = 'source'">{{ t('system.config.tabSource') }}</button>
             </li>
         </ul>
 
         <!-- Settings: the form -->
         <div v-if="tab === 'settings'">
-            <div v-if="parsed.errors.length > 0" class="alert theme-warning">{{ t('admin.config.fixSource') }}</div>
+            <div v-if="parsed.errors.length > 0" class="alert theme-warning">{{ t('system.config.fixSource') }}</div>
             <template v-else>
                 <div class="d-flex gap-2 mb-2">
                     <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(true)">
-                        <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('admin.config.expandAll') }}
+                        <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('system.config.expandAll') }}
                     </button>
                     <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(false)">
-                        <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('admin.config.collapseAll') }}
+                        <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('system.config.collapseAll') }}
                     </button>
                 </div>
                 <section class="card mb-3">
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
                         @keydown.space.prevent="toggleCollapsed(GENERAL)"
                     >
                         <h2 class="h6 mb-0">
-                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(GENERAL) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ t('admin.config.general') }}
+                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(GENERAL) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ t('system.config.general') }}
                             <ChangedBadge :count="changedCount(topLevel, parsed.value)" />
                         </h2>
                     </div>
@@ -316,23 +316,23 @@ onBeforeUnmount(() => {
         <!-- Source: the text -->
         <div v-else>
             <div class="d-flex flex-wrap gap-2 mb-2">
-                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!parsed.value" :title="t('admin.config.removeCommentsTitle')" @click="cleanup(removeComments)">
-                    <i class="fa-solid fa-comment-slash me-1" aria-hidden="true"></i>{{ t('admin.config.removeComments') }}
+                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!parsed.value" :title="t('system.config.removeCommentsTitle')" @click="cleanup(removeComments)">
+                    <i class="fa-solid fa-comment-slash me-1" aria-hidden="true"></i>{{ t('system.config.removeComments') }}
                 </button>
                 <button
                     type="button"
                     class="btn-outline theme-secondary btn-sm"
                     :disabled="!parsed.value"
-                    :title="t('admin.config.removeUnusedTitle')"
+                    :title="t('system.config.removeUnusedTitle')"
                     @click="cleanup((value) => removeUnused(value, settings))"
                 >
-                    <i class="fa-solid fa-broom me-1" aria-hidden="true"></i>{{ t('admin.config.removeUnused') }}
+                    <i class="fa-solid fa-broom me-1" aria-hidden="true"></i>{{ t('system.config.removeUnused') }}
                 </button>
                 <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!canUndo" @click="undoCleanup">
-                    <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('admin.config.undo') }}
+                    <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('system.config.undo') }}
                 </button>
             </div>
-            <textarea v-model="text" class="form-control font-monospace text-sm" rows="32" spellcheck="false" :aria-label="t('admin.config.tabSource')" @input="edited = true"></textarea>
+            <textarea v-model="text" class="form-control font-monospace text-sm" rows="32" spellcheck="false" :aria-label="t('system.config.tabSource')" @input="edited = true"></textarea>
         </div>
     </template>
 </template>

@@ -85,16 +85,16 @@ const LEVEL_THEMES: Record<LogLevel, string> = {
 };
 
 const LEVEL_LABELS: Record<LogLevel, TranslationKey> = {
-    trace: 'admin.log.levelTrace',
-    debug: 'admin.log.levelDebug',
-    info: 'admin.log.levelInfo',
-    warn: 'admin.log.levelWarn',
-    error: 'admin.log.levelError',
-    fatal: 'admin.log.levelFatal'
+    trace: 'system.log.levelTrace',
+    debug: 'system.log.levelDebug',
+    info: 'system.log.levelInfo',
+    warn: 'system.log.levelWarn',
+    error: 'system.log.levelError',
+    fatal: 'system.log.levelFatal'
 };
 
 function moduleLabel(module: string): string {
-    return module === NO_MODULE ? t('admin.log.noModule') : module;
+    return module === NO_MODULE ? t('system.log.noModule') : module;
 }
 
 function toggleModule(module: string) {
@@ -102,10 +102,10 @@ function toggleModule(module: string) {
     filter.value.modules = modules.includes(module) ? modules.filter((item) => item !== module) : [...modules, module];
 }
 
-const modulesText = computed(() => (filter.value.modules.length === 0 ? t('admin.log.allModules') : filter.value.modules.map(moduleLabel).join(', ')));
+const modulesText = computed(() => (filter.value.modules.length === 0 ? t('system.log.allModules') : filter.value.modules.map(moduleLabel).join(', ')));
 const timesText = computed(() => {
     const { from, to } = filter.value;
-    if (from === '' && to === '') return t('admin.log.anyTime');
+    if (from === '' && to === '') return t('system.log.anyTime');
     return `${from === '' ? '…' : from.replace('T', ' ')} – ${to === '' ? '…' : to.replace('T', ' ')}`;
 });
 
@@ -188,25 +188,25 @@ async function copyJson() {
 </script>
 
 <template>
-    <PageHeader :title="t('admin.nav.logs')" :icon="ICONS.logs">
+    <PageHeader :title="t('menu.item.log')" :icon="ICONS.log">
         <span class="text-sm text-nowrap" :class="live ? 'fg-success' : 'fg-warning'">
-            <i class="fa-solid fa-circle me-1 text-xs" aria-hidden="true"></i>{{ live ? t('admin.log.live') : t('admin.log.reconnecting') }}
+            <i class="fa-solid fa-circle me-1 text-xs" aria-hidden="true"></i>{{ live ? t('system.log.live') : t('system.log.reconnecting') }}
         </span>
         <button v-if="paused" type="button" class="btn-solid theme-primary btn-sm text-nowrap" @click="resume">
-            <i class="fa-solid fa-play me-1" aria-hidden="true"></i>{{ t('admin.log.resume', { count: waiting.length }) }}
+            <i class="fa-solid fa-play me-1" aria-hidden="true"></i>{{ t('system.log.resume', { count: waiting.length }) }}
         </button>
         <button v-else type="button" class="btn-outline theme-secondary btn-sm text-nowrap" @click="paused = true">
-            <i class="fa-solid fa-pause me-1" aria-hidden="true"></i>{{ t('admin.log.pause') }}
+            <i class="fa-solid fa-pause me-1" aria-hidden="true"></i>{{ t('system.log.pause') }}
         </button>
     </PageHeader>
 
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <div class="input-group input-group-sm w-auto">
-            <label class="input-group-text" for="log-search">{{ t('admin.log.search') }}</label>
+            <label class="input-group-text" for="log-search">{{ t('system.log.search') }}</label>
             <input id="log-search" v-model="filter.search" type="search" class="form-control" />
         </div>
         <div class="input-group input-group-sm w-auto">
-            <label class="input-group-text" for="log-level">{{ t('admin.log.level') }}</label>
+            <label class="input-group-text" for="log-level">{{ t('system.log.level') }}</label>
             <select id="log-level" v-model="filter.level" class="form-control">
                 <option v-for="level in LOG_LEVEL_NAMES" :key="level" :value="level">{{ t(LEVEL_LABELS[level]) }}</option>
             </select>
@@ -222,14 +222,14 @@ async function copyJson() {
                 data-bs-placement="bottom-start"
                 aria-expanded="false"
             >
-                {{ t('admin.log.module') }}: {{ modulesText }}
+                {{ t('system.log.module') }}: {{ modulesText }}
             </button>
             <div class="menu p-2">
                 <div v-for="module in MODULE_CHOICES" :key="module" class="d-flex align-items-center gap-2 py-1">
                     <input :id="`log-module-${module}`" class="check" type="checkbox" :checked="filter.modules.includes(module)" @change="toggleModule(module)" />
                     <label class="text-nowrap" :for="`log-module-${module}`">{{ moduleLabel(module) }}</label>
                 </div>
-                <button v-if="filter.modules.length > 0" type="button" class="btn-text btn-sm p-0 mt-1" @click="filter.modules = []">{{ t('admin.log.allModules') }}</button>
+                <button v-if="filter.modules.length > 0" type="button" class="btn-text btn-sm p-0 mt-1" @click="filter.modules = []">{{ t('system.log.allModules') }}</button>
             </div>
         </div>
 
@@ -239,43 +239,43 @@ async function copyJson() {
             </button>
             <div class="menu p-3" style="min-width: 18rem">
                 <div class="form-group mb-2">
-                    <label class="form-label text-sm" for="log-from">{{ t('admin.log.from') }}</label>
+                    <label class="form-label text-sm" for="log-from">{{ t('system.log.from') }}</label>
                     <input id="log-from" v-model="filter.from" type="datetime-local" class="form-control form-control-sm" />
                 </div>
                 <div class="form-group mb-2">
-                    <label class="form-label text-sm" for="log-to">{{ t('admin.log.to') }}</label>
+                    <label class="form-label text-sm" for="log-to">{{ t('system.log.to') }}</label>
                     <input id="log-to" v-model="filter.to" type="datetime-local" class="form-control form-control-sm" />
                 </div>
                 <hr class="menu-divider" />
-                <button type="button" class="menu-item" @click="lastHour">{{ t('admin.log.lastHour') }}</button>
-                <button type="button" class="menu-item" @click="today">{{ t('admin.log.today') }}</button>
-                <button type="button" class="menu-item" @click="clearTimes">{{ t('admin.log.anyTime') }}</button>
+                <button type="button" class="menu-item" @click="lastHour">{{ t('system.log.lastHour') }}</button>
+                <button type="button" class="menu-item" @click="today">{{ t('system.log.today') }}</button>
+                <button type="button" class="menu-item" @click="clearTimes">{{ t('system.log.anyTime') }}</button>
             </div>
         </div>
     </div>
 
     <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
-    <div v-if="dropped > 0" class="alert theme-warning" role="status">{{ t('admin.log.dropped', { count: dropped }) }}</div>
-    <div v-if="!enabled" class="alert theme-info" role="alert">{{ t('admin.log.disabled') }}</div>
+    <div v-if="dropped > 0" class="alert theme-warning" role="status">{{ t('system.log.dropped', { count: dropped }) }}</div>
+    <div v-if="!enabled" class="alert theme-info" role="alert">{{ t('system.log.disabled') }}</div>
     <p v-else-if="belowServerLevel" class="text-sm fg-2 mb-2">
-        <i class="fa-solid fa-circle-info me-1" aria-hidden="true"></i>{{ t('admin.log.serverLevel', { level: t(LEVEL_LABELS[serverLevel]) }) }}
+        <i class="fa-solid fa-circle-info me-1" aria-hidden="true"></i>{{ t('system.log.serverLevel', { level: t(LEVEL_LABELS[serverLevel]) }) }}
     </p>
 
-    <p v-if="loading && records.length === 0" class="fg-2">{{ t('admin.log.loading') }}</p>
+    <p v-if="loading && records.length === 0" class="fg-2">{{ t('system.log.loading') }}</p>
     <template v-else-if="enabled">
         <div class="table-responsive">
             <table class="table table-sm table-hover align-middle mb-2">
                 <thead class="sticky-top">
                     <tr>
-                        <th scope="col">{{ t('admin.log.time') }}</th>
-                        <th scope="col">{{ t('admin.log.level') }}</th>
-                        <th scope="col">{{ t('admin.log.module') }}</th>
-                        <th scope="col">{{ t('admin.log.message') }}</th>
+                        <th scope="col">{{ t('system.log.time') }}</th>
+                        <th scope="col">{{ t('system.log.level') }}</th>
+                        <th scope="col">{{ t('system.log.module') }}</th>
+                        <th scope="col">{{ t('system.log.message') }}</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-if="rows.length === 0">
-                        <td colspan="4" class="fg-2">{{ t('admin.log.empty') }}</td>
+                        <td colspan="4" class="fg-2">{{ t('system.log.empty') }}</td>
                     </tr>
                     <tr v-for="row in rows" :key="row.key" class="log-row" tabindex="0" @click="openView(row)" @keydown.enter="openView(row)">
                         <td class="text-nowrap font-monospace text-sm">{{ formatTime(row.time) }}</td>
@@ -285,7 +285,7 @@ async function copyJson() {
                         <td class="text-nowrap">{{ row.module ?? '—' }}</td>
                         <td>
                             <div class="d-flex align-items-center gap-2" style="max-width: 60rem">
-                                <i v-if="hasError(row)" class="fa-solid fa-bug fg-danger" :title="t('admin.log.hasError')" aria-hidden="true"></i>
+                                <i v-if="hasError(row)" class="fa-solid fa-bug fg-danger" :title="t('system.log.hasError')" aria-hidden="true"></i>
                                 <span class="text-truncate">{{ row.msg }}</span>
                             </div>
                         </td>
@@ -295,11 +295,11 @@ async function copyJson() {
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-3 text-sm fg-2">
-            <span>{{ t('admin.log.count', { shown: rows.length, total: shown.length }) }}</span>
-            <button v-if="shown.length > rows.length" type="button" class="btn-outline theme-secondary btn-sm" @click="rowLimit += PAGE_ROWS">{{ t('admin.log.showMore') }}</button>
-            <span v-if="oldest" class="text-nowrap">{{ t('admin.log.since', { time: formatTime(oldest) }) }}</span>
+            <span>{{ t('system.log.count', { shown: rows.length, total: shown.length }) }}</span>
+            <button v-if="shown.length > rows.length" type="button" class="btn-outline theme-secondary btn-sm" @click="rowLimit += PAGE_ROWS">{{ t('system.log.showMore') }}</button>
+            <span v-if="oldest" class="text-nowrap">{{ t('system.log.since', { time: formatTime(oldest) }) }}</span>
             <button v-if="more" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loadingOlder" @click="loadOlder">
-                <i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>{{ loadingOlder ? t('admin.log.loading') : t('admin.log.loadOlder') }}
+                <i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>{{ loadingOlder ? t('system.log.loading') : t('system.log.loadOlder') }}
             </button>
         </div>
     </template>
@@ -307,27 +307,27 @@ async function copyJson() {
     <dialog ref="dialog" class="dialog dialog-xl dialog-scrollable" aria-labelledby="log-view-title" @close="viewing = null">
         <div class="dialog-header">
             <div>
-                <h2 id="log-view-title" class="dialog-title h5"><i :class="ICONS.logs" class="me-2" aria-hidden="true"></i>{{ t('admin.log.viewTitle') }}</h2>
+                <h2 id="log-view-title" class="dialog-title h5"><i :class="ICONS.log" class="me-2" aria-hidden="true"></i>{{ t('system.log.viewTitle') }}</h2>
                 <div v-if="viewing" class="text-sm fg-2">{{ formatTime(viewing.time) }} · {{ viewing.time }}</div>
             </div>
-            <button type="button" class="btn-close" :aria-label="t('admin.log.close')" @click="closeView"></button>
+            <button type="button" class="btn-close" :aria-label="t('system.log.close')" @click="closeView"></button>
         </div>
         <div v-if="viewing" class="dialog-body">
             <dl class="grid grid-cols-1 sm:grid-cols-4 gap-1 mb-3">
-                <dt>{{ t('admin.log.level') }}</dt>
+                <dt>{{ t('system.log.level') }}</dt>
                 <dd class="sm:g-col-3 mb-0">
                     <span class="badge" :class="LEVEL_THEMES[viewing.level]">{{ viewing.level.toUpperCase() }}</span>
                 </dd>
-                <dt>{{ t('admin.log.module') }}</dt>
+                <dt>{{ t('system.log.module') }}</dt>
                 <dd class="sm:g-col-3 mb-0">{{ viewing.module ?? '—' }}</dd>
-                <dt>{{ t('admin.log.message') }}</dt>
+                <dt>{{ t('system.log.message') }}</dt>
                 <dd class="sm:g-col-3 mb-0 text-break" style="white-space: pre-wrap">{{ viewing.msg || '—' }}</dd>
             </dl>
 
-            <div v-if="viewing.fields.truncated === true" class="alert theme-warning text-sm" role="alert">{{ t('admin.log.truncated') }}</div>
+            <div v-if="viewing.fields.truncated === true" class="alert theme-warning text-sm" role="alert">{{ t('system.log.truncated') }}</div>
 
             <template v-if="fields.length > 0">
-                <h3 class="h6">{{ t('admin.log.fields') }}</h3>
+                <h3 class="h6">{{ t('system.log.fields') }}</h3>
                 <table class="table table-sm mb-3">
                     <tbody>
                         <tr v-for="[key, value] in fields" :key="key">
@@ -339,18 +339,18 @@ async function copyJson() {
             </template>
 
             <template v-for="item in errors" :key="item.path">
-                <h3 class="h6 fg-danger"><i class="fa-solid fa-bug me-1" aria-hidden="true"></i>{{ item.path }}: {{ item.type ?? t('admin.log.error') }}</h3>
+                <h3 class="h6 fg-danger"><i class="fa-solid fa-bug me-1" aria-hidden="true"></i>{{ item.path }}: {{ item.type ?? t('system.log.error') }}</h3>
                 <p class="mb-1">{{ item.message }}</p>
                 <pre class="text-sm bg-2 border rounded p-2 mb-3">{{ item.stack }}</pre>
             </template>
 
-            <h3 class="h6">{{ t('admin.log.raw') }}</h3>
+            <h3 class="h6">{{ t('system.log.raw') }}</h3>
             <pre class="text-sm bg-2 border rounded p-2 mb-0">{{ rawJson(viewing) }}</pre>
         </div>
         <div class="dialog-footer">
-            <span v-if="copied" class="text-sm fg-success me-auto">{{ t('admin.log.copied') }}</span>
-            <button type="button" class="btn-outline theme-secondary" @click="copyJson"><i class="fa-solid fa-copy me-1" aria-hidden="true"></i>{{ t('admin.log.copy') }}</button>
-            <button type="button" class="btn-outline theme-secondary" @click="closeView">{{ t('admin.log.close') }}</button>
+            <span v-if="copied" class="text-sm fg-success me-auto">{{ t('system.log.copied') }}</span>
+            <button type="button" class="btn-outline theme-secondary" @click="copyJson"><i class="fa-solid fa-copy me-1" aria-hidden="true"></i>{{ t('system.log.copy') }}</button>
+            <button type="button" class="btn-outline theme-secondary" @click="closeView">{{ t('system.log.close') }}</button>
         </div>
     </dialog>
 </template>

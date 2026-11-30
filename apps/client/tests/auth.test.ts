@@ -3,12 +3,12 @@ import { HOME_PATH, initials, safeRedirect } from '../src/auth.ts';
 
 describe('safeRedirect', () => {
     it('keeps a path on this site, with its query', () => {
-        expect(safeRedirect('/admin/logs')).toBe('/admin/logs');
-        expect(safeRedirect('/admin/logs?page=2#top')).toBe('/admin/logs?page=2#top');
+        expect(safeRedirect('/system/log')).toBe('/system/log');
+        expect(safeRedirect('/system/log?page=2#top')).toBe('/system/log?page=2#top');
     });
 
     it('sends anything else home', () => {
-        for (const value of [undefined, null, 42, ['/admin'], '', 'admin', 'https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)']) {
+        for (const value of [undefined, null, 42, ['/system'], '', 'system', 'https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)']) {
             expect(safeRedirect(value)).toBe(HOME_PATH);
         }
     });

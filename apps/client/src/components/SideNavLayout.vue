@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import SideNav from './SideNav.vue';
 import type { SideNavSection } from './side-nav.ts';
 import { t } from '../i18n/index.ts';
+import { closeNarrowPanel, narrow as panelNarrow, panelShown } from './side-panel.ts';
 
 /**
  * A full-height app section with a side menu on the left and the page on the right. The menu shows its labels, or only
@@ -87,6 +88,18 @@ function toggle() {
         <div class="flex-grow-1 p-4 d-flex flex-column overflow-auto">
             <router-view />
         </div>
+
+        <!-- The page's right-hand panel (side-panel.ts): a page fills it with <SidePanel>. Always in the page, so the
+             panel's content can be moved in; hidden while the page has none, or the person closed it. -->
+        <div v-if="panelShown && panelNarrow" class="side-panel-backdrop" aria-hidden="true" @click="closeNarrowPanel"></div>
+        <aside
+            id="side-panel"
+            class="side-panel border-start bg-1"
+            :class="{ 'is-narrow': panelNarrow }"
+            :hidden="!panelShown"
+            :aria-label="t('ui.sidePanel.label')"
+            @keydown.esc="closeNarrowPanel"
+        ></aside>
     </div>
 </template>
 
@@ -97,5 +110,33 @@ function toggle() {
 
 .side-nav.is-rail {
     width: 3.5rem;
+}
+
+/* The right-hand panel: beside the page on a wide screen; over it, from the right, on a narrow one. */
+.side-panel {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    width: 18rem;
+    min-height: 0;
+}
+
+.side-panel[hidden] {
+    display: none;
+}
+
+.side-panel.is-narrow {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: var(--bs-z-drawer, 1045);
+    width: min(20rem, 85vw);
+    box-shadow: var(--bs-box-shadow-lg, 0 1rem 3rem rgb(0 0 0 / 0.175));
+}
+
+.side-panel-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--bs-z-drawer, 1045) - 1);
+    background: rgb(0 0 0 / 0.35);
 }
 </style>

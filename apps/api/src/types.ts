@@ -136,7 +136,7 @@ export type RestartMode = 'watch' | 'exit' | 'relaunch';
 /** What runs the server, when the server recognises it. */
 export type RestartRunner = 'node --watch' | 'pm2' | 'LiteSpeed' | 'Passenger' | null;
 
-/** `POST /maintenance/restart`: how the server comes back, and the start time to wait to change on `/health`. */
+/** `POST /system/maintenance/restart`: how the server comes back, and the start time to wait to change on `/health`. */
 export interface RestartStarted {
     mode: RestartMode;
     runner: RestartRunner;
@@ -208,7 +208,7 @@ export interface ConfigIssue {
     level: 'error' | 'warning';
 }
 
-/** `GET /config`: the server's config file, and what the editor draws its form from. */
+/** `GET /system/config`: the server's config file, and what the editor draws its form from. */
 export interface ConfigView {
     file: string;
     text: string;
@@ -219,7 +219,7 @@ export interface ConfigView {
     example: string;
 }
 
-/** `PUT /config`: the file saved. `backup` is the copy of the old one (null when nothing changed); `issues` the warnings left. */
+/** `PUT /system/config`: the file saved. `backup` is the copy of the old one (null when nothing changed); `issues` the warnings left. */
 export interface ConfigSaved {
     version: string;
     backup: string | null;
@@ -229,7 +229,7 @@ export interface ConfigSaved {
 /** A log level, lowest first. */
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
-/** One record in the log viewer (`GET /log`). The time is an ISO string. */
+/** One record in the log viewer (`GET /system/log`). The time is an ISO string. */
 export interface LogRecord {
     time: string;
     level: LogLevel;
@@ -240,7 +240,7 @@ export interface LogRecord {
     fields: Record<string, unknown>;
 }
 
-/** Query of `GET /log`: none for the latest records; `before` (and `skip`) for the page before them. */
+/** Query of `GET /system/log`: none for the latest records; `before` (and `skip`) for the page before them. */
 export interface LogQuery {
     /** The time (ISO) of the oldest record shown. */
     before?: string;
@@ -248,7 +248,7 @@ export interface LogQuery {
     skip?: number;
 }
 
-/** `GET /log`. */
+/** `GET /system/log`. */
 export interface LogView {
     /** False: the server keeps no records for the viewer (`log.bufferSize` is 0). */
     enabled: boolean;
@@ -260,7 +260,7 @@ export interface LogView {
     more: boolean;
 }
 
-/** The first message of `GET /log/stream`. */
+/** The first message of `GET /system/log/stream`. */
 export interface LogStreamStart {
     /** When the server started (ISO): a new one means record numbers started again. */
     startedAt: string;
@@ -272,7 +272,7 @@ export interface LogStreamStart {
     more: boolean;
 }
 
-/** A record of `GET /log/stream`. */
+/** A record of `GET /system/log/stream`. */
 export interface LogStreamRecord extends LogRecord {
     /** Below the server's level: sent live only, not on disk. */
     live: boolean;
@@ -280,7 +280,7 @@ export interface LogStreamRecord extends LogRecord {
     dropped?: number;
 }
 
-/** What `GET /log/stream` asks for: the level per module (`-`: no module, `*`: every module), and where to resume. */
+/** What `GET /system/log/stream` asks for: the level per module (`-`: no module, `*`: every module), and where to resume. */
 export interface LogStreamQuery {
     levels: Record<string, LogLevel>;
     /** The number of the last record received. */

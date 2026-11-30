@@ -5,7 +5,7 @@ import type { ConfigSetting } from '@jarvis/api';
 // by the page's cards and the sections nested in them. A key is the section's path as the server writes it (`auth`,
 // `auth.user`), or `general` for the top-level card.
 
-const STORAGE = 'jarvis.admin.config.collapsed';
+const STORAGE = 'jarvis.system.config.collapsed';
 
 /** The key of the card with the top-level settings. */
 export const GENERAL = 'general';

@@ -1,6 +1,6 @@
 # Config editor
 
-Admin → **Configuration** (`/admin/config`) edits the server's own config file (`config.jsonc`, see [Configuration](config.md)) from the browser: it opens the file as it is on disk, shows every setting with its description and default, checks the text by the server's own rules as you type, and saves it over the file after keeping a timestamped copy of the old one. The new settings apply when the server restarts: the page has the same **Restart server** button as Maintenance (see [Restart](restart.md)).
+System → **Configuration** (`/system/config`) edits the server's own config file (`config.jsonc`, see [Configuration](config.md)) from the browser: it opens the file as it is on disk, shows every setting with its description and default, checks the text by the server's own rules as you type, and saves it over the file after keeping a timestamped copy of the old one. The new settings apply when the server restarts: the page has the same **Restart server** button as Maintenance (see [Restart](restart.md)).
 
 Ported from JustWash v4's config editor (`docs/config-editor.md` there), with one big difference: JustWash never reads or writes the server's file (you open a file from your computer and download the result), while Jarvis opens the live file and saves on top of it. That fits here because there is one user, who is the admin, and the config file holds no secrets: they stay in `.env` as `${NAME}` references, and `.env` is never read or written by the editor.
 
@@ -31,17 +31,17 @@ Ported from JustWash v4's config editor (`docs/config-editor.md` there), with on
 
 ## Checking
 
-- The page sends the text to `POST /config/validate` half a second after the last edit, and shows the issues: a list at the top (click a path to jump to the setting) and each one under its setting.
+- The page sends the text to `POST /system/config/validate` half a second after the last edit, and shows the issues: a list at the top (click a path to jump to the setting) and each one under its setting.
 - The server checks it with `checkConfigText` (`apps/server/src/utility/config-editor.ts`), which uses the same schema start-up does (`checkSettings` in `config.ts`): the JSONC parses, it holds an object, every value passes `ConfigFileSchema` (types, ranges, durations, sizes, enums, and the token rule, which lives in the schema so it is reported on `auth.token.accessTokenExpiresIn`). Unknown keys are **warnings**: the server ignores them.
 - A `${NAME}` reference isn't resolved, so its value isn't checked here. The restart check does resolve it, with the real `.env` ([Restart → The start check](restart.md#the-start-check)).
 - No side effects: nothing is written, no secret file is created.
 
 ## Saving
 
-`PUT /config` with `{ text, version }`:
+`PUT /system/config` with `{ text, version }`:
 
 1. **Errors refuse it**: `422 api.config.invalid` (with the count). Warnings don't.
-2. **A file changed since it was opened refuses it**: `version` is the SHA-256 of the text `GET /config` returned. If the file on disk no longer matches (edited by hand, or saved from another tab), the answer is `409 api.config.changed` and nothing is written. Reload, then make the changes again.
+2. **A file changed since it was opened refuses it**: `version` is the SHA-256 of the text `GET /system/config` returned. If the file on disk no longer matches (edited by hand, or saved from another tab), the answer is `409 api.config.changed` and nothing is written. Reload, then make the changes again.
 3. **The same text** writes nothing and keeps no copy (`backup: null`).
 4. **The copy**: the file as it was is copied to `config-<YYYYMMDD>-<HHMMSS>.jsonc` (UTC) in the config backup folder, mode `600`, in a `700` folder. The folder is the `backup.configDir` setting; by default it is the `config` folder inside the backups folder (`<dataDir>/backups/config/`, or `<backup.dir>/config/` when `backup.dir` is set). A second save in the same second gets `-2`, `-3`, … The **20** newest copies are kept; older ones are deleted. Other files in the folder are left alone.
 5. **The write**: the new text goes to `<file>.<pid>.tmp` with the file's own mode, which is then renamed over the file, so the file is never half written.
@@ -65,24 +65,24 @@ Routes, all on the `authed` router (they need the access token):
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/v1/config` | | `{ file, text, version, settings, example }` |
-| `POST /api/v1/config/validate` | `{ text }` | `{ issues: [{ path, message, level }] }` |
-| `PUT /api/v1/config` | `{ text, version }` | `{ version, backup, issues }`; `422 api.config.invalid`, `409 api.config.changed` |
+| `GET /api/v1/system/config` | | `{ file, text, version, settings, example }` |
+| `POST /api/v1/system/config/validate` | `{ text }` | `{ issues: [{ path, message, level }] }` |
+| `PUT /api/v1/system/config` | `{ text, version }` | `{ version, backup, issues }`; `422 api.config.invalid`, `409 api.config.changed` |
 
 - A server with no config file (built in code, as in some tests) answers `404 api.config.noFile`.
-- `/api/v1/config` has its own JSON body limit (512 KB) so a whole file fits; the text itself is limited to 100,000 characters.
+- `/api/v1/system/config` has its own JSON body limit (512 KB) so a whole file fits; the text itself is limited to 100,000 characters.
 - In `Routes` the handlers are `this.config`; the configuration itself is `this.settings` there.
 
 ## Client
 
 | File | What |
 | --- | --- |
-| `pages/admin/AdminConfigPage.vue` | The page: buttons, the check, the tabs, save. |
-| `pages/admin/ConfigFields.vue` | The form, recursive for sections and list items. |
-| `pages/admin/ChangedBadge.vue` | The `N changed` mark on a card or section title. |
-| `pages/admin/common/config-editor.ts` | Pure: parse, set a setting with `modify`, inputs to values and back, the cleanups. Tested. |
-| `pages/admin/common/config-collapse.ts` | Which cards and sections are collapsed, remembered in this browser. |
-| `pages/admin/common/restart.ts`, `RestartStatus.vue` | Restart server, shared with Maintenance ([Restart](restart.md)). |
+| `pages/system/ConfigPage.vue` | The page: buttons, the check, the tabs, save. |
+| `pages/system/ConfigFields.vue` | The form, recursive for sections and list items. |
+| `pages/system/ChangedBadge.vue` | The `N changed` mark on a card or section title. |
+| `pages/system/common/config-editor.ts` | Pure: parse, set a setting with `modify`, inputs to values and back, the cleanups. Tested. |
+| `pages/system/common/config-collapse.ts` | Which cards and sections are collapsed, remembered in this browser. |
+| `pages/system/common/restart.ts`, `RestartStatus.vue` | Restart server, shared with Maintenance ([Restart](restart.md)). |
 
 API client: `api.config.get()`, `api.config.validate(text)`, `api.config.save(text, version)`. (`ApiClient`'s own settings are `api.options`, so that `api.config` is the config editor.)
 

@@ -1,9 +1,10 @@
-/** The Font Awesome icon of each admin section: shown in the sidebar and on its home card. */
+/** The Font Awesome icon of each screen (shown in the side menu and on its Overview card), and of a few page parts. */
 export const ICONS = {
-    conversations: 'fa-solid fa-comments',
-    skills: 'fa-solid fa-wand-magic-sparkles',
-    devices: 'fa-solid fa-microchip',
-    logs: 'fa-solid fa-scroll',
+    conversation: 'fa-solid fa-comments',
+    skill: 'fa-solid fa-wand-magic-sparkles',
+    device: 'fa-solid fa-microchip',
+    overview: 'fa-solid fa-gauge',
+    log: 'fa-solid fa-scroll',
     config: 'fa-solid fa-sliders',
     maintenance: 'fa-solid fa-screwdriver-wrench',
     server: 'fa-solid fa-server',

@@ -162,38 +162,38 @@ Rules:
 
 ```typescript
 // in getRouter(), on the `authed` router:
-authed.get('/skill', this.skill.list);
-authed.post('/skill', this.skill.create);
-authed.get('/skill/:id', this.skill.get);
-authed.put('/skill/:id', this.skill.update);
-authed.delete('/skill/:id', this.skill.delete);
+authed.get('/assistant/skill', this.skill.list);
+authed.post('/assistant/skill', this.skill.create);
+authed.get('/assistant/skill/:id', this.skill.get);
+authed.put('/assistant/skill/:id', this.skill.update);
+authed.delete('/assistant/skill/:id', this.skill.delete);
 
 // the handlers, in one object per module, so names never clash as the server grows (`auth.get`, `skill.get`):
 private readonly skill = {
-    /** GET /skill */
+    /** GET /assistant/skill */
     list: (_request: Request, response: Response): void => {
         response.json(this.model.skill.list());
     },
 
-    /** POST /skill */
+    /** POST /assistant/skill */
     create: (request: Request, response: Response): void => {
         const input = SkillCreateSchema.parse(request.body);
         const _id = this.model.skill.create(input);
         response.status(201).json({ success: true, _id });
     },
 
-    /** GET /skill/:id */
+    /** GET /assistant/skill/:id */
     get: (request: Request, response: Response): void => {
         response.json(this.model.skill.get(IdParamSchema.parse(request.params.id)));
     },
 
-    /** PUT /skill/:id */
+    /** PUT /assistant/skill/:id */
     update: (request: Request, response: Response): void => {
         this.model.skill.update(IdParamSchema.parse(request.params.id), SkillUpdateSchema.parse(request.body));
         response.json({ success: true });
     },
 
-    /** DELETE /skill/:id */
+    /** DELETE /assistant/skill/:id */
     delete: (request: Request, response: Response): void => {
         this.model.skill.delete(IdParamSchema.parse(request.params.id));
         response.json({ success: true });
@@ -207,7 +207,7 @@ private readonly skill = {
 - A handler that awaits is a plain `async` arrow function. **Await or return every promise it starts**: one left running (`void model.send()`) or an error thrown in a callback never reaches Express and ends up in the process error handler instead.
 - **Answer shape.** Lists and records are returned as is. A write returns `{ success: true }`, plus `_id` for a create.
 - **Status codes.** `200` by default, `201` for a create. Errors come only from `AppError`.
-- Routes are mounted at `/api/v1`, so the URL above is `/api/v1/skill`. URLs are kebab-case.
+- Routes are mounted at `/api/v1`, so the URL above is `/api/v1/assistant/skill`. A URL starts with the domain's area (the menu group it is in), then the domain, singular; see the [naming rules](architecture.md#naming-rules). URLs are kebab-case.
 - A body that needs more than the default 100 KB gets its own `express.json({ limit })` in `server.ts`, registered **before** the global `express.json()`.
 
 **Security.** A route goes on the `authed` router in `getRouter()` (below `router.use(authed)`), which requires the signed-in user's access token and sets `request.ctx = { userId, sessionId }`. Put a route above it only if it must be public (`/health`, the sign-in routes). There is one user, who is the admin, so there are no roles or permissions to check. See [Authentication](auth.md).
@@ -252,11 +252,11 @@ export type SkillUpdate = Partial<SkillCreate>;
 
 ```typescript
 skill = {
-    list: (): Promise<Skill[]> => this.fetch<Skill[]>('GET', '/skill'),
-    get: (id: Id): Promise<Skill> => this.fetch<Skill>('GET', `/skill/${id}`),
-    create: (input: SkillCreate): Promise<{ success: true; _id: Id }> => this.fetch('POST', '/skill', input),
-    update: (id: Id, input: SkillUpdate): Promise<SuccessResponse> => this.fetch('PUT', `/skill/${id}`, input),
-    delete: (id: Id): Promise<SuccessResponse> => this.fetch('DELETE', `/skill/${id}`)
+    list: (): Promise<Skill[]> => this.fetch<Skill[]>('GET', '/assistant/skill'),
+    get: (id: Id): Promise<Skill> => this.fetch<Skill>('GET', `/assistant/skill/${id}`),
+    create: (input: SkillCreate): Promise<{ success: true; _id: Id }> => this.fetch('POST', '/assistant/skill', input),
+    update: (id: Id, input: SkillUpdate): Promise<SuccessResponse> => this.fetch('PUT', `/assistant/skill/${id}`, input),
+    delete: (id: Id): Promise<SuccessResponse> => this.fetch('DELETE', `/assistant/skill/${id}`)
 };
 ```
 
@@ -266,8 +266,8 @@ skill = {
 
 **`apps/client`**: the page, its menu entry, its text.
 
-1. **Menu entry.** `src/pages/admin/common/admin-sections.ts` already lists the screens; add or edit the item (route name `admin-skills`, label, icon, card description). The sidebar, the home cards and the route all come from this list. Add the icon to `src/icons.ts` and the three texts (`admin.nav.skills`, `admin.card.skills`) to `en.ts`.
-2. **The page.** `src/pages/admin/AdminSkillsPage.vue`:
+1. **Menu entry.** `src/pages/sections.ts` already lists the screens by area; add or edit the item in its area's section (`domain: 'skill'`, label, icon, card description). Its route name (`assistant-skill`) and path (`/assistant/skill`) are built from the area and domain. The side menu, the Overview cards and the route all come from this list. Add the icon to `src/icons.ts` and the two texts (`menu.item.skill`, `menu.card.skill`) to `en.ts`.
+2. **The page.** `src/pages/assistant/SkillPage.vue`:
 
     ```vue
     <script setup lang="ts">
@@ -294,7 +294,7 @@ skill = {
     </script>
 
     <template>
-        <PageHeader :title="t('admin.nav.skills')" :icon="ICONS.skills" />
+        <PageHeader :title="t('menu.item.skill')" :icon="ICONS.skill" />
         <div v-if="error" class="alert theme-danger">{{ error }}</div>
         <ul class="list-group">
             <li v-for="skill in skills" :key="skill._id" class="list-group-item">{{ skill.name }}</li>
@@ -302,7 +302,8 @@ skill = {
     </template>
     ```
 
-3. **The route.** In `src/router.ts`, add the page to `ADMIN_PAGES`: `'admin-skills': () => import('./pages/admin/AdminSkillsPage.vue')`. Until it has an entry, the screen shows the placeholder.
+3. **The route.** In `src/router.ts`, add the page to `PAGES`: `'assistant-skill': () => import('./pages/assistant/SkillPage.vue')`. Until it has an entry, the screen shows the placeholder.
+4. **A panel**, if the screen has a list or details beside the page: `<SidePanel :title="…">` in the page's template. See [Client → The right-hand panel](client.md#the-right-hand-panel).
 
 Every user-visible string, including placeholders and error sentences, comes from `t()`. Use Bootstrap 6 classes: see [Client](client.md#bootstrap-6).
 
@@ -325,5 +326,5 @@ Run everything from the root: `npm run typecheck`, `npm test`, `npm run build`.
 6. `router.ts`: routes and handlers.
 7. `en.ts`: every `api.<domain>.*` key.
 8. `apps/api`: types, methods, exports.
-9. `admin-sections.ts`, `icons.ts`, `en.ts`, `router.ts` (`ADMIN_PAGES`), the page.
+9. `sections.ts`, `icons.ts`, `en.ts`, `router.ts` (`PAGES`), the page.
 10. Tests at each layer; `npm run typecheck && npm test && npm run build`.

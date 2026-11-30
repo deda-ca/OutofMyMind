@@ -21,7 +21,7 @@ import {
     toLocalInput,
     withOlder,
     type LogFilter
-} from '../src/pages/admin/common/log-viewer.ts';
+} from '../src/pages/system/common/log-viewer.ts';
 
 /** A record at a local time (`YYYY-MM-DDTHH:mm:ss.sss`, read in the test's time zone). */
 function rec(local: string, msg: string, extra: Partial<LogRecord> = {}): LogRecord {

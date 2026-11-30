@@ -66,7 +66,7 @@ function removeItem(field: ConfigSetting, index: number) {
 }
 
 function defaultLabel(field: ConfigSetting): string {
-    return field.default === undefined ? t('admin.config.none') : t('admin.config.defaultValue', { value: String(field.default) });
+    return field.default === undefined ? t('system.config.none') : t('system.config.defaultValue', { value: String(field.default) });
 }
 
 /** A section's key in the remembered collapsed set: its path, as in an issue (`auth.user`). */
@@ -104,7 +104,7 @@ function inputId(field: ConfigSetting): string {
             <div class="d-flex align-items-center justify-content-between gap-2">
                 <code>{{ field.key }}</code>
                 <button type="button" class="btn-outline theme-primary btn-sm" :disabled="disabled" @click="addItem(field)">
-                    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('admin.config.add') }}
+                    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('system.config.add') }}
                 </button>
             </div>
             <p v-if="field.description" class="text-sm fg-2 mb-2">{{ field.description }}</p>
@@ -115,9 +115,9 @@ function inputId(field: ConfigSetting): string {
                 <legend class="h6 float-none w-auto px-2 mb-0 d-flex align-items-center gap-2">
                     <button type="button" class="btn-text btn-sm fw-semibold" :aria-expanded="!collapsed.has(itemKey(field, index))" @click="toggleItem(itemKey(field, index))">
                         <i class="fa-solid fa-fw me-1" :class="collapsed.has(itemKey(field, index)) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i
-                        >{{ t('admin.config.item', { index: index + 1 }) }}
+                        >{{ t('system.config.item', { index: index + 1 }) }}
                     </button>
-                    <button type="button" class="btn-text theme-danger btn-sm" :disabled="disabled" @click="removeItem(field, index)">{{ t('admin.config.remove') }}</button>
+                    <button type="button" class="btn-text theme-danger btn-sm" :disabled="disabled" @click="removeItem(field, index)">{{ t('system.config.remove') }}</button>
                 </legend>
                 <div v-show="!collapsed.has(itemKey(field, index))">
                     <ConfigFields :fields="field.fields ?? []" :base="[...pathOf(field), index]" :root="root" :issues="issues" :disabled="disabled" @set="(path, value) => emit('set', path, value)" />
@@ -130,7 +130,7 @@ function inputId(field: ConfigSetting): string {
             <div class="col-12 md:col-5">
                 <label :for="inputId(field)" class="form-label mb-0">
                     <code>{{ field.key }}</code>
-                    <span v-if="field.required" class="badge theme-secondary ms-1">{{ t('admin.config.required') }}</span>
+                    <span v-if="field.required" class="badge theme-secondary ms-1">{{ t('system.config.required') }}</span>
                 </label>
                 <div v-if="field.description" class="text-sm fg-2">{{ field.description }}</div>
             </div>
@@ -138,7 +138,7 @@ function inputId(field: ConfigSetting): string {
                 <div class="input-group input-group-sm">
                     <!-- A ${NAME} reference: shown as is, read-only until reset. -->
                     <template v-if="isReference(valueOf(field))">
-                        <span class="input-group-text">{{ t('admin.config.fromEnv') }}</span>
+                        <span class="input-group-text">{{ t('system.config.fromEnv') }}</span>
                         <input :id="inputId(field)" type="text" class="form-control font-monospace" :value="String(valueOf(field))" readonly />
                     </template>
                     <select
@@ -171,11 +171,11 @@ function inputId(field: ConfigSetting): string {
                         v-if="valueOf(field) !== undefined"
                         type="button"
                         class="btn-outline theme-secondary"
-                        :title="t('admin.config.resetTitle')"
+                        :title="t('system.config.resetTitle')"
                         :disabled="disabled"
                         @click="emit('set', pathOf(field), undefined)"
                     >
-                        {{ t('admin.config.reset') }}
+                        {{ t('system.config.reset') }}
                     </button>
                 </div>
                 <div v-for="issue in issuesAt(issues, pathOf(field))" :key="issue.message" class="text-sm mt-1" :class="issue.level === 'error' ? 'fg-danger' : 'fg-warning'">

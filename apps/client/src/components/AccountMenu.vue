@@ -20,7 +20,7 @@ async function signOut() {
     } catch {
         // Nothing to do: the client has already forgotten the session.
     }
-    await router.replace({ name: 'sign-in' });
+    await router.replace({ name: 'auth-sign-in' });
 }
 </script>
 
@@ -50,7 +50,7 @@ async function signOut() {
                 </div>
             </div>
             <hr class="menu-divider" />
-            <router-link class="menu-item" :to="{ name: 'admin-account' }"><i class="fa-solid fa-user" aria-hidden="true"></i>{{ t('nav.link.account') }}</router-link>
+            <router-link class="menu-item" :to="{ name: 'auth-account' }"><i class="fa-solid fa-user" aria-hidden="true"></i>{{ t('nav.link.account') }}</router-link>
             <button type="button" class="menu-item" @click="signOut"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>{{ t('nav.link.signOut') }}</button>
         </div>
     </div>

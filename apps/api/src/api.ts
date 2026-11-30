@@ -213,30 +213,30 @@ export default class ApiClient {
 
     /** The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now". */
     maintenance = {
-        get: (): Promise<MaintenanceView> => this.fetch<MaintenanceView>('GET', '/maintenance'),
+        get: (): Promise<MaintenanceView> => this.fetch<MaintenanceView>('GET', '/system/maintenance'),
         /** Runs a backup and waits for it. `409 api.backup.running` while one runs, `507 api.backup.noSpace` without room. */
-        backup: (): Promise<BackupRun> => this.fetch<BackupRun>('POST', '/maintenance/backup'),
+        backup: (): Promise<BackupRun> => this.fetch<BackupRun>('POST', '/system/maintenance/backup'),
         /**
          * Restarts the server (docs/restart.md) a moment after answering. `422 api.maintenance.wouldNotStart` when the
          * server would not start with the config file as it is (nothing happens), `409 api.maintenance.restarting` while
          * one is under way. Wait for `/health` to report a `startedAt` other than the one returned.
          */
-        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/maintenance/restart')
+        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart')
     };
 
     /** The config editor (docs/config-editor.md): the server's own config file. Saving applies at the next start. */
     config = {
-        get: (): Promise<ConfigView> => this.fetch<ConfigView>('GET', '/config'),
+        get: (): Promise<ConfigView> => this.fetch<ConfigView>('GET', '/system/config'),
         /** Checks a text by the server's rules. No side effects. */
-        validate: (text: string): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/config/validate', { text }),
+        validate: (text: string): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/system/config/validate', { text }),
         /** Saves over the file after a copy. `422 api.config.invalid` with errors, `409 api.config.changed` when the file changed since `version`. */
-        save: (text: string, version: string): Promise<ConfigSaved> => this.fetch<ConfigSaved>('PUT', '/config', { text, version })
+        save: (text: string, version: string): Promise<ConfigSaved> => this.fetch<ConfigSaved>('PUT', '/system/config', { text, version })
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */
     log = {
         /** No query: the latest records (the server's buffer). With `before` and `skip`: the page before them, from the log files. */
-        list: (query: LogQuery = {}): Promise<LogView> => this.fetch<LogView>('GET', '/log', undefined, { query: definedOnly(query) }),
+        list: (query: LogQuery = {}): Promise<LogView> => this.fetch<LogView>('GET', '/system/log', undefined, { query: definedOnly(query) }),
 
         /**
          * The live log stream (Server-Sent Events): `start`, the buffered records the levels allow (after `after` when
@@ -247,7 +247,7 @@ export default class ApiClient {
             const levels = Object.entries(query.levels)
                 .map(([key, level]) => `${key}:${level}`)
                 .join(',');
-            const url = this.options.baseUrl + '/log/stream' + queryString(definedOnly({ levels, after: query.after, since: query.since }));
+            const url = this.options.baseUrl + '/system/log/stream' + queryString(definedOnly({ levels, after: query.after, since: query.since }));
             const headers = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
             let response: Response;
             try {

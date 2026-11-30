@@ -4,7 +4,7 @@ The server's settings live in a JSONC file whose shape is the configuration obje
 
 ## Loading
 
-- The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`. Once the server runs, Admin → Configuration edits the file ([Config editor](config-editor.md)); a change applies at the next start ([Restart](restart.md)).
+- The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`. Once the server runs, System → Configuration edits the file ([Config editor](config-editor.md)); a change applies at the next start ([Restart](restart.md)).
 - **JSONC**: JSON with comments and trailing commas.
 - **Secrets come from `.env`.** Any string may refer to an environment variable as `${NAME}`; write `$$` for a literal `$`. An unset variable fails start-up and every unset one is listed.
 - **Unknown keys are ignored with a warning**, so a removed or misspelled setting doesn't stop a deploy. A typo therefore keeps its default: read the warnings after a change.
@@ -43,7 +43,7 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `log.fileSize` | `10m`          | Size that rotates the file (`500k`, `10m`, `1g`).                                                              |
 | `log.frequency`| `daily`        | `daily` or `hourly`.                                                                                          |
 | `log.fileLimit`| `14`           | Log files kept.                                                                                               |
-| `log.bufferSize`| `5000`        | Latest records kept in memory for the log viewer (Admin → Logs); `0` turns it off.                            |
+| `log.bufferSize`| `5000`        | Latest records kept in memory for the log viewer (System → Logs); `0` turns it off.                            |
 | `backup.enabled` | `true`       | Run the scheduled backups. Off: "Back up now" and the command line still work. See [Backup](backup.md).        |
 | `backup.interval`, `.time` | `1d`, `03:30` | How often, and the time of day of a daily backup (server time).                                    |
 | `backup.dir`   | `<dataDir>/backups` | Where the zips go.                                                                                       |

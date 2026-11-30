@@ -10,8 +10,9 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Database](database.md): `JsonDB`, the one class that keeps `db.json`.
 - [Server](server.md): the server's files, start-up and shutdown order, and the entry points.
 - [Configuration](config.md): the JSONC config file, `.env`, validation, and how to add a setting.
-- [Config editor](config-editor.md): Admin → Configuration, which opens the server's own config file, checks it by the server's rules, and saves it after keeping a timestamped copy.
+- [Config editor](config-editor.md): System → Configuration, which opens the server's own config file, checks it by the server's rules, and saves it after keeping a timestamped copy.
 - [Restart](restart.md): the Restart server button, and how the server comes back under `npm run dev`, pm2 or plain `node` (the relaunch helper).
+- [Conversations](conversations.md): the conversation screen (v1's Live tab): the list, the transcript, the message box, storage and routes. A specification, built in phases.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.

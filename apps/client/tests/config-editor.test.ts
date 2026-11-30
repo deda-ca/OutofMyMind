@@ -13,7 +13,7 @@ import {
     setSetting,
     toInput,
     valueAt
-} from '../src/pages/admin/common/config-editor.ts';
+} from '../src/pages/system/common/config-editor.ts';
 
 // The Configuration page's logic (docs/config-editor.md). Ported from JustWash v4.
 

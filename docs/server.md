@@ -42,11 +42,11 @@
 
 Stop models in the reverse order of starting them, and before anything they depend on closes.
 
-**Restart server** (Admin → Maintenance) goes through the same shutdown: the server sends itself SIGTERM (or, under `node --watch`, the watcher does), and the process manager, the watcher or the relaunch helper starts it again. See [Restart](restart.md).
+**Restart server** (System → Maintenance) goes through the same shutdown: the server sends itself SIGTERM (or, under `node --watch`, the watcher does), and the process manager, the watcher or the relaunch helper starts it again. See [Restart](restart.md).
 
 ## Serving the client
 
-Outside `/api` the server serves the built client (`apps/client/dist`, or `client.dir` in the config; `client/` beside the server code when deployed) and answers any other page with `index.html`, so client routes such as `/admin/skills` load. Hashed files under `/assets/` are cached for a year; `index.html` is never cached. In development Vite serves the client and proxies `/api` here, so the server finds no `index.html` and serves nothing.
+Outside `/api` the server serves the built client (`apps/client/dist`, or `client.dir` in the config; `client/` beside the server code when deployed) and answers any other page with `index.html`, so client routes such as `/assistant/skill` load. Hashed files under `/assets/` are cached for a year; `index.html` is never cached. In development Vite serves the client and proxies `/api` here, so the server finds no `index.html` and serves nothing.
 
 ## Running
 

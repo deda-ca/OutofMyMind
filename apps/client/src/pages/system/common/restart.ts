@@ -43,7 +43,7 @@ export function useRestart(onRestarted?: () => void | Promise<void>) {
     const busy = computed(() => status.value.kind === 'restarting');
 
     async function restart(): Promise<void> {
-        if (busy.value || !window.confirm(t('admin.restart.confirm'))) return;
+        if (busy.value || !window.confirm(t('system.restart.confirm'))) return;
         status.value = { kind: 'restarting' };
         let started: RestartStarted;
         try {
@@ -56,7 +56,7 @@ export function useRestart(onRestarted?: () => void | Promise<void>) {
             status.value = { kind: 'done' };
             await onRestarted?.();
         } else {
-            status.value = { kind: 'failed', message: t('admin.restart.timeout', { seconds: RESTART_TIMEOUT_MS / 1000 }) };
+            status.value = { kind: 'failed', message: t('system.restart.timeout', { seconds: RESTART_TIMEOUT_MS / 1000 }) };
         }
     }
 

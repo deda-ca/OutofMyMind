@@ -7,7 +7,7 @@ export const LOG_LEVEL_NAMES = ['trace', 'debug', 'info', 'warn', 'error', 'fata
 /** A level name. */
 export type LogLevelName = (typeof LOG_LEVEL_NAMES)[number];
 
-/** GET /log: no `before` for the memory buffer; `before` (and `skip`) for the page of older records from the log files. */
+/** GET /system/log: no `before` for the memory buffer; `before` (and `skip`) for the page of older records from the log files. */
 export const LogQuerySchema = z
     .object({
         /** The time of the oldest record the page shows. */
@@ -22,7 +22,7 @@ export type LogQuery = z.infer<typeof LogQuerySchema>;
 const LOG_STREAM_KEYS = new Set<string>([...LOG_MODULES, '-', '*']);
 
 /**
- * GET /log/stream (docs/logger.md, Log viewer). `levels`: `Auth:trace,DB:debug` or `*:info`; `after`: the last record
+ * GET /system/log/stream (docs/logger.md, Log viewer). `levels`: `Auth:trace,DB:debug` or `*:info`; `after`: the last record
  * number the client has; `since`: the server start it saw.
  */
 export const LogStreamQuerySchema = z
@@ -60,7 +60,7 @@ export interface LogRecord {
     fields: Record<string, unknown>;
 }
 
-/** GET /log. */
+/** GET /system/log. */
 export interface LogView {
     /** False: the server keeps no records for the viewer (`log.bufferSize` is 0). */
     enabled: boolean;

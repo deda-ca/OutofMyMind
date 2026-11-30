@@ -115,10 +115,10 @@ describe('MaintenanceModel.restart', () => {
     });
 });
 
-describe('POST /maintenance/restart', () => {
+describe('POST /system/maintenance/restart', () => {
     it('needs the access token, and restarts', async () => {
         t = await startTestServer({ restart: 'relaunch' });
-        expect((await fetch(`${t.url}/maintenance/restart`, { method: 'POST' })).status).toBe(401);
+        expect((await fetch(`${t.url}/system/maintenance/restart`, { method: 'POST' })).status).toBe(401);
 
         const { model, restarts } = maintenance(t.server);
         t.server.model.maintenance = model;
@@ -126,7 +126,7 @@ describe('POST /maintenance/restart', () => {
         const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
         const { jwt } = (await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string };
 
-        const response = await fetch(`${t.url}/maintenance/restart`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
+        const response = await fetch(`${t.url}/system/maintenance/restart`, { method: 'POST', headers: { authorization: `Bearer ${jwt}` } });
         expect(response.status).toBe(200);
         expect(((await response.json()) as RestartStarted).mode).toBe('relaunch');
         await new Promise((resolve) => setTimeout(resolve, 600));

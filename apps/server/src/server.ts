@@ -76,7 +76,7 @@ export class Server {
         this.express.set('trust proxy', this.config.trustProxy);
         this.express.use(cookieParser());
         // The config editor sends the whole file: up to MAX_CONFIG_TEXT characters, escaped. Before the global parser.
-        this.express.use('/api/v1/config', express.json({ limit: '512kb' }));
+        this.express.use('/api/v1/system/config', express.json({ limit: '512kb' }));
         this.express.use(express.json());
 
         // Add the routes.

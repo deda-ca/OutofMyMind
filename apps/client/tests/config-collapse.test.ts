@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { describeSettings } from '../../server/src/config.ts';
 import type { ConfigSetting } from '@jarvis/api';
-import { GENERAL, keysAround, parseCollapsed, sectionKeys } from '../src/pages/admin/common/config-collapse.ts';
+import { GENERAL, keysAround, parseCollapsed, sectionKeys } from '../src/pages/system/common/config-collapse.ts';
 
 // What the Configuration page remembers as collapsed (docs/config-editor.md).
 

@@ -194,7 +194,7 @@ describe('log', () => {
         const api = client();
         expect(await api.log.list()).toEqual(view);
         await api.log.list({ before: '2026-01-01T00:00:00.000Z', skip: 2 });
-        expect(seen.map((call) => call.url)).toEqual([`${BASE}/auth/refresh`, `${BASE}/log`, `${BASE}/log?before=2026-01-01T00%3A00%3A00.000Z&skip=2`]);
+        expect(seen.map((call) => call.url)).toEqual([`${BASE}/auth/refresh`, `${BASE}/system/log`, `${BASE}/system/log?before=2026-01-01T00%3A00%3A00.000Z&skip=2`]);
         expect(seen[1]!.headers.get('authorization')).toMatch(/^Bearer /);
     });
 
@@ -207,7 +207,7 @@ describe('log', () => {
         );
         const handlers = { start: vi.fn(), record: vi.fn() };
         await client().log.stream({ levels: { Auth: 'trace', '*': 'info' }, after: 3, since: start.startedAt }, handlers, new AbortController().signal);
-        expect(seen[1]!.url).toBe(`${BASE}/log/stream?levels=Auth%3Atrace%2C*%3Ainfo&after=3&since=2026-01-01T00%3A00%3A00.000Z`);
+        expect(seen[1]!.url).toBe(`${BASE}/system/log/stream?levels=Auth%3Atrace%2C*%3Ainfo&after=3&since=2026-01-01T00%3A00%3A00.000Z`);
         expect(seen[1]!.headers.get('accept')).toBe('text/event-stream');
         expect(handlers.start).toHaveBeenCalledWith(start);
         expect(handlers.record.mock.calls).toEqual([
@@ -252,8 +252,8 @@ describe('maintenance', () => {
         expect(await api.maintenance.get()).toEqual({ backup: {} });
         expect(await api.maintenance.backup()).toEqual(run);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
-            ['GET', `${BASE}/maintenance`, undefined],
-            ['POST', `${BASE}/maintenance/backup`, undefined]
+            ['GET', `${BASE}/system/maintenance`, undefined],
+            ['POST', `${BASE}/system/maintenance/backup`, undefined]
         ]);
     });
 
@@ -261,7 +261,7 @@ describe('maintenance', () => {
         const started = { mode: 'relaunch', runner: null, startedAt: '2026-11-30T12:00:00.000Z' };
         const seen = withToken(() => json(started));
         expect(await client().maintenance.restart()).toEqual(started);
-        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['POST', `${BASE}/maintenance/restart`, undefined]]);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['POST', `${BASE}/system/maintenance/restart`, undefined]]);
     });
 
     it('throws a backup already running as its key', async () => {
@@ -282,9 +282,9 @@ describe('config', () => {
         expect(await api.config.validate('{ "port": 1 }')).toEqual({ issues: [] });
         expect(await api.config.save('{ "port": 1 }', 'v1')).toEqual({ version: 'v2', backup: 'config-20261130-120000.jsonc', issues: [] });
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
-            ['GET', `${BASE}/config`, undefined],
-            ['POST', `${BASE}/config/validate`, JSON.stringify({ text: '{ "port": 1 }' })],
-            ['PUT', `${BASE}/config`, JSON.stringify({ text: '{ "port": 1 }', version: 'v1' })]
+            ['GET', `${BASE}/system/config`, undefined],
+            ['POST', `${BASE}/system/config/validate`, JSON.stringify({ text: '{ "port": 1 }' })],
+            ['PUT', `${BASE}/system/config`, JSON.stringify({ text: '{ "port": 1 }', version: 'v1' })]
         ]);
     });
 

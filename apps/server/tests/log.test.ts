@@ -26,7 +26,7 @@ async function setup(settings: Record<string, unknown> = {}): Promise<string> {
 async function open(query: string, jwt: string) {
     const abort = new AbortController();
     streams.push(abort);
-    const response = await fetch(`${t.url}/log/stream${query}`, { headers: { authorization: `Bearer ${jwt}` }, signal: abort.signal });
+    const response = await fetch(`${t.url}/system/log/stream${query}`, { headers: { authorization: `Bearer ${jwt}` }, signal: abort.signal });
     const messages: { event: string; id?: string; data: any }[] = [];
     let text = '';
     const ended = (async () => {
@@ -55,10 +55,10 @@ async function open(query: string, jwt: string) {
 
 const auth = () => t.server.logger.child({ module: 'Auth' });
 
-describe('GET /log', () => {
+describe('GET /system/log', () => {
     it('needs the access token', async () => {
         await setup();
-        expect((await fetch(`${t.url}/log`)).status).toBe(401);
+        expect((await fetch(`${t.url}/system/log`)).status).toBe(401);
     });
 
     it('returns the latest records, newest first, at the server’s level', async () => {
@@ -66,7 +66,7 @@ describe('GET /log', () => {
         auth().info({ id: 7 }, 't:first');
         auth().warn('t:second');
         auth().debug('t:not written');
-        const res = await fetch(`${t.url}/log`, { headers: { authorization: `Bearer ${jwt}` } });
+        const res = await fetch(`${t.url}/system/log`, { headers: { authorization: `Bearer ${jwt}` } });
         expect(res.status).toBe(200);
         const view = (await res.json()) as { enabled: boolean; level: string; more: boolean; records: { msg: string; level: string; module: string; fields: object; time: string }[] };
         expect(view).toMatchObject({ enabled: true, level: 'info', more: false });
@@ -78,16 +78,16 @@ describe('GET /log', () => {
 
     it('refuses a query it doesn’t know', async () => {
         const jwt = await setup();
-        const res = await fetch(`${t.url}/log?before=soon`, { headers: { authorization: `Bearer ${jwt}` } });
+        const res = await fetch(`${t.url}/system/log?before=soon`, { headers: { authorization: `Bearer ${jwt}` } });
         expect(res.status).toBe(400);
         expect(await res.json()).toMatchObject({ key: 'api.error.validation' });
     });
 });
 
-describe('GET /log/stream', () => {
+describe('GET /system/log/stream', () => {
     it('needs the access token, and checks the levels', async () => {
         const jwt = await setup();
-        expect((await fetch(`${t.url}/log/stream?levels=*:info`)).status).toBe(401);
+        expect((await fetch(`${t.url}/system/log/stream?levels=*:info`)).status).toBe(401);
         expect((await open('?levels=Nobody:info', jwt)).response.status).toBe(400);
         expect((await open('?levels=Auth:loud', jwt)).response.status).toBe(400);
     });

@@ -53,17 +53,17 @@ export class Routes {
         authed.put('/auth/password', this.auth.changePassword);
         authed.get('/system/info', this.system.info);
         // The log viewer (docs/logger.md, Log viewer): the latest records or older ones from the files, and live records.
-        authed.get('/log', this.log.list);
-        authed.get('/log/stream', this.log.stream);
+        authed.get('/system/log', this.log.list);
+        authed.get('/system/log/stream', this.log.stream);
         // The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now".
-        authed.get('/maintenance', this.maintenance.get);
-        authed.post('/maintenance/backup', this.maintenance.backup);
+        authed.get('/system/maintenance', this.maintenance.get);
+        authed.post('/system/maintenance/backup', this.maintenance.backup);
         // Restart server (docs/restart.md).
-        authed.post('/maintenance/restart', this.maintenance.restart);
+        authed.post('/system/maintenance/restart', this.maintenance.restart);
         // The config editor (docs/config-editor.md): the server's own config file, checked and saved.
-        authed.get('/config', this.config.get);
-        authed.post('/config/validate', this.config.validate);
-        authed.put('/config', this.config.save);
+        authed.get('/system/config', this.config.get);
+        authed.post('/system/config/validate', this.config.validate);
+        authed.put('/system/config', this.config.save);
 
         return router;
     }
@@ -128,13 +128,13 @@ export class Routes {
 
     /** The log viewer's handlers (docs/logger.md, Log viewer). */
     private readonly log = {
-        /** GET /log: no query for the latest records (the buffer); `before` (and `skip`) for the page before them, from the files. */
+        /** GET /system/log: no query for the latest records (the buffer); `before` (and `skip`) for the page before them, from the files. */
         list: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.log.list(LogQuerySchema.parse(request.query)));
         },
 
         /**
-         * GET /log/stream: Server-Sent Events. `start`, then each record as a `record` event (`id:` its number when
+         * GET /system/log/stream: Server-Sent Events. `start`, then each record as a `record` event (`id:` its number when
          * buffered). It ends when the access token expires; the client reconnects with `after` and `since`.
          */
         stream: async (request: Request, response: Response): Promise<void> => {
@@ -178,17 +178,17 @@ export class Routes {
 
     /** The Maintenance page's handlers (docs/backup.md). */
     private readonly maintenance = {
-        /** GET /maintenance: the backups, the server and the storage. */
+        /** GET /system/maintenance: the backups, the server and the storage. */
         get: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.maintenance.get());
         },
 
-        /** POST /maintenance/backup: runs a backup now and waits for it. `409` while one runs, `507` without room. */
+        /** POST /system/maintenance/backup: runs a backup now and waits for it. `409` while one runs, `507` without room. */
         backup: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.backup.runNow());
         },
 
-        /** POST /maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
+        /** POST /system/maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
         restart: (_request: Request, response: Response): void => {
             response.json(this.model.maintenance.restart());
         }
@@ -196,18 +196,18 @@ export class Routes {
 
     /** The config editor's handlers (docs/config-editor.md). The request bodies hold the file: never logged. */
     private readonly config = {
-        /** GET /config: the config file's text and version, every setting, and the example. */
+        /** GET /system/config: the config file's text and version, every setting, and the example. */
         get: (_request: Request, response: Response): void => {
             response.json(this.model.config.get());
         },
 
-        /** POST /config/validate: `{ text }` → `{ issues }`, by the server's rules. No side effects. */
+        /** POST /system/config/validate: `{ text }` → `{ issues }`, by the server's rules. No side effects. */
         validate: (request: Request, response: Response): void => {
             const { text } = ConfigValidateSchema.parse(request.body);
             response.json({ issues: this.model.config.validate(text) });
         },
 
-        /** PUT /config: `{ text, version }`. Saves over the file after a copy; `422` with errors, `409` when it changed since. */
+        /** PUT /system/config: `{ text, version }`. Saves over the file after a copy; `422` with errors, `409` when it changed since. */
         save: (request: Request, response: Response): void => {
             response.json(this.model.config.save(ConfigSaveSchema.parse(request.body)));
         }

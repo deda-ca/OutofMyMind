@@ -8,10 +8,10 @@ export type { Setting, ConfigIssue };
 /** The config file's text, as the editor sends it. */
 const ConfigText = z.string().max(MAX_CONFIG_TEXT);
 
-/** `POST /config/validate`: the text to check. */
+/** `POST /system/config/validate`: the text to check. */
 export const ConfigValidateSchema = z.object({ text: ConfigText });
 
-/** `PUT /config`: the new text, and the version it was edited from (what `GET /config` returned). */
+/** `PUT /system/config`: the new text, and the version it was edited from (what `GET /system/config` returned). */
 export const ConfigSaveSchema = z.object({
     text: ConfigText,
     version: z.string().min(1).max(128)
@@ -19,7 +19,7 @@ export const ConfigSaveSchema = z.object({
 
 export type ConfigSave = z.infer<typeof ConfigSaveSchema>;
 
-/** What `GET /config` returns: the server's config file, and what the editor draws its form from. */
+/** What `GET /system/config` returns: the server's config file, and what the editor draws its form from. */
 export interface ConfigView {
     /** The config file (absolute). */
     file: string;
@@ -33,7 +33,7 @@ export interface ConfigView {
     example: string;
 }
 
-/** What `PUT /config` returns. */
+/** What `PUT /system/config` returns. */
 export interface ConfigSaved {
     /** The new version. */
     version: string;

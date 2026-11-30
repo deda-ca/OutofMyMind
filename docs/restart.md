@@ -1,6 +1,6 @@
 # Restart
 
-**Restart server** (Admin → Maintenance, next to Refresh; also on Admin → Configuration) stops the server and starts it again, so a changed config file or `.env` takes effect. The hard part is the second half: once the server has exited, it can't start itself. What brings it back depends on what started it, so the server works that out and picks one of three **modes**.
+**Restart server** (System → Maintenance, next to Refresh; also on System → Configuration) stops the server and starts it again, so a changed config file or `.env` takes effect. The hard part is the second half: once the server has exited, it can't start itself. What brings it back depends on what started it, so the server works that out and picks one of three **modes**.
 
 ## Contents
 
@@ -27,7 +27,7 @@ The Maintenance page's Server card shows the mode and what runs the server (**Re
 
 ## What happens
 
-1. The browser calls `POST /api/v1/maintenance/restart`.
+1. The browser calls `POST /api/v1/system/maintenance/restart`.
 2. [The start check](#the-start-check): if the server would not start with `.env` and the config file as they are now, nothing happens. The answer is `422 api.maintenance.wouldNotStart` with the error, and the server keeps running.
 3. A second request while a restart is under way gets `409 api.maintenance.restarting`.
 4. The answer is `{ mode, runner, startedAt }`, `startedAt` being this server's start time. The restart begins half a second later, so the answer reaches the browser first. It is logged (`Maintenance`, `warn`) with the mode.
@@ -81,9 +81,9 @@ The top-level `restart` setting in the config file ([Configuration](config.md)):
 | `apps/server/src/utility/restart.ts` | `START_ENV`, `detectRunner`, `restartMode`, `checkStart`, `spawnRelauncher`, `restartProcess`. |
 | `apps/server/src/cli/relaunch.ts` | The relaunch helper. |
 | `apps/server/src/models/maintenance.ts` | `restart()`: the check, the delay, one at a time. The mode on the page. |
-| `apps/server/src/router.ts` | `POST /maintenance/restart`; `startedAt` in `GET /health`. |
-| `apps/client/src/pages/admin/common/restart.ts` | `waitForRestart` (polls `/health`), `useRestart` (the button's state). |
-| `apps/client/src/pages/admin/RestartStatus.vue` | The state under a page's header. |
+| `apps/server/src/router.ts` | `POST /system/maintenance/restart`; `startedAt` in `GET /health`. |
+| `apps/client/src/pages/system/common/restart.ts` | `waitForRestart` (polls `/health`), `useRestart` (the button's state). |
+| `apps/client/src/pages/system/RestartStatus.vue` | The state under a page's header. |
 
 ## Tests
 

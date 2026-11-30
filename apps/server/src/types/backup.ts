@@ -65,7 +65,7 @@ export const BackupViewSchema = z.object({
 
 export type BackupView = z.infer<typeof BackupViewSchema>;
 
-/** What `POST /maintenance/backup` returns: the zip's name (not its path), the names deleted, its bytes and the time taken. */
+/** What `POST /system/maintenance/backup` returns: the zip's name (not its path), the names deleted, its bytes and the time taken. */
 export const BackupRunSchema = z.object({
     archive: z.string(),
     deleted: z.array(z.string()),

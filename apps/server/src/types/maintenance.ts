@@ -14,7 +14,7 @@ export const SizeSchema = z.object({
 
 export type Size = z.infer<typeof SizeSchema>;
 
-/** What `GET /maintenance` returns: the backups, the server, and the storage. */
+/** What `GET /system/maintenance` returns: the backups, the server, and the storage. */
 export const MaintenanceViewSchema = z.object({
     backup: BackupViewSchema,
     server: z.object({
@@ -51,7 +51,7 @@ export const MaintenanceViewSchema = z.object({
 
 export type MaintenanceView = z.infer<typeof MaintenanceViewSchema>;
 
-/** What `POST /maintenance/restart` returns: how the server comes back, and the start time to wait to change. */
+/** What `POST /system/maintenance/restart` returns: how the server comes back, and the start time to wait to change. */
 export const RestartStartedSchema = z.object({
     mode: RestartModeSchema,
     runner: RunnerSchema,

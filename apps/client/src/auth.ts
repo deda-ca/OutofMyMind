@@ -3,7 +3,7 @@ import { Events, type UserProfile } from '@jarvis/api';
 import { api } from './api/index.ts';
 
 /** Where a sign-in goes when it wasn't started by a page that needs one. */
-export const HOME_PATH = '/admin';
+export const HOME_PATH = '/assistant/conversation';
 
 /** The signed-in user, or null. Kept in step with the API client's `auth.authenticated` and `auth.loggedOut` events. */
 export const user = ref<UserProfile | null>(null);

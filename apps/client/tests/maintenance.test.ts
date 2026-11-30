@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts } from '../src/pages/admin/common/maintenance.ts';
+import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts } from '../src/pages/system/common/maintenance.ts';
 
 describe('formatBytes', () => {
     test('picks the unit', () => {

@@ -41,18 +41,38 @@ export default {
     nav: {
         brand: { name: 'Jarvis' },
         theme: { toggle: 'Switch between light and dark' },
-        link: { admin: 'Admin', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
+        link: { menu: 'Menu', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
+    },
+    menu: {
+        area: { assistant: 'Assistant', system: 'System' },
+        item: {
+            conversation: 'Conversations',
+            skill: 'Skills',
+            device: 'Devices',
+            overview: 'Overview',
+            log: 'Logs',
+            config: 'Configuration',
+            maintenance: 'Maintenance'
+        },
+        card: {
+            conversation: 'What was said, and what Jarvis did about it.',
+            skill: 'What Jarvis can do.',
+            device: 'The microphones and speakers that reach Jarvis.',
+            overview: "The server's status, and a card for each screen.",
+            log: 'What the server has been doing.',
+            config: "The server's settings.",
+            maintenance: 'Backups, the server, and its storage.'
+        }
     },
     ui: {
         sideNav: { expand: 'Show the menu labels', collapse: 'Show only the menu icons', version: 'Version' },
+        sidePanel: { label: 'Panel', show: 'Show the panel', hide: 'Hide the panel', close: 'Close the panel' },
         placeholder: { lead: 'This screen is not built yet.' },
-        notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to the admin' }
+        notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to Jarvis' }
     },
     auth: {
         signIn: { title: 'Sign in', welcome: 'Welcome back.', submit: 'Sign in' },
-        field: { email: 'Email', password: 'Password', remember: 'Keep me signed in' }
-    },
-    admin: {
+        field: { email: 'Email', password: 'Password', remember: 'Keep me signed in' },
         account: {
             title: 'Account',
             lead: 'Your sign-in. Changing the password signs your other devices out.',
@@ -62,8 +82,11 @@ export default {
             mismatch: 'The new passwords are not the same.',
             submit: 'Change password',
             changed: 'Your password was changed.'
-        },
-        home: { title: 'Admin', lead: 'Manage Jarvis from here.' },
+        }
+    },
+    system: {
+        overview: { title: 'Overview', lead: 'Manage Jarvis from here.' },
+        status: { title: 'Server', online: 'Online', offline: 'Offline', checking: 'Checking…', version: 'Version', environment: 'Environment', uptime: 'Uptime' },
         restart: {
             button: 'Restart server',
             now: 'Restart now',
@@ -209,25 +232,6 @@ export default {
             copy: 'Copy JSON',
             copied: 'Copied.',
             close: 'Close'
-        },
-        nav: {
-            assistant: 'Assistant',
-            system: 'System',
-            conversations: 'Conversations',
-            skills: 'Skills',
-            devices: 'Devices',
-            logs: 'Logs',
-            config: 'Configuration',
-            maintenance: 'Maintenance'
-        },
-        card: {
-            conversations: 'What was said, and what Jarvis did about it.',
-            skills: 'What Jarvis can do.',
-            devices: 'The microphones and speakers that reach Jarvis.',
-            logs: 'What the server has been doing.',
-            config: "The server's settings.",
-            maintenance: 'Backups, the server, and its storage.'
-        },
-        status: { title: 'Server', online: 'Online', offline: 'Offline', checking: 'Checking…', version: 'Version', environment: 'Environment', uptime: 'Uptime' }
+        }
     }
 } as const;

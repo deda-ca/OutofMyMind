@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { waitForRestart } from '../src/pages/admin/common/restart.ts';
+import { waitForRestart } from '../src/pages/system/common/restart.ts';
 
 // Waiting for the server to come back after "Restart server" (docs/restart.md), on a fake clock.
 
