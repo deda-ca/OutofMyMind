@@ -19,11 +19,12 @@
         // The lowest level logged: trace, debug, info, warn, error, fatal.
         "level": "debug",
         "console": true,
-        // Base path of the log files. Unset: console only.
-        // "file": "./logs/logs.log",
+        // Base path of the log files, rotated by fileSize and frequency: jarvis-<date>.log beside it. Unset: console only.
+        "file": "./logs/jarvis.log",
         "fileSize": "10m",
         "frequency": "daily",
         "fileLimit": 14,
+        // Latest records kept in memory for the log viewer (Admin → Logs); 0 turns the viewer off.
         "bufferSize": 5000
     }
 }

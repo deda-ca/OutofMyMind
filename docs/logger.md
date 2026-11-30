@@ -29,7 +29,9 @@ const log = (module: LogModule) => rootLogger.child({ module });
 new SkillModel({ logger: log('Skill') });
 ```
 
-The names are `LOG_MODULES` in `apps/shared/index.ts`. A new class that logs adds its name there; `LogModule` is a union of them, so a misspelled name fails to compile. A record without a module is a call that was missed.
+The names are `LOG_MODULES` in `apps/shared/index.ts`: today `Server`, `Routes`, `System`, `Auth`, `DB`. A new class that logs adds its name there; `LogModule` is a union of them, so a misspelled name fails to compile, and write it as `{ module: 'X' satisfies LogModule }` where it isn't typed by `log()`. A record without a module is a call that was missed.
+
+The list is also what the [log viewer](#log-viewer) offers in its Module filter and what its live stream accepts (`/log/stream?levels=Skill:trace`), so a module that isn't in it can't be picked or streamed on its own.
 
 ## Options
 
@@ -93,8 +95,26 @@ Serialization never throws: BigInt becomes a string, a circular reference `"[Cir
 - `child(bindings)`: a logger whose records include `bindings`.
 - `isEnabled(level)`, `level`
 - `recent()`: the in-memory buffer, newest first. `readOlder(…)`: records from the files, newest first. `ready()`: the buffer is refilled from the files.
-- `subscribe(stream)`, `streams`, `endStreams()`: live record streams (built for a future log viewer). `Server.destroy()` calls `endStreams()` so an open stream can't hold the HTTP server open.
+- `subscribe(stream)`, `streams`, `endStreams()`: live record streams, for the [log viewer](#log-viewer). `Server.destroy()` calls `endStreams()` so an open stream can't hold the HTTP server open.
 - `$shutdown()`: waits for pending writes and closes the file. **Await it before exiting**, or the last records are lost. `main.ts` does.
+
+## Log viewer
+
+**Admin → Logs** shows the server's records live, with older ones on request. It is the `log` domain:
+
+| Layer      | Where                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------- |
+| Types      | `apps/server/src/types/log.ts` (`LogQuerySchema`, `LogStreamQuerySchema`, `LogRecord`, `LogView`)          |
+| Model      | `apps/server/src/models/log.ts` (`LogModel`): reads the logger's buffer, files and streams; shapes records |
+| Routes     | `GET /log`, `GET /log/stream` on the `authed` router (`this.log.list`, `this.log.stream`)                 |
+| API client | `api.log.list(query)`, `api.log.stream(query, handlers, signal)`                                          |
+| Client     | `pages/admin/AdminLogsPage.vue`; the logic in `common/log-viewer.ts` (filters) and `common/log-stream.ts` (the stream) |
+
+- **`GET /log`**: no query, the memory buffer (`bufferSize` records), newest first, once the start-up refill from the files is done. `?before=<ISO>&skip=<n>`: the page before that, read from the files, leaving out the `n` records at exactly `before` already shown. `more` says whether older records may be in the files.
+- **`GET /log/stream`**: Server-Sent Events. `levels` is the level per module (`Auth:trace,DB:debug`, `-` for records without a module, `*` for all); `after` and `since` resume a stream. It sends `start` (`startedAt`, the server's `level`, `enabled`, `more`), then the buffered records those levels allow, then each new one as `record` (with `id:` its number in the buffer). It ends when the access token expires, and the page reconnects from the last `id`; a new `startedAt` (the server restarted) replays everything. At most `LOG_STREAMS` (5) are open at once (`429 api.log.streamBusy`); a viewer that can't keep up has records skipped, and the next record carries `dropped`.
+- **Below the server's level.** Asking a module for `trace` while `log.level` is `debug` builds those records for the stream only: they are sent with `live: true`, never written to disk or kept in the buffer, and the page says so.
+- **The page.** Filters (search, level, modules, time range) run in the browser over what's loaded and are kept in the URL; the level and modules also set what the stream asks for. Pause holds new records; Load older reads the files a page at a time; a row opens the record: its fields, any `err` with its stack and causes, and the raw JSON. The page keeps at most 20,000 records and draws 500 rows at a time.
+- **Settings.** `log.bufferSize: 0` turns the viewer off. Without `log.file` there is nothing older than the buffer. The EventSource API can't send the access token, so the client reads the stream with `fetch`.
 
 ## Rules
 

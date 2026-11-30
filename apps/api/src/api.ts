@@ -1,4 +1,21 @@
-import { ApiError, type AccessToken, type AuthEvents, type PasswordChange, type SuccessResponse, type UserProfile, type ApiConfig, type ApiErrorBody, type ApiMethod, type FetchOptions, type Health, type SystemInfo } from './types.ts';
+import {
+    ApiError,
+    type AccessToken,
+    type AuthEvents,
+    type PasswordChange,
+    type SuccessResponse,
+    type UserProfile,
+    type ApiConfig,
+    type ApiErrorBody,
+    type ApiMethod,
+    type FetchOptions,
+    type Health,
+    type LogQuery,
+    type LogStreamHandlers,
+    type LogStreamQuery,
+    type LogView,
+    type SystemInfo
+} from './types.ts';
 
 /** How long before an access token expires to get a new one. */
 const REFRESH_BUFFER_MS = 60_000;
@@ -17,6 +34,53 @@ function tokenExpiry(jwt: string): number | null {
         return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
     } catch {
         return null;
+    }
+}
+
+/** The set values of a query, for a query string. */
+function definedOnly(query: object): Record<string, string | number | boolean> {
+    return Object.fromEntries(Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== '')) as Record<string, string | number | boolean>;
+}
+
+/**
+ * Reads a Server-Sent Events body until it ends or `signal` aborts, calling `onEvent` for each event that has data.
+ * Comments (`: keepalive`) are skipped.
+ */
+async function readEventStream(body: ReadableStream<Uint8Array>, signal: AbortSignal, onEvent: (name: string, data: string, id: string | null) => void): Promise<void> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const stop = () => void reader.cancel().catch(() => {});
+    signal.addEventListener('abort', stop);
+    let buffer = '';
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) return;
+            buffer += decoder.decode(value, { stream: true });
+            let end: number;
+            while ((end = buffer.indexOf('\n\n')) >= 0) {
+                const block = buffer.slice(0, end);
+                buffer = buffer.slice(end + 2);
+                let name = 'message';
+                let id: string | null = null;
+                const data: string[] = [];
+                for (const line of block.split('\n')) {
+                    if (line === '' || line.startsWith(':')) continue;
+                    const colon = line.indexOf(':');
+                    const field = colon < 0 ? line : line.slice(0, colon);
+                    const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+                    if (field === 'event') name = value;
+                    else if (field === 'id') id = value;
+                    else if (field === 'data') data.push(value);
+                }
+                if (data.length > 0) onEvent(name, data.join('\n'), id);
+            }
+        }
+    } catch (error) {
+        // Aborted by the caller: the stream just ends.
+        if (!signal.aborted) throw error;
+    } finally {
+        signal.removeEventListener('abort', stop);
     }
 }
 
@@ -139,6 +203,45 @@ export default class ApiClient {
     system = {
         /** The server's name, version, environment and uptime. */
         info: (): Promise<SystemInfo> => this.fetch<SystemInfo>('GET', '/system/info')
+    };
+
+    /** The log viewer (docs/logger.md, Log viewer). */
+    log = {
+        /** No query: the latest records (the server's buffer). With `before` and `skip`: the page before them, from the log files. */
+        list: (query: LogQuery = {}): Promise<LogView> => this.fetch<LogView>('GET', '/log', undefined, { query: definedOnly(query) }),
+
+        /**
+         * The live log stream (Server-Sent Events): `start`, the buffered records the levels allow (after `after` when
+         * `since` is still the server's start), then each new one, until the access token expires or `signal` aborts.
+         * Resolves when the stream ends; call again to reconnect. A failed connection is thrown as an {@link ApiError}.
+         */
+        stream: async (query: LogStreamQuery, handlers: LogStreamHandlers, signal: AbortSignal, retried = false): Promise<void> => {
+            const levels = Object.entries(query.levels)
+                .map(([key, level]) => `${key}:${level}`)
+                .join(',');
+            const url = this.config.baseUrl + '/log/stream' + queryString(definedOnly({ levels, after: query.after, since: query.since }));
+            const headers = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
+            let response: Response;
+            try {
+                response = await fetch(url, { headers, credentials: 'include', signal });
+            } catch {
+                if (signal.aborted) return;
+                throw new ApiError(0, 'api.error.network');
+            }
+            // The token was refused (the server restarted): get a new one once, as `fetch` does.
+            if (response.status === 401 && !retried) {
+                this.token = null;
+                return this.log.stream(query, handlers, signal, true);
+            }
+            if (!response.ok || !response.body) {
+                const body = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
+                throw new ApiError(body?.statusCode ?? response.status, body?.key ?? 'api.error.network', body ?? {});
+            }
+            await readEventStream(response.body, signal, (name, data, id) => {
+                if (name === 'start') handlers.start(JSON.parse(data));
+                else if (name === 'record') handlers.record(JSON.parse(data), id == null ? null : Number(id));
+            });
+        }
     };
 
     /**

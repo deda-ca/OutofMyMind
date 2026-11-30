@@ -4,15 +4,19 @@ import type { Logger } from '../utility/index.ts';
 import type { JsonDB } from '../db/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
+import { LogModel } from './log.ts';
 
 export * from './system.ts';
 export * from './auth.ts';
+export * from './log.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
     system: SystemModel;
     /** Sign-in, sessions and the signing key (docs/auth.md). */
     auth: AuthModel;
+    /** The log viewer: the latest records, older ones from the files, and live streams (docs/logger.md). */
+    log: LogModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -21,6 +25,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const log = (module: LogModule) => rootLogger.child({ module });
     return {
         system: new SystemModel({ logger: log('System'), config, version }),
-        auth: new AuthModel({ config: config.auth, logger: log('Auth'), db })
+        auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
+        // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
+        log: new LogModel({ logger: rootLogger, log: config.log })
     };
 }

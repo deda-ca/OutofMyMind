@@ -204,7 +204,7 @@ export class AuthModel {
 
         const { sub, sid } = token.payload;
         if (sub == null || sid == null || !this.sessions.has(sid) || (await this.db.auth.user.findOne(sub)) == null) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
-        return { userId: sub, sessionId: sid };
+        return { userId: sub, sessionId: sid, expireAt: token.payload.exp };
     }
 
     /**

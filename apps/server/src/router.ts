@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 
-import type { HealthResponse } from '@jarvis/shared';
+import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode } from './utility/index.ts';
-import type { Model } from './models/index.ts';
+import { type Model, LOG_STREAMS } from './models/index.ts';
+import { LogQuerySchema, LogStreamQuerySchema } from './types/index.ts';
 
 /** Reads a JSON file relative to this file, so it doesn't depend on the working directory. Null when it's missing. */
 function readJson(relativePath: string): Record<string, unknown> | null {
@@ -28,6 +29,11 @@ const build = (readJson('../build.json') ?? { repoVersion: readJson('../../../pa
 /** The path the session cookie is sent on: only the auth routes need it. */
 const SESSION_COOKIE_PATH = '/api/v1/auth/';
 
+/** A comment on a quiet live log stream, so nothing between closes it. */
+const LOG_STREAM_KEEPALIVE_MS = 15_000;
+/** Bytes waiting on a live log stream's socket above which its records are skipped. */
+const LOG_STREAM_BACKLOG = 1024 * 1024;
+
 /** This router class contains all the routes for the api server. */
 export class Routes {
     private readonly logger: Logger;
@@ -36,7 +42,7 @@ export class Routes {
 
     /** Creates a new router. */
     constructor(params: { logger: Logger; config: Config; model: Model }) {
-        this.logger = params.logger.child({ module: 'Routes' });
+        this.logger = params.logger.child({ module: 'Routes' satisfies LogModule });
         this.config = params.config;
         this.model = params.model;
     }
@@ -63,14 +69,12 @@ export class Routes {
 
         authed.put('/auth/password', this.auth.changePassword);
         authed.get('/system/info', this.system.info);
+        // The log viewer (docs/logger.md, Log viewer): the latest records or older ones from the files, and live records.
+        authed.get('/log', this.log.list);
+        authed.get('/log/stream', this.log.stream);
 
         return router;
     }
-
-    /** GET /system/info */
-    private systemInfo = (_request: Request, response: Response): void => {
-        response.json(this.model.system.info());
-    };
 
     /** GET /health */
     private healthCheck = (_request: Request, response: Response): void => {
@@ -127,6 +131,56 @@ export class Routes {
         /** GET /system/info */
         info: (_request: Request, response: Response): void => {
             response.json(this.model.system.info());
+        }
+    };
+
+    /** The log viewer's handlers (docs/logger.md, Log viewer). */
+    private readonly log = {
+        /** GET /log: no query for the latest records (the buffer); `before` (and `skip`) for the page before them, from the files. */
+        list: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.log.list(LogQuerySchema.parse(request.query)));
+        },
+
+        /**
+         * GET /log/stream: Server-Sent Events. `start`, then each record as a `record` event (`id:` its number when
+         * buffered). It ends when the access token expires; the client reconnects with `after` and `since`.
+         */
+        stream: async (request: Request, response: Response): Promise<void> => {
+            const query = LogStreamQuerySchema.parse(request.query);
+            const logs = this.model.log;
+            if (logs.streams >= LOG_STREAMS) throw new AppError(StatusCode.TooManyRequests, 'api.log.streamBusy');
+
+            response.writeHead(StatusCode.OK, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+            let ended = false;
+            let dropped = 0;
+            let close: (() => void) | undefined;
+            const send = (event: string, data: unknown, id?: number | null) => {
+                if (ended) return;
+                response.write(`${id == null ? '' : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+            };
+            const end = () => {
+                if (ended) return;
+                ended = true;
+                close?.();
+                clearInterval(keepalive);
+                clearTimeout(expiry);
+                response.end();
+            };
+            const keepalive = setInterval(() => response.write(': keepalive\n\n'), LOG_STREAM_KEEPALIVE_MS);
+            const expiry = setTimeout(end, Math.max(0, request.ctx!.expireAt.getTime() - Date.now()));
+            request.on('close', end);
+            close = await logs.open(query, {
+                start: (start) => send('start', start),
+                record: (record, seq, live) => {
+                    // A viewer that can't keep up: its records are skipped and counted, and the next one says how many.
+                    if (response.writableLength > LOG_STREAM_BACKLOG) return void dropped++;
+                    send('record', { ...record, live, ...(dropped > 0 ? { dropped } : {}) }, seq);
+                    dropped = 0;
+                },
+                end
+            });
+            // The viewer left while the buffer was being refilled.
+            if (ended) close();
         }
     };
 

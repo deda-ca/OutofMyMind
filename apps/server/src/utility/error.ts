@@ -5,6 +5,7 @@ import type { ErrorRequestHandler } from 'express';
 import { z } from 'zod';
 
 import type { Logger } from './logger.ts';
+import type { LogModule } from '@jarvis/shared';
 
 /** The HTTP status codes the API returns. */
 export const StatusCode = {
@@ -223,7 +224,7 @@ export function expressErrorHandler(logger: Logger): ErrorRequestHandler {
  */
 export function processErrorHandler(logger: Logger): () => void {
     // Logged as the server's (module `Server`); the root logger is still the one flushed before exiting.
-    const log = logger.child({ module: 'Server' });
+    const log = logger.child({ module: 'Server' satisfies LogModule });
     const onRejection = (reason: unknown) => {
         log.error({ id: crypto.randomUUID(), err: reason }, 'Unhandled promise rejection');
     };

@@ -72,6 +72,77 @@ export interface SystemInfo {
     uptimeSeconds: number;
 }
 
+/** A log level, lowest first. */
+export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+
+/** One record in the log viewer (`GET /log`). The time is an ISO string. */
+export interface LogRecord {
+    time: string;
+    level: LogLevel;
+    /** The record's module (see `LOG_MODULES` in `@jarvis/shared`); null when it has none. */
+    module: string | null;
+    msg: string;
+    /** Every other field: bindings, call fields, `err`/`error`, and `truncated` on a record cut in the server's buffer. */
+    fields: Record<string, unknown>;
+}
+
+/** Query of `GET /log`: none for the latest records; `before` (and `skip`) for the page before them. */
+export interface LogQuery {
+    /** The time (ISO) of the oldest record shown. */
+    before?: string;
+    /** How many records shown are at exactly `before`. */
+    skip?: number;
+}
+
+/** `GET /log`. */
+export interface LogView {
+    /** False: the server keeps no records for the viewer (`log.bufferSize` is 0). */
+    enabled: boolean;
+    /** The server's `log.level`: records below it were never written. */
+    level: LogLevel;
+    /** Newest first. */
+    records: LogRecord[];
+    /** Older records may be in the log files: ask with `before` and `skip`. */
+    more: boolean;
+}
+
+/** The first message of `GET /log/stream`. */
+export interface LogStreamStart {
+    /** When the server started (ISO): a new one means record numbers started again. */
+    startedAt: string;
+    /** The server's `log.level`: records below it are live only, never on disk. */
+    level: LogLevel;
+    /** False: the server keeps no buffer, so nothing is replayed. */
+    enabled: boolean;
+    /** There's a log file: Load older can read further back. */
+    more: boolean;
+}
+
+/** A record of `GET /log/stream`. */
+export interface LogStreamRecord extends LogRecord {
+    /** Below the server's level: sent live only, not on disk. */
+    live: boolean;
+    /** Records skipped just before this one because the viewer couldn't keep up. */
+    dropped?: number;
+}
+
+/** What `GET /log/stream` asks for: the level per module (`-`: no module, `*`: every module), and where to resume. */
+export interface LogStreamQuery {
+    levels: Record<string, LogLevel>;
+    /** The number of the last record received. */
+    after?: number;
+    /** The `startedAt` last received. */
+    since?: string;
+}
+
+/** What the log stream calls as it reads. */
+export interface LogStreamHandlers {
+    /** First, on each connection. */
+    start(start: LogStreamStart): void;
+    /** `seq`: the record's number in the server's buffer, null when it isn't buffered. */
+    record(record: LogStreamRecord, seq: number | null): void;
+}
+
 /** The body of an error response, as the server sends it. */
 export interface ApiErrorBody {
     statusCode: number;

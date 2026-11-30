@@ -43,7 +43,7 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `log.fileSize` | `10m`          | Size that rotates the file (`500k`, `10m`, `1g`).                                                              |
 | `log.frequency`| `daily`        | `daily` or `hourly`.                                                                                          |
 | `log.fileLimit`| `14`           | Log files kept.                                                                                               |
-| `log.bufferSize`| `5000`        | Latest records kept in memory; `0` turns it off.                                                              |
+| `log.bufferSize`| `5000`        | Latest records kept in memory for the log viewer (Admin → Logs); `0` turns it off.                            |
 
 ### Data directory
 

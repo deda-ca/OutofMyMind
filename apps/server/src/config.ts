@@ -155,12 +155,12 @@ const LogSchema = z
         console: Bool.default(true).meta({ description: 'Write logs to the console (stdout/stderr).' }),
         file: Text.optional().meta({
             description: "Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Unset: no file, logs go to the console only.",
-            example: './logs/logs.log'
+            example: './logs/jarvis.log'
         }),
         fileSize: size('10m').meta({ description: "Size that triggers a log file rotation, e.g. '500k', '10m', '1g'." }),
         frequency: z.enum(['daily', 'hourly']).default('daily').meta({ description: 'Time-based log file rotation period.' }),
         fileLimit: int(1).default(14).meta({ description: 'Number of log files kept.' }),
-        bufferSize: int(0).default(5000).meta({ description: 'Number of the latest log records kept in memory; 0 turns it off.' })
+        bufferSize: int(0).default(5000).meta({ description: 'Number of the latest log records kept in memory for the log viewer (Admin → Logs); 0 turns it off.' })
     })
     .strict();
 

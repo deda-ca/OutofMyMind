@@ -118,6 +118,7 @@ export class Server {
         await this.db.connect();
         this.model.system.start();
         await this.model.auth.start();
+        this.model.log.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -151,6 +152,7 @@ export class Server {
         this.logger.endStreams();
         await this.closeHttpServer();
         // Stop the models.
+        this.model.log.stop();
         this.model.auth.stop();
         this.model.system.stop();
         // After the models: a write in line finishes first.

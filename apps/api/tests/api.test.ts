@@ -29,7 +29,13 @@ function install(reply: (call: Seen) => Response | Promise<Response>): Seen[] {
     vi.stubGlobal(
         'fetch',
         vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-            const call: Seen = { url: String(input), method: init.method ?? 'GET', headers: new Headers(init.headers), body: typeof init.body === 'string' ? init.body : undefined, credentials: init.credentials };
+            const call: Seen = {
+                url: String(input),
+                method: init.method ?? 'GET',
+                headers: new Headers(init.headers),
+                body: typeof init.body === 'string' ? init.body : undefined,
+                credentials: init.credentials
+            };
             seen.push(call);
             return reply(call);
         })
@@ -161,5 +167,77 @@ describe('auth', () => {
         await client().auth.changePassword({ currentPassword: 'a', newPassword: 'b' });
         expect(seen[1]).toMatchObject({ url: `${BASE}/auth/password`, method: 'PUT' });
         expect(JSON.parse(seen[1]!.body!)).toEqual({ currentPassword: 'a', newPassword: 'b' });
+    });
+});
+
+describe('log', () => {
+    /** Answers the token refresh, and every other call with `reply`. */
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    /** A Server-Sent Events body, sent in two chunks that split an event, to check the reader joins them. */
+    function events(text: string, status = 200): Response {
+        const bytes = new TextEncoder().encode(text);
+        const half = Math.floor(bytes.length / 2);
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(bytes.slice(0, half));
+                controller.enqueue(bytes.slice(half));
+                controller.close();
+            }
+        });
+        return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
+    }
+
+    it('lists the latest records, and the page before them with only the set values', async () => {
+        const view = { enabled: true, level: 'debug', records: [], more: false };
+        const seen = withToken(() => json(view));
+        const api = client();
+        expect(await api.log.list()).toEqual(view);
+        await api.log.list({ before: '2026-01-01T00:00:00.000Z', skip: 2 });
+        expect(seen.map((call) => call.url)).toEqual([`${BASE}/auth/refresh`, `${BASE}/log`, `${BASE}/log?before=2026-01-01T00%3A00%3A00.000Z&skip=2`]);
+        expect(seen[1]!.headers.get('authorization')).toMatch(/^Bearer /);
+    });
+
+    it('streams: sends the levels and where to resume, and reads start and records (skipping comments)', async () => {
+        const start = { startedAt: '2026-01-01T00:00:00.000Z', level: 'debug', enabled: true, more: false };
+        const record = { time: '2026-01-01T00:00:01.000Z', level: 'info', module: 'Auth', msg: 'hi', fields: {}, live: false };
+        const live = { ...record, level: 'trace', live: true };
+        const seen = withToken(() =>
+            events(`event: start\ndata: ${JSON.stringify(start)}\n\n: keepalive\n\nid: 7\nevent: record\ndata: ${JSON.stringify(record)}\n\nevent: record\ndata: ${JSON.stringify(live)}\n\n`)
+        );
+        const handlers = { start: vi.fn(), record: vi.fn() };
+        await client().log.stream({ levels: { Auth: 'trace', '*': 'info' }, after: 3, since: start.startedAt }, handlers, new AbortController().signal);
+        expect(seen[1]!.url).toBe(`${BASE}/log/stream?levels=Auth%3Atrace%2C*%3Ainfo&after=3&since=2026-01-01T00%3A00%3A00.000Z`);
+        expect(seen[1]!.headers.get('accept')).toBe('text/event-stream');
+        expect(handlers.start).toHaveBeenCalledWith(start);
+        expect(handlers.record.mock.calls).toEqual([
+            [record, 7],
+            [live, null]
+        ]);
+    });
+
+    it('throws the server error when the stream is refused', async () => {
+        withToken(() => json({ statusCode: 429, key: 'api.log.streamBusy' }, 429));
+        await expect(client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, new AbortController().signal)).rejects.toMatchObject({
+            statusCode: 429,
+            key: 'api.log.streamBusy'
+        });
+    });
+
+    it('gets a new token once when the stream refuses the token', async () => {
+        let streamCalls = 0;
+        const seen = withToken(() => (++streamCalls === 1 ? json({ statusCode: 401, key: 'api.auth.invalidToken' }, 401) : events('')));
+        await client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, new AbortController().signal);
+        expect(seen.filter((call) => call.url.endsWith('/auth/refresh'))).toHaveLength(2);
+        expect(streamCalls).toBe(2);
+    });
+
+    it('returns quietly when aborted', async () => {
+        const abort = new AbortController();
+        withToken(() => {
+            abort.abort();
+            throw new DOMException('aborted', 'AbortError');
+        });
+        await expect(client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, abort.signal)).resolves.toBeUndefined();
     });
 });

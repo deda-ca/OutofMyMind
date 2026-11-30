@@ -15,7 +15,9 @@ import { ADMIN_SECTIONS } from './pages/admin/common/admin-sections.ts';
  * The built admin pages, by route name (an `ADMIN_SECTIONS` item's `name`). A screen without an entry here shows the
  * placeholder. Load a page lazily: `'admin-skills': () => import('./pages/admin/AdminSkillsPage.vue')`.
  */
-const ADMIN_PAGES: Record<string, Component | (() => Promise<Component>)> = {};
+const ADMIN_PAGES: Record<string, Component | (() => Promise<Component>)> = {
+    'admin-logs': () => import('./pages/admin/AdminLogsPage.vue')
+};
 
 declare module 'vue-router' {
     interface RouteMeta {

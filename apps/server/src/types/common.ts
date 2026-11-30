@@ -25,4 +25,6 @@ export interface RequestContext {
     userId: Id;
     /** The session the access token was issued for. */
     sessionId: Id;
+    /** When the access token expires: a long-lived response (the live log stream) ends then. */
+    expireAt: Date;
 }
