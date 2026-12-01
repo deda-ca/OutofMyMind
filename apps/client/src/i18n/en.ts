@@ -553,6 +553,8 @@ export default {
             noHeading: 'No heading',
             fold: 'Fold {name}',
             unfold: 'Unfold {name}',
+            foldAll: 'Collapse all',
+            unfoldAll: 'Expand all',
             doneCount: 'Done ({count})',
             sortLabel: 'Order',
             sortDue: 'By due date',

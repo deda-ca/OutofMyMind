@@ -63,10 +63,7 @@ function readFolded(): string[] {
     }
 }
 
-function toggleFold(key: string): void {
-    const next = new Set(folded.value);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+function saveFolded(next: Set<string>): void {
     folded.value = next;
     try {
         window.localStorage.setItem(FOLD_KEY, JSON.stringify([...next]));
@@ -75,7 +72,35 @@ function toggleFold(key: string): void {
     }
 }
 
+function toggleFold(key: string): void {
+    const next = new Set(folded.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    saveFolded(next);
+}
+
 const sectionKey = (headingId: Id | null) => `${listId.value}:${headingId ?? 'top'}`;
+
+/** What can be folded on the screen now: the master's parts with to-dos, or the list's headings. */
+const foldKeys = computed<string[]>(() => {
+    if (listId.value === null) return master.value?.parts.filter((part) => part.todos.length).map((part) => `master:${part.part}`) ?? [];
+    if (!detail.value) return [];
+    return sections(detail.value.list, detail.value.todos)
+        .filter((section) => section.name)
+        .map((section) => sectionKey(section.headingId));
+});
+const allFolded = computed(() => foldKeys.value.length > 0 && foldKeys.value.every((key) => folded.value.has(key)));
+const noneFolded = computed(() => foldKeys.value.every((key) => !folded.value.has(key)));
+
+/** Folds or unfolds everything on the screen; the other lists' folds stay as they are. */
+function foldAll(fold: boolean): void {
+    const next = new Set(folded.value);
+    for (const key of foldKeys.value) {
+        if (fold) next.add(key);
+        else next.delete(key);
+    }
+    saveFolded(next);
+}
 /** The done to-dos of a heading show only when asked; not remembered. */
 const showDone = ref(new Set<string>());
 
@@ -213,6 +238,14 @@ function onDeleted(): void {
 <template>
     <div>
         <PageHeader :title="title" :icon="ICONS.todo" truncate>
+            <template v-if="foldKeys.length">
+                <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.foldAll')" :aria-label="t('assistant.todo.foldAll')" :disabled="allFolded" @click="foldAll(true)">
+                    <i class="fa-solid fa-angles-up" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.unfoldAll')" :aria-label="t('assistant.todo.unfoldAll')" :disabled="noneFolded" @click="foldAll(false)">
+                    <i class="fa-solid fa-angles-down" aria-hidden="true"></i>
+                </button>
+            </template>
             <template v-if="list">
                 <label class="visually-hidden" for="todo-sort">{{ t('assistant.todo.sortLabel') }}</label>
                 <select id="todo-sort" class="form-control form-control-sm sort-select" :value="list.sort" :disabled="busy" @change="setSort(($event.target as HTMLSelectElement).value as TodoSort)">
@@ -260,7 +293,7 @@ function onDeleted(): void {
                         <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(`master:${part.part}`) }" aria-hidden="true"></i>
                         {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ part.todos.length }}</span>
                     </button>
-                    <ul v-if="!folded.has(`master:${part.part}`)" class="list-group">
+                    <ul v-if="!folded.has(`master:${part.part}`)" class="list-group list-group-flush">
                         <TodoRow
                             v-for="todo in part.todos"
                             :key="todo._id"
@@ -293,7 +326,7 @@ function onDeleted(): void {
                     {{ section.name }} <span class="fg-2 fw-normal">{{ section.open.length }}</span>
                 </button>
                 <template v-if="!folded.has(sectionKey(section.headingId))">
-                    <ul v-if="section.open.length" class="list-group mb-1">
+                    <ul v-if="section.open.length" class="list-group list-group-flush mb-1">
                         <TodoRow
                             v-for="todo in section.open"
                             :key="todo._id"
@@ -319,7 +352,7 @@ function onDeleted(): void {
                             <i class="fa-solid fa-chevron-down fold-icon me-1" :class="{ 'is-folded': !showDone.has(sectionKey(section.headingId)) }" aria-hidden="true"></i
                             >{{ t('assistant.todo.doneCount', { count: section.done.length }) }}
                         </button>
-                        <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group mt-1">
+                        <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group list-group-flush mt-1">
                             <TodoRow v-for="todo in section.done" :key="todo._id" :todo="todo" :today="today" :busy="busy" @done="(done) => change(todo, { done })" @open="rowDialog?.open(todo)" />
                         </ul>
                     </template>
