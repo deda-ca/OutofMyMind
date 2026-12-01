@@ -4,12 +4,13 @@ import type { EngineModelInfo, EngineView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
+import AudioModelsDialog from './AudioModelsDialog.vue';
 import LlamaModelsDialog from './LlamaModelsDialog.vue';
 import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
 
 // One engine on AI → Engines (docs/engines.md): its status, Start and Stop, a link to its settings in the configuration,
-// the URLs to open or copy, its models (a llama.cpp preset's can be opened to edit, turned On or Off, and set to load at
-// startup here), and its log.
+// the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or Off, and a
+// llama.cpp one set to load at startup, here), and its log.
 
 const props = defineProps<{
     engine: EngineView;
@@ -19,7 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>();
 
 const busy = ref<'start' | 'stop' | null>(null);
-const modelsDialog = ref<InstanceType<typeof LlamaModelsDialog> | null>(null);
+const modelsDialog = ref<InstanceType<typeof LlamaModelsDialog> | InstanceType<typeof AudioModelsDialog> | null>(null);
 /** The model whose On/Off or Startup button was just pressed, until the answer. */
 const modelBusy = ref<string | null>(null);
 const error = ref('');
@@ -314,7 +315,8 @@ onUnmounted(() => {
                 </template>
             </template>
         </div>
-        <LlamaModelsDialog v-if="engine.preset" ref="modelsDialog" :engine-id="engine.id" :engine-name="engine.name" @saved="emit('changed')" />
+        <AudioModelsDialog v-if="engine.preset && engine.kind === 'audiocpp'" ref="modelsDialog" :engine-id="engine.id" :engine-name="engine.name" @saved="emit('changed')" />
+        <LlamaModelsDialog v-else-if="engine.preset" ref="modelsDialog" :engine-id="engine.id" :engine-name="engine.name" @saved="emit('changed')" />
     </section>
 </template>
 

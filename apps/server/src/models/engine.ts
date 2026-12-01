@@ -1,14 +1,17 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
-import { aliasList, presetEffective, presetIni } from '@jarvis/shared';
+import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
 
 import type { AiSettings, Config } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
+    audioFiles,
+    audioTask,
     authHeaders,
     checkAi,
     engineApis,
@@ -19,6 +22,7 @@ import {
     presetBase,
     presetFiles,
     readAiSettings,
+    resolveAudioPaths,
     resolvePresetPaths,
     specHash,
     withLoadOnStartup,
@@ -26,6 +30,11 @@ import {
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
 import type {
+    AudioImported,
+    AudioPreset,
+    AudioPresetSaved,
+    AudioPresetUpdate,
+    AudioPresetView,
     EngineEntry,
     EngineFileIssue,
     EngineListView,
@@ -40,7 +49,7 @@ import type {
     LlamaPresetUpdate,
     LlamaPresetView
 } from '../types/index.ts';
-import { LlamaPresetUpdateSchema } from '../types/index.ts';
+import { AudioPresetUpdateSchema, LlamaPresetUpdateSchema } from '../types/index.ts';
 
 /** How often the engines are checked: a starting one's health, a running one's process. */
 const TICK_MS = 1000;
@@ -128,6 +137,8 @@ export class EngineModel {
     private readonly runtimes = new Map<string, Runtime>();
     /** The llama.cpp presets, by engine, as in the database. */
     private readonly presets = new Map<string, LlamaPreset>();
+    /** The audio.cpp models, by engine, as in the database. */
+    private readonly audioPresets = new Map<string, AudioPreset>();
     private timer: ReturnType<typeof setInterval> | null = null;
     private ticking = false;
 
@@ -145,10 +156,7 @@ export class EngineModel {
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
     public async start(): Promise<void> {
         for (const issue of this.issues) this.logger.warn({ ...issue }, 'Engine settings warning.');
-        for (const engine of this.ai.engines) {
-            const preset = await this.db.ai.preset.findOne(engine.id);
-            if (preset) this.presets.set(engine.id, preset);
-        }
+        await this.loadPresets();
         await this.claimRuns();
         for (const engine of this.ai.engines) {
             if (!engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
@@ -196,11 +204,7 @@ export class EngineModel {
             }
             this.runtimes.delete(id);
         }
-        for (const engine of this.ai.engines) {
-            if (this.presets.has(engine.id)) continue;
-            const preset = await this.db.ai.preset.findOne(engine.id);
-            if (preset) this.presets.set(engine.id, preset);
-        }
+        await this.loadPresets();
         await this.claimRuns();
         this.logger.info({ engines: this.ai.engines.length, issues: this.issues.length }, 'Engine settings reloaded.');
         return this.issues.map((issue) => ({ ...issue }));
@@ -224,8 +228,8 @@ export class EngineModel {
                 const files = missing.map((ref) => `${ref.model ?? 'shared'}: ${ref.file}`).join('; ');
                 throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.missingFiles', { params: { name: engine.name, files } });
             }
-            // The router reads its preset when it starts: write it as it is now.
-            await this.writePreset(engine.id, text);
+            // The engine reads its file when it starts: write it as it is now.
+            await this.writePreset(engine, text);
         }
         const header = `[jarvis] ${new Date().toISOString()} Starting ${engine.name}: ${[spec.command, ...spec.args].join(' ')}${spec.cwd ? ` (in ${spec.cwd})` : ''}`;
         let started;
@@ -242,7 +246,7 @@ export class EngineModel {
             pid: started.pid,
             startTime: started.startTime,
             startedAt,
-            spec: specHash(spec, presetEffective(text)),
+            spec: specHash(spec, this.effective(engine, text)),
             child: started.child,
             deadline: Date.now() + engine.startTimeout
         });
@@ -300,6 +304,21 @@ export class EngineModel {
     }
 
     // Internals.
+
+    /** Reads the presets (llama.cpp's and audio.cpp's) of the engines that have one and aren't loaded yet. */
+    private async loadPresets(): Promise<void> {
+        for (const engine of this.ai.engines) {
+            if (engine.kind === 'audiocpp') {
+                if (this.audioPresets.has(engine.id)) continue;
+                const preset = await this.db.ai.audioPreset.findOne(engine.id);
+                if (preset) this.audioPresets.set(engine.id, preset);
+            } else {
+                if (this.presets.has(engine.id)) continue;
+                const preset = await this.db.ai.preset.findOne(engine.id);
+                if (preset) this.presets.set(engine.id, preset);
+            }
+        }
+    }
 
     /** Reads the `ai` section of the config file. False when it is invalid (the previous engines stay). */
     private read(): boolean {
@@ -482,6 +501,41 @@ export class EngineModel {
     private models(engine: EngineEntry, runtime: Runtime): EngineModelInfo[] {
         const kindTask = ENGINE_KIND_INFO[engine.kind].task;
 
+        if (engine.preset && engine.kind === 'audiocpp') {
+            const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
+            const audioModels = this.audioPresets.get(engine.id)?.models ?? [];
+            const list: EngineModelInfo[] = audioModels.map((model) => {
+                // The server serves only the models that are on.
+                const live = model.enabled ? reported.get(model.name) : undefined;
+                return {
+                    ref: `${engine.id}/${model.name}`,
+                    id: model.name,
+                    name: model.name,
+                    aliases: [],
+                    task: live?.task ?? audioTask(model.task),
+                    state: live?.state ?? null,
+                    source: live ? ('engine' as const) : ('file' as const),
+                    enabled: model.enabled,
+                    loadOnStartup: null
+                };
+            });
+            for (const live of runtime.models ?? []) {
+                if (audioModels.some((model) => model.name === live.id)) continue;
+                list.push({
+                    ref: `${engine.id}/${live.id}`,
+                    id: live.id,
+                    name: live.id,
+                    aliases: live.aliases,
+                    task: live.task ?? kindTask,
+                    state: live.state,
+                    source: 'engine',
+                    enabled: null,
+                    loadOnStartup: null
+                });
+            }
+            return list;
+        }
+
         if (engine.preset) {
             const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
             const global = this.presets.get(engine.id)?.global ?? [];
@@ -538,12 +592,12 @@ export class EngineModel {
 
     /** An engine's preset (the models set up for llama.cpp's router), and the INI it writes. */
     public async preset(id: string): Promise<LlamaPresetView> {
-        const engine = this.presetEngine(id);
+        const engine = this.presetEngine(id, 'llamacpp');
         const preset = this.presets.get(engine.id);
         const content = { global: preset?.global ?? [], models: preset?.models ?? [] };
         return {
             engine: engine.id,
-            file: this.presetFile(engine.id),
+            file: this.presetFile(engine),
             modelDir: presetBase(engine),
             ...structuredClone(content),
             text: this.presetText(engine),
@@ -557,12 +611,12 @@ export class EngineModel {
      * model that is Off may wait. Starting the engine refuses them.
      */
     public async savePreset(id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> {
-        const engine = this.presetEngine(id);
+        const engine = this.presetEngine(id, 'llamacpp');
         const preset: LlamaPreset = { engine: engine.id, global: input.global, models: input.models, updatedAt: new Date() };
         await this.db.ai.preset.replaceOne(preset);
         this.presets.set(engine.id, structuredClone(preset));
         const text = this.presetText(engine);
-        await this.writePreset(engine.id, text);
+        await this.writePreset(engine, text);
 
         const warnings: EngineFileIssue[] = this.missingFiles(engine).map((ref) => ({ path: ref.path, message: `No such file: ${ref.file}`, level: 'warning' }));
         const runtime = this.runtimes.get(engine.id);
@@ -579,6 +633,7 @@ export class EngineModel {
      */
     public async setModelEnabled(id: string, name: string, enabled: boolean): Promise<LlamaModelToggled> {
         const engine = this.presetEngine(id);
+        if (engine.kind === 'audiocpp') return this.setAudioModelEnabled(engine, name, enabled);
         const preset = this.presets.get(engine.id);
         const model = preset?.models.find((item) => item.name === name);
         if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
@@ -594,7 +649,7 @@ export class EngineModel {
      * On or Off, or added. The router reads it when it starts, so a running one needs a restart.
      */
     public async setModelStartup(id: string, name: string, loadOnStartup: boolean): Promise<LlamaModelToggled> {
-        const engine = this.presetEngine(id);
+        const engine = this.presetEngine(id, 'llamacpp');
         const preset = this.presets.get(engine.id);
         const model = preset?.models.find((item) => item.name === name);
         if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
@@ -605,33 +660,110 @@ export class EngineModel {
         return { success: true, restart: saved.restart };
     }
 
+    // audio.cpp's models.
+
+    /** An engine's audio.cpp models and the JSON file they make. */
+    public async audioPreset(id: string): Promise<AudioPresetView> {
+        const engine = this.presetEngine(id, 'audiocpp');
+        const preset = this.audioPresets.get(engine.id);
+        const content = { global: preset?.global ?? [], extras: preset?.extras ?? '', models: preset?.models ?? [] };
+        return { engine: engine.id, file: this.presetFile(engine), modelDir: presetBase(engine), ...structuredClone(content), text: this.presetText(engine), updatedAt: preset?.updatedAt ?? null };
+    }
+
+    /**
+     * Saves an engine's audio.cpp models and writes its JSON. A running server keeps the file it started with: `restart` says
+     * so. A model file that isn't there is a warning here, not an error (a disk may be unmounted, a model Off may wait);
+     * starting the engine refuses it.
+     */
+    public async saveAudioPreset(id: string, input: AudioPresetUpdate): Promise<AudioPresetSaved> {
+        const engine = this.presetEngine(id, 'audiocpp');
+        const preset: AudioPreset = { engine: engine.id, global: input.global, extras: input.extras, models: input.models, updatedAt: new Date() };
+        await this.db.ai.audioPreset.replaceOne(preset);
+        this.audioPresets.set(engine.id, structuredClone(preset));
+        const text = this.presetText(engine);
+        await this.writePreset(engine, text);
+
+        const warnings = this.missingFiles(engine).map((ref) => ({ path: ref.path, message: `No such file: ${ref.file}`, level: 'warning' as const }));
+        const runtime = this.runtimes.get(engine.id);
+        const restart = this.isUp(engine.id) && runtime?.spec !== this.runHash(engine);
+        if (runtime) runtime.modelsAt = 0;
+        this.logger.info({ engine: engine.id, models: input.models.length }, 'audio.cpp models saved.');
+        return { success: true, text, warnings, restart };
+    }
+
+    /** Reads an audio.cpp config file (a path on this machine) into models to look at; nothing is saved. `api.engine.importFailed` when it can't be read. */
+    public async importAudio(id: string, file: string): Promise<AudioImported> {
+        this.presetEngine(id, 'audiocpp');
+        let text: string;
+        try {
+            text = await fs.promises.readFile(file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file, 'utf8');
+        } catch (error) {
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.importFailed', { params: { file, reason: (error as Error).message } });
+        }
+        try {
+            const read = parseAudioConfig(text);
+            const warnings = read.warnings;
+            // The engine's arguments and URL set where it listens (and a command-line value beats the file's): keep them Off.
+            const global = read.global.map((param) => (param.key === 'host' || param.key === 'port' ? { ...param, enabled: false } : param));
+            if (global.some((param, index) => !param.enabled && read.global[index]!.enabled)) warnings.push('host and port are kept Off: the engine’s arguments and URL say where it listens');
+            const parsed = { global, extras: read.extras, models: read.models };
+            // What was read must be what a save accepts: say what it wouldn't, rather than fail later.
+            const checked = AudioPresetUpdateSchema.safeParse(parsed);
+            if (!checked.success) warnings.push(...checked.error.issues.slice(0, 5).map((issue) => `${issue.path.join('.')}: ${issue.message}`));
+            return { ...structuredClone(parsed), warnings };
+        } catch (error) {
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.importFailed', { params: { file, reason: (error as Error).message } });
+        }
+    }
+
+    /** Turns one audio.cpp model on or off, by name, and writes the file. */
+    private async setAudioModelEnabled(engine: EngineEntry, name: string, enabled: boolean): Promise<LlamaModelToggled> {
+        const preset = this.audioPresets.get(engine.id);
+        const model = preset?.models.find((item) => item.name === name);
+        if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
+        const next = { global: preset.global, extras: preset.extras, models: preset.models.map((item) => (item === model ? { ...item, enabled } : item)) };
+        const checked = AudioPresetUpdateSchema.safeParse(next);
+        if (!checked.success) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason: checked.error.issues[0]?.message ?? '' } });
+        const saved = await this.saveAudioPreset(engine.id, checked.data);
+        return { success: true, restart: saved.restart };
+    }
+
     /** The preset's files (resolved) that don't exist. */
     private missingFiles(engine: EngineEntry): ReturnType<typeof presetFiles> {
+        if (engine.kind === 'audiocpp') {
+            const preset = this.audioPresets.get(engine.id);
+            const resolved = resolveAudioPaths({ global: preset?.global ?? [], extras: preset?.extras ?? '', models: preset?.models ?? [] }, presetBase(engine));
+            return audioFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
+        }
         const preset = this.presets.get(engine.id);
         const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine));
         return presetFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
     }
 
-    /** The INI an engine's preset writes: every path made absolute (relative ones start from `modelDir`, or the model file's folder). */
+    /** The file an engine's preset writes: llama.cpp's INI, or audio.cpp's JSON. Every path made absolute (relative ones start from `modelDir`, or the model file's folder). */
     private presetText(engine: EngineEntry): string {
+        if (engine.kind === 'audiocpp') {
+            const preset = this.audioPresets.get(engine.id);
+            return audioConfigText(resolveAudioPaths({ global: preset?.global ?? [], extras: preset?.extras ?? '', models: preset?.models ?? [] }, presetBase(engine)));
+        }
         const preset = this.presets.get(engine.id);
         return presetIni(resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine)));
     }
 
-    /** The engine, when it has a preset; `api.engine.noPreset` otherwise. */
-    private presetEngine(id: string): EngineEntry {
+    /** The engine, when it has a preset (and is of `kind`, when one is given); `api.engine.noPreset` otherwise. */
+    private presetEngine(id: string, kind?: EngineEntry['kind']): EngineEntry {
         const engine = this.entry(id);
-        if (!engine.preset) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        if (!engine.preset || (kind !== undefined && engine.kind !== kind)) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
         return engine;
     }
 
-    private presetFile(id: string): string {
-        return path.join(this.config.presetDir, `${id}.ini`);
+    private presetFile(engine: EngineEntry): string {
+        return path.join(this.config.presetDir, `${engine.id}.${engine.kind === 'audiocpp' ? 'json' : 'ini'}`);
     }
 
-    private async writePreset(id: string, text: string): Promise<void> {
+    private async writePreset(engine: EngineEntry, text: string): Promise<void> {
         await fs.promises.mkdir(this.config.presetDir, { recursive: true });
-        const file = this.presetFile(id);
+        const file = this.presetFile(engine);
         await fs.promises.writeFile(`${file}.tmp`, text);
         await fs.promises.rename(`${file}.tmp`, file);
     }
@@ -639,13 +771,18 @@ export class EngineModel {
     /** What an engine runs now, and the preset INI it reads (empty without a preset). */
     private runSpec(engine: EngineEntry): { spec: ProcessSpec; text: string } {
         const text = engine.preset ? this.presetText(engine) : '';
-        return { spec: engineSpec(engine, this.presetFile(engine.id)), text };
+        return { spec: engineSpec(engine, this.presetFile(engine)), text };
     }
 
     /** The hash of what an engine would run now: differs from a running one's when the file or its preset changed. */
     private runHash(engine: EngineEntry): string {
         const { spec, text } = this.runSpec(engine);
-        return specHash(spec, presetEffective(text));
+        return specHash(spec, this.effective(engine, text));
+    }
+
+    /** What an engine reads from its file: llama.cpp's INI without its comments, audio.cpp's JSON as it is. */
+    private effective(engine: EngineEntry, text: string): string {
+        return engine.kind === 'audiocpp' ? text : presetEffective(text);
     }
 
     /** The engine in the config, or `api.engine.notFound`. */

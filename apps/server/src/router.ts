@@ -15,6 +15,8 @@ import {
     IdParamSchema,
     LlamaModelEnabledSchema,
     LlamaModelStartupSchema,
+    AudioImportSchema,
+    AudioPresetUpdateSchema,
     LlamaPresetUpdateSchema,
     LogQuerySchema,
     LogStreamQuerySchema
@@ -97,6 +99,9 @@ export class Routes {
         authed.put('/ai/engine/:id/preset', this.engine.savePreset);
         authed.post('/ai/engine/:id/preset/enabled', this.engine.setModelEnabled);
         authed.post('/ai/engine/:id/preset/startup', this.engine.setModelStartup);
+        authed.get('/ai/engine/:id/audio', this.engine.audioPreset);
+        authed.put('/ai/engine/:id/audio', this.engine.saveAudioPreset);
+        authed.post('/ai/engine/:id/audio/import', this.engine.importAudio);
 
         return router;
     }
@@ -203,6 +208,23 @@ export class Routes {
         savePreset: async (request: Request, response: Response): Promise<void> => {
             const id = EngineIdParamSchema.parse(request.params.id);
             response.json(await this.model.engine.savePreset(id, LlamaPresetUpdateSchema.parse(request.body)));
+        },
+
+        /** GET /ai/engine/:id/audio: an audio.cpp engine's models, and the JSON file it is started with. */
+        audioPreset: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.audioPreset(EngineIdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /ai/engine/:id/audio: `{ global, extras, models }`. Saves them and writes the JSON. */
+        saveAudioPreset: async (request: Request, response: Response): Promise<void> => {
+            const id = EngineIdParamSchema.parse(request.params.id);
+            response.json(await this.model.engine.saveAudioPreset(id, AudioPresetUpdateSchema.parse(request.body)));
+        },
+
+        /** POST /ai/engine/:id/audio/import: `{ file }`. Reads an audio.cpp config file into models to look at; nothing is saved. */
+        importAudio: async (request: Request, response: Response): Promise<void> => {
+            const { file } = AudioImportSchema.parse(request.body);
+            response.json(await this.model.engine.importAudio(EngineIdParamSchema.parse(request.params.id), file));
         }
     };
 

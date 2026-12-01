@@ -4,6 +4,7 @@ import z from 'zod';
 
 import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
+    AudioPresetSchema,
     ConversationSchema,
     CryptoKeySchema,
     EngineRunSchema,
@@ -12,6 +13,7 @@ import {
     UserSchema,
     summarizeConversation,
     type Conversation,
+    type AudioPreset,
     type ConversationChange,
     type ConversationMessage,
     type ConversationSummary,
@@ -41,7 +43,9 @@ const DbDataSchema = z.object({
     /** The sign-ins that haven't expired. Absent in a file from before sessions were kept. */
     sessions: z.array(SessionSchema).default([]),
     /** The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md). */
-    ai: z.object({ engines: z.array(EngineRunSchema), presets: z.array(LlamaPresetStoredSchema).default([]) }).default({ engines: [], presets: [] })
+    ai: z
+        .object({ engines: z.array(EngineRunSchema), presets: z.array(LlamaPresetStoredSchema).default([]), audioPresets: z.array(AudioPresetSchema).default([]) })
+        .default({ engines: [], presets: [], audioPresets: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -49,7 +53,7 @@ type DbData = z.infer<typeof DbDataSchema>;
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
-    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [] } };
+    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] } };
 }
 
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
@@ -232,6 +236,20 @@ export class JsonDB {
             /** Saves an engine's preset, replacing the one it had. */
             replaceOne: async (preset: LlamaPreset): Promise<void> => {
                 await this.update((data) => void (data.ai.presets = [...data.ai.presets.filter((item) => item.engine !== preset.engine), copy(preset)]));
+            }
+        },
+
+        /** audio.cpp's models: set up on AI → Engines, one list per engine. */
+        audioPreset: {
+            /** An engine's audio models; null when it has none yet. */
+            findOne: async (engine: string): Promise<AudioPreset | null> => {
+                const stored = this.current.ai.audioPresets.find((item) => item.engine === engine);
+                return stored ? copy(stored) : null;
+            },
+
+            /** Saves an engine's audio models, replacing the ones it had. */
+            replaceOne: async (preset: AudioPreset): Promise<void> => {
+                await this.update((data) => void (data.ai.audioPresets = [...data.ai.audioPresets.filter((item) => item.engine !== preset.engine), copy(preset)]));
             }
         }
     };

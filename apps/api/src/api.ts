@@ -16,6 +16,10 @@ import {
     type EngineLogView,
     type EngineReloaded,
     type Id,
+    type AudioImported,
+    type AudioPresetSaved,
+    type AudioPresetUpdate,
+    type AudioPresetView,
     type LlamaModelToggled,
     type LlamaPresetSaved,
     type LlamaPresetUpdate,
@@ -291,7 +295,13 @@ export default class ApiClient {
         setModelStartup: (id: string, name: string, loadOnStartup: boolean): Promise<LlamaModelToggled> =>
             this.fetch<LlamaModelToggled>('POST', `/ai/engine/${encodeURIComponent(id)}/preset/startup`, { name, loadOnStartup }),
         /** Saves a llama.cpp engine's models and writes the INI. A running engine needs a restart to use them (`restart`). */
-        savePreset: (id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> => this.fetch<LlamaPresetSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}/preset`, input)
+        savePreset: (id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> => this.fetch<LlamaPresetSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}/preset`, input),
+        /** An audio.cpp engine's models and the JSON file they make. `409 api.engine.noPreset` without `"preset": true`. */
+        audioPreset: (id: string): Promise<AudioPresetView> => this.fetch<AudioPresetView>('GET', `/ai/engine/${encodeURIComponent(id)}/audio`),
+        /** Saves an audio.cpp engine's models and writes the JSON. A running engine needs a restart to use them (`restart`). */
+        saveAudioPreset: (id: string, input: AudioPresetUpdate): Promise<AudioPresetSaved> => this.fetch<AudioPresetSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}/audio`, input),
+        /** Reads an audio.cpp config file (a path on the server's machine) into models to look at. Nothing is saved. `422 api.engine.importFailed` when it can't be read. */
+        importAudio: (id: string, file: string): Promise<AudioImported> => this.fetch<AudioImported>('POST', `/ai/engine/${encodeURIComponent(id)}/audio/import`, { file })
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

@@ -583,3 +583,70 @@ export interface LlamaPresetSaved {
     warnings: EngineFileIssue[];
     restart: boolean;
 }
+
+/** One row of an audio.cpp setting: a JSON key (`lazy`, or `load_options.language` for an option of a map), its value (empty for a flag), on or off. */
+export interface AudioParam {
+    key: string;
+    value: string;
+    enabled: boolean;
+}
+
+/** One model of audio.cpp's server. */
+export interface AudioModel {
+    /** Its `id` in the file: what a client asks for. Unique (whatever the case). */
+    name: string;
+    /** The model file: absolute, or relative to the engine's `modelDir`. */
+    path: string;
+    /** The family audio.cpp loads it as (`qwen3_asr`): see its `model_specs/`. */
+    family: string;
+    /** What it does: `asr`, `tts`, … */
+    task: string;
+    /** Empty for audio.cpp's default (offline). */
+    mode: '' | 'offline' | 'streaming';
+    /** Kept in Jarvis only: JSON has no comments. */
+    notes: string;
+    /** Off: kept, but left out of the file. */
+    enabled: boolean;
+    params: AudioParam[];
+    /** More keys of the model as JSON text (an object), such as `voice_presets`. Empty for none. */
+    extras: string;
+}
+
+/** `GET /ai/engine/:id/audio`: an audio.cpp engine's models, and the JSON file they make. `updatedAt` is an ISO string. */
+export interface AudioPresetView {
+    engine: string;
+    file: string;
+    /** Where a relative path starts from: the engine's `modelDir`, else the folder it runs in. */
+    modelDir: string;
+    /** The server settings: the top-level keys of the file. */
+    global: AudioParam[];
+    /** More top-level keys as JSON text (an object), such as `live_ingest`. */
+    extras: string;
+    models: AudioModel[];
+    text: string;
+    updatedAt: string | null;
+}
+
+/** Body of `PUT /ai/engine/:id/audio`. */
+export interface AudioPresetUpdate {
+    global: AudioParam[];
+    extras: string;
+    models: AudioModel[];
+}
+
+/** `PUT /ai/engine/:id/audio`: the file written, missing files (by path: `models[0].path`), and whether the running engine needs a restart. */
+export interface AudioPresetSaved {
+    success: true;
+    text: string;
+    warnings: EngineFileIssue[];
+    restart: boolean;
+}
+
+/** `POST /ai/engine/:id/audio/import`: what an audio.cpp config file holds. Nothing is saved yet. */
+export interface AudioImported {
+    global: AudioParam[];
+    extras: string;
+    models: AudioModel[];
+    /** What was left out or changed on the way in. */
+    warnings: string[];
+}

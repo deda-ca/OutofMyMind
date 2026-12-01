@@ -8,3 +8,4 @@ export * from './monitor.ts';
 export * from './config.ts';
 export * from './conversation.ts';
 export * from './engine.ts';
+export * from './audio.ts';

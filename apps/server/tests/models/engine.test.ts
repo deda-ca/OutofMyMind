@@ -519,4 +519,104 @@ describe('EngineModel', () => {
         expect((await model.preset('llama')).models.map((item) => [item.name, item.alias])).toEqual([['Legacy', '']]);
         expect((await model.preset('llama')).text).toContain('[Legacy]');
     });
+    it('saves audio.cpp models, writes their JSON, starts with --config, lists the models, and reads an old config file', async () => {
+        const port = await freePort();
+        const models = path.join(dir, 'models');
+        fs.mkdirSync(models);
+        fs.writeFileSync(path.join(models, 'asr.gguf'), '');
+        writeEngines([fake('audio', port, ['--models', 'Qwen3-ASR'], { kind: 'audiocpp', preset: true, modelDir: models }), fake('llama', await freePort(), [], { preset: true })]);
+        const model = newModel();
+        await model.start();
+
+        expect(await model.audioPreset('audio')).toMatchObject({ engine: 'audio', file: path.join(dir, 'engines/audio.json'), modelDir: models, global: [], models: [], updatedAt: null });
+        // Each kind has its own: an audio.cpp engine has no llama.cpp preset and the other way round.
+        expect(await keyOf(model.preset('audio'))).toBe('api.engine.noPreset');
+        expect(await keyOf(model.audioPreset('llama'))).toBe('api.engine.noPreset');
+
+        const asr = {
+            name: 'Qwen3-ASR',
+            path: 'asr.gguf',
+            family: 'qwen3_asr',
+            task: 'asr',
+            mode: 'streaming' as const,
+            notes: 'Ears',
+            enabled: true,
+            params: [{ key: 'lazy', value: '', enabled: true }],
+            extras: ''
+        };
+        const tts = { ...asr, name: 'Qwen3-TTS', path: 'tts.gguf', family: 'qwen3_tts', task: 'tts', notes: '' };
+        const saved = await model.saveAudioPreset('audio', { global: [{ key: 'threads', value: '8', enabled: true }], extras: '', models: [asr, tts] });
+        expect(saved.restart).toBe(false);
+        // The relative file is written absolute, and the one that isn't there is a warning.
+        expect(JSON.parse(fs.readFileSync(path.join(dir, 'engines/audio.json'), 'utf8'))).toEqual({
+            threads: 8,
+            models: [
+                { id: 'Qwen3-ASR', family: 'qwen3_asr', path: path.join(models, 'asr.gguf'), task: 'asr', mode: 'streaming', lazy: true },
+                { id: 'Qwen3-TTS', family: 'qwen3_tts', path: path.join(models, 'tts.gguf'), task: 'tts', mode: 'streaming', lazy: true }
+            ]
+        });
+        expect(saved.warnings).toEqual([{ path: 'models[1].path', message: `No such file: ${path.join(models, 'tts.gguf')}`, level: 'warning' }]);
+        // Stopped: the models of the file, with what they do and whether they are on.
+        expect((await engine(model, 'audio')).models.map((item) => [item.id, item.task, item.enabled, item.source])).toEqual([
+            ['Qwen3-ASR', 'stt', true, 'file'],
+            ['Qwen3-TTS', 'tts', true, 'file']
+        ]);
+
+        // It won't start while a model that is on has no file, and says which.
+        expect(await keyOf(model.startEngine('audio'))).toBe('api.engine.missingFiles');
+        await model.setModelEnabled('audio', 'Qwen3-TTS', false);
+        expect((await model.audioPreset('audio')).models.map((item) => [item.name, item.enabled])).toEqual([
+            ['Qwen3-ASR', true],
+            ['Qwen3-TTS', false]
+        ]);
+        expect(JSON.parse(fs.readFileSync(path.join(dir, 'engines/audio.json'), 'utf8')).models).toHaveLength(1);
+        expect(await keyOf(model.setModelEnabled('audio', 'Nope', true))).toBe('api.engine.modelNotFound');
+
+        await model.startEngine('audio');
+        const view = await until(model, 'audio', 'running');
+        pids.push(view.pid!);
+        expect(fs.readFileSync(path.join(dir, 'logs/engines/audio.log'), 'utf8')).toContain(`--config ${path.join(dir, 'engines/audio.json')}`);
+        expect(view.outdated).toBe(false);
+        // Running: what it reports for the model that is on.
+        expect((await engine(model, 'audio')).models.map((item) => [item.id, item.source, item.enabled])).toEqual([
+            ['Qwen3-ASR', 'engine', true],
+            ['Qwen3-TTS', 'file', false]
+        ]);
+        // A note is not in the file: nothing to restart. A setting is.
+        expect(
+            (
+                await model.saveAudioPreset('audio', {
+                    global: [{ key: 'threads', value: '8', enabled: true }],
+                    extras: '',
+                    models: [
+                        { ...asr, notes: 'Other' },
+                        { ...tts, enabled: false }
+                    ]
+                })
+            ).restart
+        ).toBe(false);
+        expect((await model.saveAudioPreset('audio', { global: [{ key: 'threads', value: '9', enabled: true }], extras: '', models: [asr, { ...tts, enabled: false }] })).restart).toBe(true);
+        expect(await engine(model, 'audio')).toMatchObject({ status: 'running', outdated: true });
+
+        // A new model reads the saved models back.
+        const again = newModel();
+        await again.start();
+        expect((await again.audioPreset('audio')).models.map((item) => item.name)).toEqual(['Qwen3-ASR', 'Qwen3-TTS']);
+
+        // Importing reads a file and saves nothing; host and port stay off.
+        const old = path.join(dir, 'old.json');
+        fs.writeFileSync(old, JSON.stringify({ host: '0.0.0.0', port: 5455, voice_dir: 'voices', models: [{ id: 'Breeze', family: 'breeze_tts', path: '/b.gguf', task: ['tts', 'clon'] }] }));
+        const imported = await again.importAudio('audio', old);
+        expect(imported.global).toEqual([
+            { key: 'host', value: '0.0.0.0', enabled: false },
+            { key: 'port', value: '5455', enabled: false },
+            { key: 'voice_dir', value: 'voices', enabled: true }
+        ]);
+        expect(imported.models.map((item) => [item.name, item.task])).toEqual([['Breeze', 'tts']]);
+        expect(imported.warnings).toHaveLength(2);
+        expect((await again.audioPreset('audio')).models).toHaveLength(2);
+        expect(await keyOf(again.importAudio('audio', path.join(dir, 'missing.json')))).toBe('api.engine.importFailed');
+        fs.writeFileSync(old, '[]');
+        expect(await keyOf(again.importAudio('audio', old))).toBe('api.engine.importFailed');
+    });
 });

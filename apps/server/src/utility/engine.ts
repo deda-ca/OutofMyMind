@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import z from 'zod';
-import { PRESET_PATH_KEYS, isModelRelative, type PresetData, type PresetModel, type PresetParam } from '@jarvis/shared';
+import { AUDIO_PATH_KEYS, PRESET_PATH_KEYS, extrasObject, isModelRelative, type AudioPresetData, type PresetData, type PresetModel, type PresetParam } from '@jarvis/shared';
 
 import { AiSchema, formatPath, readConfigFile, type AiSettings } from '../config.ts';
 import type { EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
@@ -75,6 +75,9 @@ export function checkAi(ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines
     checkRef(ai.voice.stt, 'ai.voice.stt');
     checkRef(ai.voice.tts, 'ai.voice.tts');
     ai.engines.forEach((engine, index) => {
+        if (engine.preset && engine.kind === 'audiocpp' && engine.args.some((arg) => arg === '--config' || arg.startsWith('--config='))) {
+            issues.push({ path: `ai.engines[${index}].args`, message: 'Jarvis adds --config with the file it writes from Models: remove yours from args', level: 'warning' });
+        }
         const port = new URL(engine.url).port;
         if (engine.command && port && engine.args.length > 0 && !engine.args.some((arg) => arg === port || arg.endsWith(`:${port}`) || arg.endsWith(`=${port}`))) {
             issues.push({ path: `ai.engines[${index}].url`, message: `Port ${port} isn't in args: check the engine listens there`, level: 'warning' });
@@ -101,12 +104,14 @@ export function engineUrls(base: string, apis: readonly EngineApi[]): EngineUrls
 
 /**
  * What to run for a managed engine. The working folder defaults to the command's folder when the command is a path. An
- * engine with a preset gets `--models-preset <presetFile>` after its own arguments.
+ * engine with a preset gets its file after its own arguments: `--models-preset <file>` for llama.cpp, `--config <file>` for
+ * audio.cpp.
  */
 export function engineSpec(engine: EngineEntry, presetFile?: string): ProcessSpec {
     const command = engine.command!;
     const cwd = engine.cwd ?? (path.isAbsolute(command) ? path.dirname(command) : undefined);
-    const args = engine.preset && presetFile ? [...engine.args, '--models-preset', presetFile] : engine.args;
+    const flag = engine.kind === 'audiocpp' ? '--config' : '--models-preset';
+    const args = engine.preset && presetFile ? [...engine.args, flag, presetFile] : engine.args;
     return { command, args, cwd, env: engine.env };
 }
 
@@ -178,6 +183,62 @@ export function presetFiles(preset: PresetData): PresetFileRef[] {
         params(model.params, `models[${index}].params`, model.name, model.enabled);
     });
     return refs;
+}
+
+// audio.cpp paths (docs/engines.md, audio.cpp models). Same rule as llama.cpp's: kept as typed, written absolute.
+
+/** `voice_ref` in each of the voice presets of an extras object (a preset is an object with a file in it), made absolute. */
+function resolveVoiceRefs(value: unknown, base: string): unknown {
+    if (Array.isArray(value)) return value.map((item) => resolveVoiceRefs(item, base));
+    if (value === null || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'voice_ref' && typeof item === 'string' && item !== '' ? absolute(item, base) : resolveVoiceRefs(item, base)]));
+}
+
+/** An extras box with its voice files absolute; text that isn't an object is left alone (the save refuses it). */
+function resolveExtras(text: string, base: string): string {
+    const object = extrasObject(text);
+    return object === null || Object.keys(object).length === 0 ? text : JSON.stringify(resolveVoiceRefs(object, base), null, 2);
+}
+
+/** A row's value, absolute when its key is a file or folder (`voice_dir`, `model_spec_override`). */
+function resolveAudioParam(param: PresetParam, base: string): PresetParam {
+    return !AUDIO_PATH_KEYS.has(param.key) || param.value === '' ? param : { ...param, value: absolute(param.value, base) };
+}
+
+/** The audio models with every path absolute, as the file is written: audio.cpp would read a relative one from the file's own folder. */
+export function resolveAudioPaths<T extends AudioPresetData>(preset: T, base: string): T {
+    return {
+        ...preset,
+        global: preset.global.map((param) => resolveAudioParam(param, base)),
+        extras: resolveExtras(preset.extras, base),
+        models: preset.models.map((model) => ({
+            ...model,
+            path: model.path === '' ? '' : absolute(model.path, base),
+            params: model.params.map((param) => resolveAudioParam(param, base)),
+            extras: resolveExtras(model.extras, base)
+        }))
+    };
+}
+
+/** The files the audio models name (already resolved): each model's file and every file setting. `used`: audio.cpp would read it. */
+export function audioFiles(preset: AudioPresetData): PresetFileRef[] {
+    const refs: PresetFileRef[] = [];
+    const params = (list: readonly PresetParam[], where: string, model: string | null, on: boolean) =>
+        list.forEach((param, index) => {
+            if (AUDIO_PATH_KEYS.has(param.key) && param.value !== '') refs.push({ path: `${where}[${index}].value`, model, file: param.value, used: on && param.enabled });
+        });
+    params(preset.global, 'global', null, true);
+    preset.models.forEach((model, index) => {
+        refs.push({ path: `models[${index}].path`, model: model.name, file: model.path, used: model.enabled });
+        params(model.params, `models[${index}].params`, model.name, model.enabled);
+    });
+    return refs;
+}
+
+/** The task a model of audio.cpp does, as Jarvis's: `asr` is its ears (`stt`), the speech tasks are its voice (`tts`). */
+export function audioTask(task: string): ModelTask | null {
+    if (task === 'asr') return 'stt';
+    return ['tts', 'clon', 'vdes', 'vc', 's2s'].includes(task) ? 'tts' : null;
 }
 
 /** The setting that loads a model when the router starts. */

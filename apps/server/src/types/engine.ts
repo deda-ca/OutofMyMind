@@ -112,7 +112,8 @@ export const EngineEntrySchema = z
             }),
         gateway: Bool.default(true).meta({ description: 'Offer it through the gateway (one entry point by path). false hides it from there.' }),
         preset: Bool.default(false).meta({
-            description: "llama.cpp only: its models are set up on AI → Engines → Models, and Jarvis writes the router's INI file and starts it with --models-preset. Needs a command."
+            description:
+                "llama.cpp and audio.cpp only: its models are set up on AI → Engines → Models, and Jarvis writes the file it reads (llama.cpp's router INI, started with --models-preset; audio.cpp's JSON, started with --config). Needs a command."
         }),
         autoStart: Bool.default(false).meta({ description: 'Start it whenever Jarvis starts, including after Restart server. Off: it waits for Start.' }),
         startTimeout: Duration.default(parseDuration('5min')).meta({
@@ -139,13 +140,14 @@ export const VoiceSettingsSchema = z
 
 export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;
 
-/** The rules across the `ai` settings: engine ids are unique, and a preset needs a llama.cpp engine with a command. */
+/** The rules across the `ai` settings: engine ids are unique, and a preset needs a llama.cpp or audio.cpp engine with a command. */
 export function checkAiRules(ai: { engines: EngineEntry[] }, context: z.RefinementCtx): void {
     const seen = new Set<string>();
     ai.engines.forEach((engine, index) => {
         if (seen.has(engine.id)) context.addIssue({ code: 'custom', path: ['engines', index, 'id'], message: `Another engine is "${engine.id}" already` });
         seen.add(engine.id);
-        if (engine.preset && engine.kind !== 'llamacpp') context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'Only a llamacpp engine has a preset' });
+        if (engine.preset && engine.kind !== 'llamacpp' && engine.kind !== 'audiocpp')
+            context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'Only a llamacpp or audiocpp engine has a preset' });
         if (engine.preset && !engine.command) context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'A preset needs a command: Jarvis passes it when it starts the engine' });
     });
 }
@@ -189,7 +191,7 @@ export interface EngineModelInfo {
     state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
     /** `engine`: reported by the running engine. `file`: from the config, or from the preset while the engine isn't running it. */
     source: 'engine' | 'file';
-    /** A llama.cpp preset model: whether it is in the INI (on) or kept out of it (off). Null for any other model. */
+    /** A preset model (llama.cpp or audio.cpp): whether it is in the file (on) or kept out of it (off). Null for any other model. */
     enabled: boolean | null;
     /** A llama.cpp preset model: whether the router loads it when it starts (`load-on-startup`). Null for any other model. */
     loadOnStartup: boolean | null;
@@ -209,7 +211,7 @@ export interface EngineView {
     /** Has a command: Jarvis starts and stops it. */
     managed: boolean;
     autoStart: boolean;
-    /** llama.cpp: its models are set up on AI → Engines (a preset Jarvis writes). */
+    /** llama.cpp and audio.cpp: its models are set up on AI → Engines (a file Jarvis writes). */
     preset: boolean;
     status: EngineStatus;
     /** Stopped as far as Jarvis knows, but its URL answers: a copy started outside Jarvis (Start would find the port taken). */
