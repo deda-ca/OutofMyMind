@@ -1,6 +1,6 @@
 # Engines and models
 
-> **Status: being built.** Step 1 of the [order of work](#order-of-work) (engines: file, processes, routes, screen) is built, and so are [llama.cpp's models](#llamacpp-models-the-router-preset) and [audio.cpp's models](#audiocpp-models-the-config-file) (done ahead of step 2). Step 2 is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
+> **Status: being built.** Steps 1 and 2 of the [order of work](#order-of-work) are built (engines: file, processes, routes, screen; then streamed replies in Conversations, with each reply's stats), and so are [llama.cpp's models](#llamacpp-models-the-router-preset) and [audio.cpp's models](#audiocpp-models-the-config-file). Step 3 (Jarvis speaks) is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
 
 Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are defined in **one hand-edited JSON file**. There is no editor at first.
 
@@ -13,14 +13,14 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 - **Let other projects use the engines through one entry point**, the [gateway](#the-gateway-one-entry-point-by-path): `http://<jarvis>:6081/basalt/v1` for OpenAI clients and `http://<jarvis>:6081/basalt` for Anthropic clients. Each engine's own URL works too.
 - **Keep it simple.** Configuration is JSON, and there are no parameter editors or generated config files yet.
 
-**Not in scope (for now):** choosing an engine from the request body, translating between API dialects, token counts ([later](#token-counts-later)), parameter editors, GPU monitoring. Strata is not used.
+**Not in scope (for now):** choosing an engine from the request body, translating between API dialects, token totals across all traffic ([later](#token-counts-later); each of Jarvis's own replies shows its counts already), parameter editors, GPU monitoring. Strata is not used.
 
 ## MVP
 
 The first release is [steps 1 to 5 of the order of work](#order-of-work), and nothing else:
 
 1. **Engines and their config:** the `ai` section of `config.jsonc`, start and stop (by hand or `autoStart`), status, logs, Reload.
-2. **Jarvis responds, word by word:** pick an `engine/model` in a conversation, and its reply is streamed into the transcript as it is written.
+2. ✅ **Jarvis responds, word by word:** pick an `engine/model` in a conversation, and its reply is streamed into the transcript as it is written. Under each reply: the model, the tokens it wrote, tokens per second and how long it took; by the message box, how full the model's context is.
 3. **Jarvis speaks:** the reply is read aloud while it streams, one sentence at a time, through audio.cpp's text-to-speech.
 4. **You speak:** hold the microphone button, talk, let go. audio.cpp's speech-to-text turns it into your message.
 5. **One entry point:** the gateway, routing `/<engine>/…` to each engine, with `ai.gateway.host` as the local-network switch.
@@ -356,8 +356,7 @@ interface EngineModelInfo {
 | `startEngine(id)` / `stopEngine(id)` | Throws `api.engine.notFound`, `api.engine.unmanaged`, `api.engine.alreadyRunning`, `api.engine.notRunning`, `api.engine.portInUse` (something else answers on `url` already), or `api.engine.startFailed` (no such command).                                                                               |
 | `log(id, after)`                     | The engine's log file from byte `after` on (at most 256 KB at a time), as lines, and the new offset. The first call (`after` absent) gets the last 64 KB.                                                                                                                                                  |
 | `reload()`                           | Reads the file again. Returns the issues. A running engine keeps running with its old command until it is restarted. Removing an engine from the file stops it.                                                                                                                                            |
-| `catalog()`                          | Asks every running engine for `GET /v1/models` (2 s timeout, results cached for 10 s) and adds a llama.cpp preset's models, which are known while it is stopped.                                                                                                                                           |
-| `chat(ref, messages, signal)`        | Sends `POST <url>/v1/chat/completions` with `stream: true` and yields the text as it arrives (an async iterator over the engine's SSE). Aborting `signal` cancels the engine's request. Throws `api.engine.modelNotFound`, `api.engine.notRunning`, `api.engine.unreachable`, or `api.engine.replyFailed`. |
+| `chat(ref, messages, signal)`        | Sends `POST <url>/v1/chat/completions` with `stream: true` and `stream_options.include_usage`, and yields the text as it arrives (an async iterator over the engine's SSE), then once `{ stats }`: the usage, llama.cpp's speed (`timings`), and the context size (`/props`). Aborting `signal` cancels the engine's request and ends quietly. Throws `api.engine.notFound`, `notRunning`, `starting`, `unreachable`, `noAnswer` (no word for 10 min) or `replyFailed` (with the engine's reason). |
 | `transcribe(audio)`                  | Sends a WAV to the `voice.stt` model (`POST /v1/audio/transcriptions`) and returns the text. Throws `api.engine.noVoice` when no STT model is set, plus the errors above.                                                                                                                                  |
 | `speak(text, signal)`                | Sends one sentence to the `voice.tts` model (`POST /v1/audio/speech`, PCM over SSE) and yields its audio chunks.                                                                                                                                                                                           |
 
@@ -389,53 +388,52 @@ Log module: `'Engine'` in `LOG_MODULES`. Starts, stops, exits, adoptions and fai
 | `POST /api/v1/ai/engine/:id/start`             |      | `{ success }`. Returns right away; the status goes from `starting` to `running`.                                                            |
 | `POST /api/v1/ai/engine/:id/stop`              |      | `{ success }`                                                                                                                               |
 | `GET /api/v1/ai/engine/:id/log?after=<offset>` |      | `{ text, offset, reset }`: the log from `after` on, and where to read next. `reset` when the file was replaced (a new start) since `after`. |
-| `GET /api/v1/ai/engine/model`                  |      | `{ defaultModel, models: EngineModelInfo[] }`                                                                                               |
 
 The domain is `engine`, not `model`, because the server's "model" layer would turn `model` into `ModelModel` and `Model.model`. The model catalog is a sub-resource of the engines.
 
 ## Talking to a model (Conversations)
 
-Conversations already asks a **responder** for each reply ([Conversations → Replies](conversations.md#replies)). Today `reply()` returns the whole text. For word-by-word replies it becomes a stream, and the send route becomes the start of that stream, as the Conversations doc already planned ("When replies are streamed, this route becomes the start of the stream and the shape changes with it").
+Conversations asks a **responder** for each reply ([Conversations → Replies](conversations.md#replies)), which yields it a piece at a time: the model writing it, the text, and at the end what the engine said about it.
 
 ```ts
-/** Writes the assistant's reply, a piece at a time. */
-interface Responder {
-    reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<string>;
-}
+/** One piece of a reply: the model writing it (first), some text, or (at the end) the engine's counts. */
+type ReplyPiece = { model: string } | { text: string } | { stats: ChatStats };
 
-class EngineResponder implements Responder {
-    async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<string> {
-        const ref = conversation.model ?? this.engines.defaultModel() ?? throwNoModel(); // api.engine.noModel
-        const messages = conversation.messages.map(({ role, text }) => ({ role, content: text }));
+class EngineResponder implements ConversationResponder {
+    async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece> {
+        const ref = conversation.model ?? this.engines.defaultModel(); // none: api.conversation.noModel
+        yield { model: ref };
+        const messages = conversation.messages.filter(({ text }) => text).map(({ role, text }) => ({ role, content: text }));
         yield* this.engines.chat(ref, messages, signal);
     }
 }
 ```
 
-`EchoResponder` yields its echo a word at a time, which keeps the tests (and the screen without an engine) honest.
+`EchoResponder` yields its echo a word at a time; the tests use it and scripted responders.
 
 ### The stream
 
-`POST /assistant/conversation` (new) and `POST /assistant/conversation/:id/message` answer with **`text/event-stream`** instead of JSON. Retry (`/reply`) does the same.
+`POST /assistant/conversation` (new), `POST /assistant/conversation/:id/message` and Retry (`/reply`) answer with **`text/event-stream`** (status 201) instead of JSON. See [Conversations → The stream](conversations.md#the-stream) for the events.
 
 ```
-event: message    data: { "_id": "…", "message": { role: "user", … } }        // saved; for a new conversation, its id
-event: delta      data: { "text": "Hello" }                                    // as many as the model writes
-event: audio      data: { "seq": 0, "rate": 24000, "pcm": "<base64 s16le>" }  // only when speaking is on (see Voice)
-event: done       data: { "message": { role: "assistant", text, model, … } }  // saved
-event: error      data: { "key": "api.engine.notRunning" }                     // instead of done
+event: message    data: { "conversationId": 1, "message": { role: "user", … } }   // saved; for a new conversation, its id
+event: delta      data: { "text": "Hello" }                                        // as many as the model writes
+event: audio      data: { "seq": 0, "rate": 24000, "pcm": "<base64 s16le>" }      // later: only when speaking is on (see Voice)
+event: done       data: { "message": { role: "assistant", text, model, stats } }   // saved; null when stopped before a word
+event: error      data: { "statusCode": 409, "key": "api.engine.notRunning", … }   // instead of done
 ```
 
 - **The client reads it with `fetch`**, not `EventSource`: it must send a POST with the access token, which `EventSource` can't. Reading a streamed **response** works in every browser; only streaming a request is a problem.
-- **The user's message is saved before the stream starts**, as today, so a failure loses nothing. The assistant's message is saved once, at `done`.
-- **Stop.** The client aborts the fetch. Jarvis sees the connection close, aborts the engine's request (`signal`), and saves what was written so far with `stopped: true`. Speaking stops with it.
-- An error before the first word is an `error` event; the transcript shows it under your message with **Retry**, as now. An error part-way saves the partial reply with `stopped: true` and then sends `error`.
-- `apps/api` gets `api.conversation.send(id, text, { onDelta, onAudio, signal })`, which parses the events, so screens never touch the stream format.
+- **The user's message is saved before the stream starts**, as before, so a failure loses nothing. A failure before that (a bad id, an invalid body) is an ordinary JSON error. The assistant's message is saved once, when the reply ends.
+- **Stop.** The Stop button calls `POST /assistant/conversation/:id/stop`: Jarvis aborts the engine's request (`signal`), saves what was written with `stopped: true`, and ends the stream with `done`. A client that goes away (the tab closed) stops the reply the same way. (A separate route, rather than aborting the fetch, lets the client receive the saved reply.) Speaking will stop with it.
+- An error before the first word is an `error` event; the transcript shows it under your message with **Retry**. An error part-way saves the partial reply with `stopped: true`, and the `error` event carries it as `message`.
+- `apps/api`'s `create`, `send` and `retry` take `{ saved, delta }` handlers and resolve with `{ message, error }`, so screens never touch the stream format.
 
-**What's stored.** `ConversationSchema` gains `model?: string` (optional, so existing files load; a new conversation takes `defaultModel`; `PATCH /assistant/conversation/:id` accepts `{ model }`). Assistant messages gain `model?: string` (which model wrote it) and `stopped?: boolean`. User messages gain `voice?: true` when they were spoken.
+**What's stored.** `ConversationSchema` has `model?: string` (optional, so existing files load; absent means `defaultModel` at the time; `PUT /assistant/conversation/:id` accepts `{ model }`, and creating one accepts `model` beside `text`). Assistant messages have `model?: string` (which model wrote it), `stopped?: boolean` and `stats?` (see [Conversations → Reply stats](conversations.md#reply-stats)). Later, user messages get `voice?: true` when they were spoken.
 
 - **Jarvis always uses OpenAI chat completions.** Every chat engine supports them, so Jarvis needs only one dialect. The Anthropic URLs are for other projects.
-- llama.cpp's and Basalt's reasoning (`reasoning_content` deltas) are ignored at first, and never spoken. Later they are shown as a collapsible "thinking" block.
+- llama.cpp's and Basalt's reasoning (`reasoning_content` deltas) are ignored for now, and never spoken. Later they are shown as a collapsible "thinking" block.
+- There is no system prompt yet: the model sees only the conversation.
 
 ### The picker
 
@@ -450,7 +448,7 @@ Model: [ llama.cpp ▸ qwen3-8b (loaded)        ▾ ]
            Qwen3.6-35B-A3B     (from the preset)
 ```
 
-Only the engines that are running list their models: an engine tells Jarvis what it serves once it is up. The exception is a llama.cpp engine with a preset, whose models are known while it is stopped, so they are listed, marked with the engine's status, and the default model can name one. Picking one saves it to the conversation. Sending to it fails with `notRunning` until the engine is started. Starting the engine automatically on the first message (`autoStart: "onDemand"`) is in [Later](#later).
+It is under the message box, and reads `GET /ai/engine` (the Engines screen's list), again after each reply, so a model that loaded or swapped shows it. Only the engines that are running list their models: an engine tells Jarvis what it serves once it is up. The exception is a llama.cpp engine with a preset, whose models are known while it is stopped, so they are listed, marked with the engine's status, and the default model can name one. Picking one saves it to the conversation. Sending to it fails with `notRunning` until the engine is started. Starting the engine automatically on the first message (`autoStart: "onDemand"`) is in [Later](#later).
 
 ## Voice
 
@@ -531,12 +529,12 @@ Configured in: /…/.data/config.jsonc
 Each step is complete and tested before the next, from the server to the API to the client. **Steps 1 to 5 are the [MVP](#mvp).**
 
 1. ✅ **Engines: file, processes, routes, screen.** The `ai` settings schema and reader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
-2. **Streamed replies.** `catalog()`, `chat()` streaming, the streaming `Responder`, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation.send` with `onDelta`. Tests: deltas arrive in order, the reply is saved at `done`, Stop saves a partial reply and cancels the engine's request, each error key.
+2. ✅ **Streamed replies.** `chat()` streaming, the streaming responder, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation` with `delta` handlers; and each reply's stats (tokens, speed, time) and the context meter. Tests: deltas arrive in order, the reply is saved at the end with its stats, Stop and a client that goes away save a partial reply and cancel the engine's request, each error key.
 3. **Jarvis speaks.** `speak()`, the sentence cutter and the text clean-up (both pure functions, well tested), `audio` events in the stream, the speaker toggle, Web Audio playback. Tests: sentence cutting on tricky text, speech requests never overlap, Stop ends the speech.
 4. **You speak.** The `AudioWorklet` recorder and WAV encoder, `POST /assistant/voice/transcribe`, `transcribe()`, the microphone button. Tests: the WAV header and down-sampling, the route against the fake engine, empty transcripts.
 5. **Gateway.** The `ai.gateway` settings, the second listener, the pass-through (keys, headers, streaming, cancel on disconnect, error shapes), and the gateway URLs on the Engines screen. Tests against the fake engine: a streamed answer arrives as sent, a client that disconnects ends the engine's request, the key is replaced, and a stopped or unknown engine gets the right error shape.
 6. **Live voice.** WebSocket from the browser to Jarvis, piped to `/v1/audio/transcriptions/live` for text while you talk; then voice activity detection, a wake word, and interrupting Jarvis by speaking.
-7. **Kind extras.** Load/Unload for llama.cpp and Basalt, tokens per second (llama.cpp from the old `engines/llama.ts`, Basalt from its `done` lines), start on demand.
+7. **Kind extras.** Load/Unload for llama.cpp and Basalt, start on demand. (Tokens per second for Jarvis's own replies came with step 2: llama.cpp's `timings`, else output tokens over the time spent writing.)
 8. **Token counts.** See [Token counts](#token-counts-later).
 
 ## Token counts (later)
@@ -554,7 +552,7 @@ These count every request, whether it came through the gateway, straight to the 
 
 | Tier | What                                      | How                                                                                                                                                                                                                                                                                                                                                                                              | Verdict                                                                                                                                                                  |
 | ---- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1    | Tokens for each of Jarvis's own replies   | The reply already carries `usage: { prompt_tokens, completion_tokens }`. Store it on the assistant message (`usage?: { input, output }`) and show it under the reply.                                                                                                                                                                                                                            | Build first. Almost free.                                                                                                                                                |
+| 1    | Tokens for each of Jarvis's own replies   | ✅ Built with step 2. The reply carries `usage: { prompt_tokens, completion_tokens }` (Jarvis asks for it with `stream_options.include_usage`), stored on the assistant message as `stats.inputTokens` / `outputTokens` and shown under the reply.                                                                                                                                                                                                                            | Build first. Almost free.                                                                                                                                                |
 | 2    | Totals per engine and model, by day       | Every 30 s, read `/metrics` from each running engine. Add the increase since the last reading to that day's total for the engine and model in `db.json` (`db.ai.usage`). A counter that went down means the engine restarted, so its new value is the increase. Keep a capped number of days (like `MAX_SESSIONS`). The Engines screen shows tokens in and out for today, the week and all time. | Build next. Small, and covers all traffic. Can't tell which client used the tokens.                                                                                      |
 | 3    | Per request or per client, at the gateway | Read a copy of each response for its `usage`. Anthropic streams always include it (`message_start`, `message_delta`). OpenAI streams include it only when the client sets `stream_options.include_usage`, so getting it anyway would mean **rewriting request bodies**.                                                                                                                          | Leave out. This is the old proxy again. If per-client numbers are ever needed, give each client its own gateway key and attribute requests by key, without parsing them. |
 

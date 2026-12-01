@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, type Conversation, type ConversationMessage, type ConversationSent, type ConversationSummary } from '@jarvis/api';
+import { ApiError, type Agent, type Conversation, type ConversationMessage, type ConversationSummary, type EngineListView, type EngineView, type ReplyEnd, type ReplyHandlers } from '@jarvis/api';
 import { createConversationStore, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
-import { conversationLabel, dividerLabel, plainText, shortTime, sortSummaries, timeDividers } from '../src/pages/assistant/common/conversation-format.ts';
+import {
+    contextUse,
+    conversationLabel,
+    dividerLabel,
+    modelName,
+    plainText,
+    shortCount,
+    shortDuration,
+    shortTime,
+    sortSummaries,
+    timeDividers
+} from '../src/pages/assistant/common/conversation-format.ts';
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 14, minute)).toISOString();
 const message = (id: number, role: 'user' | 'assistant', text: string, minute = 0): ConversationMessage => ({ _id: id, role, text, createdAt: at(minute) });
@@ -15,21 +26,46 @@ const summary = (id: number, extra: Partial<ConversationSummary> = {}): Conversa
     preview: `first ${id}`,
     ...extra
 });
-const conversation = (id: number, messages: ConversationMessage[]): Conversation => ({ _id: id, title: '', pinned: false, createdAt: at(0), updatedAt: at(0), messages });
+const conversation = (id: number, messages: ConversationMessage[], extra: Partial<Conversation> = {}): Conversation => ({
+    _id: id,
+    title: '',
+    pinned: false,
+    createdAt: at(0),
+    updatedAt: at(0),
+    messages,
+    ...extra
+});
+
+/** A reply as a fake stream gives it: the user's message saved (unless `user` is null), the pieces, then the end. */
+function replied(handlers: ReplyHandlers | undefined, user: ConversationMessage | null, conversationId: number, pieces: string[], end: Partial<ReplyEnd>): ReplyEnd {
+    if (user) handlers?.saved?.(user, conversationId);
+    for (const piece of pieces) handlers?.delta?.(piece);
+    return { message: null, error: null, ...end };
+}
 
 /** A fake `api.conversation`: each call can be replaced. */
 function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     return {
         list: vi.fn(async () => []),
         get: vi.fn(async (id: number) => conversation(id, [])),
-        create: vi.fn(async ({ text }) => ({ success: true as const, _id: 50, messages: [message(51, 'user', text), message(52, 'assistant', `echo ${text}`)] })),
+        create: vi.fn(async ({ text }, handlers) => replied(handlers, message(51, 'user', text), 50, ['echo ', text], { message: message(52, 'assistant', `echo ${text}`) })),
         update: vi.fn(async () => ({ success: true as const })),
         delete: vi.fn(async () => ({ success: true as const })),
-        send: vi.fn(async (_id, { text }) => ({ success: true as const, messages: [message(61, 'user', text), message(62, 'assistant', `echo ${text}`)] })),
-        retry: vi.fn(async () => ({ success: true as const, messages: [message(71, 'assistant', 'late reply')] })),
+        send: vi.fn(async (id, { text }, handlers) => replied(handlers, message(61, 'user', text), id, ['echo ', text], { message: message(62, 'assistant', `echo ${text}`) })),
+        retry: vi.fn(async (id, handlers) => replied(handlers, null, id, ['late reply'], { message: message(71, 'assistant', 'late reply') })),
+        stop: vi.fn(async () => ({ success: true as const, stopped: true })),
         ...overrides
     };
 }
+
+/** An engine as the picker reads it. */
+const engineView = (id: string, status: EngineView['status'], models: [string, 'chat' | 'stt', EngineView['models'][number]['state']][]): EngineView =>
+    ({
+        id,
+        name: id.toUpperCase(),
+        status,
+        models: models.map(([name, task, state]) => ({ ref: `${id}/${name}`, id: name, name, aliases: [], task, state, source: 'engine', enabled: null, loadOnStartup: null }))
+    }) as unknown as EngineView;
 
 describe('conversation format', () => {
     it('sorts pinned first, then the most recent', () => {
@@ -83,29 +119,33 @@ describe('conversation store', () => {
         expect(store.state.messages).toEqual([]);
     });
 
-    it('creates a conversation with the first message, and says so for the URL', async () => {
+    it('creates a conversation with the first message, and says so for the URL as soon as it is saved', async () => {
         const api = fakeApi();
         const store = createConversationStore(api);
         await store.open(null);
-        const result = await store.send('  Hello  ');
-        expect(api.create).toHaveBeenCalledWith({ text: 'Hello' });
+        const onCreated = vi.fn();
+        const result = await store.send('  Hello  ', { onCreated });
+        expect(api.create).toHaveBeenCalledWith({ text: 'Hello' }, expect.anything());
+        expect(onCreated).toHaveBeenCalledWith(50);
         expect(result).toEqual({ sent: true, createdId: 50 });
         expect(store.state.conversation?._id).toBe(50);
         expect(store.state.messages.map((m) => [m.role, m.text, m.pending])).toEqual([
             ['user', 'Hello', undefined],
             ['assistant', 'echo Hello', undefined]
         ]);
+        expect(store.state.sending).toBe(false);
+        expect(store.state.streaming).toBe('');
         expect(api.list).toHaveBeenCalled();
     });
 
-    it('shows the message as pending until the server answers, then sends to the open conversation', async () => {
-        let answer!: () => void;
+    it('shows the message as pending until it is saved, then the reply as it is written', async () => {
+        let handlers!: ReplyHandlers;
+        let finish!: (end: ReplyEnd) => void;
         const api = fakeApi({
-            get: vi.fn(async (id) => conversation(id, [])),
-            send: vi.fn(
-                (_id: number, { text }: { text: string }) =>
-                    new Promise<ConversationSent>((resolve) => (answer = () => resolve({ success: true as const, messages: [message(61, 'user', text), message(62, 'assistant', 'ok')] })))
-            )
+            send: vi.fn((_id: number, _input, given?: ReplyHandlers) => {
+                handlers = given!;
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
         });
         const store = createConversationStore(api);
         await store.open(9);
@@ -113,11 +153,19 @@ describe('conversation store', () => {
         expect(store.state.sending).toBe(true);
         expect(store.state.messages).toEqual([expect.objectContaining({ text: 'Hi', pending: true })]);
         expect(await store.send('another')).toEqual({ sent: false });
-        answer();
+
+        handlers.saved!(message(61, 'user', 'Hi'), 9);
+        expect(store.state.messages.map((m) => [m._id, m.pending])).toEqual([[61, undefined]]);
+        handlers.delta!('Hel');
+        handlers.delta!('lo');
+        expect(store.state.streaming).toBe('Hello');
+
+        finish({ message: message(62, 'assistant', 'Hello'), error: null });
         expect(await sending).toEqual({ sent: true, createdId: undefined });
-        expect(api.send).toHaveBeenCalledWith(9, { text: 'Hi' });
+        expect(api.send).toHaveBeenCalledWith(9, { text: 'Hi' }, expect.anything());
         expect(store.state.messages.map((m) => m._id)).toEqual([61, 62]);
         expect(store.state.sending).toBe(false);
+        expect(store.state.streaming).toBe('');
     });
 
     it('takes back a message that was not saved, and shows why', async () => {
@@ -129,20 +177,150 @@ describe('conversation store', () => {
         expect(store.state.error).toBe('The server could not be reached.');
     });
 
-    it('keeps a message whose reply failed, and retries it', async () => {
-        const api = fakeApi({ send: vi.fn(async (_id, { text }) => ({ success: true as const, messages: [message(61, 'user', text)], replyError: 'api.conversation.replyFailed' })) });
+    it('keeps a message whose reply failed, shows why, and retries it', async () => {
+        const api = fakeApi({
+            send: vi.fn(async (id, { text }, handlers) =>
+                replied(handlers, message(61, 'user', text), id, [], { error: new ApiError(409, 'api.engine.notRunning', { params: { name: 'llama.cpp' } }) })
+            )
+        });
         const store = createConversationStore(api);
         await store.open(9);
         expect(await store.send('Hi')).toEqual({ sent: true, createdId: undefined });
         expect(store.state.messages.map((m) => m._id)).toEqual([61]);
-        expect(store.state.replyError).toBe('Jarvis could not reply. Your message is saved: try again.');
+        expect(store.state.replyError).toBe('llama.cpp is not running.');
         expect(store.unanswered()).toBe(true);
 
         await store.retry();
-        expect(api.retry).toHaveBeenCalledWith(9);
+        expect(api.retry).toHaveBeenCalledWith(9, expect.anything());
         expect(store.state.messages.map((m) => m._id)).toEqual([61, 71]);
         expect(store.state.replyError).toBe('');
         expect(store.unanswered()).toBe(false);
+    });
+
+    it('shows what was written of a reply that failed part-way, and why', async () => {
+        const partial = { ...message(62, 'assistant', 'Half'), stopped: true };
+        const api = fakeApi({
+            send: vi.fn(async (id, { text }, handlers) =>
+                replied(handlers, message(61, 'user', text), id, ['Half'], {
+                    message: partial,
+                    error: new ApiError(502, 'api.engine.replyFailed', { params: { name: 'llama.cpp', reason: 'out of memory' } })
+                })
+            )
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        await store.send('Hi');
+        expect(store.state.messages.map((m) => [m._id, m.stopped])).toEqual([
+            [61, undefined],
+            [62, true]
+        ]);
+        expect(store.state.replyError).toBe('llama.cpp could not reply: out of memory');
+        expect(store.unanswered()).toBe(false);
+    });
+
+    it('stops the reply being written', async () => {
+        let finish!: (end: ReplyEnd) => void;
+        const api = fakeApi({
+            send: vi.fn((id: number, { text }: { text: string }, handlers?: ReplyHandlers) => {
+                handlers?.saved?.(message(61, 'user', text), id);
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const sending = store.send('Hi');
+        await store.stop();
+        expect(api.stop).toHaveBeenCalledWith(9);
+        expect(store.state.stopping).toBe(true);
+        // A second press while stopping does nothing.
+        await store.stop();
+        expect(api.stop).toHaveBeenCalledTimes(1);
+        finish({ message: { ...message(62, 'assistant', 'Hel'), stopped: true }, error: null });
+        await sending;
+        expect(store.state.stopping).toBe(false);
+        expect(store.state.messages.map((m) => m._id)).toEqual([61, 62]);
+    });
+
+    it('lists the chat models by engine, and replies with the one chosen', async () => {
+        const view: EngineListView = {
+            file: '',
+            issues: [],
+            defaultModel: 'basalt/flash',
+            engines: [
+                engineView('llama', 'running', [
+                    ['qwen', 'chat', 'loaded'],
+                    ['gemma', 'chat', 'unloaded']
+                ]),
+                engineView('audio', 'running', [['asr', 'stt', 'loaded']]),
+                engineView('basalt', 'stopped', [])
+            ]
+        };
+        const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [], id === 8 ? { model: 'llama/gemma' } : {})) });
+        const store = createConversationStore(api, { list: vi.fn(async () => view) });
+        await store.loadModels();
+        expect(store.state.models).toEqual([
+            {
+                engine: 'llama',
+                name: 'LLAMA',
+                status: 'running',
+                models: [
+                    { ref: 'llama/qwen', name: 'qwen', state: 'loaded' },
+                    { ref: 'llama/gemma', name: 'gemma', state: 'unloaded' }
+                ]
+            }
+        ]);
+
+        // A new conversation: the default, until another is picked; it goes with the first message.
+        expect(store.currentModel()).toBe('basalt/flash');
+        await store.chooseModel('llama/qwen');
+        expect(store.currentModel()).toBe('llama/qwen');
+        expect(api.update).not.toHaveBeenCalled();
+        await store.send('Hello');
+        expect(api.create).toHaveBeenCalledWith({ text: 'Hello', model: 'llama/qwen' }, expect.anything());
+        expect(store.state.conversation?.model).toBe('llama/qwen');
+        expect(store.state.newModel).toBeNull();
+
+        // An open conversation: its own model, else the default; picking one saves it.
+        await store.open(7);
+        expect(store.currentModel()).toBe('basalt/flash');
+        await store.open(8);
+        expect(store.currentModel()).toBe('llama/gemma');
+        await store.chooseModel('llama/qwen');
+        expect(api.update).toHaveBeenCalledWith(8, { model: 'llama/qwen' });
+        expect(store.currentModel()).toBe('llama/qwen');
+    });
+
+    it('replies as the agent chosen, with its model unless one is picked; choosing an agent clears the model', async () => {
+        const base = { icon: '', description: '', prompt: '', builtIn: false, isDefault: false, createdAt: at(0), updatedAt: at(0) };
+        const agents: Agent[] = [
+            { ...base, _id: 1, name: 'Jarvis', builtIn: true, isDefault: true },
+            { ...base, _id: 2, name: 'Chef', model: 'llama/chef' }
+        ];
+        const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [], { agent: 2, model: 'llama/picked' })) });
+        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/default', engines: [] };
+        const store = createConversationStore(api, { list: vi.fn(async () => view) }, { list: vi.fn(async () => ({ sharedPrompt: '', agents })) });
+        await store.loadModels();
+        await store.loadAgents();
+
+        // A new conversation: the default agent and the default model; Chef brings its model; a model picked wins.
+        expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Jarvis', 'llama/default']);
+        await store.chooseAgent(2);
+        expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Chef', 'llama/chef']);
+        await store.chooseModel('llama/other');
+        expect(store.currentModel()).toBe('llama/other');
+        await store.chooseAgent(2);
+        expect(store.currentModel()).toBe('llama/chef');
+        await store.send('Hello');
+        expect(api.create).toHaveBeenCalledWith({ text: 'Hello', agent: 2 }, expect.anything());
+        expect(store.state.conversation).toMatchObject({ agent: 2 });
+        expect(store.state.newAgent).toBeNull();
+
+        // An open conversation: its agent and model; another agent is saved, and clears the model.
+        await store.open(8);
+        expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Chef', 'llama/picked']);
+        await store.chooseAgent(1);
+        expect(api.update).toHaveBeenCalledWith(8, { agent: 1 });
+        expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Jarvis', 'llama/default']);
     });
 
     it('renames and pins in the list at once, re-sorted', async () => {
@@ -167,6 +345,34 @@ describe('conversation store', () => {
         expect(await store.remove(2)).toBe(false);
         expect(await store.remove(1)).toBe(true);
         expect(store.state.list).toEqual([]);
+    });
+});
+
+describe('reply stats', () => {
+    it('names a model without its engine, and writes durations and counts short', () => {
+        expect(modelName('llama/unsloth/Qwen3-8B')).toBe('unsloth/Qwen3-8B');
+        expect(shortDuration(850)).toBe('850 ms');
+        expect(shortDuration(4210)).toBe('4.2 s');
+        expect(shortDuration(38_400)).toBe('38 s');
+        expect(shortDuration(125_000)).toBe('2 min 5 s');
+        expect(shortCount(850)).toBe('850');
+        expect(shortCount(1000)).toBe('1k');
+        expect(shortCount(12_345)).toBe('12k');
+        expect(shortCount(9_876)).toBe('9.9k');
+        expect(shortCount(262_144)).toBe('262k');
+        expect(shortCount(1_048_576)).toBe('1.05M');
+    });
+
+    it('says how full the context is after the last reply, for the model in use', () => {
+        const reply = (stats: ConversationMessage['stats'], model = 'llama/q'): ConversationMessage => ({ ...message(2, 'assistant', 'x'), model, stats });
+        const messages = [message(1, 'user', 'a'), reply({ durationMs: 1, inputTokens: 900, outputTokens: 100, contextSize: 4000 })];
+        expect(contextUse(messages, 'llama/q')).toEqual({ used: 1000, size: 4000, share: 0.25 });
+        // Another model now: its context is another size.
+        expect(contextUse(messages, 'llama/other')).toBeNull();
+        // The last reply that has stats counts, and it must know the size.
+        expect(contextUse([...messages, message(3, 'user', 'b')], 'llama/q')).toEqual({ used: 1000, size: 4000, share: 0.25 });
+        expect(contextUse([reply({ durationMs: 1, inputTokens: 9 })], 'llama/q')).toBeNull();
+        expect(contextUse([reply({ durationMs: 1, inputTokens: 5000, contextSize: 4000 })], null)?.share).toBe(1);
     });
 });
 

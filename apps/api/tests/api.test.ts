@@ -306,30 +306,111 @@ describe('config', () => {
 describe('conversation', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
 
+    /** A reply stream, in two chunks that split an event. */
+    function stream(text: string): Response {
+        const bytes = new TextEncoder().encode(text);
+        const half = Math.floor(bytes.length / 2);
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(bytes.slice(0, half));
+                controller.enqueue(bytes.slice(half));
+                controller.close();
+            }
+        });
+        return new Response(body, { status: 201, headers: { 'content-type': 'text/event-stream' } });
+    }
+    const user = { _id: 2, role: 'user', text: 'Hi', createdAt: '2026-11-30T12:00:00.000Z' };
+    const reply = { _id: 3, role: 'assistant', text: 'Hello there', createdAt: '2026-11-30T12:00:01.000Z', model: 'llama/q', stats: { durationMs: 900, outputTokens: 2 } };
+    const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
     it('calls each route with its method and body', async () => {
-        const seen = withToken((call) => json(call.method === 'GET' ? [] : { success: true, messages: [] }));
+        const seen = withToken((call) =>
+            call.method === 'GET' ? json([]) : call.url.match(/\/(message|reply)$|conversation$/) && call.method === 'POST' ? stream(event('done', { message: null })) : json({ success: true })
+        );
         const api = client();
         await api.conversation.list();
         await api.conversation.get(5);
-        await api.conversation.create({ text: 'Hi' });
-        await api.conversation.update(5, { title: 'Named', pinned: true });
+        await api.conversation.create({ text: 'Hi', model: 'llama/q' });
+        await api.conversation.update(5, { title: 'Named', pinned: true, model: 'llama/q' });
         await api.conversation.delete(5);
         await api.conversation.send(5, { text: 'More' });
         await api.conversation.retry(5);
+        await api.conversation.stop(5);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/conversation`, undefined],
             ['GET', `${BASE}/assistant/conversation/5`, undefined],
-            ['POST', `${BASE}/assistant/conversation`, JSON.stringify({ text: 'Hi' })],
-            ['PUT', `${BASE}/assistant/conversation/5`, JSON.stringify({ title: 'Named', pinned: true })],
+            ['POST', `${BASE}/assistant/conversation`, JSON.stringify({ text: 'Hi', model: 'llama/q' })],
+            ['PUT', `${BASE}/assistant/conversation/5`, JSON.stringify({ title: 'Named', pinned: true, model: 'llama/q' })],
             ['DELETE', `${BASE}/assistant/conversation/5`, undefined],
             ['POST', `${BASE}/assistant/conversation/5/message`, JSON.stringify({ text: 'More' })],
-            ['POST', `${BASE}/assistant/conversation/5/reply`, undefined]
+            ['POST', `${BASE}/assistant/conversation/5/reply`, undefined],
+            ['POST', `${BASE}/assistant/conversation/5/stop`, undefined]
         ]);
     });
 
-    it('throws a missing conversation as its key', async () => {
+    it('reads a streamed reply: the saved message, each piece, then the reply', async () => {
+        const seen = withToken(() =>
+            stream(
+                ':keepalive\n\n' + event('message', { conversationId: 9, message: user }) + event('delta', { text: 'Hello' }) + event('delta', { text: ' there' }) + event('done', { message: reply })
+            )
+        );
+        const saved = vi.fn();
+        const pieces: string[] = [];
+        const end = await client().conversation.create({ text: 'Hi' }, { saved, delta: (text) => pieces.push(text) });
+        expect(seen[1]!.headers.get('accept')).toBe('text/event-stream');
+        expect(saved).toHaveBeenCalledWith(user, 9);
+        expect(pieces).toEqual(['Hello', ' there']);
+        expect(end).toEqual({ message: reply, error: null });
+    });
+
+    it('ends with the error when the reply failed, with what was written when there was any', async () => {
+        withToken(() => stream(event('message', { conversationId: 9, message: user }) + event('error', { statusCode: 409, key: 'api.engine.notRunning', params: { name: 'llama.cpp' } })));
+        const failed = await client().conversation.send(9, { text: 'Hi' });
+        expect(failed.message).toBeNull();
+        expect(failed.error).toBeInstanceOf(ApiError);
+        expect(failed.error).toMatchObject({ statusCode: 409, key: 'api.engine.notRunning', params: { name: 'llama.cpp' } });
+
+        withToken(() => stream(event('error', { statusCode: 502, key: 'api.engine.replyFailed', message: { ...reply, stopped: true } })));
+        const partial = await client().conversation.retry(9);
+        expect(partial.message).toMatchObject({ text: 'Hello there', stopped: true });
+        expect(partial.error?.key).toBe('api.engine.replyFailed');
+    });
+
+    it('says the connection broke when the stream ends early, and throws when the message was not saved', async () => {
+        withToken(() => stream(event('message', { conversationId: 9, message: user }) + event('delta', { text: 'Hel' })));
+        expect((await client().conversation.send(9, { text: 'Hi' })).error).toMatchObject({ statusCode: 0, key: 'api.error.network' });
+
         withToken(() => json({ statusCode: 404, key: 'api.conversation.notFound' }, 404));
+        await expect(client().conversation.send(9, { text: 'Hi' })).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
         await expect(client().conversation.get(9)).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
+    });
+});
+
+describe('agent', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.agent.list();
+        await api.agent.create({ name: 'Chef', icon: '👨‍🍳' });
+        await api.agent.update(5, { prompt: 'Cook.', model: null });
+        await api.agent.delete(5);
+        await api.agent.setDefault(5);
+        await api.agent.setSharedPrompt('Be brief.');
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/agent`, undefined],
+            ['POST', `${BASE}/assistant/agent`, JSON.stringify({ name: 'Chef', icon: '👨‍🍳' })],
+            ['PUT', `${BASE}/assistant/agent/5`, JSON.stringify({ prompt: 'Cook.', model: null })],
+            ['DELETE', `${BASE}/assistant/agent/5`, undefined],
+            ['POST', `${BASE}/assistant/agent/5/default`, undefined],
+            ['PUT', `${BASE}/assistant/agent/shared-prompt`, JSON.stringify({ text: 'Be brief.' })]
+        ]);
+    });
+
+    it('throws a refused delete as its key', async () => {
+        withToken(() => json({ statusCode: 409, key: 'api.agent.builtIn', params: { name: 'Jarvis' } }, 409));
+        await expect(client().agent.delete(1)).rejects.toMatchObject({ statusCode: 409, key: 'api.agent.builtIn', params: { name: 'Jarvis' } });
     });
 });
 

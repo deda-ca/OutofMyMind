@@ -13,7 +13,8 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Config editor](config-editor.md): System → Configuration, which opens the server's own config file, checks it by the server's rules, and saves it after keeping a timestamped copy.
 - [Restart](restart.md): the Restart server button, and how the server comes back under `npm run dev`, pm2 or plain `node` (the relaunch helper).
 - [Machine monitor](monitor.md): the mini monitor in the side menu: CPU, memory, disk, and NVIDIA and AMD cards.
-- [Conversations](conversations.md): Assistant → Conversations (v1's Live tab): the list, the transcript, the message box, the files they are kept in, and the routes. Text only for now.
+- [Conversations](conversations.md): Assistant → Conversations (v1's Live tab): the list, the transcript, the message box, the files they are kept in, and the routes, with model replies streamed word by word.
+- [Agents](agents.md): Assistant → Agents: named instructions a conversation replies with (Jarvis built in), the shared system prompt, and how agents will take skills and a voice later.
 - [Engines and models](engines.md) (proposal): starting local AI engines (Basalt, llama.cpp, audio.cpp) from a JSON file, picking one of their models to reply word by word in a conversation, voice both ways through audio.cpp, and the gateway that routes `/<engine>/…` to them.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.

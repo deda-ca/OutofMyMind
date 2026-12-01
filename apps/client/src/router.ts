@@ -16,6 +16,7 @@ import { SECTIONS } from './pages/sections.ts';
  */
 const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'assistant-conversation': () => import('./pages/assistant/ConversationPage.vue'),
+    'assistant-agent': () => import('./pages/assistant/AgentPage.vue'),
     'ai-engine': () => import('./pages/ai/EnginePage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
     'system-log': () => import('./pages/system/LogPage.vue'),

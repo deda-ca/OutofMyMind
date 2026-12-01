@@ -125,6 +125,8 @@ export class Server {
         this.model.maintenance.start();
         this.model.monitor.start();
         this.model.config.start();
+        // Seeds the built-in agent (Jarvis) and the shared instructions in a new database.
+        await this.model.agent.start();
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
         await this.model.engine.start();
@@ -164,6 +166,7 @@ export class Server {
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
         await this.model.engine.stop();
         this.model.conversation.stop();
+        this.model.agent.stop();
         this.model.config.stop();
         this.model.monitor.stop();
         this.model.maintenance.stop();

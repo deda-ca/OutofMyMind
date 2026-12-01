@@ -4,10 +4,14 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
-import { type Model, LOG_STREAMS } from './models/index.ts';
+import { type Model, type ReplyEnd, type ReplyEvents, LOG_STREAMS } from './models/index.ts';
 import {
+    AgentCreateSchema,
+    AgentUpdateSchema,
+    SharedPromptSchema,
     ConfigSaveSchema,
     ConfigValidateSchema,
+    ConversationCreateSchema,
     ConversationMessageCreateSchema,
     ConversationUpdateSchema,
     EngineIdParamSchema,
@@ -29,6 +33,10 @@ const SESSION_COOKIE_PATH = '/api/v1/auth/';
 const LOG_STREAM_KEEPALIVE_MS = 15_000;
 /** Bytes waiting on a live log stream's socket above which its records are skipped. */
 const LOG_STREAM_BACKLOG = 1024 * 1024;
+/** A comment on a reply stream while the model is quiet (loading, reading a long prompt), so nothing between closes it. */
+const REPLY_KEEPALIVE_MS = 15_000;
+/** The headers of a Server-Sent Events answer. */
+const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' };
 
 /** This router class contains all the routes for the api server. */
 export class Routes {
@@ -89,6 +97,14 @@ export class Routes {
         authed.delete('/assistant/conversation/:id', this.conversation.delete);
         authed.post('/assistant/conversation/:id/message', this.conversation.send);
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
+        authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
+        // Agents (docs/agents.md). The shared instructions first, so `shared-prompt` isn't taken for an id.
+        authed.get('/assistant/agent', this.agent.list);
+        authed.post('/assistant/agent', this.agent.create);
+        authed.put('/assistant/agent/shared-prompt', this.agent.setSharedPrompt);
+        authed.put('/assistant/agent/:id', this.agent.update);
+        authed.delete('/assistant/agent/:id', this.agent.delete);
+        authed.post('/assistant/agent/:id/default', this.agent.setDefault);
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
@@ -228,6 +244,44 @@ export class Routes {
         }
     };
 
+    /** The agents' handlers (docs/agents.md). */
+    private readonly agent = {
+        /** GET /assistant/agent: the shared instructions and every agent, the built-in one first. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.agent.list());
+        },
+
+        /** POST /assistant/agent: `{ name, icon?, description?, prompt?, model? }`. */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const _id = await this.model.agent.create(AgentCreateSchema.parse(request.body));
+            response.status(StatusCode.Created).json({ success: true, _id });
+        },
+
+        /** PUT /assistant/agent/:id: any of the create fields; `model: null` clears its model. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.agent.update(IdParamSchema.parse(request.params.id), AgentUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/agent/:id: not the built-in agent, nor the default one. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.agent.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/agent/:id/default: new conversations start with this agent. */
+        setDefault: async (request: Request, response: Response): Promise<void> => {
+            await this.model.agent.setDefault(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** PUT /assistant/agent/shared-prompt: `{ text }`, the instructions every agent shares. */
+        setSharedPrompt: async (request: Request, response: Response): Promise<void> => {
+            await this.model.agent.setSharedPrompt(SharedPromptSchema.parse(request.body).text);
+            response.json({ success: true });
+        }
+    };
+
     /** The conversations' handlers (docs/conversations.md). */
     private readonly conversation = {
         /** GET /assistant/conversation: the summaries, pinned first, then the most recent. */
@@ -235,10 +289,10 @@ export class Routes {
             response.json(await this.model.conversation.list());
         },
 
-        /** POST /assistant/conversation: `{ text }`. A new conversation with its first message, and the reply (`replyError` when it failed). */
+        /** POST /assistant/conversation: `{ text, model? }`. A new conversation with its first message, then the reply, streamed (see `streamReply`). */
         create: async (request: Request, response: Response): Promise<void> => {
-            const sent = await this.model.conversation.create(ConversationMessageCreateSchema.parse(request.body));
-            response.status(201).json({ success: true, ...sent });
+            const input = ConversationCreateSchema.parse(request.body);
+            await this.streamReply(response, (events, signal) => this.model.conversation.create(input, events, signal));
         },
 
         /** GET /assistant/conversation/:id: the conversation and its messages. */
@@ -246,7 +300,7 @@ export class Routes {
             response.json(await this.model.conversation.get(IdParamSchema.parse(request.params.id)));
         },
 
-        /** PUT /assistant/conversation/:id: `{ title?, pinned? }`. */
+        /** PUT /assistant/conversation/:id: `{ title?, pinned?, model?, agent? }`. Another agent clears the model, unless one comes with it. */
         update: async (request: Request, response: Response): Promise<void> => {
             await this.model.conversation.update(IdParamSchema.parse(request.params.id), ConversationUpdateSchema.parse(request.body));
             response.json({ success: true });
@@ -258,16 +312,23 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /assistant/conversation/:id/message: `{ text }`. Saves it, then the reply (`replyError` when it failed; the message is kept). */
+        /** POST /assistant/conversation/:id/message: `{ text }`. Saves it, then the reply, streamed (see `streamReply`). */
         send: async (request: Request, response: Response): Promise<void> => {
-            const sent = await this.model.conversation.send(IdParamSchema.parse(request.params.id), ConversationMessageCreateSchema.parse(request.body));
-            response.status(201).json({ success: true, ...sent });
+            const id = IdParamSchema.parse(request.params.id);
+            const input = ConversationMessageCreateSchema.parse(request.body);
+            await this.streamReply(response, (events, signal) => this.model.conversation.send(id, input, events, signal));
         },
 
-        /** POST /assistant/conversation/:id/reply: asks again for the reply to the last message. `409` when it already has one. */
+        /** POST /assistant/conversation/:id/reply: asks again for the reply to the last message, streamed. `409` when it already has one. */
         retry: async (request: Request, response: Response): Promise<void> => {
-            const messages = await this.model.conversation.retry(IdParamSchema.parse(request.params.id));
-            response.status(201).json({ success: true, messages });
+            const id = IdParamSchema.parse(request.params.id);
+            await this.streamReply(response, (events, signal) => this.model.conversation.retry(id, events, signal));
+        },
+
+        /** POST /assistant/conversation/:id/stop: stops the reply being written; it is saved as it is, and its stream ends with `done`. */
+        stop: (request: Request, response: Response): void => {
+            const stopped = this.model.conversation.stopReply(IdParamSchema.parse(request.params.id));
+            response.json({ success: true, stopped });
         }
     };
 
@@ -295,7 +356,7 @@ export class Routes {
             const logs = this.model.log;
             if (logs.streams >= LOG_STREAMS) throw new AppError(StatusCode.TooManyRequests, 'api.log.streamBusy');
 
-            response.writeHead(StatusCode.OK, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+            response.writeHead(StatusCode.OK, SSE_HEADERS);
             let ended = false;
             let dropped = 0;
             let close: (() => void) | undefined;
@@ -377,6 +438,42 @@ export class Routes {
     ///////////////////////////////////
     // Helpers
     ///////////////////////////////////
+
+    /**
+     * A reply as Server-Sent Events (docs/conversations.md, The stream): `message` once the user's message is saved
+     * (`{ conversationId, message }`), a `delta` per piece of text (`{ text }`), then `done` (`{ message }`, the saved
+     * reply, null when stopped before a word) or `error` (the error's client body, with `message` when part of the reply
+     * was saved). The stream opens with the first event: a failure before it (a bad id, no conversation) is a JSON error
+     * as usual. The client closing the connection stops the reply.
+     */
+    private async streamReply(response: Response, run: (events: ReplyEvents, signal: AbortSignal) => Promise<ReplyEnd>): Promise<void> {
+        const controller = new AbortController();
+        response.on('close', () => {
+            if (!response.writableEnded) controller.abort();
+        });
+        let keepalive: ReturnType<typeof setInterval> | undefined;
+        const send = (event: string, data: unknown) => {
+            if (!response.headersSent) {
+                response.writeHead(StatusCode.Created, SSE_HEADERS);
+                keepalive = setInterval(() => response.write(': keepalive\n\n'), REPLY_KEEPALIVE_MS);
+            }
+            if (!response.writableEnded) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+        try {
+            const end = await run({ saved: (message, conversationId) => send('message', { conversationId, message }), delta: (text) => send('delta', { text }) }, controller.signal);
+            if (end.error) send('error', { ...end.error.toClientResponse(), ...(end.message ? { message: end.message } : {}) });
+            else send('done', { message: end.message ?? null });
+        } catch (error) {
+            // Before the stream opened: a JSON error, as for any route.
+            if (!response.headersSent) throw error;
+            const appError = error instanceof AppError ? error : new AppError(StatusCode.ServerError, 'api.conversation.replyFailed', { cause: error });
+            this.logger.error({ err: error }, 'A reply stream failed.');
+            send('error', appError.toClientResponse());
+        } finally {
+            clearInterval(keepalive);
+        }
+        response.end();
+    }
 
     /** The session id in the cookie, if any. */
     private sessionCookie(request: Request): string | undefined {

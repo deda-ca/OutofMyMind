@@ -1,10 +1,10 @@
 # Conversations
 
-> **Status: built (text only).** The first version described here is in place; [Later](#later) lists what comes next.
+> **Status: built (text, with model replies).** The first version is in place, and replies now come from the chosen model, streamed word by word, with each reply's stats and a context meter ([Replies](#replies), [Reply stats](#reply-stats)). [Later](#later) lists what comes next.
 
 Conversations is the screen where you talk to Jarvis. It replaces the **Live** tab of Jarvis v1 (the `main` branch, `apps/client/src/App.vue` and `components/SessionsPanel.vue`), rebuilt on the v2 architecture.
 
-The first version is **text only**. It sets up the structure (storage, model, routes, API client, the screen) so that the rest can be added to it later: real replies from the model, streaming, voice, agents, tools and files.
+The first version was **text only**, with an echo for a reply: it set up the structure (storage, model, routes, API client, the screen). Model replies, streamed, were added on top of it ([Engines → Talking to a model](engines.md#talking-to-a-model-conversations)); voice, agents, tools and files come next.
 
 ## Scope
 
@@ -14,11 +14,12 @@ The first version is **text only**. It sets up the structure (storage, model, ro
 - One conversation on screen at a time. Its transcript shows every message, formatted as Markdown.
 - A message box at the bottom with a **Send** button. Enter sends and Shift+Enter starts a new line.
 - Conversations are kept on the server, [one JSON file each](#storage-one-json-file-per-conversation), and survive a restart.
-- The reply is an echo of your message (see [Replies](#replies)) until the model is connected.
+- The reply comes from the conversation's model, written into the transcript as it arrives, with a **Stop** button (see [Replies](#replies)).
+- A **model picker** under the message box; under each reply, its model, tokens, speed and time; beside the picker, how full the model's context is ([Reply stats](#reply-stats)).
 
-**Not in the first version** (see [Later](#later))
+**Not yet** (see [Later](#later))
 
-- Model replies, streaming, agents, model and voice pickers.
+- Agents, a voice picker, a system prompt, the model's "thinking".
 - The microphone, wake word, speech and speaker badges.
 - Tool calls, files, drag and drop, the document viewer.
 - Automatic titles, search, live updates across devices.
@@ -130,49 +131,88 @@ Each conversation is one JSON file, `<data>/conversations/<id>.json`: the whole 
 | ------------------------------- | ------------------------------------------------------------------------------------ |
 | `list()`                        | Summaries: pinned first, then by `updatedAt`, newest first.                          |
 | `get(id)`                       | The conversation and its messages. Throws `api.conversation.notFound` if it is missing. |
-| `create(input)`                 | A new conversation with its first message (as `send`, `replyError` included). Returns its `_id` and the messages. There are no empty conversations. |
-| `update(id, input)`             | Rename or pin. Renaming sets `updatedAt`, pinning doesn't, so pinning doesn't move an item to the top of its group. |
-| `delete(id)`                    | Removes it.                                                                          |
-| `retry(id)`                     | Gets the reply to the last message, when it is the user's and has none. Throws `api.conversation.nothingToRetry` otherwise. |
-| `send(id, input)`               | Saves the user's message first, then gets the reply (see below) and saves it. Returns both. If the reply fails, the user's message stays saved, and the answer carries `replyError` (the error's key) instead of the reply: nothing is thrown, since the message was saved. |
+| `create(input, events, signal)` | A new conversation with its first message (and `model`, if chosen), then the reply, as `send`. Returns its `_id` with the end. There are no empty conversations. |
+| `update(id, input)`             | Rename, pin, or change the model. Renaming sets `updatedAt`; pinning and the model don't, so they don't move an item to the top of its group. |
+| `delete(id)`                    | Removes it (and stops a reply being written to it).                                  |
+| `send(id, input, events, signal)` | Saves the user's message (`events.saved`), then streams the reply (`events.delta`) and saves it with its stats. Resolves with `{ message?, error? }`: a failed reply is returned, not thrown, since the message was saved. Throws only `api.conversation.notFound`. |
+| `retry(id, events, signal)`     | Streams the reply to the last message, when it is the user's and has none. Throws `api.conversation.nothingToRetry` otherwise. |
+| `stopReply(id)`                 | Stops the reply being written; it is saved as it is, marked `stopped`. False when none is. |
 
-The database builds the summaries when it connects, and waits for the writes in progress when it disconnects. Sends and retries to one conversation run one at a time, so each reply follows its own message.
+The database builds the summaries when it connects, and waits for the writes in progress when it disconnects. Sends and retries to one conversation run one at a time, so each reply follows its own message. Aborting `signal` (the client went away) stops the reply as `stopReply` does.
 
 ### Replies
 
-The model asks a **responder** for the reply, so that the model itself never has to change when the real model is connected:
+The model asks a **responder** for the reply, a piece at a time, so the model never depends on where replies come from:
 
 ```typescript
-/** Writes the assistant's reply to a conversation. For now: an echo. Later: the model, streamed. */
+/** One piece of a reply: the model writing it (first), some text, or (at the end) the engine's counts. */
+export type ReplyPiece = { model: string } | { text: string } | { stats: ChatStats };
+
 export interface ConversationResponder {
-    reply(conversation: Conversation): Promise<string>;
+    reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece>;
 }
 ```
 
-The first version ships `EchoResponder`, which answers with the message quoted in Markdown. That is enough to check both sides of the transcript and the formatting. Swapping it for the model is a one-line change in `createModels`.
+`createModels` gives it `EngineResponder`: the conversation's `model`, else `ai.defaultModel`, on its engine ([Engines → Talking to a model](engines.md#talking-to-a-model-conversations)); no model at all is `api.conversation.noModel`. `EchoResponder` (the message quoted back, a word at a time) stays for tests.
+
+- **Saved once, at the end.** The reply is built up in memory while it streams and saved when it ends, with its `model` and `stats`.
+- **Stopped or failed part-way:** what was written is saved, marked `stopped: true`. Stopped before the first word: nothing is saved. A reply that ends with no text and no error is `api.conversation.emptyReply`.
+- **Length.** A message you type is at most `MESSAGE_MAX` (32,000 characters); a reply may be up to `REPLY_MAX` (200,000), and a model that writes more is stopped there.
+- **The model sees** every message with text, in order, as OpenAI chat messages. There is no system prompt yet.
+
+### Reply stats
+
+Each reply is saved with `stats`, so they show for old replies too:
+
+| Field            | From                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `durationMs`     | Jarvis: from sending the request to the last word. Always there.                                       |
+| `firstTokenMs`   | Jarvis: from sending the request to the first word (loading the model, reading the prompt).            |
+| `inputTokens`    | The engine's `usage.prompt_tokens` (asked for with `stream_options.include_usage`): the whole conversation read. |
+| `outputTokens`   | The engine's `usage.completion_tokens`: this reply.                                                    |
+| `tokensPerSecond`| llama.cpp's `timings.predicted_per_second`; else `outputTokens` over the time spent writing (`durationMs - firstTokenMs`). |
+| `contextSize`    | The model's context window: llama.cpp's `GET /props?model=…` (`n_ctx`), asked after the reply and kept for a minute. |
+
+All but `durationMs` are optional: an engine that doesn't report usage (Basalt, if it ignores `include_usage`) still shows the model and the time. Under each reply the transcript shows **Stopped** (when it was), the model, the tokens written, tokens per second and the time; the tooltip adds the tokens read and the wait for the first word.
+
+**Context meter.** Beside the model picker, a ring and "12.3k / 262k": the last reply's `inputTokens + outputTokens` over its `contextSize`, which is roughly what the next message starts from. Green, amber past 70%, red past 90%. It shows only when the last reply has both numbers and came from the model now chosen (another model has another size).
 
 ### Routes (on the `authed` router)
 
 | Method & path                         | Body                     | Answer                                              |
 | ------------------------------------- | ------------------------ | --------------------------------------------------- |
 | `GET /assistant/conversation`         |                          | `ConversationSummary[]`                             |
-| `POST /assistant/conversation`        | `{ text }`               | `201 { success: true, _id, messages: [user, assistant] }`: a new conversation, with its first message; `messages: [user], replyError` when the reply failed |
+| `POST /assistant/conversation`        | `{ text, model? }`       | `201` [stream](#the-stream): a new conversation with its first message, then the reply |
 | `GET /assistant/conversation/:id`     |                          | `Conversation` (with messages)                      |
-| `PUT /assistant/conversation/:id`     | `{ title?, pinned? }`    | `{ success: true }`                                 |
+| `PUT /assistant/conversation/:id`     | `{ title?, pinned?, model? }` | `{ success: true }`                            |
 | `DELETE /assistant/conversation/:id`  |                          | `{ success: true }`                                 |
-| `POST /assistant/conversation/:id/message` | `{ text }`               | `201 { success: true, messages: [user, assistant] }`; `messages: [user], replyError` when the reply failed |
-| `POST /assistant/conversation/:id/reply` |                     | `201 { success: true, messages: [assistant] }`: Retry, when the last message is the user's and has no reply |
+| `POST /assistant/conversation/:id/message` | `{ text }`          | `201` [stream](#the-stream): the message, then the reply |
+| `POST /assistant/conversation/:id/reply` |                       | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply (`409 nothingToRetry` otherwise, as JSON) |
+| `POST /assistant/conversation/:id/stop` |                        | `{ success: true, stopped }`: stops the reply being written; its stream ends with `done` |
 
-Sending a message breaks the usual `{ success, _id }` shape on purpose: the client needs the reply, and returning it saves a second request. A failed reply is part of the answer (`replyError`), not an error status, because the message was saved: for a new conversation, the client would otherwise not learn its id. Only Retry fails with an error, since then nothing was saved. When replies are streamed, this route becomes the start of the stream and the shape changes with it.
+### The stream
+
+Sending, creating and retrying answer with **Server-Sent Events** (`text/event-stream`), read by the client with `fetch` (a POST with the access token):
+
+```
+event: message   data: { conversationId, message }   // the user's message, saved (not on a retry); a new conversation's id
+event: delta     data: { text }                       // as many as the model writes
+event: done      data: { message }                    // the reply, saved; null when stopped before a word
+event: error     data: { statusCode, key, params?, id?, message? }   // instead of done; `message`: the part saved, if any
+```
+
+- The stream opens with its first event. A failure before it (an invalid body, a bad id, no such conversation, nothing to retry) is an ordinary JSON error, so the client knows the message wasn't saved.
+- A comment (`: keepalive`) every 15 s keeps a quiet stream open while a model loads.
+- The client closing the connection stops the reply, as `/stop` does.
 
 ### Error keys
 
-`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." `api.conversation.replyFailed`: the `replyError` for a reply that failed unexpectedly (a responder that throws an `AppError` passes its own key). An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
+`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." `api.conversation.replyFailed`: a reply that failed unexpectedly (a responder that throws an `AppError` passes its own key, such as `api.engine.notRunning`, `starting`, `unreachable`, `noAnswer` or `replyFailed`). `api.conversation.noModel`: no model chosen and no `ai.defaultModel`. `api.conversation.emptyReply`: the model wrote nothing. An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
 
 ## API client
 
-- `apps/api/src/types.ts`: `Conversation`, `ConversationMessage`, `ConversationRole`, `ConversationSummary`, `ConversationUpdate`, `ConversationMessageCreate`, `ConversationSent`, written as plain interfaces with dates as ISO strings.
-- `apps/api/src/api.ts`: `conversation = { list, get, create, update, delete, send, retry }`.
+- `apps/api/src/types.ts`: `Conversation`, `ConversationMessage`, `ConversationRole`, `ConversationSummary`, `ConversationCreate`, `ConversationUpdate`, `ConversationMessageCreate`, `ReplyStats`, `ReplyHandlers`, `ReplyEnd`, written as plain interfaces with dates as ISO strings.
+- `apps/api/src/api.ts`: `conversation = { list, get, create, update, delete, send, retry, stop }`. `create`, `send` and `retry` read the stream: they take `{ saved?, delta? }` and resolve with `{ message, error }` (`error` an `ApiError`). They throw only when the message wasn't saved; a stream that breaks off before its end is `error: api.error.network`.
 
 ## Client
 
@@ -215,7 +255,9 @@ The page fills the space between the menu and the panel and never scrolls as a w
 
 - **Header**: the conversation's name (cut with an ellipsis when long), rename (a prompt) and delete buttons, and the panel button.
 - **Transcript**: your messages on the right in a subtle bubble, Jarvis's on the left at full width, both formatted as Markdown. A message's time shows in its `title`, and a time divider appears between messages more than 10 minutes apart (as in v1). The transcript stays scrolled to the bottom while you are there. If you scroll up, a **↓ Latest** button appears. An empty conversation shows a short prompt.
-- **Message box**: a `textarea` that grows to about 8 lines and then scrolls, with **Send** beside it. Enter sends, Shift+Enter starts a new line, and Enter during IME composition doesn't send. Send is disabled while the text is blank or a message is being sent. The box keeps focus after sending.
+- **Transcript, replies**: under each reply, **Stopped** (when it was), the model, the tokens written, tokens per second and the time ([Reply stats](#reply-stats)). The reply being written shows as it arrives, after a "Jarvis is thinking…" placeholder until its first word.
+- **Message box**: a `textarea` that grows to about 8 lines and then scrolls, with **Send** beside it, which becomes **Stop** while a reply is written. Enter sends, Shift+Enter starts a new line, and Enter during IME composition doesn't send. The box keeps focus after sending.
+- **Under the box**: the **model picker** (the chat models of every engine, grouped by engine, "(loaded)" on the loaded ones; a model whose engine is stopped shows as "(not running)"), the hint, and the **context meter**. Picking a model saves it to the open conversation, or keeps it for a new one until its first message. The picker is disabled while a reply is written.
 
 ### The panel: the conversation list
 
@@ -224,11 +266,11 @@ A **New** button, then the conversations, pinned first. **New** only clears the 
 ### Sending
 
 1. Your message appears at once, greyed out until the server confirms it, followed by a "Jarvis is thinking…" placeholder.
-2. In a new conversation, the message goes to `POST /assistant/conversation`, which creates the conversation with it. The URL then switches to `/assistant/conversation/<id>` without adding a history entry.
-3. When the answer arrives, the two saved messages replace the temporary ones. The list moves the conversation to the top.
+2. In a new conversation, the message goes to `POST /assistant/conversation`, with the model picked, which creates the conversation with it. As soon as it is saved, the URL switches to `/assistant/conversation/<id>` without adding a history entry.
+3. The saved message replaces the temporary one, and the reply appears word by word. When it ends, the saved reply (with its stats) takes its place. The list moves the conversation to the top. **Stop** ends it early; what was written is kept.
 4. **If your message wasn't saved** (the server couldn't be reached, or refused it), the temporary messages are removed, your text goes back into the box, and `errorMessage(error)` shows above it. Nothing is lost.
-5. **If your message was saved but the reply failed**, your message stays in the transcript, and the error shows below it with a **Retry** button, which asks for the reply again. A conversation opened later whose last message has no reply shows "This message has no reply yet." with Retry.
-6. While a message is on its way, Send is disabled and Enter does nothing; the text stays in the box.
+5. **If your message was saved but the reply failed**, your message stays in the transcript, and the error shows below it with a **Retry** button, which asks for the reply again. If it failed part-way, what was written stays, marked Stopped, with the error under it. A conversation opened later whose last message has no reply shows "This message has no reply yet." with Retry.
+6. While a reply is on its way, Enter does nothing; the text stays in the box. Opening another conversation leaves the reply to finish (and be saved) on the server.
 
 ### Markdown
 
@@ -249,9 +291,10 @@ The [client doc](client.md#stack) lists them as the exception to its UI stack. `
 | ----------------------------------------------- | ------------------------------------------------------------- |
 | `pages/assistant/ConversationPage.vue`          | The page: header, transcript, message box; puts the list in `<SidePanel>`. |
 | `pages/assistant/ConversationList.vue`          | The list and its item actions.                                |
-| `pages/assistant/ConversationTranscript.vue`    | The messages, scroll following, ↓ Latest.                     |
-| `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, send, retry, rename, pin, delete): `createConversationStore(api.conversation)`, made by the page when it opens. No components, so it is tested with a fake API. |
-| `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format. Tested. |
+| `pages/assistant/ConversationTranscript.vue`    | The messages and their stats, the reply being written, scroll following, ↓ Latest. |
+| `pages/assistant/ContextMeter.vue`              | How full the context is: a ring and "used / size".            |
+| `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, models, send, retry, stop, rename, pin, delete): `createConversationStore(api.conversation, api.engine)`, made by the page when it opens. No components, so it is tested with a fake API. |
+| `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format, model names, short durations and counts, context use. Tested. |
 | `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache. |
 
 All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go under `api.conversation.*`.
@@ -272,9 +315,10 @@ Each step has its tests: `apps/server/tests/json-file.test.ts`, `db.test.ts` (co
 
 Roughly in order, each one added on top of this structure:
 
-- **Model replies** through a real `ConversationResponder`, then **streaming** (server-sent events, as the log stream does) with a Stop button.
+- ✅ **Model replies**, **streamed**, with Stop, the model picker, each reply's stats and the context meter.
+- **A system prompt** (who Jarvis is), and the model's **thinking** (`reasoning_content`) as a collapsible block.
 - **Automatic titles** from the first exchange.
-- **Agents, model and voice** per conversation (v1's pickers).
+- **Agents and voice** per conversation (v1's pickers).
 - **Voice**: the microphone, transcription into the box or straight to Jarvis, replies spoken with ▶ to replay, wake word, speaker badges.
 - **Tool calls** shown in a reply (v1's `ToolCallLine`), **files** (attach, drop), the document viewer.
 - **Live updates** across devices and tabs, **search**, **export** as Markdown.

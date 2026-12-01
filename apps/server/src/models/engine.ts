@@ -11,6 +11,13 @@ import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGrou
 import {
     ENGINE_KIND_INFO,
     audioFiles,
+    engineErrorText,
+    parseChatChunk,
+    parseContextSize,
+    splitModelRef,
+    sseData,
+    type ChatPiece,
+    type ChatStats,
     audioTask,
     authHeaders,
     checkAi,
@@ -63,6 +70,14 @@ const PROBE_TTL_MS = 5000;
 const LOG_TAIL_BYTES = 64 * 1024;
 /** The most of a log one read returns. */
 const LOG_CHUNK_BYTES = 256 * 1024;
+/** How long a reply may go without a word before it is given up: a first load or a model swap can take minutes. */
+const CHAT_IDLE_MS = 10 * 60_000;
+
+/** A message as a chat model reads it (OpenAI's chat completions). */
+export interface ChatMessage {
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+}
 
 /** What the engine model receives. */
 export interface EngineContext {
@@ -76,6 +91,8 @@ export interface EngineContext {
     env?: NodeJS.ProcessEnv;
     /** How long stopping waits after SIGTERM before SIGKILL. Tests shorten it. */
     stopGraceMs?: number;
+    /** How long a reply may go without a word. Tests shorten it. */
+    chatIdleMs?: number;
 }
 
 /** What Jarvis knows about one engine while it runs. */
@@ -131,6 +148,9 @@ export class EngineModel {
     private readonly logger: Logger;
     private readonly env: NodeJS.ProcessEnv;
     private readonly stopGraceMs: number;
+    private readonly chatIdleMs: number;
+    /** The models' context sizes, by reference, and when they were asked for. */
+    private readonly contextSizes = new Map<string, { size: number | null; at: number }>();
     /** The engines, the default model and the voice models: as the config file says, read again by `reload()`. */
     private ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines'>;
     private issues: EngineFileIssue[];
@@ -151,6 +171,7 @@ export class EngineModel {
         this.logger = ctx.logger;
         this.env = ctx.env ?? process.env;
         this.stopGraceMs = ctx.stopGraceMs ?? 10_000;
+        this.chatIdleMs = ctx.chatIdleMs ?? CHAT_IDLE_MS;
     }
 
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
@@ -301,6 +322,111 @@ export class EngineModel {
             if (newline >= from) to = newline + 1;
         }
         return { text: buffer.subarray(from, to).toString('utf8'), offset: start + to, reset };
+    }
+
+    // Talking to a model (docs/engines.md, Talking to a model).
+
+    /** The model a conversation replies with when it names none (`ai.defaultModel`), as the config file says now. */
+    public defaultModel(): string | undefined {
+        return this.ai.defaultModel;
+    }
+
+    /**
+     * A reply from a model (`<engine>/<model>`), streamed: `POST <url>/v1/chat/completions` with `stream: true`, yielding
+     * the text as it arrives, then (once) what the engine says about the reply, with the model's context size. Aborting
+     * `signal` cancels the engine's request and ends the stream quietly. Throws `api.engine.notFound`, `notRunning`,
+     * `starting`, `unreachable`, `noAnswer` (nothing for `CHAT_IDLE_MS`) or `replyFailed`.
+     */
+    public async *chat(ref: string, messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<ChatPiece> {
+        const { engine: id, model } = splitModelRef(ref);
+        const engine = this.ai.engines.find((entry) => entry.id === id);
+        if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const runtime = this.runtime(id);
+        if (engine.command && !runtime.elsewhere) {
+            if (runtime.status === 'starting') throw new AppError(StatusCode.Conflict, 'api.engine.starting', { params: { name: engine.name } });
+            if (runtime.status !== 'running') throw new AppError(StatusCode.Conflict, 'api.engine.notRunning', { params: { name: engine.name } });
+        }
+
+        // No word for this long: the engine is stuck. A first load or a swap can take minutes, so it is long.
+        const idle = new AbortController();
+        let timer = setTimeout(() => idle.abort(), this.chatIdleMs);
+        const awake = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => idle.abort(), this.chatIdleMs);
+        };
+        const both = AbortSignal.any([signal, idle.signal]);
+        const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.replyFailed', { params: { name: engine.name, reason } });
+
+        try {
+            let response: Response;
+            try {
+                response = await fetch(`${engine.url}/v1/chat/completions`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(engine.apiKey) },
+                    body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
+                    signal: both
+                });
+            } catch (error) {
+                if (signal.aborted) return;
+                if (idle.signal.aborted) throw new AppError(StatusCode.GatewayTimeout, 'api.engine.noAnswer', { params: { name: engine.name } });
+                this.logger.warn({ engine: id, err: error }, 'The engine could not be reached for a reply.');
+                throw new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: engine.name, url: engine.url } });
+            }
+            if (!response.ok || !response.body) {
+                const reason = engineErrorText(await response.text().catch(() => '')) || `HTTP ${response.status}`;
+                this.logger.warn({ engine: id, model, status: response.status, reason }, 'The engine refused a reply.');
+                throw failed(reason);
+            }
+
+            let stats: ChatStats = {};
+            try {
+                for await (const data of sseData(response.body)) {
+                    awake();
+                    if (data === '[DONE]') break;
+                    let json: unknown;
+                    try {
+                        json = JSON.parse(data);
+                    } catch {
+                        continue;
+                    }
+                    const error = (json as { error?: unknown }).error;
+                    if (error) throw failed(engineErrorText(JSON.stringify(json)));
+                    const chunk = parseChatChunk(json);
+                    if (chunk.text) yield { text: chunk.text };
+                    if (chunk.stats) stats = { ...stats, ...chunk.stats };
+                }
+            } catch (error) {
+                if (error instanceof AppError) throw error;
+                if (signal.aborted) return;
+                if (idle.signal.aborted) throw new AppError(StatusCode.GatewayTimeout, 'api.engine.noAnswer', { params: { name: engine.name } });
+                throw failed((error as Error).message);
+            }
+            if (signal.aborted) return;
+            const contextSize = await this.contextSize(engine, model);
+            yield { stats: contextSize === null ? stats : { ...stats, contextSize } };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /**
+     * A model's context window, in tokens: llama.cpp's `/props?model=` (`n_ctx`), kept for a minute. Null for an engine
+     * that doesn't say, or when asking fails: the reply is shown without it.
+     */
+    private async contextSize(engine: EngineEntry, model: string): Promise<number | null> {
+        if (engine.kind !== 'llamacpp' && engine.kind !== 'openai') return null;
+        const key = `${engine.id}/${model}`;
+        const known = this.contextSizes.get(key);
+        if (known && Date.now() - known.at < MODELS_TTL_MS * 6) return known.size;
+        let size: number | null = null;
+        try {
+            const response = await fetch(`${engine.url}/props?model=${encodeURIComponent(model)}`, { headers: authHeaders(engine.apiKey), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+            size = response.ok ? parseContextSize(await response.json()) : null;
+        } catch {
+            size = null;
+        }
+        this.contextSizes.set(key, { size, at: Date.now() });
+        return size;
     }
 
     // Internals.

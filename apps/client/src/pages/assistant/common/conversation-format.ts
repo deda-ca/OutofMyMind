@@ -60,3 +60,49 @@ export function timeDividers(messages: readonly Pick<ConversationMessage, '_id' 
     }
     return dividers;
 }
+
+// Replies: the model, and how a reply went (docs/conversations.md, Reply stats).
+
+/** A model's name without its engine: `llama/Qwen3-8B` → `Qwen3-8B`. */
+export function modelName(ref: string): string {
+    const at = ref.indexOf('/');
+    return at < 0 ? ref : ref.slice(at + 1);
+}
+
+/** A duration, short: `850 ms`, `4.2 s`, `38 s`, `2 min 5 s`. */
+export function shortDuration(ms: number): string {
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    const seconds = ms / 1000;
+    if (seconds < 10) return `${seconds.toFixed(1)} s`;
+    if (seconds < 60) return `${Math.round(seconds)} s`;
+    const whole = Math.round(seconds);
+    return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
+
+/** A token count, short: `850`, `12.3k`, `262k`, `1.05M`. */
+export function shortCount(count: number): string {
+    if (count < 1000) return String(count);
+    if (count < 10_000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
+    return `${(count / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
+}
+
+/** How full the context is: the tokens the last reply left in it, and the model's size. */
+export interface ContextUse {
+    used: number;
+    size: number;
+    /** 0 to 1. */
+    share: number;
+}
+
+/**
+ * How full the model's context is after the last reply: what it read and wrote, over its context size. Null when the last
+ * reply doesn't say, or came from another model than `model` (whose context is another size).
+ */
+export function contextUse(messages: readonly ConversationMessage[], model: string | null): ContextUse | null {
+    const last = [...messages].reverse().find((message) => message.role === 'assistant' && message.stats);
+    const stats = last?.stats;
+    if (!stats?.contextSize || stats.inputTokens === undefined || (model !== null && last!.model !== undefined && last!.model !== model)) return null;
+    const used = stats.inputTokens + (stats.outputTokens ?? 0);
+    return { used, size: stats.contextSize, share: Math.min(1, used / stats.contextSize) };
+}

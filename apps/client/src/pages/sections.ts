@@ -36,6 +36,7 @@ function section(area: string, header: TranslationKey, items: Omit<AppSectionIte
 export const SECTIONS: AppSection[] = [
     section('assistant', 'menu.area.assistant', [
         { domain: 'conversation', label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
+        { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
         { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },
         { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
     ]),

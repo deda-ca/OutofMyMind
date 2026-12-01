@@ -1,5 +1,9 @@
 import {
     ApiError,
+    type Agent,
+    type AgentCreate,
+    type AgentListView,
+    type AgentUpdate,
     type AccessToken,
     type AuthEvents,
     type BackupRun,
@@ -7,9 +11,9 @@ import {
     type ConfigSaved,
     type ConfigView,
     type Conversation,
+    type ConversationCreate,
     type ConversationMessage,
     type ConversationMessageCreate,
-    type ConversationSent,
     type ConversationSummary,
     type ConversationUpdate,
     type EngineListView,
@@ -28,6 +32,8 @@ import {
     type MaintenanceView,
     type MonitorView,
     type PasswordChange,
+    type ReplyEnd,
+    type ReplyHandlers,
     type SuccessResponse,
     type UserProfile,
     type ApiConfig,
@@ -263,15 +269,36 @@ export default class ApiClient {
         list: (): Promise<ConversationSummary[]> => this.fetch<ConversationSummary[]>('GET', '/assistant/conversation'),
         /** The conversation and its messages. `404 api.conversation.notFound` when it doesn't exist. */
         get: (id: Id): Promise<Conversation> => this.fetch<Conversation>('GET', `/assistant/conversation/${id}`),
-        /** A new conversation with its first message, and the reply. A failed reply is `replyError`, not a thrown error. */
-        create: (input: ConversationMessageCreate): Promise<ConversationSent & { _id: Id }> => this.fetch('POST', '/assistant/conversation', input),
-        /** Renames or pins. */
+        /**
+         * A new conversation with its first message, then the reply, streamed (`handlers.saved` gives its id). Throws an
+         * {@link ApiError} only when the message wasn't saved; a reply that failed is the end's `error`.
+         */
+        create: (input: ConversationCreate, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply('/assistant/conversation', input, handlers),
+        /** A rename, a pin, or another model. */
         update: (id: Id, input: ConversationUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/conversation/${id}`, input),
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/conversation/${id}`),
-        /** Sends a message, and gets the reply. A failed reply is `replyError`, not a thrown error: the message is kept. */
-        send: (id: Id, input: ConversationMessageCreate): Promise<ConversationSent> => this.fetch<ConversationSent>('POST', `/assistant/conversation/${id}/message`, input),
-        /** Asks again for the reply to the last message. `409 api.conversation.nothingToRetry` when it already has one. */
-        retry: (id: Id): Promise<{ success: true; messages: ConversationMessage[] }> => this.fetch('POST', `/assistant/conversation/${id}/reply`)
+        /** Sends a message, then the reply, streamed. Throws only when the message wasn't saved; a reply that failed is the end's `error`. */
+        send: (id: Id, input: ConversationMessageCreate, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply(`/assistant/conversation/${id}/message`, input, handlers),
+        /** Asks again for the reply to the last message, streamed. `409 api.conversation.nothingToRetry` when it already has one. */
+        retry: (id: Id, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply(`/assistant/conversation/${id}/reply`, undefined, handlers),
+        /** Stops the reply being written: its stream ends with what was written, saved. `stopped` is false when none was. */
+        stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`)
+    };
+
+    /** The agents a conversation replies as, and the instructions they share (docs/agents.md). */
+    agent = {
+        /** The shared instructions and every agent, the built-in one first. */
+        list: (): Promise<AgentListView> => this.fetch<AgentListView>('GET', '/assistant/agent'),
+        /** Adds an agent. `409 api.agent.nameTaken` when another has its name. */
+        create: (input: AgentCreate): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/agent', input),
+        /** Changes an agent; `model: null` clears its model. */
+        update: (id: Id, input: AgentUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/agent/${id}`, input),
+        /** Deletes an agent. `409 api.agent.builtIn` for Jarvis, `409 api.agent.isDefault` for the default one. */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/agent/${id}`),
+        /** Makes an agent the one new conversations start with. */
+        setDefault: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/agent/${id}/default`),
+        /** Saves the instructions every agent shares. */
+        setSharedPrompt: (text: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/agent/shared-prompt', { text })
     };
 
     /** The AI engines (docs/engines.md). */
@@ -342,6 +369,52 @@ export default class ApiClient {
             });
         }
     };
+
+    /**
+     * Posts to a route that answers with a streamed reply (docs/conversations.md, The stream) and reads it to the end.
+     * A failure before the stream opens (the message wasn't saved) is thrown; one after it is the end's `error`, and so
+     * is a stream cut off before its end (`api.error.network`).
+     */
+    private async streamReply(path: string, body: object | undefined, handlers: ReplyHandlers, retried = false): Promise<ReplyEnd> {
+        const headers: Record<string, string> = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
+        if (body != null) headers['Content-Type'] = 'application/json';
+        let response: Response;
+        try {
+            response = await fetch(this.options.baseUrl + path, { method: 'POST', credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined });
+        } catch {
+            throw new ApiError(0, 'api.error.network');
+        }
+        if (response.status === 401 && !retried) {
+            this.token = null;
+            return this.streamReply(path, body, handlers, true);
+        }
+        if (!response.ok || !response.body) {
+            const error = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
+            throw new ApiError(error?.statusCode ?? response.status, error?.key ?? (response.status >= 500 ? 'api.error.network' : 'api.error.unknown'), error ?? {});
+        }
+
+        const end: ReplyEnd = { message: null, error: null };
+        let ended = false;
+        try {
+            await readEventStream(response.body, new AbortController().signal, (name, data) => {
+                const json = JSON.parse(data) as Record<string, unknown>;
+                if (name === 'message') handlers.saved?.(json.message as ConversationMessage, json.conversationId as Id);
+                else if (name === 'delta') handlers.delta?.(json.text as string);
+                else if (name === 'done' || name === 'error') {
+                    ended = true;
+                    end.message = (json.message as ConversationMessage | null | undefined) ?? null;
+                    if (name === 'error') {
+                        const error = json as Partial<ApiErrorBody>;
+                        end.error = new ApiError(error.statusCode ?? 0, error.key ?? 'api.error.unknown', error);
+                    }
+                }
+            });
+        } catch {
+            // The connection broke: below.
+        }
+        if (!ended) end.error = new ApiError(0, 'api.error.network');
+        return end;
+    }
 
     /**
      * Calls the API. Resolves with the JSON answer (or an ArrayBuffer with `options.binary`); a failed response is

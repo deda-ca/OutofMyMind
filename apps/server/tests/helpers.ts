@@ -37,6 +37,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     await server.db.connect();
     server.model.system.start();
     await server.model.auth.start();
+    await server.model.agent.start();
     await server.model.engine.start();
     const listener = http.createServer(server.express);
     await new Promise<void>((resolve) => listener.listen(0, resolve));

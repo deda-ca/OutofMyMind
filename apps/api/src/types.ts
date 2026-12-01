@@ -379,8 +379,67 @@ export class ApiError extends Error {
     }
 }
 
+/** An agent: named instructions a conversation replies with (docs/agents.md). Dates are ISO strings. */
+export interface Agent {
+    _id: Id;
+    name: string;
+    /** An emoji; '' for none. */
+    icon: string;
+    description: string;
+    /** Its instructions, added to the system prompt after the shared instructions. */
+    prompt: string;
+    /** The model it replies with; absent: the default model. */
+    model?: string;
+    /** The built-in agent (Jarvis): can be edited, not deleted. */
+    builtIn: boolean;
+    /** The agent new conversations start with. */
+    isDefault: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** `GET /assistant/agent`: the shared instructions and every agent, the built-in one first. */
+export interface AgentListView {
+    sharedPrompt: string;
+    agents: Agent[];
+}
+
+/** Body of `POST /assistant/agent`. */
+export interface AgentCreate {
+    name: string;
+    icon?: string;
+    description?: string;
+    prompt?: string;
+    model?: string;
+}
+
+/** Body of `PUT /assistant/agent/:id`: any of the fields; `model: null` clears its model. */
+export type AgentUpdate = Partial<Omit<AgentCreate, 'model'>> & { model?: string | null };
+
+/** What a reply keeps of the agent that wrote it. */
+export interface ReplyAgent {
+    _id: Id;
+    name: string;
+    icon: string;
+}
+
 /** Who wrote a message: the user, or Jarvis (docs/conversations.md). */
 export type ConversationRole = 'user' | 'assistant';
+
+/** How a reply went: Jarvis's timing, and the engine's counts when it gives them (docs/conversations.md, Reply stats). */
+export interface ReplyStats {
+    /** From sending the request to the last word, in ms. */
+    durationMs: number;
+    /** From sending the request to the first word, in ms. */
+    firstTokenMs?: number;
+    /** Tokens read: the whole conversation sent. */
+    inputTokens?: number;
+    /** Tokens written: this reply. */
+    outputTokens?: number;
+    tokensPerSecond?: number;
+    /** The model's context window, in tokens. */
+    contextSize?: number;
+}
 
 /** One message: its text as written (Markdown). The time is an ISO string. */
 export interface ConversationMessage {
@@ -388,6 +447,14 @@ export interface ConversationMessage {
     role: ConversationRole;
     text: string;
     createdAt: string;
+    /** A reply: the model that wrote it (`<engine>/<model>`). */
+    model?: string;
+    /** A reply: the agent it was written as, as it was then. */
+    agent?: ReplyAgent;
+    /** A reply cut short: stopped, or the model failed part-way. */
+    stopped?: boolean;
+    /** A reply: its timing and token counts. */
+    stats?: ReplyStats;
 }
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
@@ -399,6 +466,10 @@ export interface Conversation {
     createdAt: string;
     /** When its last message was added, or it was renamed. */
     updatedAt: string;
+    /** The model that replies (`<engine>/<model>`); absent: the agent's model, else the default. */
+    model?: string;
+    /** The agent that replies; absent (or deleted): the default agent. */
+    agent?: Id;
     messages: ConversationMessage[];
 }
 
@@ -414,25 +485,40 @@ export interface ConversationSummary {
     preview: string;
 }
 
-/** Body of `POST /assistant/conversation` and `POST /assistant/conversation/:id/message`. */
+/** Body of `POST /assistant/conversation/:id/message`. */
 export interface ConversationMessageCreate {
     text: string;
 }
 
-/** Body of `PUT /assistant/conversation/:id`: a rename or a pin. */
+/** Body of `POST /assistant/conversation`: the first message, and the agent and model to reply with (absent: the defaults). */
+export interface ConversationCreate extends ConversationMessageCreate {
+    model?: string;
+    agent?: Id;
+}
+
+/** Body of `PUT /assistant/conversation/:id`: a rename, a pin, another model, or another agent (which clears the model, unless one comes with it). */
 export interface ConversationUpdate {
     title?: string;
     pinned?: boolean;
+    model?: string;
+    agent?: Id;
+}
+
+/** What a streamed reply calls as it goes. */
+export interface ReplyHandlers {
+    /** The user's message is saved (not on a retry); for a new conversation, this is when its id is known. */
+    saved?(message: ConversationMessage, conversationId: Id): void;
+    /** More of the reply. */
+    delta?(text: string): void;
 }
 
 /**
- * What sending a message returns: the messages saved (the user's, then the reply). When the reply failed, only the user's
- * message, and `replyError`, the error's key: the message is kept, and `retry` asks for the reply again.
+ * How a streamed reply ended: the reply, when anything was written (saved; `stopped` when cut short), and the error, when
+ * it failed (the user's message is kept: `retry` asks again). A reply that failed part-way has both.
  */
-export interface ConversationSent {
-    success: true;
-    messages: ConversationMessage[];
-    replyError?: string;
+export interface ReplyEnd {
+    message: ConversationMessage | null;
+    error: ApiError | null;
 }
 
 /** What an engine is (docs/engines.md, Kinds). */

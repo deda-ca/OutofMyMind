@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
-import type { Conversation, ConversationMessage, CryptoKey, Session, User } from '../src/types/index.ts';
+import type { Agent, Conversation, ConversationMessage, CryptoKey, Session, User } from '../src/types/index.ts';
 
 let dir: string;
 let file: string;
@@ -52,7 +52,7 @@ const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('the file', () => {
     it('is created, with nothing in it, when there is none', () => {
-        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] } });
+        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] }, assistant: { agents: [], sharedPrompt: null } });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
 
@@ -263,7 +263,8 @@ describe('assistant.conversation', () => {
         await expect(db.assistant.conversation.insertOne(conversation(100))).rejects.toThrow(/already/);
         await expect(db.assistant.conversation.insertOne({ ...conversation(300), title: 'x'.repeat(121) })).rejects.toThrow();
         expect(fs.existsSync(conversationFile(300))).toBe(false);
-        await expect(db.assistant.conversation.appendMessages(100, [message(102, 'user', 'x'.repeat(32_001), 1)])).rejects.toThrow();
+        // A stored message may be as long as a reply (REPLY_MAX); a typed one is held to MESSAGE_MAX by the route.
+        await expect(db.assistant.conversation.appendMessages(100, [message(102, 'assistant', 'x'.repeat(200_001), 1)])).rejects.toThrow();
         expect((await db.assistant.conversation.findOne(100))?.messages).toHaveLength(1);
     });
 
@@ -307,6 +308,58 @@ describe('assistant.conversation', () => {
         expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([100]);
         expect(await db.assistant.conversation.update(200, { title: 'x' })).toBe(false);
         expect(fs.readFileSync(conversationFile(200), 'utf8')).toBe('{ not json');
+    });
+});
+
+describe('assistant.agent', () => {
+    const agent = (id: number, extra: Partial<Agent> = {}): Agent => ({
+        _id: id,
+        name: `Agent ${id}`,
+        icon: '',
+        description: '',
+        prompt: '',
+        builtIn: false,
+        isDefault: false,
+        createdAt: new Date('2026-01-04T00:00:00Z'),
+        updatedAt: new Date('2026-01-04T00:00:00Z'),
+        ...extra
+    });
+
+    it('adds, changes, moves the default, deletes, and keeps it all across a reopen', async () => {
+        expect(await db.assistant.agent.findAll()).toEqual([]);
+        expect(await db.assistant.sharedPrompt.get()).toBeNull();
+        await db.assistant.agent.insertOne(agent(1, { isDefault: true, builtIn: true }));
+        await db.assistant.agent.insertOne(agent(2, { model: 'llama/q' }));
+        await db.assistant.agent.insertOne(agent(3));
+        await expect(db.assistant.agent.insertOne(agent(3))).rejects.toThrow(/already/);
+
+        expect(await db.assistant.agent.update(2, { name: 'Chef', model: null })).toBe(true);
+        expect(await db.assistant.agent.update(3, { model: 'llama/r' })).toBe(true);
+        expect(await db.assistant.agent.update(9, { name: 'x' })).toBe(false);
+        expect(await db.assistant.agent.setDefault(2)).toBe(true);
+        expect(await db.assistant.agent.setDefault(9)).toBe(false);
+        expect(await db.assistant.agent.deleteOne(1)).toBe(true);
+        expect(await db.assistant.agent.deleteOne(1)).toBe(false);
+        await db.assistant.sharedPrompt.set('Be brief.');
+
+        const reopened = await open();
+        const agents = await reopened.assistant.agent.findAll();
+        expect(agents.map((item) => [item._id, item.name, item.model, item.isDefault])).toEqual([
+            [2, 'Chef', undefined, true],
+            [3, 'Agent 3', 'llama/r', false]
+        ]);
+        expect('model' in agents[0]!).toBe(false);
+        expect(agents[0]!.createdAt).toEqual(new Date('2026-01-04T00:00:00Z'));
+        expect(await reopened.assistant.sharedPrompt.get()).toBe('Be brief.');
+        await reopened.disconnect();
+    });
+
+    it('hands out copies, and refuses an invalid agent', async () => {
+        await db.assistant.agent.insertOne(agent(1));
+        (await db.assistant.agent.findAll())[0]!.name = 'changed';
+        expect((await db.assistant.agent.findOne(1))!.name).toBe('Agent 1');
+        await expect(db.assistant.agent.insertOne(agent(2, { name: '' }))).rejects.toThrow();
+        expect(await db.assistant.agent.findOne(2)).toBeNull();
     });
 });
 

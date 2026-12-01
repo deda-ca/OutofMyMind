@@ -341,3 +341,102 @@ export function parseModels(json: unknown): ReportedModel[] {
     }
     return models;
 }
+
+// Chat replies (docs/engines.md, Talking to a model). Jarvis always speaks OpenAI chat completions, streamed.
+
+/** What a reply's last chunk says about it: the token counts (`usage`), and llama.cpp's speed (`timings`). */
+export interface ChatStats {
+    inputTokens?: number;
+    outputTokens?: number;
+    tokensPerSecond?: number;
+    contextSize?: number;
+}
+
+/** One piece of a streamed reply: some text, or (once, at the end) what the engine said about it. */
+export type ChatPiece = { text: string } | { stats: ChatStats };
+
+/**
+ * The `data:` payloads of a Server-Sent Events body, as they arrive. Comments and other fields are skipped; an event with
+ * several `data:` lines is joined with `\n`, as the spec says.
+ */
+export async function* sseData(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    // The events complete in the buffer; at the end (`final`), what is left too.
+    const events = function* (final: boolean): Generator<string> {
+        buffer = buffer.replace(/\r\n/g, '\n');
+        for (;;) {
+            let end = buffer.indexOf('\n\n');
+            if (end < 0) {
+                if (!final || buffer.trim() === '') return;
+                end = buffer.length;
+            }
+            const block = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const data = block
+                .split('\n')
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).replace(/^ /, ''));
+            if (data.length > 0) yield data.join('\n');
+        }
+    };
+    for await (const chunk of body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        yield* events(false);
+    }
+    buffer += decoder.decode();
+    yield* events(true);
+}
+
+const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
+
+/**
+ * One chunk of an OpenAI chat stream: the text it adds (`choices[0].delta.content`; reasoning is left out), and, on the
+ * chunk that has them, the usage (`stream_options.include_usage`) and llama.cpp's `timings`.
+ */
+export function parseChatChunk(json: unknown): { text: string; stats: ChatStats | null } {
+    const chunk = json as { choices?: { delta?: { content?: unknown } }[]; usage?: Record<string, unknown> | null; timings?: Record<string, unknown> | null };
+    const content = chunk?.choices?.[0]?.delta?.content;
+    const text = typeof content === 'string' ? content : '';
+    const usage = chunk?.usage;
+    const timings = chunk?.timings;
+    if (!usage && !timings) return { text, stats: null };
+    const stats: ChatStats = {};
+    const input = count(usage?.prompt_tokens) ?? (timings ? (count(timings.prompt_n) ?? 0) + (count(timings.cache_n) ?? 0) || undefined : undefined);
+    const output = count(usage?.completion_tokens) ?? count(timings?.predicted_n);
+    const speed = timings?.predicted_per_second;
+    if (input !== undefined) stats.inputTokens = input;
+    if (output !== undefined) stats.outputTokens = output;
+    if (typeof speed === 'number' && Number.isFinite(speed) && speed > 0) stats.tokensPerSecond = speed;
+    return { text, stats };
+}
+
+/** The context size in a llama.cpp `/props` answer (`default_generation_settings.n_ctx`); null when it has none. */
+export function parseContextSize(json: unknown): number | null {
+    const props = json as { default_generation_settings?: { n_ctx?: unknown }; n_ctx?: unknown };
+    const size = props?.default_generation_settings?.n_ctx ?? props?.n_ctx;
+    return typeof size === 'number' && Number.isInteger(size) && size > 0 ? size : null;
+}
+
+/** The message in an engine's error answer (`{ error: { message } }`, `{ error: "…" }`, `{ message }`), else its text, cut short. */
+export function engineErrorText(body: string): string {
+    let text = body.trim();
+    try {
+        const json = JSON.parse(text) as { error?: unknown; message?: unknown; detail?: unknown };
+        const error = json.error as { message?: unknown } | string | undefined;
+        const message =
+            typeof error === 'string'
+                ? error
+                : typeof error?.message === 'string'
+                  ? error.message
+                  : typeof json.message === 'string'
+                    ? json.message
+                    : typeof json.detail === 'string'
+                      ? json.detail
+                      : null;
+        if (message) text = message;
+    } catch {
+        // Not JSON: the text as it is.
+    }
+    return text.length > 300 ? `${text.slice(0, 299)}…` : text;
+}

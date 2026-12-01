@@ -10,22 +10,51 @@ import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import ConversationList from './ConversationList.vue';
 import ConversationTranscript from './ConversationTranscript.vue';
-import { createConversationStore } from './common/conversation.ts';
-import { conversationLabel } from './common/conversation-format.ts';
+import ContextMeter from './ContextMeter.vue';
+import { STATUS_LABELS } from '../ai/common/engine.ts';
+import { createConversationStore, type ModelGroup } from './common/conversation.ts';
+import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
 
 /**
- * Assistant → Conversations (docs/conversations.md): the open conversation and the message box, with the list in the
- * right-hand panel. `/assistant/conversation` is a new conversation, saved with its first message;
- * `/assistant/conversation/:id` opens one.
+ * Assistant → Conversations (docs/conversations.md): the open conversation and the message box, with the model picker
+ * and how full its context is under it, and the list in the right-hand panel. `/assistant/conversation` is a new
+ * conversation, saved with its first message; `/assistant/conversation/:id` opens one.
  */
 const route = useRoute();
 const router = useRouter();
-const store = createConversationStore(api.conversation);
+const store = createConversationStore(api.conversation, api.engine, api.agent);
 const state = store.state;
 
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
 watch(routeId, (id) => void store.open(id), { immediate: true });
-onMounted(() => void store.loadList());
+onMounted(() => {
+    void store.loadList();
+    void store.loadModels();
+    void store.loadAgents();
+});
+// After a reply, the engines' models may have loaded or swapped: read them again.
+watch(
+    () => state.sending,
+    (sending) => !sending && void store.loadModels()
+);
+
+// The model picker: the chat models by engine, and the current one even when no engine lists it (its engine is stopped).
+const currentModel = computed(() => store.currentModel());
+const currentAgent = computed(() => store.currentAgent());
+const listed = computed(() => state.models.some((group) => group.models.some((model) => model.ref === currentModel.value)));
+const context = computed(() => contextUse(state.messages, currentModel.value));
+
+function groupLabel(group: ModelGroup): string {
+    return group.status === 'running' ? group.name : t('assistant.conversation.modelEngineStatus', { name: group.name, status: t(STATUS_LABELS[group.status]) });
+}
+
+function chooseAgent(event: Event): void {
+    void store.chooseAgent(Number((event.target as HTMLSelectElement).value));
+}
+
+function chooseModel(event: Event): void {
+    void store.chooseModel((event.target as HTMLSelectElement).value);
+}
 
 /** The header: the conversation's name (as in the list), or "New conversation". */
 const title = computed(() => {
@@ -75,10 +104,10 @@ async function send(): Promise<void> {
     if (!text.trim() || state.sending) return;
     draft.value = '';
     await nextTick(fit);
-    const result = await store.send(text);
+    // A new conversation is in the URL as soon as it is saved, while its reply is written.
+    const result = await store.send(text, { onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
     // Not saved: the text goes back in the box, so nothing is lost.
     if (!result.sent && !draft.value) draft.value = text;
-    if (result.createdId !== undefined) await router.replace({ name: 'assistant-conversation', params: { id: result.createdId } });
     await nextTick(fit);
     composer.value?.focus();
 }
@@ -121,11 +150,54 @@ function onKeydown(event: KeyboardEvent): void {
                     @input="fit"
                     @keydown="onKeydown"
                 ></textarea>
-                <button type="submit" class="btn-solid theme-primary" :disabled="!draft.trim() || state.sending">
+                <button
+                    v-if="state.sending"
+                    type="button"
+                    class="btn-outline theme-danger"
+                    :disabled="!state.conversation || state.stopping"
+                    :title="t('assistant.conversation.stopTitle')"
+                    @click="store.stop()"
+                >
+                    <i class="fa-solid fa-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.stop') }}
+                </button>
+                <button v-else type="submit" class="btn-solid theme-primary" :disabled="!draft.trim()">
                     <i class="fa-solid fa-paper-plane me-1" aria-hidden="true"></i>{{ t('assistant.conversation.send') }}
                 </button>
             </div>
-            <div class="form-text text-xs mt-1 mb-0">{{ t('assistant.conversation.hint') }}</div>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                <template v-if="state.agents.length > 0">
+                    <label for="conversation-agent" class="visually-hidden">{{ t('assistant.conversation.agentLabel') }}</label>
+                    <select
+                        id="conversation-agent"
+                        class="form-control form-control-sm agent-picker"
+                        :value="currentAgent?._id ?? ''"
+                        :disabled="state.sending"
+                        :title="currentAgent?.description || t('assistant.conversation.agentTitle')"
+                        @change="chooseAgent"
+                    >
+                        <option v-for="agent in state.agents" :key="agent._id" :value="agent._id">{{ agent.icon ? `${agent.icon} ${agent.name}` : agent.name }}</option>
+                    </select>
+                </template>
+                <label for="conversation-model" class="visually-hidden">{{ t('assistant.conversation.modelLabel') }}</label>
+                <select
+                    id="conversation-model"
+                    class="form-control form-control-sm model-picker"
+                    :value="currentModel ?? ''"
+                    :disabled="state.sending"
+                    :title="state.modelsError || t('assistant.conversation.modelTitle')"
+                    @change="chooseModel"
+                >
+                    <option v-if="!currentModel" value="" disabled>{{ t('assistant.conversation.modelNone') }}</option>
+                    <option v-else-if="!listed" :value="currentModel">{{ t('assistant.conversation.modelUnlisted', { name: modelName(currentModel) }) }}</option>
+                    <optgroup v-for="group in state.models" :key="group.engine" :label="groupLabel(group)">
+                        <option v-for="model in group.models" :key="model.ref" :value="model.ref">
+                            {{ model.state === 'loaded' ? t('assistant.conversation.modelLoaded', { name: model.name }) : model.name }}
+                        </option>
+                    </optgroup>
+                </select>
+                <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
+                <ContextMeter v-if="context" :use="context" />
+            </div>
         </form>
 
         <SidePanel :title="t('assistant.conversation.listTitle')">
@@ -144,5 +216,11 @@ function onKeydown(event: KeyboardEvent): void {
     resize: none;
     max-height: 12rem;
     overflow-y: auto;
+}
+
+.model-picker,
+.agent-picker {
+    width: auto;
+    max-width: min(22rem, 100%);
 }
 </style>

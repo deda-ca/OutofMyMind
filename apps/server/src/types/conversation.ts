@@ -1,11 +1,15 @@
 import z from 'zod';
 import { IdSchema, IsoDate, type Id } from './common.ts';
+import { ModelRefSchema } from './engine.ts';
+import { ReplyAgentSchema } from './agent.ts';
 
 // A conversation with Jarvis (docs/conversations.md). Each is kept in its own file, `<data>/conversations/<id>.json`,
 // through these schemas: dates are `Date`s in memory and ISO strings in the file.
 
-/** The longest message, in characters. */
+/** The longest message the user can send, in characters. */
 export const MESSAGE_MAX = 32_000;
+/** The longest reply, in characters: a model writing more is stopped there. */
+export const REPLY_MAX = 200_000;
 /** The longest title, in characters. */
 export const TITLE_MAX = 120;
 /** The longest preview in the list (the first message, cut), in characters. */
@@ -16,12 +20,41 @@ export const ConversationRoleSchema = z.enum(['user', 'assistant']);
 
 export type ConversationRole = z.infer<typeof ConversationRoleSchema>;
 
+/**
+ * How a reply went (docs/conversations.md, Reply stats). Jarvis times it itself; the token counts and the speed come from
+ * the engine when it reports them (`usage`, and llama.cpp's `timings`), and the context size from the model's settings.
+ */
+export const ReplyStatsSchema = z.object({
+    /** From sending the request to the last word, in ms. */
+    durationMs: z.number().nonnegative(),
+    /** From sending the request to the first word, in ms: the wait (loading the model, reading the prompt). */
+    firstTokenMs: z.number().nonnegative().optional(),
+    /** Tokens read: the whole conversation sent, as the model counts it. */
+    inputTokens: z.int().nonnegative().optional(),
+    /** Tokens written: this reply. */
+    outputTokens: z.int().nonnegative().optional(),
+    /** Writing speed, in tokens per second: the engine's own measure when it gives one, else output tokens over the time spent writing. */
+    tokensPerSecond: z.number().nonnegative().optional(),
+    /** The model's context window, in tokens; with `inputTokens + outputTokens`, how full it is. */
+    contextSize: z.int().positive().optional()
+});
+
+export type ReplyStats = z.infer<typeof ReplyStatsSchema>;
+
 /** One message: text, as written. The client formats it as Markdown when it shows it. */
 export const ConversationMessageSchema = z.object({
     _id: IdSchema,
     role: ConversationRoleSchema,
-    text: z.string().max(MESSAGE_MAX),
-    createdAt: IsoDate
+    text: z.string().max(REPLY_MAX),
+    createdAt: IsoDate,
+    /** A reply: the model that wrote it (`<engine>/<model>`). */
+    model: z.string().max(240).optional(),
+    /** A reply: the agent it was written as, as it was then. */
+    agent: ReplyAgentSchema.optional(),
+    /** A reply cut short: stopped by the user, or the model failed part-way. */
+    stopped: z.boolean().optional(),
+    /** A reply: its timing and token counts. */
+    stats: ReplyStatsSchema.optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -32,6 +65,10 @@ export const ConversationSchema = z.object({
     /** Empty until named: the list shows the first message instead. */
     title: z.string().trim().max(TITLE_MAX),
     pinned: z.boolean(),
+    /** The model that replies (`<engine>/<model>`); absent: the agent's model, else `ai.defaultModel`, at the time. */
+    model: z.string().max(240).optional(),
+    /** The agent that replies; absent (or deleted): the default agent. */
+    agent: IdSchema.optional(),
     createdAt: IsoDate,
     /** When its last message was added, or it was renamed. Pinning doesn't change it. */
     updatedAt: IsoDate,
@@ -52,10 +89,13 @@ export interface ConversationSummary {
     preview: string;
 }
 
-/** The fields a rename or a pin changes. */
+/** The fields a rename, a pin or a model change changes. */
 export interface ConversationChange {
     title?: string;
     pinned?: boolean;
+    /** null: no model of its own (the agent's, else the default). */
+    model?: string | null;
+    agent?: Id;
     updatedAt?: Date;
 }
 
@@ -76,12 +116,17 @@ export function summarizeConversation(conversation: Conversation): ConversationS
 
 // Request bodies.
 
-/** Creating a conversation and sending to one take the same body: the message. */
+/** Sending to a conversation: the message. */
 export const ConversationMessageCreateSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX) });
 
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
 
-/** A rename or a pin. */
-export const ConversationUpdateSchema = z.object({ title: z.string().trim().max(TITLE_MAX), pinned: z.boolean() }).partial();
+/** Creating a conversation: its first message, and the agent and model to reply with (absent: the defaults). */
+export const ConversationCreateSchema = ConversationMessageCreateSchema.extend({ model: ModelRefSchema.optional(), agent: IdSchema.optional() });
+
+export type ConversationCreate = z.infer<typeof ConversationCreateSchema>;
+
+/** A rename, a pin, another model, or another agent (which clears the conversation's model: the agent's applies). */
+export const ConversationUpdateSchema = z.object({ title: z.string().trim().max(TITLE_MAX), pinned: z.boolean(), model: ModelRefSchema, agent: IdSchema }).partial();
 
 export type ConversationUpdate = z.infer<typeof ConversationUpdateSchema>;

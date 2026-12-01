@@ -2,13 +2,15 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import MarkdownText from '../../components/MarkdownText.vue';
 import { t } from '../../i18n/index.ts';
-import { dividerLabel, timeDividers } from './common/conversation-format.ts';
-import type { ConversationStore } from './common/conversation.ts';
+import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
+import type { ConversationStore, ShownMessage } from './common/conversation.ts';
 
 /**
  * The open conversation's messages: the user's on the right in a bubble, Jarvis's on the left at full width, both as
- * Markdown, with a time divider before each group. It stays at the bottom while the person is there; scrolled up, a
- * "Latest" button brings them back. Below the last message: "thinking", or a reply that's missing, with Retry.
+ * Markdown, with a time divider before each group. Under each reply, how it went: the model, the tokens it wrote, its
+ * speed and how long it took. It stays at the bottom while the person is there; scrolled up, a "Latest" button brings
+ * them back. Below the last message: the reply as it is written ("thinking" before its first word), or why there is
+ * none, with Retry.
  */
 const props = defineProps<{ store: ConversationStore }>();
 
@@ -31,9 +33,9 @@ async function toBottom(): Promise<void> {
     following.value = true;
 }
 
-// A new message, or "thinking": follow it when at the bottom. Another conversation: start at its bottom.
+// A new message, "thinking", or more of the reply: follow it when at the bottom. Another conversation: start at its bottom.
 watch(
-    () => [state.value.messages.length, state.value.sending, props.store.unanswered()],
+    () => [state.value.messages.length, state.value.sending, state.value.streaming, state.value.replyError, props.store.unanswered()],
     () => following.value && void toBottom()
 );
 watch(
@@ -43,6 +45,18 @@ watch(
 
 function time(iso: string): string {
     return dividerLabel(iso);
+}
+
+/** The details of a reply's stats, for its tooltip: every count, and the wait before the first word. */
+function statsTitle(message: ShownMessage): string {
+    const stats = message.stats;
+    const lines = [time(message.createdAt)];
+    if (message.model) lines.push(t('assistant.conversation.statsModel', { model: message.model }));
+    if (stats?.inputTokens !== undefined) lines.push(t('assistant.conversation.statsInput', { count: stats.inputTokens.toLocaleString() }));
+    if (stats?.outputTokens !== undefined) lines.push(t('assistant.conversation.statsOutput', { count: stats.outputTokens.toLocaleString() }));
+    if (stats?.firstTokenMs !== undefined) lines.push(t('assistant.conversation.statsFirstWord', { time: shortDuration(stats.firstTokenMs) }));
+    if (stats) lines.push(t('assistant.conversation.statsTotal', { time: shortDuration(stats.durationMs) }));
+    return lines.join('\n');
 }
 </script>
 
@@ -64,16 +78,34 @@ function time(iso: string): string {
                         <MarkdownText :text="message.text" />
                     </div>
                 </div>
-                <div v-else class="mb-3" :title="time(message.createdAt)">
+                <div v-else class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                     <MarkdownText :text="message.text" />
+                    <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
+                        <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
+                        <span v-if="message.agent"
+                            ><span v-if="message.agent.icon" class="me-1" aria-hidden="true">{{ message.agent.icon }}</span
+                            >{{ message.agent.name }}</span
+                        >
+                        <span v-if="message.model"><i class="fa-solid fa-microchip me-1" aria-hidden="true"></i>{{ modelName(message.model) }}</span>
+                        <span v-if="message.stats?.outputTokens !== undefined">{{ t('assistant.conversation.statsTokens', { count: shortCount(message.stats.outputTokens) }) }}</span>
+                        <span v-if="message.stats?.tokensPerSecond !== undefined">{{ t('assistant.conversation.statsSpeed', { speed: message.stats.tokensPerSecond.toFixed(1) }) }}</span>
+                        <span v-if="message.stats"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>{{ shortDuration(message.stats.durationMs) }}</span>
+                    </div>
                 </div>
             </template>
 
-            <p v-if="state.sending" class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
-            <div v-else-if="store.unanswered()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
+            <template v-if="state.sending">
+                <div v-if="state.streaming" class="mb-3">
+                    <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
+                    <MarkdownText :text="state.streaming" />
+                    <span class="spinner-grow spinner-sm fg-2" :title="t('assistant.conversation.writing')" aria-hidden="true"></span>
+                </div>
+                <p v-else class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
+            </template>
+            <div v-else-if="state.replyError || store.unanswered()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
                 <span :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>
-                <button type="button" class="btn-outline theme-secondary btn-sm" @click="store.retry()">
+                <button v-if="store.unanswered()" type="button" class="btn-outline theme-secondary btn-sm" @click="store.retry()">
                     <i class="fa-solid fa-rotate-right me-1" aria-hidden="true"></i>{{ t('assistant.conversation.retry') }}
                 </button>
             </div>

@@ -63,7 +63,7 @@ function writeEngines(engines: unknown[], extra: Record<string, unknown> = {}): 
 }
 
 /** An engine model on this test's folder, built as the server builds it: from the config file as it is. `stopOnExit` off by default, as in development. */
-function newModel(stopOnExit = false): EngineModel {
+function newModel(stopOnExit = false, options: { chatIdleMs?: number } = {}): EngineModel {
     const file = path.join(dir, 'config.jsonc');
     // No file: no engines.
     const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {} }, engines: [] };
@@ -72,7 +72,8 @@ function newModel(stopOnExit = false): EngineModel {
         file,
         db,
         logger: createLogger({ console: false }),
-        stopGraceMs: 500
+        stopGraceMs: 500,
+        ...options
     });
     models.push(model);
     return model;
@@ -618,5 +619,85 @@ describe('EngineModel', () => {
         expect(await keyOf(again.importAudio('audio', path.join(dir, 'missing.json')))).toBe('api.engine.importFailed');
         fs.writeFileSync(old, '[]');
         expect(await keyOf(again.importAudio('audio', old))).toBe('api.engine.importFailed');
+    });
+
+    describe('chat', () => {
+        /** Every piece of a reply: the text joined, and the stats. */
+        async function collect(model: EngineModel, ref: string, signal = new AbortController().signal) {
+            let text = '';
+            const deltas: string[] = [];
+            let stats: unknown = null;
+            for await (const piece of model.chat(ref, [{ role: 'user', content: 'Hi' }], signal)) {
+                if ('text' in piece) {
+                    deltas.push(piece.text);
+                    text += piece.text;
+                } else stats = piece.stats;
+            }
+            return { text, deltas, stats };
+        }
+
+        async function running(options: string[] = [], modelOptions: { chatIdleMs?: number } = {}) {
+            const port = await freePort();
+            writeEngines([fake('llama', port, options)], { defaultModel: 'llama/fake-model' });
+            const model = newModel(false, modelOptions);
+            await model.start();
+            await model.startEngine('llama');
+            pids.push((await until(model, 'llama', 'running')).pid!);
+            return model;
+        }
+
+        it("streams a reply word by word, then the engine's counts and the context size", async () => {
+            const model = await running(['--reply', 'One two three.', '--ctx', '32768']);
+            expect(model.defaultModel()).toBe('llama/fake-model');
+            const reply = await collect(model, 'llama/fake-model');
+            expect(reply.deltas).toEqual(['One ', 'two ', 'three.']);
+            expect(reply.stats).toEqual({ inputTokens: 20, outputTokens: 3, tokensPerSecond: 42.5, contextSize: 32768 });
+            expect((await model.log('llama')).text).toContain('chat fake-model: 1 messages');
+        });
+
+        it('gives the counts without a speed when the engine has no timings', async () => {
+            const model = await running(['--reply', 'Hi.', '--no-timings']);
+            expect((await collect(model, 'llama/fake-model')).stats).toEqual({ inputTokens: 20, outputTokens: 1, contextSize: 8192 });
+        });
+
+        it('says why there is no reply: no engine, not running, an unknown model, nothing reachable', async () => {
+            const port = await freePort();
+            writeEngines([fake('llama', port), { id: 'lab', name: 'Lab', kind: 'openai', url: `http://127.0.0.1:${await freePort()}` }]);
+            const model = newModel();
+            await model.start();
+            expect(await keyOf(collect(model, 'nope/x'))).toBe('api.engine.notFound');
+            expect(await keyOf(collect(model, 'llama/fake-model'))).toBe('api.engine.notRunning');
+            expect(await keyOf(collect(model, 'lab/x'))).toBe('api.engine.unreachable');
+
+            await model.startEngine('llama');
+            pids.push((await until(model, 'llama', 'running')).pid!);
+            try {
+                await collect(model, 'llama/missing');
+                expect.unreachable();
+            } catch (error) {
+                expect(error).toBeInstanceOf(AppError);
+                expect((error as AppError).key).toBe('api.engine.replyFailed');
+                expect((error as AppError).params).toEqual({ name: 'Fake llama', reason: 'model not found' });
+            }
+        });
+
+        it("ends quietly when stopped, and cancels the engine's request", async () => {
+            const model = await running(['--reply', 'a b c d e f g h', '--chat-delay', '100']);
+            const controller = new AbortController();
+            const deltas: string[] = [];
+            for await (const piece of model.chat('llama/fake-model', [{ role: 'user', content: 'Hi' }], controller.signal)) {
+                if ('text' in piece) deltas.push(piece.text);
+                if (deltas.length === 2) controller.abort();
+            }
+            expect(deltas).toEqual(['a ', 'b ']);
+            const deadline = Date.now() + 3000;
+            while (!(await model.log('llama')).text.includes('chat cancelled') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+            expect((await model.log('llama')).text).toContain('chat cancelled');
+        });
+
+        it('gives up on an engine that goes quiet', async () => {
+            const model = await running(['--reply', 'a b', '--chat-delay', '1000'], { chatIdleMs: 200 });
+            expect(await keyOf(collect(model, 'llama/fake-model'))).toBe('api.engine.noAnswer');
+        });
     });
 });

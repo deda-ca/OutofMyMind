@@ -10,6 +10,8 @@ import type { LogModule } from '@jarvis/shared';
 /** The HTTP status codes the API returns. */
 export const StatusCode = {
     OK: 200,
+    /** A record was created (or a message sent). */
+    Created: 201,
     /** Validation or malformed request. */
     BadRequest: 400,
     /** Not signed in. */
@@ -30,8 +32,12 @@ export const StatusCode = {
     InsufficientStorage: 507,
     /** Unexpected server error. */
     ServerError: 500,
+    /** A dependency (e.g. an AI engine) answered with an error. */
+    BadGateway: 502,
     /** A dependency (e.g. a device) is unavailable. */
-    ServiceUnavailable: 503
+    ServiceUnavailable: 503,
+    /** A dependency (e.g. an AI engine) did not answer in time. */
+    GatewayTimeout: 504
 } as const;
 
 export type StatusCode = (typeof StatusCode)[keyof typeof StatusCode];

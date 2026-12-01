@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, type Agent } from '@jarvis/api';
+import { agentDraft, createAgentStore, createBody, updateBody, type AgentScreenApi } from '../src/pages/assistant/common/agent.ts';
+
+const agent = (id: number, extra: Partial<Agent> = {}): Agent => ({
+    _id: id,
+    name: `Agent ${id}`,
+    icon: '',
+    description: '',
+    prompt: '',
+    builtIn: false,
+    isDefault: false,
+    createdAt: '2026-11-30T12:00:00.000Z',
+    updatedAt: '2026-11-30T12:00:00.000Z',
+    ...extra
+});
+
+function fakeApi(overrides: Partial<AgentScreenApi> = {}): AgentScreenApi {
+    return {
+        list: vi.fn(async () => ({ sharedPrompt: 'Be brief.', agents: [agent(1, { name: 'Jarvis', builtIn: true, isDefault: true }), agent(2, { name: 'Chef' })] })),
+        create: vi.fn(async () => ({ success: true as const, _id: 3 })),
+        update: vi.fn(async () => ({ success: true as const })),
+        delete: vi.fn(async () => ({ success: true as const })),
+        setDefault: vi.fn(async () => ({ success: true as const })),
+        setSharedPrompt: vi.fn(async () => ({ success: true as const })),
+        ...overrides
+    };
+}
+
+describe('agent drafts', () => {
+    it('edits an agent as text, and sends it trimmed, with the default model left out or cleared', () => {
+        expect(agentDraft()).toEqual({ name: '', icon: '', description: '', prompt: '', model: '' });
+        const draft = { ...agentDraft(agent(2, { model: 'llama/q' })), name: ' Chef ', icon: ' 👨‍🍳 ', prompt: '  keep spaces ' };
+        expect(createBody(draft)).toEqual({ name: 'Chef', icon: '👨‍🍳', description: '', prompt: '  keep spaces ', model: 'llama/q' });
+        expect(createBody({ ...draft, model: '' })).not.toHaveProperty('model');
+        expect(updateBody({ ...draft, model: '' }).model).toBeNull();
+        expect(updateBody(draft).model).toBe('llama/q');
+    });
+});
+
+describe('agent store', () => {
+    it('loads the agents and the shared instructions, and saves those', async () => {
+        const api = fakeApi();
+        const store = createAgentStore(api);
+        await store.load();
+        expect(store.state.agents.map((item) => item.name)).toEqual(['Jarvis', 'Chef']);
+        expect(store.state.sharedPrompt).toBe('Be brief.');
+        expect(await store.saveSharedPrompt('Be kind.')).toBe('');
+        expect(api.setSharedPrompt).toHaveBeenCalledWith('Be kind.');
+        expect(store.state.sharedPrompt).toBe('Be kind.');
+    });
+
+    it('adds and saves agents, reading the list again, and says why one was refused', async () => {
+        const api = fakeApi();
+        const store = createAgentStore(api);
+        expect(await store.save(null, { ...agentDraft(), name: 'Coder' })).toBe('');
+        expect(api.create).toHaveBeenCalledWith({ name: 'Coder', icon: '', description: '', prompt: '' });
+        expect(api.list).toHaveBeenCalledTimes(1);
+        expect(await store.save(2, agentDraft(agent(2, { name: 'Chef' })))).toBe('');
+        expect(api.update).toHaveBeenCalledWith(2, { name: 'Chef', icon: '', description: '', prompt: '', model: null });
+
+        const refused = createAgentStore(fakeApi({ create: vi.fn(async () => Promise.reject(new ApiError(409, 'api.agent.nameTaken', { params: { name: 'Chef' } }))) }));
+        expect(await refused.save(null, { ...agentDraft(), name: 'Chef' })).toBe('There is already an agent named “Chef”.');
+    });
+
+    it('moves the default at once, and deletes', async () => {
+        const api = fakeApi();
+        const store = createAgentStore(api);
+        await store.load();
+        await store.setDefault(2);
+        expect(store.state.agents.map((item) => [item.name, item.isDefault])).toEqual([
+            ['Jarvis', false],
+            ['Chef', true]
+        ]);
+        const blocked = createAgentStore(fakeApi({ delete: vi.fn(async () => Promise.reject(new ApiError(409, 'api.agent.builtIn', { params: { name: 'Jarvis' } }))) }));
+        expect(await blocked.remove(1)).toBe('Jarvis is built in: it can be edited, but not deleted.');
+        expect(await store.remove(2)).toBe('');
+        expect(api.delete).toHaveBeenCalledWith(2);
+    });
+});

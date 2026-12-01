@@ -1,6 +1,7 @@
 /** The Font Awesome icon of each screen (shown in the side menu and on its Overview card), and of a few page parts. */
 export const ICONS = {
     conversation: 'fa-solid fa-comments',
+    agent: 'fa-solid fa-robot',
     skill: 'fa-solid fa-wand-magic-sparkles',
     device: 'fa-solid fa-microchip',
     engine: 'fa-solid fa-brain',

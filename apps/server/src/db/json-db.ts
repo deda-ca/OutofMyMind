@@ -4,6 +4,7 @@ import z from 'zod';
 
 import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
+    AgentSchema,
     AudioPresetSchema,
     ConversationSchema,
     CryptoKeySchema,
@@ -12,6 +13,7 @@ import {
     SessionSchema,
     UserSchema,
     summarizeConversation,
+    type Agent,
     type Conversation,
     type AudioPreset,
     type ConversationChange,
@@ -45,7 +47,9 @@ const DbDataSchema = z.object({
     /** The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md). */
     ai: z
         .object({ engines: z.array(EngineRunSchema), presets: z.array(LlamaPresetStoredSchema).default([]), audioPresets: z.array(AudioPresetSchema).default([]) })
-        .default({ engines: [], presets: [], audioPresets: [] })
+        .default({ engines: [], presets: [], audioPresets: [] }),
+    /** The assistant's agents and the instructions they share (docs/agents.md). `sharedPrompt` is null until first set. */
+    assistant: z.object({ agents: z.array(AgentSchema), sharedPrompt: z.string().nullable() }).default({ agents: [], sharedPrompt: null })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -53,7 +57,7 @@ type DbData = z.infer<typeof DbDataSchema>;
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
-    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] } };
+    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] }, assistant: { agents: [], sharedPrompt: null } };
 }
 
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
@@ -254,8 +258,59 @@ export class JsonDB {
         }
     };
 
-    /** The assistant: conversations, one file each (docs/conversations.md). */
+    /** The assistant: its agents (docs/agents.md), and conversations, one file each (docs/conversations.md). */
     readonly assistant = {
+        agent: {
+            /** Every agent, in no order. */
+            findAll: async (): Promise<Agent[]> => copy(this.current.assistant.agents),
+
+            findOne: async (id: Id): Promise<Agent | null> => copy(this.current.assistant.agents.find((agent) => agent._id === id) ?? null),
+
+            insertOne: async (agent: Agent): Promise<Id> => {
+                if (this.current.assistant.agents.some((item) => item._id === agent._id)) throw new Error(`There is an agent ${agent._id} already.`);
+                await this.update((data) => void data.assistant.agents.push(copy(agent)));
+                return agent._id;
+            },
+
+            /** Changes an agent's fields; `model: null` removes its model. `false` when there is no such agent. */
+            update: async (id: Id, change: Partial<Omit<Agent, '_id' | 'model'>> & { model?: string | null }): Promise<boolean> => {
+                if (!this.current.assistant.agents.some((agent) => agent._id === id)) return false;
+                await this.update((data) => {
+                    const agent = data.assistant.agents.find((item) => item._id === id)!;
+                    const { model, ...rest } = copy(change);
+                    Object.assign(agent, rest);
+                    if (model === null) delete agent.model;
+                    else if (model !== undefined) agent.model = model;
+                });
+                return true;
+            },
+
+            /** Makes one agent the default, and no other. `false` when there is no such agent. */
+            setDefault: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.agents.some((agent) => agent._id === id)) return false;
+                await this.update((data) => {
+                    for (const agent of data.assistant.agents) agent.isDefault = agent._id === id;
+                });
+                return true;
+            },
+
+            /** `false` when there is no such agent. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.agents.some((agent) => agent._id === id)) return false;
+                await this.update((data) => void (data.assistant.agents = data.assistant.agents.filter((agent) => agent._id !== id)));
+                return true;
+            }
+        },
+
+        /** The instructions every agent shares; null until first set. */
+        sharedPrompt: {
+            get: async (): Promise<string | null> => this.current.assistant.sharedPrompt,
+            set: async (text: string): Promise<void> => {
+                if (this.current.assistant.sharedPrompt === text) return;
+                await this.update((data) => void (data.assistant.sharedPrompt = text));
+            }
+        },
+
         conversation: {
             /** Every conversation's summary, in no order. */
             findAllSummaries: async (): Promise<ConversationSummary[]> => copy([...this.summaries.values()]),
@@ -272,11 +327,14 @@ export class JsonDB {
                 return stored._id;
             },
 
-            /** Sets the title, the pin or `updatedAt`; `false` when there is no such conversation. */
+            /** Sets the title, the pin, the model (`null`: none), the agent or `updatedAt`; `false` when there is no such conversation. */
             update: async (id: Id, change: ConversationChange): Promise<boolean> =>
                 this.changeConversation(id, (conversation) => {
                     if (change.title !== undefined) conversation.title = change.title;
                     if (change.pinned !== undefined) conversation.pinned = change.pinned;
+                    if (change.model === null) delete conversation.model;
+                    else if (change.model !== undefined) conversation.model = change.model;
+                    if (change.agent !== undefined) conversation.agent = change.agent;
                     if (change.updatedAt !== undefined) conversation.updatedAt = new Date(change.updatedAt);
                 }),
 

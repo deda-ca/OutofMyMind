@@ -3,7 +3,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { checkAi, engineSpec, engineUrls, loadsOnStartup, parseModels, presetFiles, readAiSettings, resolvePresetPaths, specHash, splitModelRef, withLoadOnStartup } from '../../src/utility/engine.ts';
+import {
+    checkAi,
+    engineErrorText,
+    engineSpec,
+    engineUrls,
+    loadsOnStartup,
+    parseChatChunk,
+    parseContextSize,
+    parseModels,
+    sseData,
+    presetFiles,
+    readAiSettings,
+    resolvePresetPaths,
+    specHash,
+    splitModelRef,
+    withLoadOnStartup
+} from '../../src/utility/engine.ts';
 import { EngineEntrySchema, LlamaPresetUpdateSchema, normalizePreset, type LlamaPresetStored } from '../../src/types/index.ts';
 
 // The engine settings in the config file, and the engine kinds (docs/engines.md).
@@ -319,5 +335,52 @@ describe('llama.cpp preset paths', () => {
         expect(withLoadOnStartup(model('/a', [{ ...on, enabled: false }]), [], true)).toEqual([on]);
         // Off while the shared settings say on: the model's own says false.
         expect(withLoadOnStartup(model('/a'), [on], false)).toEqual([{ key: 'load-on-startup', value: 'false', enabled: true }]);
+    });
+});
+
+describe('chat streams', () => {
+    /** The data of a stream that arrives in these pieces. */
+    async function data(...pieces: (string | Uint8Array)[]): Promise<string[]> {
+        const encoder = new TextEncoder();
+        const body = (async function* () {
+            for (const piece of pieces) yield typeof piece === 'string' ? encoder.encode(piece) : piece;
+        })();
+        const out: string[] = [];
+        for await (const item of sseData(body)) out.push(item);
+        return out;
+    }
+
+    it('reads the data of each event, however the bytes are split', async () => {
+        expect(await data('data: {"a":1}\n\ndata: {"b"', ':2}\n', '\n: comment\n\nevent: x\ndata: one\ndata: two\n\n')).toEqual(['{"a":1}', '{"b":2}', 'one\ntwo']);
+        expect(await data('data: a\r\n\r', '\ndata: [DONE]')).toEqual(['a', '[DONE]']);
+        // A character split across chunks.
+        const bytes = new TextEncoder().encode('data: é\n\n');
+        expect(await data(bytes.slice(0, 7), bytes.slice(7))).toEqual(['é']);
+    });
+
+    it('takes the text of a chunk, and the counts and speed of the last', () => {
+        expect(parseChatChunk({ choices: [{ delta: { content: 'Hi' } }] })).toEqual({ text: 'Hi', stats: null });
+        expect(parseChatChunk({ choices: [{ delta: { reasoning_content: 'hmm' } }] })).toEqual({ text: '', stats: null });
+        expect(
+            parseChatChunk({
+                choices: [],
+                usage: { prompt_tokens: 18, completion_tokens: 8 },
+                timings: { prompt_n: 18, cache_n: 0, predicted_n: 8, predicted_per_second: 58.56 }
+            })
+        ).toEqual({ text: '', stats: { inputTokens: 18, outputTokens: 8, tokensPerSecond: 58.56 } });
+        // Timings only: the prompt is what was read plus what was cached.
+        expect(parseChatChunk({ timings: { prompt_n: 5, cache_n: 100, predicted_n: 3 } }).stats).toEqual({ inputTokens: 105, outputTokens: 3 });
+        expect(parseChatChunk({ usage: null, choices: [{ delta: { content: '' } }] })).toEqual({ text: '', stats: null });
+    });
+
+    it("reads a model's context size, and an engine's error message", () => {
+        expect(parseContextSize({ default_generation_settings: { n_ctx: 262144 } })).toBe(262144);
+        expect(parseContextSize({ n_ctx: 4096 })).toBe(4096);
+        expect(parseContextSize({})).toBeNull();
+        expect(engineErrorText('{"error":{"code":404,"message":"model not found"}}')).toBe('model not found');
+        expect(engineErrorText('{"error":"bad"}')).toBe('bad');
+        expect(engineErrorText('{"detail":"nope"}')).toBe('nope');
+        expect(engineErrorText(' plain text ')).toBe('plain text');
+        expect(engineErrorText('x'.repeat(400))).toHaveLength(300);
     });
 });

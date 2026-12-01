@@ -32,10 +32,18 @@ export default {
             restarting: 'The server is already restarting.',
             wouldNotStart: 'Not restarted: the server would not start with its configuration as it is. {error}'
         },
+        agent: {
+            notFound: 'That agent no longer exists.',
+            nameTaken: 'There is already an agent named “{name}”.',
+            builtIn: '{name} is built in: it can be edited, but not deleted.',
+            isDefault: '{name} is the default agent. Make another one the default first.'
+        },
         conversation: {
             notFound: 'That conversation no longer exists.',
             nothingToRetry: 'There is no message waiting for a reply.',
-            replyFailed: 'Jarvis could not reply. Your message is saved: try again.'
+            replyFailed: 'Jarvis could not reply. Your message is saved: try again.',
+            noModel: 'There is no model to reply with. Choose one below the message box, or set ai.defaultModel in the configuration.',
+            emptyReply: 'The model replied with nothing. Try again, or choose another model.'
         },
         config: {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
@@ -55,7 +63,11 @@ export default {
             modelNotFound: 'There is no model "{name}" in its preset.',
             presetInvalid: 'Not changed ({name}): {reason}',
             importFailed: 'Could not read {file}: {reason}',
-            missingFiles: '{name} was not started: these files don’t exist. {files}. Fix the paths in Models, or turn those models Off.'
+            missingFiles: '{name} was not started: these files don’t exist. {files}. Fix the paths in Models, or turn those models Off.',
+            starting: '{name} is still starting. Try again in a moment.',
+            unreachable: '{name} could not be reached at {url}.',
+            noAnswer: '{name} stopped answering, so the reply was given up.',
+            replyFailed: '{name} could not reply: {reason}'
         }
     },
     nav: {
@@ -67,6 +79,7 @@ export default {
         area: { assistant: 'Assistant', ai: 'AI', system: 'System' },
         item: {
             conversation: 'Conversations',
+            agent: 'Agents',
             skill: 'Skills',
             device: 'Devices',
             overview: 'Overview',
@@ -77,6 +90,7 @@ export default {
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
+            agent: 'Who replies: named instructions, with the instructions they share.',
             skill: 'What Jarvis can do.',
             device: 'The microphones and speakers that reach Jarvis.',
             overview: "The server's status, and a card for each screen.",
@@ -302,7 +316,60 @@ export default {
             messageLabel: 'Message to Jarvis',
             placeholder: 'Message Jarvis…',
             send: 'Send',
-            hint: 'Enter sends, Shift+Enter adds a line.'
+            stop: 'Stop',
+            stopTitle: 'Stop the reply here; what was written is kept',
+            writing: 'Jarvis is writing…',
+            hint: 'Enter sends, Shift+Enter adds a line.',
+            agentLabel: 'Agent',
+            agentTitle: 'The agent that replies in this conversation; choosing one uses its own model',
+            modelLabel: 'Model',
+            modelTitle: 'The model that replies in this conversation',
+            modelNone: 'Choose a model',
+            modelUnlisted: '{name} (not running)',
+            modelLoaded: '{name} (loaded)',
+            modelEngineStatus: '{name} ({status})',
+            statsStopped: 'Stopped',
+            statsTokens: '{count} tokens',
+            statsSpeed: '{speed} tok/s',
+            statsModel: 'Model: {model}',
+            statsInput: 'Read: {count} tokens',
+            statsOutput: 'Written: {count} tokens',
+            statsFirstWord: 'First word after {time}',
+            statsTotal: 'Took {time}',
+            contextLabel: 'Context used',
+            contextShort: '{used} / {size}',
+            contextTitle: 'Context: {used} of {size} tokens used ({percent}%), {left} left'
+        },
+        agent: {
+            new: 'New agent',
+            loading: 'Loading…',
+            shared: 'Shared instructions',
+            sharedHint: 'Sent first in every conversation, before the agent’s own prompt.',
+            sharedSaved: 'Saved.',
+            default: 'Default',
+            builtIn: 'Built in',
+            makeDefault: 'Make default',
+            makeDefaultTitle: 'New conversations start with this agent',
+            edit: 'Edit',
+            newTitle: 'New agent',
+            editTitle: 'Edit {name}',
+            icon: 'Icon',
+            name: 'Name',
+            description: 'Description',
+            descriptionPlaceholder: 'One line: what it is for',
+            model: 'Model',
+            modelDefault: 'The default model',
+            modelDefaultNamed: 'The default model ({name})',
+            modelHint: 'A model picked in a conversation is used instead.',
+            prompt: 'Prompt',
+            promptPlaceholder: 'Its instructions: who it is, and how it answers.',
+            promptHint: 'Placeholders: {{user}} your first name, {{agent}} the agent’s name, {{date}} today, {{time}} the time.',
+            save: 'Save',
+            cancel: 'Cancel',
+            close: 'Close',
+            delete: 'Delete',
+            deleteConfirm: 'Delete the agent “{name}”? Conversations that used it will reply as the default agent.',
+            discard: 'Discard the changes to this agent?'
         }
     },
     ai: {
