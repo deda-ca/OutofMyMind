@@ -43,7 +43,7 @@ sequenceDiagram
 
 - `getUserMedia` with the browser's echo cancellation, noise suppression and gain control on (its defaults), so Jarvis speaking isn't heard back. An `AudioWorklet` down-samples to **16 kHz mono 16-bit** (what every speech-to-text model here wants) and posts **100 ms** at a time; each goes to Jarvis as one binary WebSocket message. Nothing is cut out: silence is sent too, as it is.
 - The microphone needs a secure page, which Jarvis is (HTTPS).
-- `Dictation` (`components/dictation.ts`) holds the microphone, the worklet and the socket. `dictation-text.ts` (`pages/assistant/common/`) puts the words in the text, and follows the cursor and the typing (`addText`, `setPartial`, `moveCursor`, `edited`): plain functions, tested. Play uses `plainSpokenWords` (`components/spoken-words.ts`) to cut the box's text into sentences the way the reader does.
+- `Dictation` (`components/dictation.ts`) holds the microphone, the worklet and the socket. `dictation-text.ts` (`pages/assistant/common/`) puts the words in the text, and follows the cursor and the typing (`addText`, `setPartial`, `moveCursor`, `edited`): plain functions, tested. **The model's pieces go in as it spaced them**: they are often pieces of words (Nemotron: `"ad"`, `"d those two"`), so a space is added only where the words first meet other text (the start, a moved cursor, an edit), after a sentence's end when the next starts with a capital (a model writing in windows), and double spaces are made one. Play uses `plainSpokenWords` (`components/spoken-words.ts`) to cut the box's text into sentences the way the reader does.
 
 ### The socket: `GET /api/v1/assistant/dictation`
 

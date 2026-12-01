@@ -24,6 +24,29 @@ describe('dictation text', () => {
         expect(shown(say(startDictation('Notes:\n', 7), ' first'))).toBe('Notes:\nfirst|');
     });
 
+    it("keeps the model's pieces of words together, as it spaced them", () => {
+        // Nemotron, word for word from a dictation: pieces of words, each with its own spaces.
+        const state = say(startDictation('', 0), 'Okay,', ' ad', 'd those two', ' the to do li', 'st', ', then', ' cance', 'l', ' that.', ' ', ' So', ' it', "'s done.  Next");
+        expect(shown(state)).toBe("Okay, add those two the to do list, then cancel that. So it's done. Next|");
+    });
+
+    it('a model writing in windows gets a space between sentences', () => {
+        expect(shown(say(startDictation('', 0), 'Hello world.', 'How are you?'))).toBe('Hello world. How are you?|');
+        // Not inside a number or after a lower-case piece.
+        expect(shown(say(startDictation('', 0), 'Version 3.', '5 is out'))).toBe('Version 3.5 is out|');
+    });
+
+    it('a space where the words first meet the text, not after', () => {
+        // Dictating after typed text: a space before the first piece, then the pieces as sent.
+        expect(shown(say(startDictation('Note', 4), 'ad', 'd milk'))).toBe('Note add milk|');
+        // After the cursor moves (between sentences: during one, it waits for the end), the next words meet other text again.
+        const state = moveCursor(say(startDictation('', 0), 'One.', ' Two.'), 4);
+        expect(state.joined).toBe(false);
+        expect(shown(say(state, 'and'))).toBe('One. and| Two.');
+        // After typing.
+        expect(shown(say(edited(say(startDictation('', 0), 'Hi'), 'Hi you', 6), 'there'))).toBe('Hi you there|');
+    });
+
     it('shows a partial in place, replaced by the next and taken off by text for good', () => {
         let state = say(startDictation('', 0), 'Hello');
         state = setPartial(state, ' wor');

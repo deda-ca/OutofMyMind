@@ -13,29 +13,43 @@ export interface DictationText {
     midSentence: boolean;
     /** Where the cursor was moved to while a sentence was being said, in the text without the partial; null: none. */
     next: number | null;
+    /**
+     * The next words follow the model's own last words, at the same place: they go in as the model sent them. A model
+     * sends pieces of words ("ad", "d those"), each with its own spaces, so a space added between pieces would split
+     * words. False where the words first meet other text: the start, a moved cursor, an edit.
+     */
+    joined: boolean;
 }
 
 /** Ends a sentence: `.`, `!`, `?` or `…` (perhaps closed by a quote or bracket), or a line end. */
 const SENTENCE_END = /(?:[.!?…]["'”’)\]]*|\n)\s*$/;
 /** Punctuation that follows a word with no space. */
 const CLINGS = /^[.,!?;:…%)\]}'’”]/;
+/** A sentence's end right before, and a new sentence starting: a model that writes in windows may leave out the space. */
+const ENDS_SENTENCE = /[.!?…]["'”’)\]]*$/;
+const STARTS_SENTENCE = /^\p{Lu}/u;
 
 /** Dictation starts with the cursor at `cursor` (clamped to the text). */
 export function startDictation(text: string, cursor: number): DictationText {
-    return { text, at: Math.max(0, Math.min(cursor, text.length)), partial: 0, midSentence: false, next: null };
+    return { text, at: Math.max(0, Math.min(cursor, text.length)), partial: 0, midSentence: false, next: null, joined: false };
 }
 
 /**
- * `words` as they go in at `at` of `text`: a space before them when they follow a word (unless they start with
- * punctuation), none at the start of the text or a line; and a space after them when a word follows. Returns what to
- * insert and how much of it is before `at`'s next position (the space after isn't: the next words go before it).
+ * `words` as they go in at `at` of `text`. No space at the start of the text or a line, or after one (a model's pieces may
+ * both bring one). Where they meet other text (not `joined`): a space before them when they follow a word (unless they
+ * start with punctuation). Following the model's own words (`joined`): as sent, but for a sentence after a sentence's end.
+ * A space after them when a word follows. Returns what to insert and how much of it is before `at`'s next position (the
+ * space after isn't: the next words go before it).
  */
-function spaced(text: string, at: number, words: string): { insert: string; advance: number } {
+function spaced(text: string, at: number, words: string, joined: boolean): { insert: string; advance: number } {
     const before = text[at - 1];
     const after = text[at];
-    let insert = words;
+    // Some models put two spaces after a sentence (Nemotron: "done.  So").
+    let insert = words.replace(/ {2,}/g, ' ');
     if (before === undefined || /\s/.test(before)) insert = insert.replace(/^[ \t]+/, '');
-    else if (!/^\s/.test(insert) && !CLINGS.test(insert)) insert = ` ${insert}`;
+    else if (joined) {
+        if (STARTS_SENTENCE.test(insert) && ENDS_SENTENCE.test(text.slice(0, at))) insert = ` ${insert}`;
+    } else if (!/^\s/.test(insert) && !CLINGS.test(insert)) insert = ` ${insert}`;
     const advance = insert.length;
     if (after !== undefined && !/\s/.test(after) && insert !== '' && !/\s$/.test(insert) && !CLINGS.test(after)) insert += ' ';
     return { insert, advance };
@@ -53,7 +67,7 @@ function settled(state: DictationText): DictationText {
  */
 export function addText(state: DictationText, words: string): DictationText {
     const base = settled(state);
-    const { insert, advance } = spaced(base.text, base.at, words);
+    const { insert, advance } = spaced(base.text, base.at, words, base.joined);
     if (insert === '') return base;
     const text = base.text.slice(0, base.at) + insert + base.text.slice(base.at);
     let next = base.next;
@@ -61,15 +75,15 @@ export function addText(state: DictationText, words: string): DictationText {
     if (next !== null && next >= base.at) next += insert.length;
     const at = base.at + advance;
     const ended = SENTENCE_END.test(words);
-    if (ended && next !== null) return { text, at: next, partial: 0, midSentence: false, next: null };
-    return { text, at, partial: 0, midSentence: !ended, next };
+    if (ended && next !== null) return { text, at: next, partial: 0, midSentence: false, next: null, joined: false };
+    return { text, at, partial: 0, midSentence: !ended, next, joined: true };
 }
 
 /** The words after those, not settled yet: shown at `at`, in place of the last partial (empty: none). */
 export function setPartial(state: DictationText, words: string): DictationText {
     const base = settled(state);
     if (words.trim() === '') return base;
-    const { insert } = spaced(base.text, base.at, words);
+    const { insert } = spaced(base.text, base.at, words, base.joined);
     return { ...base, text: base.text.slice(0, base.at) + insert + base.text.slice(base.at), partial: insert.length };
 }
 
@@ -84,7 +98,8 @@ export function moveCursor(state: DictationText, cursor: number): DictationText 
     const place = Math.max(0, cursor > end ? cursor - state.partial : cursor);
     if (!state.midSentence) {
         const base = settled(state);
-        return { ...base, at: Math.min(place, base.text.length), next: null };
+        const at = Math.min(place, base.text.length);
+        return { ...base, at, next: null, joined: base.joined && at === base.at };
     }
     return { ...state, next: place };
 }
@@ -115,7 +130,7 @@ export function edited(state: DictationText, text: string, cursor: number): Dict
         next = text.slice(0, partialAt) + text.slice(partialAt + state.partial);
         if (place > partialAt) place = Math.max(partialAt, place - state.partial);
     }
-    return { text: next, at: Math.max(0, Math.min(place, next.length)), partial: 0, midSentence: false, next: null };
+    return { text: next, at: Math.max(0, Math.min(place, next.length)), partial: 0, midSentence: false, next: null, joined: false };
 }
 
 /** Where the textarea's cursor goes after a change: after the words, or where the user moved it while it waits there. */
