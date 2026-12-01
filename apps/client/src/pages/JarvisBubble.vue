@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Id } from '@jarvis/api';
 import { api } from '../api/index.ts';
@@ -13,14 +13,15 @@ import { t } from '../i18n/index.ts';
 import { currentScreen, screenLine } from '../screen.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
-import { addText, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
+import { addText, caret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
 
 /**
  * The Jarvis bubble (docs/bubble.md): one round button over every screen, dragged anywhere and kept there on this device.
- * Tap it and talk: what is heard shows beside it, and when you stop talking it is sent, with what the screen shows and
- * what is selected (`screen.ts`), to the conversation open last (`conversations.ts`, shared with Conversations). The reply
- * is said aloud when the speaker is on. Tap it while Jarvis writes or speaks to stop. The small button on it opens a
- * panel: the last messages, a box to type in, the speaker, and New.
+ * Tap it and talk: its panel opens and what is heard is written in the panel's box, however long you pause, and sent only
+ * when you say so (Send, Enter, or the bubble tapped again), with what the screen shows and what is selected
+ * (`screen.ts`), to the conversation open last (`conversations.ts`, shared with Conversations). The reply is said aloud
+ * when the speaker is on, and then it listens again. Tap it while Jarvis writes or speaks to stop. The small button on
+ * it opens the panel: the last messages, the box, the speaker, and New.
  */
 const store = useConversations();
 const state = store.state;
@@ -98,31 +99,28 @@ const speaking = computed(() => typeof reader.key.value === 'string' && reader.k
 const canListen = computed(() => voice.listener() !== null);
 const canSpeak = computed(() => voice.speaker() !== null);
 
-/** What was heard while it listens: the settled words, then the ones still coming. */
-const heard = shallowRef<DictationText>(startDictation('', 0));
-/** The recordings of what is being said, sent with it. */
-let dictations: Id[] = [];
-/** Stop was asked so the words could be sent: send them when the last ones are in. */
-let sendWhenDone = false;
+/** Where the dictated words go in the box; null when not listening. */
+let dictated: DictationText | null = null;
+/** The recordings of what is in the box, sent with it. */
+let draftDictations: Id[] = [];
 const micError = ref('');
 
 const dictation = new Dictation(
     { open: () => api.dictation.open() },
     {
-        ready: (id) => dictations.push(id),
+        ready: (id) => draftDictations.push(id),
         text: (text) => {
-            heard.value = addText(heard.value, text);
-            quietSoon();
+            if (dictated) showDictated(addText(dictated, text));
+            idleSoon();
         },
         partial: (text) => {
-            heard.value = setPartial(heard.value, text);
-            quietSoon();
+            if (dictated) showDictated(setPartial(dictated, text));
+            idleSoon();
         },
         ended: (error) => {
-            clearQuiet();
+            clearIdle();
+            dictated = null;
             micError.value = error ?? '';
-            if (sendWhenDone && !error) void sendHeard();
-            sendWhenDone = false;
         }
     }
 );
@@ -155,47 +153,76 @@ const PHASE_LABEL = computed(() => {
     }
 });
 
-// ------------------------------------------------------------------ listening: sent when you stop talking
+// ------------------------------------------------------------------ listening: into the box, sent when you say so
 
-/** Quiet this long after the last words: what was said is sent. */
-const QUIET_MS = 1600;
-/** Nothing said this long after the tap: it stops listening. */
-const NOTHING_MS = 10_000;
-let quietTimer: ReturnType<typeof setTimeout> | null = null;
+/** No words this long: the microphone stops, and what was said stays in the box. */
+const IDLE_MS = 60_000;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-function clearQuiet(): void {
-    if (quietTimer) clearTimeout(quietTimer);
-    quietTimer = null;
+function clearIdle(): void {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = null;
 }
 
-/** Words came: once they stop for `QUIET_MS` (and none are still being settled), it is sent. */
-function quietSoon(): void {
-    clearQuiet();
-    quietTimer = setTimeout(() => {
-        if (heard.value.partial > 0) return quietSoon();
-        if (heard.value.text.trim()) finishListening();
-    }, QUIET_MS);
+function idleSoon(): void {
+    clearIdle();
+    idleTimer = setTimeout(() => dictation.stop(), IDLE_MS);
 }
 
-function startListening(): void {
+/** Opens the panel and listens into its box, at the cursor (or the end). */
+async function startListening(): Promise<void> {
     micError.value = '';
-    heard.value = startDictation('', 0);
-    dictations = [];
-    sendWhenDone = false;
-    clearQuiet();
-    quietTimer = setTimeout(() => dictation.cancel(), NOTHING_MS);
+    panelOpen.value = true;
+    await ensureConversation();
+    await nextTick();
+    const element = box.value;
+    dictated = startDictation(draft.value, element && document.activeElement === element ? element.selectionEnd : draft.value.length);
+    element?.focus();
+    idleSoon();
     void dictation.start();
 }
 
-/** Stops listening and sends what was heard, once the last words are in. */
-function finishListening(): void {
-    clearQuiet();
-    if (!heard.value.text.trim()) return dictation.cancel();
-    sendWhenDone = true;
+/** Stops listening; the words still on their way go in the box. */
+function stopListening(): void {
+    clearIdle();
     dictation.stop();
 }
 
-/** The bubble was tapped (or pressed with a key): talk, send now, or stop Jarvis. */
+/** The box with the dictated words, and the cursor after them (or where it was moved to). */
+function showDictated(next: DictationText): void {
+    dictated = next;
+    draft.value = next.text;
+    void nextTick(() => {
+        const at = caret(next);
+        box.value?.setSelectionRange(at, at);
+    });
+}
+
+/** Typed in while listening: what is said next goes at the cursor (`edited`). */
+function onInput(): void {
+    const element = box.value;
+    if (!dictated || !element) return;
+    dictated = edited(dictated, element.value, element.selectionEnd);
+    if (dictated.text === element.value) return;
+    const { text, at } = dictated;
+    draft.value = text;
+    void nextTick(() => box.value?.setSelectionRange(at, at));
+}
+
+/** The cursor moved (a click, an arrow key) while listening. */
+function onCursor(): void {
+    if (dictated && box.value) dictated = moveCursor(dictated, box.value.selectionStart);
+}
+
+/** The panel's microphone: listen, or stop (keeping the words). */
+function toggleMic(): void {
+    reader.unlock();
+    relisten = false;
+    if (listening.value) return stopListening();
+    void startListening();
+}
+
+/** The bubble was tapped (or pressed with a key): talk, send what is in the box, or stop Jarvis. */
 function tap(): void {
     if (dragged) {
         dragged = false;
@@ -203,16 +230,17 @@ function tap(): void {
     }
     // A tap: the moment the browser lets sound start, for the reply said later.
     reader.unlock();
-    if (listening.value) return finishListening();
+    if (listening.value) return sendDraft();
     if (state.sending || speaking.value) return stopJarvis();
     if (!canListen.value) {
         panelOpen.value = true;
         return void nextTick(() => box.value?.focus());
     }
-    startListening();
+    void startListening();
 }
 
 function stopJarvis(): void {
+    relisten = false;
     if (speaking.value) reader.stop();
     if (state.sending) void store.stop();
 }
@@ -230,17 +258,46 @@ function source(): ReadSource {
     };
 }
 
-async function sendHeard(): Promise<void> {
-    const text = heard.value.text.trim();
-    const spoken = dictations;
-    heard.value = startDictation('', 0);
-    dictations = [];
-    if (text) await send(text, spoken);
+// After a message sent by voice it listens again, once the reply is written and said (so it doesn't hear Jarvis).
+/** Listen again when Jarvis is done. Stopping Jarvis, closing the panel or the microphone button cancels it. */
+let relisten = false;
+/** A send is under way (from before the reply starts to after it ends). */
+let inFlight = false;
+
+function maybeRelisten(): void {
+    if (!relisten || inFlight || phase.value !== 'idle') return;
+    relisten = false;
+    if (panelOpen.value && canListen.value) void startListening();
+}
+watch(phase, maybeRelisten);
+
+/** Sends what is in the box (Send, Enter, or the bubble tapped while listening); what is still being said isn't waited for. */
+function sendDraft(): void {
+    const text = draft.value.trim();
+    if (!text || state.sending) return;
+    reader.unlock();
+    relisten = listening.value;
+    clearIdle();
+    dictation.cancel();
+    dictated = null;
+    const spoken = draftDictations;
+    draftDictations = [];
+    draft.value = '';
+    void send(text, spoken);
 }
 
-/** Sends to the conversation open last, with the screen; what couldn't be sent goes in the panel's box. */
-async function send(text: string, spoken: Id[] = []): Promise<void> {
-    if (state.sending) return;
+/** Sends to the conversation open last, with the screen; what couldn't be sent goes back in the panel's box. */
+async function send(text: string, spoken: Id[]): Promise<void> {
+    inFlight = true;
+    try {
+        await sendNow(text, spoken);
+    } finally {
+        inFlight = false;
+    }
+    maybeRelisten();
+}
+
+async function sendNow(text: string, spoken: Id[]): Promise<void> {
     await ensureConversation();
     if (speaking.value) reader.stop();
     const feed = state.speak && canSpeak.value ? reader.follow(source()) : null;
@@ -255,7 +312,9 @@ async function send(text: string, spoken: Id[] = []): Promise<void> {
     });
     feed?.end();
     if (!result.sent) {
-        draft.value = text;
+        relisten = false;
+        if (!draft.value) draft.value = text;
+        draftDictations = [...spoken, ...draftDictations];
         panelOpen.value = true;
     }
 }
@@ -264,7 +323,7 @@ async function send(text: string, spoken: Id[] = []): Promise<void> {
 
 const panelOpen = ref(false);
 const draft = ref('');
-const box = useTemplateRef<HTMLInputElement>('box');
+const box = useTemplateRef<HTMLTextAreaElement>('box');
 /** The last few messages, as the panel shows them. */
 const recent = computed(() => state.messages.slice(-4));
 const screenNow = computed(() => currentScreen());
@@ -279,19 +338,25 @@ const conversationRoute = computed(() => (state.conversation ? { name: 'assistan
 const errors = computed(() => [state.error, state.replyError, state.speechError, micError.value].filter(Boolean));
 
 async function togglePanel(): Promise<void> {
-    panelOpen.value = !panelOpen.value;
-    if (!panelOpen.value) return;
+    if (panelOpen.value) return closePanel();
+    panelOpen.value = true;
     await ensureConversation();
     await nextTick();
     box.value?.focus();
 }
 
-function sendDraft(): void {
-    const text = draft.value.trim();
-    if (!text || state.sending) return;
-    reader.unlock();
-    draft.value = '';
-    void send(text);
+/** Closing the panel stops listening; what was said stays in the box. */
+function closePanel(): void {
+    relisten = false;
+    stopListening();
+    panelOpen.value = false;
+}
+
+function onBoxKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendDraft();
+    }
 }
 
 /** New: a new conversation, here and in Conversations. */
@@ -306,17 +371,22 @@ function toggleSpeak(): void {
     if (!state.speak && speaking.value) reader.stop();
 }
 
-/** Beside the bubble while the panel is closed: what it heard, or the reply as it comes. */
+/** Beside the bubble while the panel is closed: the reply as it comes. */
 const caption = computed(() => {
     if (panelOpen.value) return '';
-    if (phase.value === 'listening') return heard.value.text.trim() || t('ui.bubble.listening');
     if (phase.value === 'thinking') return t('ui.bubble.thinking');
     if (phase.value === 'writing') return state.streaming.length > 160 ? `…${state.streaming.slice(-160)}` : state.streaming;
     return micError.value || '';
 });
 
 function onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && panelOpen.value) panelOpen.value = false;
+    if (event.key !== 'Escape' || !panelOpen.value) return;
+    // Esc stops listening first (the words stay), then closes the panel.
+    if (listening.value) {
+        relisten = false;
+        return stopListening();
+    }
+    closePanel();
 }
 
 onMounted(() => {
@@ -327,7 +397,7 @@ onMounted(() => {
 onUnmounted(() => {
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeydown);
-    clearQuiet();
+    clearIdle();
     dictation.cancel();
 });
 </script>
@@ -397,11 +467,38 @@ onUnmounted(() => {
             <div v-if="screenNow" class="text-xs fg-2 text-truncate mb-1" :title="t('ui.bubble.screenTitle')">
                 <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(screenNow) }}
             </div>
-            <form class="d-flex gap-1" @submit.prevent="sendDraft">
-                <input ref="box" v-model="draft" class="form-control form-control-sm" maxlength="32000" :placeholder="t('ui.bubble.placeholder')" :aria-label="t('ui.bubble.placeholder')" />
-                <button type="submit" class="btn-solid theme-primary btn-sm btn-icon" :disabled="!draft.trim() || state.sending" :title="t('ui.bubble.send')" :aria-label="t('ui.bubble.send')">
-                    <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
-                </button>
+            <form class="d-flex gap-1 align-items-end" @submit.prevent="sendDraft">
+                <textarea
+                    ref="box"
+                    v-model="draft"
+                    class="form-control form-control-sm bubble-box"
+                    :class="{ 'is-listening': listening }"
+                    rows="3"
+                    maxlength="32000"
+                    :placeholder="listening ? t('ui.bubble.placeholderListening') : t('ui.bubble.placeholder')"
+                    :aria-label="t('ui.bubble.placeholder')"
+                    @input="onInput"
+                    @keydown="onBoxKeydown"
+                    @keyup="onCursor"
+                    @pointerup="onCursor"
+                ></textarea>
+                <div class="d-flex flex-column gap-1">
+                    <button
+                        v-if="canListen || listening"
+                        type="button"
+                        class="btn-sm btn-icon"
+                        :class="listening ? 'btn-solid theme-danger' : 'btn-text'"
+                        :aria-pressed="listening"
+                        :title="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
+                        :aria-label="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
+                        @click="toggleMic"
+                    >
+                        <i class="fa-solid" :class="dictation.state.value === 'starting' || dictation.state.value === 'finishing' ? 'fa-spinner fa-spin' : 'fa-microphone'" aria-hidden="true"></i>
+                    </button>
+                    <button type="submit" class="btn-solid theme-primary btn-sm btn-icon" :disabled="!draft.trim() || state.sending" :title="t('ui.bubble.send')" :aria-label="t('ui.bubble.send')">
+                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                    </button>
+                </div>
             </form>
         </div>
     </aside>
@@ -478,6 +575,14 @@ onUnmounted(() => {
     z-index: 1030;
     width: min(24rem, calc(100vw - 24px));
     max-height: min(32rem, 70vh);
+}
+
+.bubble-box {
+    resize: none;
+}
+
+.bubble-box.is-listening {
+    border-color: var(--bs-danger-border);
 }
 
 .bubble-messages {

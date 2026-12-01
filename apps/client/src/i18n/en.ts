@@ -175,9 +175,9 @@ export default {
         placeholder: { lead: 'This screen is not built yet.' },
         notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to Jarvis' },
         bubble: {
-            talk: 'Talk to Jarvis: tap, then speak (drag to move)',
+            talk: 'Talk to Jarvis: tap, then speak; it is sent when you tap again or press Send (drag to move)',
             open: 'Jarvis: no listening model is set, so type instead (drag to move)',
-            listening: 'Listening… tap to send now',
+            listening: 'Listening… tap to send what is in the box',
             thinking: 'Thinking…',
             stopReply: 'Stop the reply',
             stopSpeaking: 'Stop speaking',
@@ -193,6 +193,9 @@ export default {
             empty: 'Say or type something. Jarvis sees what is on the screen and what is selected.',
             screenTitle: 'Sent with your message: this screen, and what is selected',
             placeholder: 'Ask Jarvis…',
+            placeholderListening: 'Listening… take your time, then Send',
+            micStart: 'Speak into the box',
+            micStop: 'Stop listening (what you said stays in the box)',
             send: 'Send'
         },
         readAloudBar: {
