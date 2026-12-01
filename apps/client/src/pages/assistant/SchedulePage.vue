@@ -90,6 +90,9 @@ function lastLine(item: Schedule): string {
 
 <template>
     <PageHeader :title="t('menu.item.schedule')" :icon="ICONS.schedule">
+        <RouterLink :to="{ name: 'assistant-schedule-timers' }" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('assistant.schedule.boardTitle')">
+            <i class="fa-solid fa-tablet-screen-button me-1" aria-hidden="true"></i>{{ t('assistant.schedule.board') }}
+        </RouterLink>
         <RouterLink :to="{ name: 'system-config', query: { focus: 'schedule' } }" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('assistant.schedule.settingsTitle')">
             <i class="fa-solid fa-gear me-1" aria-hidden="true"></i>{{ t('assistant.schedule.settings') }}
         </RouterLink>

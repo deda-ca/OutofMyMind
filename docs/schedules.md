@@ -33,7 +33,7 @@ Timers behave differently enough that it's worth asking whether they are their o
 - **What is theirs is small**: a duration instead of a time, **pause**, **resume** and **add time**, and being shown counting down. Those are a few fields and three operations on the same record (`duration`, `pausedLeft`), and a section of the screen.
 - A finished timer and a ringing alarm are the same thing to stop ("stop", ⏹ Stop, the screen's button), so they should be one thing underneath.
 
-The screen shows them apart: **Timers** at the top with their countdowns (what a tablet will show big), then **Alarms**, then **Reminders and tasks**.
+The screen shows them apart: **Timers** at the top with their countdowns (shown big on [the timer board](#the-timer-board)), then **Alarms**, then **Reminders and tasks**.
 
 ## What v1 did, and what changes
 
@@ -156,6 +156,29 @@ A built-in provider, **⏰ Schedule** (`schedule`):
 - Timers count down live, from `next` (no polling needed for that; the list itself reloads every 10 seconds).
 - A row opens its details: the message or instructions, how it's sent, where it was made (a link to the conversation), a task's conversation (its runs), the last result.
 - **Pause / Resume**, **Run now** (goes off now, as if due; its next time doesn't move), **Delete**; a timer's **+1 min**.
+- **Timer board** (in the title bar) opens the timer board.
+
+### The timer board
+
+`/assistant/schedule/timers` (`TimerBoardPage.vue`): the timers counting down, as big as the screen allows, for a screen left open (a kitchen tablet). It is the whole window, with no side menu: a route of its own beside the app's layout, signed in like the rest.
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ ← Schedules                                    18:42   ⛶ │
+│ ┌──────────────────────────┐ ┌──────────────────────────┐ │
+│ │      Turn off the oven   │ │           Tea            │ │
+│ │         03:42            │ │          1:10            │ │
+│ │        of 5:00           │ │         Paused           │ │
+│ │  ▓▓▓▓▓▓▓▓░░░░░░░░░░░░░   │ │  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░   │ │
+│ │    [⏸] [+1 min] [🗑]     │ │    [▶] [+1 min] [🗑]     │ │
+│ └──────────────────────────┘ └──────────────────────────┘ │
+└───────────────────────────────────────────────────────────┘
+```
+
+- **What it shows**: running and paused timers, soonest first, and one that has run out while it rings or is snoozed (at 0:00, marked so). No timers: the time of day, big. Alarms and reminders aren't on it, but they ring and pop up here as on any Jarvis screen: the page runs the alerts and `AlertStack` itself (`startAlerts` is counted, so the stream stays open going between the board and the app).
+- **Size**: one timer fills the screen; more are laid out in the columns that make each card biggest for the window (`boardColumns` in `common/schedule.ts`: two side by side on a wide screen, one above the other on a tall one). The text is sized from its card (CSS container units).
+- **Kept awake**: it holds a screen wake lock (`navigator.wakeLock`, on HTTPS), asked again when the tab comes back; **⛶** puts the page full screen, where the browser allows it.
+- Each timer has **Pause / Resume**, **+1 min** and **Delete**, big enough to touch; a ringing or snoozed one only **Delete** (⏹ Stop is on its pop-up). It reloads when the event stream says the schedules or notifications changed, and every 10 seconds.
 
 ## Code
 
@@ -171,6 +194,7 @@ A built-in provider, **⏰ Schedule** (`schedule`):
 | Settings                                                    | `schedule.ring.every`, `.times` in the config file                                                                              |
 | Log module                                                  | `'Schedule'` in `LOG_MODULES`                                                                                                   |
 | API client, screen                                          | `api.schedule.*`; `apps/client/src/pages/assistant/SchedulePage.vue`                                                            |
+| Timer board                                                 | `apps/client/src/pages/assistant/TimerBoardPage.vue`; `boardTimers`, `boardColumns` in `pages/assistant/common/schedule.ts`     |
 
 ### Routes (area `assistant`, domain `schedule`, on the `authed` router)
 
@@ -205,7 +229,7 @@ Every timer and alarm, and a reminder or task sent until ✓ Got it, has a **�
 
 ## Later
 
-- **To do: a tablet view**: the timers counting down, big, on a screen left open (a kitchen tablet). With routes, "the screen if I'm at one, else my phone" ([Notifications → Later](notifications.md#later)).
+- **Routes**: "the screen if I'm at one, else my phone" ([Notifications → Later](notifications.md#later)), for a timer board left open.
 - **Time zones**: a schedule in another zone ("9am Paris time"); this release uses the server's.
 - **The calendar**: schedules from calendar events ("remind me 30 minutes before each meeting").
 - **Conditions**: a task that notifies only when something changed since its last run, by keeping a note between runs.

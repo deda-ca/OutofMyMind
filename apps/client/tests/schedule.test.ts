@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Schedule } from '@jarvis/api';
 
-import { clockText, groups, isDone, progress, timeLeft } from '../src/pages/assistant/common/schedule.ts';
+import { boardColumns, boardTimers, clockText, groups, isDone, progress, timeLeft } from '../src/pages/assistant/common/schedule.ts';
 
 // The Schedules screen's helpers (docs/schedules.md): the groups, a timer's countdown and its bar.
 
@@ -58,5 +58,26 @@ describe('schedule helpers', () => {
         expect(isDone(schedule({ next: null }))).toBe(true);
         expect(isDone(schedule({ next: null, pausedLeft: 1000 }))).toBe(false);
         expect(isDone(schedule())).toBe(false);
+    });
+
+    it('shows on the timer board running and paused timers, and one run out only while it rings or is snoozed', () => {
+        const list = [
+            schedule({ _id: 1 }),
+            schedule({ _id: 2, next: null, pausedLeft: 1000 }),
+            schedule({ _id: 3, next: null }),
+            schedule({ _id: 4, next: null, ringing: { notificationId: 9, status: 'waiting' } }),
+            schedule({ _id: 5, next: null, ringing: { notificationId: 10, status: 'snoozed' } }),
+            schedule({ _id: 6, kind: 'alarm' })
+        ];
+        expect(boardTimers(list).map((item) => item._id)).toEqual([1, 2, 4, 5]);
+    });
+
+    it('lays the board out in the columns that make the cards biggest', () => {
+        expect(boardColumns(0, 1280, 800)).toBe(1);
+        expect(boardColumns(1, 1280, 800)).toBe(1);
+        expect(boardColumns(2, 1280, 800)).toBe(2);
+        expect(boardColumns(2, 800, 1280)).toBe(1);
+        expect(boardColumns(4, 1280, 800)).toBe(2);
+        expect(boardColumns(6, 1280, 800)).toBe(3);
     });
 });

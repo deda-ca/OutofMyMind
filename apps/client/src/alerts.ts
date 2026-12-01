@@ -261,9 +261,15 @@ watch(screenSettings, (value) => {
 // ------------------------------------------------------------------ the stream
 
 let abort: AbortController | null = null;
+/** How many layouts want the stream (the app, the timer board): it stays open from one to the other. */
+let users = 0;
 
-/** Opens the stream and keeps it open (reconnecting, after a growing wait on failures) until `stopAlerts`. */
+/**
+ * Opens the stream and keeps it open (reconnecting, after a growing wait on failures) until every `startAlerts` has had
+ * its `stopAlerts`. Counted, so going from one layout to another keeps it open whichever runs first.
+ */
 export function startAlerts(): void {
+    users++;
     if (abort) return;
     const controller = new AbortController();
     abort = controller;
@@ -300,6 +306,8 @@ export function startAlerts(): void {
 
 /** Closes the stream and silences everything: signing out. */
 export function stopAlerts(): void {
+    users = Math.max(0, users - 1);
+    if (users > 0) return;
     abort?.abort();
     abort = null;
     alerts.list = [];

@@ -57,3 +57,35 @@ export function progress(schedule: Schedule, now: number = Date.now()): number {
 export function isDone(schedule: Schedule): boolean {
     return schedule.next === null && schedule.pausedLeft === null;
 }
+
+// ------------------------------------------------------------------ the timer board
+
+/**
+ * The timers the timer board shows (a tablet left open): running and paused ones, and one that has run out while it
+ * rings or is snoozed. In the list's order: soonest first, paused after.
+ */
+export function boardTimers(schedules: Schedule[]): Schedule[] {
+    return schedules.filter((item) => item.kind === 'timer' && (!isDone(item) || item.ringing !== null));
+}
+
+/** The shape a timer's card reads best in (width / height), for laying out the board. */
+const CARD_RATIO = 1.6;
+
+/**
+ * How many columns lay `count` cards out biggest on a `width` × `height` board: the one whose cells hold the largest
+ * card of that shape. One timer fills the screen; two sit side by side on a wide screen, one above the other on a tall one.
+ */
+export function boardColumns(count: number, width: number, height: number): number {
+    let best = 1;
+    let bestWidth = 0;
+    for (let columns = 1; columns <= Math.max(1, count); columns++) {
+        const rows = Math.ceil(count / columns);
+        const cardWidth = Math.min(width / columns, (height / rows) * CARD_RATIO);
+        // On a tie (within half a pixel), more columns: the same card, in taller cells.
+        if (cardWidth > bestWidth - 0.5) {
+            best = columns;
+            bestWidth = cardWidth;
+        }
+    }
+    return best;
+}

@@ -70,6 +70,13 @@ export const router = createRouter({
                 )
             ]
         },
+        {
+            // The timer board (docs/schedules.md): the timers, big, for a screen left open. The whole window, no menu.
+            path: '/assistant/schedule/timers',
+            name: 'assistant-schedule-timers',
+            component: () => import('./pages/assistant/TimerBoardPage.vue'),
+            meta: { signedIn: true, title: 'assistant.schedule.board' }
+        },
         { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage }
     ],
     scrollBehavior: () => ({ top: 0 })
