@@ -1,6 +1,6 @@
 # The Jarvis bubble
 
-> **Status: designed (2026-12-01); step 1 built.** [Step 1](#step-1-the-screen-on-a-message), the screen sent with a message and read by the model, is in place. The bubble itself, selecting on the To-do screen, screen actions and hands-free listening come next, in [the order below](#order-of-work).
+> **Status: steps 1 and 2 built (2026-12-01).** The screen sent with a message and read by the model ([step 1](#step-1-the-screen-on-a-message)), and the bubble with selecting on the To-do screen ([step 2](#step-2-the-bubble-and-selecting)), are in place. Screen actions and hands-free listening come next, in [the order below](#order-of-work).
 
 Jarvis is meant to be used by voice, **while you look at what it is doing**. Today talking to it means going to Conversations, and Jarvis can't see what you have open. The bubble fixes both: **one bubble on every screen** that you talk to, and every message it sends says **what is on the screen and what is selected**, so "add this note to it", "mark it done" or "move it to Work" mean the to-do you picked. Jarvis does it with the tools it already has, and the screen updates as it does (the event stream), so you see it happen.
 
@@ -10,8 +10,8 @@ Every app added later (notes, a calendar…) joins the same way: it says what it
 
 - **One bubble, everywhere.** A round button floating over every screen of the app (in `AppLayout`, as the [floating player](read-aloud.md#the-floating-player) is). **Drag it** anywhere; where it was left is **remembered on that device** (in the browser), so a tablet and a desktop each keep their own.
 - **It holds the voice both ways**: the microphone (with the recording kept, as [dictation](dictation.md) does) and the speaker (the reply read aloud, through [the app's one reader](read-aloud.md#one-reader-for-the-app)). It shows what it is doing: idle, listening (with the words as they are heard), thinking, speaking.
-- **Tap to talk** (or a key), then speak: it sends when you stop talking, and stays open a moment for a follow-up. Tap it while it speaks to stop it.
-- **Open it** for a small panel: the last few messages of the conversation, a text box for when you'd rather type, and **New** to start another conversation.
+- **Tap to talk**, then speak: what it hears shows beside it, and it sends when you stop talking (1.6 s of quiet), or at once when you tap it again. Nothing said in 10 s: it stops listening. Tap it while Jarvis writes or speaks to stop it. Without a listening model, a tap opens the panel to type instead.
+- **Its small 💬 button** opens a panel beside it: the conversation's name (a link to it in Conversations), the speaker (replies spoken or not: the same choice as Conversations' speaker button), **New**, the last few messages with the reply as it comes, what the next message will carry (📍), and a box to type in. Esc closes it.
 - **It talks into the last conversation you had open.** No conversation of its own and nothing per day: whatever conversation was last opened (in Conversations or in the bubble) is the one it writes to, so everything said in the bubble is in that conversation's transcript too, with its tools, recordings and stats. **New** in the bubble (or in Conversations) starts a fresh one, which becomes the bubble's. Remembered on the device, like the conversation Conversations reopens.
 - **Each message carries the screen**: which app and screen, what is selected, and a short text of what is shown ([step 1](#step-1-the-screen-on-a-message)). The transcript shows it on the message as a small line, "📍 To-do › Home · Buy milk".
 
@@ -19,9 +19,9 @@ Every app added later (notes, a calendar…) joins the same way: it says what it
 
 To say "this", a screen needs a selection. On the To-do screen (and every app after it):
 
-- **Clicking a row selects it** (highlighted). Clicking it again, or Esc, clears it.
-- **A pencil button on the row edits it** (opens the to-do dialog), instead of the click doing it. The tick box still ticks at once.
-- **An open dialog counts as the selection**: talking while a to-do is open is about that to-do.
+- **Clicking a row selects it** (highlighted and outlined). Clicking it again, or Esc, clears it; opening another list clears it too.
+- **A pencil button on the row edits it** (opens the to-do dialog), instead of the click doing it; a double click still opens it. The pencil shows on hover or when the row is selected (always on a touch screen). The tick box still ticks at once.
+- **Opening a to-do selects it**: talking while it is open is about that to-do.
 - The selection is the page's own; the bubble only reads it when it sends.
 
 ## How it works
@@ -73,10 +73,29 @@ Only the **latest** message's screen is given in full. Earlier messages keep a s
 
 A scheduled task's run sends no screen. Nothing is added to the system prompt: the block explains itself, and only messages with a screen pay for it.
 
+## Step 2: the bubble and selecting
+
+**Built.**
+
+| Piece                            | What                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/conversations.ts`           | The app's one conversation store (`useConversations()`), moved out of the Conversations page so the bubble shares it; the last conversation (`lastConversation`, `jarvis.conversation` in the browser), and `ensureConversation()`: before the bubble's first send, opens the last one unless one was opened (or New pressed) since the app started; the speaker choice (`setSpeak`, `jarvis.speak`). |
+| `src/screen.ts`                  | `useScreen(describe)` in a page's setup: while the page is shown, `currentScreen()` is what it describes, cut to the server's limits (`fitScreen`). `screenLine` is the 📍 line.                                                                                                                                                                                                                      |
+| `src/pages/JarvisBubble.vue`     | The bubble, in `AppLayout`: dragging (pointer events, so mouse and touch; a press that moves past 6 px is a drag, else a tap), listening through the dictation socket (`Dictation`, the words joined by `dictation-text.ts`), sending with the screen, the reply followed by the reader (`LIVE`), the caption, the panel.                                                                             |
+| `src/components/bubble.ts`       | Its place, kept as a share (0–1) of the room across and down (`jarvis.bubble.place`), so it keeps its corner when the window changes size; the side its panel and caption open on (`besideBubble`). Tested.                                                                                                                                                                                           |
+| `pages/assistant/common/todo.ts` | `listScreen` and `masterScreen`: the To-do screen for Jarvis. Tested.                                                                                                                                                                                                                                                                                                                                 |
+| `TodoPage.vue`, `TodoRow.vue`    | The selection, Esc, the pencil, and `useScreen`.                                                                                                                                                                                                                                                                                                                                                      |
+| `ConversationTranscript.vue`     | The 📍 line on a message sent with a screen.                                                                                                                                                                                                                                                                                                                                                          |
+| `ReadAloudBar.vue`               | A conversation's message being said no longer shows in the floating player: the bubble shows it, and a tap stops it.                                                                                                                                                                                                                                                                                  |
+
+**The To-do screen, as Jarvis reads it.** A list: `List: Home (list 1), ordered by due date.`, then each heading with its id and its open to-dos, one a line, `- [ ] Buy milk (todo 5) · Today · high · pinned · steps 1/3 · notes`, how many are done (hidden), and `[folded on screen]` on a folded heading. The master: the lists it is built from and those left out, with their ids, then each part with its to-dos and where they are (`🏠 Home › Repairs`). The title is `To-do › Home` or `To-do › Master to-do`.
+
+**Sound.** A reply's audio can only start after a click or a key, and a reply sent after a quiet spell has neither, so the tap that starts listening unlocks the player (`reader.unlock()`).
+
 ## Order of work
 
 1. **The screen on a message** (server, then the API client). ✅
-2. **The bubble and selection.** The bubble in `AppLayout` (dragging, its place remembered, tap to talk with the dictation socket, sending when you stop, the reply spoken, the panel with the last messages, a text box and New); the last-opened conversation shared with Conversations; the screen registry; the To-do screen providing its screen, with select on click and the pencil to edit; the "📍" line on a message in the transcript. After this, "select a to-do, then say _add this note_ or _mark it done_" works.
+2. **The bubble and selection.** ✅ The bubble in `AppLayout` (dragging, its place remembered, tap to talk with the dictation socket, sending when you stop, the reply spoken, the panel with the last messages, a text box and New); the last-opened conversation shared with Conversations; the screen registry; the To-do screen providing its screen, with select on click and the pencil to edit; the "📍" line on a message in the transcript. After this, "select a to-do, then say _add this note_ or _mark it done_" works.
 3. **Screen actions.** A page lists what can be done on it ("collapse all", "open the Work list", "show the master"); the bubble sends them with the message, the model is offered them as tools for that reply only, and the browser runs them when called (the call's result goes back through the reply's stream).
 4. **Hands-free.** Voice activity detection on the server's audio stream, so Jarvis hears when you start and stop talking without a tap; then a **wake word** ("Jarvis, …"), so it only reacts when addressed. Only what follows the wake word is kept as a recording. Interrupting Jarvis by speaking over it. ([Engines → Later](engines.md#later) has these on the audio stream already.)
 
@@ -91,6 +110,8 @@ A scheduled task's run sends no screen. Nothing is added to the system prompt: t
 ## Later
 
 - **Screen actions** and **hands-free listening** ([Order of work](#order-of-work), steps 3 and 4).
+- **Listening on for a follow-up** after a reply, without a tap. It waits for hands-free: until then the microphone would hear Jarvis speaking.
+- **A key to talk** (push-to-talk on a keyboard).
 - **Selecting several** (Ctrl/⌘-click) for "mark these done"; `selected` already takes a list.
 - **Highlighting what Jarvis changed** on the screen for a moment, so a change by voice is easy to spot.
 - **The bubble on the timer board** and other full-screen views, and on a phone.

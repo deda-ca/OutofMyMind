@@ -327,4 +327,5 @@ Run everything from the root: `npm run typecheck`, `npm test`, `npm run build`.
 7. `en.ts`: every `api.<domain>.*` key.
 8. `apps/api`: types, methods, exports.
 9. `sections.ts`, `icons.ts`, `en.ts`, `router.ts` (`PAGES`), the page.
-10. Tests at each layer; `npm run typecheck && npm test && npm run build`.
+10. The page tells the bubble what it shows: `useScreen(() => ({ app, title, selected, view }))` (`src/screen.ts`), with a selection (a click selects, a pencil edits) so "this" means something ([The Jarvis bubble](bubble.md#selecting)).
+11. Tests at each layer; `npm run typecheck && npm test && npm run build`.

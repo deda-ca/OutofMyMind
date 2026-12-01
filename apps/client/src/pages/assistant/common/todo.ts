@@ -1,5 +1,5 @@
 import { TODO_PRIORITIES, addDays, compareTodos, dayDate, endOfMonth, endOfWeek, isOverdue, type TodoDue, type TodoMasterPart, type TodoPriority, type TodoSort } from '@jarvis/shared';
-import type { Id, Todo, TodoList } from '@jarvis/api';
+import type { Id, ScreenContext, ScreenItem, Todo, TodoList, TodoMasterItem, TodoMasterView } from '@jarvis/api';
 import { t, type TranslationKey } from '../../../i18n/index.ts';
 
 // What the To-do screen shows (docs/todos.md): a list by heading, due days in words, and the due choices of the add box
@@ -131,4 +131,58 @@ export function sections(list: TodoList, todos: Todo[]): TodoSection[] {
 /** Steps done of all: "1/3"; '' with none. */
 export function stepsText(todo: Todo): string {
     return todo.steps.length ? `${todo.steps.filter((step) => step.done).length}/${todo.steps.length}` : '';
+}
+
+// ------------------------------------------------------------------ the screen, for the bubble (docs/bubble.md)
+
+/** A to-do as the bubble's screen gives it to Jarvis: `- [ ] Buy milk (todo 123) · Today · high · pinned · steps 1/3 · notes`. */
+function screenTodo(todo: Todo, today: string, where?: string): string {
+    const parts = [`- [${todo.done ? 'x' : ' '}] ${todo.title} (todo ${todo._id})`];
+    if (where) parts.push(where);
+    if (todo.due && !todo.done) parts.push(dueText(todo.due, today).text);
+    if (todo.priority !== 'normal') parts.push(todo.priority);
+    if (todo.pinned) parts.push('pinned');
+    const steps = stepsText(todo);
+    if (steps) parts.push(`steps ${steps}`);
+    if (todo.notes) parts.push('notes');
+    return parts.join(' · ');
+}
+
+/** The selected to-do, for the screen. */
+function selectedItems(selected: Todo | null): ScreenItem[] {
+    return selected ? [{ kind: 'todo', _id: selected._id, label: selected.title }] : [];
+}
+
+/** "Home › Repairs", for a to-do in the master. */
+export function whereOf(item: Pick<TodoMasterItem, 'listName' | 'listIcon' | 'headingName'>): string {
+    return `${item.listIcon ? `${item.listIcon} ` : ''}${item.listName}${item.headingName ? ` › ${item.headingName}` : ''}`;
+}
+
+/**
+ * A list on screen, for Jarvis: the list and its id, then each heading with its open to-dos (and how many are done, not
+ * shown). `folded`: the headings folded on screen, which are still listed (Jarvis may be asked about them), marked.
+ */
+export function listScreen(list: TodoList, todos: Todo[], today: string, selected: Todo | null, folded: (headingId: Id | null) => boolean): ScreenContext {
+    const lines = [`List: ${list.icon ? `${list.icon} ` : ''}${list.name} (list ${list._id}), ordered ${list.sort === 'due' ? 'by due date' : 'by priority'}.`];
+    for (const section of sections(list, todos)) {
+        const name = section.name === null ? 'No heading' : `${section.name} (heading ${section.headingId})`;
+        lines.push('', `## ${name}${folded(section.headingId) ? ' [folded on screen]' : ''}`);
+        if (!section.open.length) lines.push('Nothing open.');
+        for (const todo of section.open) lines.push(screenTodo(todo, today));
+        if (section.done.length) lines.push(`Done: ${section.done.length} (hidden)`);
+    }
+    return { app: 'todo', title: `${t('menu.item.todo')} › ${list.name}`, selected: selectedItems(selected), view: lines.join('\n') };
+}
+
+/** The master on screen, for Jarvis: the lists it is built from, then each part with its to-dos and where they are. */
+export function masterScreen(view: TodoMasterView, today: string, selected: Todo | null, folded: (part: string) => boolean): ScreenContext {
+    const shown = view.lists.filter((list) => list.inMaster).map((list) => `${list.name} (list ${list._id})`);
+    const left = view.lists.filter((list) => !list.inMaster).map((list) => `${list.name} (list ${list._id})`);
+    const lines = [`The master to-do: built from the lists ${shown.join(', ') || 'none'}${left.length ? `; left out: ${left.join(', ')}` : ''}.`];
+    for (const part of view.parts) {
+        if (!part.todos.length) continue;
+        lines.push('', `## ${t(PART_LABEL[part.part])}${folded(part.part) ? ' [folded on screen]' : ''}`);
+        for (const todo of part.todos) lines.push(screenTodo(todo, today, whereOf(todo)));
+    }
+    return { app: 'todo', title: `${t('menu.item.todo')} › ${t('assistant.todo.master')}`, selected: selectedItems(selected), view: lines.join('\n') };
 }

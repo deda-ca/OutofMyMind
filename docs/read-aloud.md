@@ -73,6 +73,8 @@ reader.readFrom(
 - ⏮ ⏯ ⏭ and ⏹: `step(-1)`, `pause()` / `resume()`, `step(1)`, `stop()`. `step` reads from the sentence before or after and stays paused if it was; a stream can't step. Stop keeps the place (the source's `progress`), unlike Read aloud's ⏹, which goes back to the top;
 - the voice button, icon only.
 
+**A conversation's message isn't shown here** (a key starting `message:`): the [Jarvis bubble](bubble.md) shows a reply being said, and tapping it stops it.
+
 The ⌄ button folds it to a pill with the play button, remembered in this browser (`jarvis.readAloudBar.folded`). When a sentence can't be said, the reading stops and the player stays with the reason (`reader.error`) until closed. On a phone it spans the bottom.
 
 ## The voice button

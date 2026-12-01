@@ -5,19 +5,20 @@ import { t } from '../../i18n/index.ts';
 import { PRIORITY_ICON, PRIORITY_LABEL, dueText, stepsText } from './common/todo.ts';
 
 /**
- * One to-do on the To-do screen (docs/todos.md): its box, its title (which opens it), and what it carries: where it is
- * (in the master), its due day, priority, steps and notes. The pin shows on hover, and always when pinned.
+ * One to-do on the To-do screen (docs/todos.md): its box, its title (a click selects it, for the bubble: docs/bubble.md,
+ * Selecting), and what it carries: where it is (in the master), its due day, priority, steps and notes. The pencil opens
+ * it (as a double click does); the pencil and the pin show on hover or when selected, and the pin always when pinned.
  */
-const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean }>();
-/** `done`: the box was ticked or unticked. `pin`: pinned or unpinned. `open`: the title was clicked. */
-const emit = defineEmits<{ done: [done: boolean]; pin: [pinned: boolean]; open: [] }>();
+const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean; selected?: boolean }>();
+/** `done`: the box was ticked or unticked. `pin`: pinned or unpinned. `select`: the title was clicked. `open`: the pencil (or a double click). */
+const emit = defineEmits<{ done: [done: boolean]; pin: [pinned: boolean]; select: []; open: [] }>();
 
 const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today) : null));
 const steps = computed(() => stepsText(props.todo));
 </script>
 
 <template>
-    <li class="list-group-item todo-row" :class="{ 'is-done': todo.done, 'is-pinned': todo.pinned }">
+    <li class="list-group-item todo-row" :class="{ 'is-done': todo.done, 'is-pinned': todo.pinned, 'is-selected': selected }">
         <input
             type="checkbox"
             class="check todo-check"
@@ -26,7 +27,7 @@ const steps = computed(() => stepsText(props.todo));
             :aria-label="todo.done ? t('assistant.todo.markOpen', { name: todo.title }) : t('assistant.todo.markDone', { name: todo.title })"
             @change="emit('done', ($event.target as HTMLInputElement).checked)"
         />
-        <button type="button" class="todo-open text-start flex-grow-1 min-w-0" @click="emit('open')">
+        <button type="button" class="todo-open text-start flex-grow-1 min-w-0" :aria-pressed="selected ?? false" @click="emit('select')" @dblclick="emit('open')">
             <span class="todo-title">
                 <i v-if="PRIORITY_ICON[todo.priority] && !todo.done" :class="PRIORITY_ICON[todo.priority]" class="me-1" :title="t(PRIORITY_LABEL[todo.priority])" aria-hidden="true"></i
                 ><span class="visually-hidden">{{ t(PRIORITY_LABEL[todo.priority]) }}: </span>{{ todo.title }}
@@ -43,6 +44,9 @@ const steps = computed(() => stepsText(props.todo));
                 <span v-if="todo.master === 'hide'"><i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('assistant.todo.offMaster') }}</span>
                 <span v-else-if="todo.master === 'show'"><i class="fa-solid fa-star me-1" aria-hidden="true"></i>{{ t('assistant.todo.onMaster') }}</span>
             </span>
+        </button>
+        <button type="button" class="btn-text btn-icon btn-sm todo-edit" :title="t('assistant.todo.edit')" :aria-label="t('assistant.todo.editTodo', { name: todo.title })" @click="emit('open')">
+            <i class="fa-solid fa-pen" aria-hidden="true"></i>
         </button>
         <button
             v-if="!todo.done"
@@ -98,19 +102,32 @@ const steps = computed(() => stepsText(props.todo));
     font-weight: 600;
 }
 
-/* The pin shows on hover or focus, and always when pinned (and on touch screens, which have no hover). */
-.todo-pin {
+/* Selected for the bubble: what "this" means when talking to Jarvis. */
+.is-selected {
+    background: var(--bs-bg-3);
+    outline: 2px solid var(--bs-primary-bg);
+    outline-offset: -2px;
+}
+
+/* The pencil and the pin show on hover, focus or when selected, the pin always when pinned (and both on touch screens, which have no hover). */
+.todo-pin,
+.todo-edit {
     opacity: 0;
 }
 
 .is-pinned .todo-pin,
+.is-selected .todo-pin,
+.is-selected .todo-edit,
 .todo-row:hover .todo-pin,
-.todo-row:focus-within .todo-pin {
+.todo-row:hover .todo-edit,
+.todo-row:focus-within .todo-pin,
+.todo-row:focus-within .todo-edit {
     opacity: 1;
 }
 
 @media (hover: none) {
-    .todo-pin {
+    .todo-pin,
+    .todo-edit {
         opacity: 1;
     }
 }

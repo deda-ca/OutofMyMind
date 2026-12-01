@@ -8,6 +8,8 @@ export {
     TEMPERATURE_MAX,
     TEMPERATURE_MIN,
     MESSAGE_ATTACHMENTS_MAX,
+    SCREEN_SELECTED_MAX,
+    SCREEN_VIEW_MAX,
     SKILL_TEMPLATES_MAX,
     SKILL_TEXT_MAX,
     TOOL_EFFECTS
@@ -129,6 +131,8 @@ export type {
     ReplyAudio,
     ReplyEnd,
     ReplyHandlers,
+    ScreenContext,
+    ScreenItem,
     ReplyStats,
     RestartMode,
     RestartRunner,

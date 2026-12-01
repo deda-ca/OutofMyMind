@@ -250,6 +250,22 @@ describe('conversation store', () => {
         expect(api.create).toHaveBeenCalledWith({ text: 'Read this', attachments: [8] }, expect.anything());
     });
 
+    it('sends the screen a message came from (the bubble), and shows it on the message at once', async () => {
+        const screen = { app: 'todo', title: 'To-do › Home', selected: [{ kind: 'todo', _id: 5, label: 'Buy milk' }] };
+        const shown: unknown[] = [];
+        const api = fakeApi({
+            send: vi.fn(async (id, { text }, handlers) => {
+                shown.push(store.state.messages[0]);
+                return replied(handlers, message(61, 'user', text), id, ['ok'], { message: message(62, 'assistant', 'ok') });
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        await store.send('Mark it done', { screen });
+        expect(shown).toEqual([expect.objectContaining({ text: 'Mark it done', pending: true, screen })]);
+        expect(api.send).toHaveBeenCalledWith(9, { text: 'Mark it done', screen }, expect.anything());
+    });
+
     it('takes back a message that was not saved, and shows why', async () => {
         const api = fakeApi({ create: vi.fn(async () => Promise.reject(new ApiError(0, 'api.error.network'))) });
         const store = createConversationStore(api);

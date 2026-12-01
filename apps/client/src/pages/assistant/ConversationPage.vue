@@ -3,21 +3,15 @@ import type { Id } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import type { ReadKey } from '../../components/read-aloud.ts';
 import { useSpeech } from '../../speech.ts';
-import { createConversationStore, messageKey } from './common/conversation.ts';
+import { LIVE, lastConversation, openConversation as openInStore, setSpeak, useConversations } from '../../conversations.ts';
+import { messageKey } from './common/conversation.ts';
 
 // Spoken replies play sentence by sentence as they arrive, with the sentence and word being said highlighted
-// (docs/read-aloud.md), by the app's reader (`speech.ts`). The reply being written is "live" to the reader until it is
-// saved with its id. Jarvis talks back wherever you are: the store is one for the app, not one per visit, so a reply
-// goes on being written, and said, while another page is open, and coming back shows it still being written.
-const LIVE: ReadKey = messageKey('live');
+// (docs/read-aloud.md), by the app's reader (`speech.ts`). Jarvis talks back wherever you are: the store is one for the
+// app (`conversations.ts`), shared with the bubble, so a reply goes on being written, and said, while another page is
+// open, and coming back shows it still being written.
 const speech = useSpeech();
-const store = createConversationStore(
-    api.conversation,
-    api.engine,
-    api.agent,
-    { audio: (audio) => speech.reader.feed(audio), replied: (message) => speech.reader.rekey(LIVE, messageKey(message._id)) },
-    speech.voice
-);
+const store = useConversations();
 
 /** The conversation whose message is being read: opening another stops it; leaving the page doesn't. */
 let readingIn: Id | null = null;
@@ -85,22 +79,10 @@ function source(key: ReadKey): ReadSource {
     };
 }
 
-// The speaker button: replies are spoken, or not. Remembered in this browser.
-const SPEAK_KEY = 'jarvis.speak';
-try {
-    state.speak = localStorage.getItem(SPEAK_KEY) !== 'off';
-} catch {
-    // Storage refused (private browsing): spoken, as by default.
-}
-
+// The speaker button: replies are spoken, or not. Remembered in this browser, and the bubble's too.
 function toggleSpeak(): void {
-    state.speak = !state.speak;
+    setSpeak(!state.speak);
     if (!state.speak) stopReading();
-    try {
-        localStorage.setItem(SPEAK_KEY, state.speak ? 'on' : 'off');
-    } catch {
-        // The choice still applies on this page.
-    }
 }
 
 /** Stop: the reply being written, and what is being said. */
@@ -157,36 +139,16 @@ watch(
         }
         // Another conversation stops the one being read; coming back to the page (or to the one being read) doesn't.
         if (before !== undefined && id !== readingIn) stopReading();
-        void store.open(id);
+        void openInStore(id);
     },
     { immediate: true }
 );
 
-// Coming back to Conversations opens the last one (the one open when the person left), or the newest. Only on arrival:
-// "New" afterwards stays a new conversation.
-const LAST_KEY = 'jarvis.conversation';
-watch(
-    () => state.conversation?._id,
-    (id) => {
-        if (id === undefined) return;
-        try {
-            localStorage.setItem(LAST_KEY, String(id));
-        } catch {
-            // Not remembered: the newest opens next time.
-        }
-    }
-);
-
+// Coming back to Conversations opens the last one (the one open when the person left, here or in the bubble), or the
+// newest. Only on arrival: "New" afterwards stays a new conversation.
 async function openLast(): Promise<void> {
-    await store.loadList();
-    if (routeId.value !== null || state.conversation || !state.list.length) return;
-    let last: number | null = null;
-    try {
-        last = Number(localStorage.getItem(LAST_KEY)) || null;
-    } catch {
-        // No storage: the newest.
-    }
-    const id = state.list.find((entry) => entry._id === last)?._id ?? state.list[0]!._id;
+    const id = await lastConversation();
+    if (routeId.value !== null || state.conversation || id === null) return;
     void router.replace({ name: 'assistant-conversation', params: { id } });
 }
 

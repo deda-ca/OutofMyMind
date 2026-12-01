@@ -14,7 +14,8 @@ import { t } from '../../i18n/index.ts';
 import TodoDialog from './TodoDialog.vue';
 import TodoListDialog from './TodoListDialog.vue';
 import TodoRow from './TodoRow.vue';
-import { PART_LABEL, SORT_LABEL, sections } from './common/todo.ts';
+import { PART_LABEL, SORT_LABEL, listScreen, masterScreen, sections, whereOf } from './common/todo.ts';
+import { useScreen } from '../../screen.ts';
 
 /**
  * Assistant → To-do (docs/todos.md, The To-do screen): the chosen list in the middle, by heading, or the master to-do
@@ -111,6 +112,39 @@ function toggleDone(key: string): void {
     showDone.value = next;
 }
 
+// ------------------------------------------------------------------ selecting, for the bubble (docs/bubble.md, Selecting)
+
+/** The to-do selected: what "this" means when talking to Jarvis. A click selects, again (or Esc) clears; the pencil edits. */
+const selectedId = ref<Id | null>(null);
+const shownTodos = computed<Todo[]>(() => (listId.value === null ? (master.value?.parts.flatMap((part) => part.todos) ?? []) : (detail.value?.todos ?? [])));
+/** The selected to-do as it is now; null when none is, or it is gone (deleted, or moved to another list). */
+const selected = computed(() => shownTodos.value.find((todo) => todo._id === selectedId.value) ?? null);
+
+function select(todo: Todo): void {
+    selectedId.value = selectedId.value === todo._id ? null : todo._id;
+}
+
+/** The pencil: opens the to-do, which is selected too (talking while it is open is about it). */
+function edit(todo: Todo): void {
+    selectedId.value = todo._id;
+    rowDialog.value?.open(todo);
+}
+
+/** Esc clears the selection, unless a dialog or a box has the key. */
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || selectedId.value === null) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('dialog, input, textarea, select, [contenteditable]')) return;
+    selectedId.value = null;
+}
+
+watch(listId, () => (selectedId.value = null));
+
+useScreen(() => {
+    if (listId.value === null) return master.value ? masterScreen(master.value, today.value, selected.value, (part) => folded.value.has(`master:${part}`)) : null;
+    return detail.value ? listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId))) : null;
+});
+
 // ------------------------------------------------------------------ loading
 
 async function load(): Promise<void> {
@@ -144,9 +178,11 @@ onMounted(() => {
     void load();
     // A to-do added, ticked or moved by Jarvis or on another screen shows at once.
     offs.push(onScreenEvent('todo', () => void load()));
+    window.addEventListener('keydown', onKeydown);
 });
 onUnmounted(() => {
     for (const off of offs) off();
+    window.removeEventListener('keydown', onKeydown);
 });
 
 /** Runs an action, then reloads; its error is shown. */
@@ -194,11 +230,6 @@ function setSort(sort: TodoSort): void {
     void act(() => api.todo.updateList(id, { sort }));
 }
 
-/** "Home › Repairs", for a to-do in the master. */
-function whereOf(item: { listName: string; listIcon: string; headingName: string | null }): string {
-    return `${item.listIcon ? `${item.listIcon} ` : ''}${item.listName}${item.headingName ? ` › ${item.headingName}` : ''}`;
-}
-
 // ------------------------------------------------------------------ lists
 
 function openList(id: Id | null): void {
@@ -242,7 +273,14 @@ function onDeleted(): void {
                 <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.foldAll')" :aria-label="t('assistant.todo.foldAll')" :disabled="allFolded" @click="foldAll(true)">
                     <i class="fa-solid fa-angles-up" aria-hidden="true"></i>
                 </button>
-                <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.unfoldAll')" :aria-label="t('assistant.todo.unfoldAll')" :disabled="noneFolded" @click="foldAll(false)">
+                <button
+                    type="button"
+                    class="btn-text btn-icon btn-sm"
+                    :title="t('assistant.todo.unfoldAll')"
+                    :aria-label="t('assistant.todo.unfoldAll')"
+                    :disabled="noneFolded"
+                    @click="foldAll(false)"
+                >
                     <i class="fa-solid fa-angles-down" aria-hidden="true"></i>
                 </button>
             </template>
@@ -303,7 +341,9 @@ function onDeleted(): void {
                             :busy="busy"
                             @done="(done) => change(todo, { done })"
                             @pin="(pinned) => change(todo, { pinned })"
-                            @open="rowDialog?.open(todo)"
+                            :selected="todo._id === selectedId"
+                            @select="select(todo)"
+                            @open="edit(todo)"
                         />
                     </ul>
                 </section>
@@ -335,7 +375,9 @@ function onDeleted(): void {
                             :busy="busy"
                             @done="(done) => change(todo, { done })"
                             @pin="(pinned) => change(todo, { pinned })"
-                            @open="rowDialog?.open(todo)"
+                            :selected="todo._id === selectedId"
+                            @select="select(todo)"
+                            @open="edit(todo)"
                         />
                     </ul>
                     <input
@@ -353,7 +395,17 @@ function onDeleted(): void {
                             >{{ t('assistant.todo.doneCount', { count: section.done.length }) }}
                         </button>
                         <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group list-group-flush mt-1">
-                            <TodoRow v-for="todo in section.done" :key="todo._id" :todo="todo" :today="today" :busy="busy" @done="(done) => change(todo, { done })" @open="rowDialog?.open(todo)" />
+                            <TodoRow
+                                v-for="todo in section.done"
+                                :key="todo._id"
+                                :todo="todo"
+                                :today="today"
+                                :busy="busy"
+                                :selected="todo._id === selectedId"
+                                @done="(done) => change(todo, { done })"
+                                @select="select(todo)"
+                                @open="edit(todo)"
+                            />
                         </ul>
                     </template>
                 </template>

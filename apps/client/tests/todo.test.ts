@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Todo, TodoList } from '@jarvis/api';
 
-import { DUE_CHOICES, choiceOf, dueOf, dueText, sections, stepsText } from '../src/pages/assistant/common/todo.ts';
+import { DUE_CHOICES, choiceOf, dueOf, dueText, listScreen, masterScreen, sections, stepsText } from '../src/pages/assistant/common/todo.ts';
 
 // The To-do screen's helpers (docs/todos.md): due days in words, the due choices, and a list by heading.
 
@@ -101,5 +101,45 @@ describe('sections', () => {
             )
         ).toBe('1/2');
         expect(stepsText(todo())).toBe('');
+    });
+});
+
+describe('the screen, for the bubble', () => {
+    it('gives a list by heading, with ids, what each to-do carries, the selection and the folded headings', () => {
+        const milk = todo({ _id: 5, title: 'Buy milk', headingId: 11, priority: 'high', pinned: true, due: { day: TODAY, within: 'day' }, notes: 'oat' });
+        const done = todo({ _id: 6, title: 'Old', headingId: 11, done: true, doneAt: '2026-12-01T12:00:00.000Z' });
+        const screen = listScreen(LIST, [milk, done], TODAY, milk, (headingId) => headingId === 10);
+        expect(screen).toMatchObject({ app: 'todo', title: 'To-do › Home', selected: [{ kind: 'todo', _id: 5, label: 'Buy milk' }] });
+        expect(screen.view).toBe(
+            [
+                'List: Home (list 1), ordered by due date.',
+                '',
+                '## Repairs (heading 10) [folded on screen]',
+                'Nothing open.',
+                '',
+                '## Errands (heading 11)',
+                '- [ ] Buy milk (todo 5) · Today · high · pinned · notes',
+                'Done: 1 (hidden)'
+            ].join('\n')
+        );
+        expect(listScreen(LIST, [], TODAY, null, () => false).selected).toEqual([]);
+    });
+
+    it('gives the master by part, with where each to-do is', () => {
+        const item = { ...todo({ _id: 7, title: 'Call Orkin' }), listName: 'Home', listIcon: '🏠', headingName: 'Repairs' };
+        const screen = masterScreen(
+            {
+                parts: [
+                    { part: 'today', todos: [item] },
+                    { part: 'later', todos: [] }
+                ],
+                lists: [LIST, { ...LIST, _id: 2, name: 'Work', inMaster: false }]
+            },
+            TODAY,
+            null,
+            () => false
+        );
+        expect(screen.title).toBe('To-do › Master to-do');
+        expect(screen.view).toBe(['The master to-do: built from the lists Home (list 1); left out: Work (list 2).', '', '## Today', '- [ ] Call Orkin (todo 7) · 🏠 Home › Repairs'].join('\n'));
     });
 });

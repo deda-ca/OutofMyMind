@@ -15,6 +15,7 @@ import type {
     ReplyAudio,
     ReplyEnd,
     ReplyHandlers,
+    ScreenContext,
     ToolCallView
 } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
@@ -120,6 +121,8 @@ export interface SendOptions {
     attachments?: Attachment[];
     /** The dictations it was spoken in (docs/dictation.md), by id: it is marked as spoken. */
     dictations?: Id[];
+    /** The screen it was sent from (the bubble, docs/bubble.md). */
+    screen?: ScreenContext;
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -472,7 +475,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             createdAt: new Date().toISOString(),
             pending: true,
             ...(attachments.length ? { attachments } : {}),
-            ...(dictations.length ? { dictations } : {})
+            ...(dictations.length ? { dictations } : {}),
+            ...(options.screen ? { screen: options.screen } : {})
         };
         state.sending = true;
         state.streaming = '';
@@ -523,7 +527,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const speak = speaking() ? { speak: true } : {};
             const files = {
                 ...(attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {}),
-                ...(dictations.length ? { dictations } : {})
+                ...(dictations.length ? { dictations } : {}),
+                ...(options.screen ? { screen: options.screen } : {})
             };
             const end = conversation
                 ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)

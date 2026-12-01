@@ -10,6 +10,7 @@ import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
 import { t } from '../../i18n/index.ts';
+import { screenLine } from '../../screen.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
 import { messageKey, type ConversationStore, type ShownMessage } from './common/conversation.ts';
 import { effortKey, formatTemperature } from './common/tuning.ts';
@@ -139,6 +140,10 @@ function statsTitle(message: ShownMessage): string {
                                 />
                             </li>
                         </ul>
+                        <div v-if="message.screen" class="text-xs fg-2 mb-1 text-truncate" :title="t('assistant.conversation.screenTitle')">
+                            <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
+                            >{{ screenLine(message.screen) }}
+                        </div>
                         <MarkdownText v-if="message.text" :text="message.text" />
                         <div v-if="message.dictations?.length" class="d-flex align-items-center justify-content-end gap-1 text-xs fg-2">
                             <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}

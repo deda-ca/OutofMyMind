@@ -11,7 +11,8 @@ import VoiceButton from './ai/VoiceButton.vue';
  * The floating player (docs/read-aloud.md): while a text is being read and its page isn't the one open, a small player
  * at the bottom right says what is read and where, with play and pause, the sentence before and after, stop, and the
  * voice. Its title goes back to the text. It can be folded down to one button. Reading itself is the app's reader
- * (`speech.ts`), so it goes on from page to page.
+ * (`speech.ts`), so it goes on from page to page. A conversation's message isn't shown here: the bubble shows it being
+ * said, and stops it (docs/bubble.md).
  */
 const { reader } = useSpeech();
 const route = useRoute();
@@ -31,7 +32,9 @@ function onItsPage(source: ReadSource): boolean {
     }
 }
 
-const source = computed(() => reader.source.value);
+/** A conversation's message, which the bubble shows instead. */
+const inBubble = (source: ReadSource) => typeof source.key === 'string' && source.key.startsWith('message:');
+const source = computed(() => (reader.source.value && !inBubble(reader.source.value) ? reader.source.value : null));
 const position = computed(() => reader.position());
 const playing = computed(() => source.value !== null && !reader.paused.value);
 const stepping = computed(() => source.value !== null && !reader.following() && (position.value?.sentences ?? 0) > 1);
@@ -45,6 +48,13 @@ watch(source, (now) => {
         failed.value = null;
     }
 });
+// A conversation's message took over: what was here stopped, and the bubble has it.
+watch(
+    () => reader.source.value,
+    (now) => {
+        if (now && inBubble(now)) last = null;
+    }
+);
 watch(reader.error, (error) => {
     if (error && last && !onItsPage(last)) failed.value = { title: last.title, message: errorMessage(error) };
 });
