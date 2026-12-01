@@ -36,6 +36,8 @@ export interface ReadAloudOptions {
     speak(text: string, signal: AbortSignal): Promise<PcmSound>;
     /** Saying a sentence failed (`readFrom`): reading stops. */
     onError?(error: unknown): void;
+    /** Text `key` was read to its end (not stopped). */
+    onEnd?(key: ReadKey): void;
 }
 
 /** A fed reading, to say when the stream is over. */
@@ -113,9 +115,14 @@ export class ReadAloud {
     readonly mark = shallowRef<ReadMark | null>(null);
     /** The text being read (while it is, including waiting for its first sound); null when none. */
     readonly key = ref<ReadKey | null>(null);
+    /** Reading is paused (`pause`): the sound and the mark hold where they are. */
+    readonly paused = ref(false);
+    /** Bumped when a text's words change on screen, so `spoken` can be watched. */
+    private readonly changes = ref(0);
     private readonly player: SoundPlayer;
     private readonly speak: ReadAloudOptions['speak'];
     private readonly onError: ReadAloudOptions['onError'];
+    private readonly onEnd: ReadAloudOptions['onEnd'];
     private readonly texts = new Map<ReadKey, SpokenWords>();
     private session: Session | null = null;
     private clips: Scheduled[] = [];
@@ -125,17 +132,27 @@ export class ReadAloud {
         this.player = options.player;
         this.speak = options.speak;
         this.onError = options.onError;
+        this.onEnd = options.onEnd;
     }
 
     /** Text `key`'s words as they are on screen now (again after each change). */
     attach(key: ReadKey, spoken: SpokenWords): void {
         this.texts.set(key, spoken);
+        this.changes.value++;
         if (this.mark.value?.key === key) this.setMark(key, this.mark.value.word);
     }
 
     /** Text `key` left the screen. */
     detach(key: ReadKey, spoken: SpokenWords): void {
-        if (this.texts.get(key) === spoken) this.texts.delete(key);
+        if (this.texts.get(key) !== spoken) return;
+        this.texts.delete(key);
+        this.changes.value++;
+    }
+
+    /** Text `key`'s words and sentences as they are on screen; undefined when it isn't. Reactive: it changes when they do. */
+    spoken(key: ReadKey): SpokenWords | undefined {
+        void this.changes.value;
+        return this.texts.get(key);
     }
 
     /** Text `from` is now known as `to` (a reply being written was saved with its id). */
@@ -207,8 +224,29 @@ export class ReadAloud {
         this.tick();
     }
 
+    /** Holds the reading where it is, sound and mark, until `resume`. Sentences go on being asked for, a couple ahead. */
+    pause(): void {
+        if (!this.session || this.paused.value) return;
+        this.paused.value = true;
+        this.player.pause();
+    }
+
+    /** Goes on from where `pause` held it. Call it from a click or a key. */
+    resume(): void {
+        if (!this.paused.value) return;
+        this.paused.value = false;
+        this.player.resume();
+    }
+
+    /** Stops reading, and marks word `word` of text `key`: where reading would start. Nothing is said. */
+    cue(key: ReadKey, word: number): void {
+        this.stop();
+        this.setMark(key, word);
+    }
+
     /** Stops reading: the sound, and any sentence being asked for. */
     stop(): void {
+        this.paused.value = false;
         this.session?.controller.abort();
         this.session = null;
         this.clips = [];
@@ -239,6 +277,7 @@ export class ReadAloud {
             if (this.mark.value?.word !== word || this.mark.value.key !== current.key) this.setMark(current.key, word);
         } else if (!session.open) {
             this.stop();
+            this.onEnd?.(session.key);
             return;
         }
         this.clips = this.clips.filter((clip) => clip === current || now < clip.end);

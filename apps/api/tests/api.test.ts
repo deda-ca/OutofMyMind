@@ -523,3 +523,26 @@ describe('voice', () => {
         await expect(said).rejects.toMatchObject({ name: 'AbortError' });
     });
 });
+
+describe('reading', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken(() => json({ success: true, _id: 7 }));
+        const api = client();
+        await api.reading.list();
+        await api.reading.create();
+        await api.reading.create({ text: 'Hello.' });
+        await api.reading.get(7);
+        await api.reading.update(7, { text: 'Hi.', sentence: 0 });
+        await api.reading.delete(7);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/app/reading`, undefined],
+            ['POST', `${BASE}/app/reading`, JSON.stringify({})],
+            ['POST', `${BASE}/app/reading`, JSON.stringify({ text: 'Hello.' })],
+            ['GET', `${BASE}/app/reading/7`, undefined],
+            ['PUT', `${BASE}/app/reading/7`, JSON.stringify({ text: 'Hi.', sentence: 0 })],
+            ['DELETE', `${BASE}/app/reading/7`, undefined]
+        ]);
+    });
+});

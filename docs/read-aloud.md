@@ -4,12 +4,12 @@ Text that Jarvis reads out loud shows **where it is**: the sentence being read i
 
 ## The parts
 
-| File (`apps/client/src/components/`) | Role |
-| ------------------------------------ | ---- |
-| `ReadAloudText.vue`                  | Shows Markdown (through `MarkdownText`), puts each word in a span after every render, paints the reader's mark, and emits `seek(word)` on a double click (when `seekable`). |
+| File (`apps/client/src/components/`) | Role                                                                                                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ReadAloudText.vue`                  | Shows Markdown (through `MarkdownText`), puts each word in a span after every render, paints the reader's mark, and emits `seek(word)` on a double click (when `seekable`).                                         |
 | `spoken-words.ts`                    | `wrapWords(root)`: the words under an element, each in a `span[data-word]` (and the space after it in a `span[data-space]`), cut into sentences: `SpokenWords` (`words`, `spaced`, `starts`). Plain data, by index. |
-| `read-aloud.ts`                      | `ReadAloud`: which text is being read (`key`), the word being said (`mark`), the sound, and the two ways of reading (below). Also `wordAt` (timing) and `matchSpoken` (matching speech to words). |
-| `speech-player.ts`                   | `SpeechPlayer`: sounds scheduled back to back with Web Audio. Each `play` returns its `Clip` (`start`, `end` on the player's clock, and an `ended` promise), which the reader times words by. |
+| `read-aloud.ts`                      | `ReadAloud`: which text is being read (`key`), the word being said (`mark`), the sound, and the two ways of reading (below). Also `wordAt` (timing) and `matchSpoken` (matching speech to words).                   |
+| `speech-player.ts`                   | `SpeechPlayer`: sounds scheduled back to back with Web Audio. Each `play` returns its `Clip` (`start`, `end` on the player's clock, and an `ended` promise), which the reader times words by.                       |
 
 The sentence rules (`sentenceEnds`, `speakable`, `LONG_SENTENCE`) are in **`@jarvis/shared`** (`src/speech-text.ts`), so the client cuts sentences exactly where the server does when it speaks a reply ([Engines → Jarvis speaks](engines.md#jarvis-speaks-text-to-speech)).
 
@@ -60,6 +60,11 @@ A word is what is between spaces in one text node, so `**bold**,` is two words, 
 - **Stop**, another ▶, Send, turning the speaker off and opening another conversation stop it. Stop shows while anything is being read.
 - A sentence that can't be said shows as the speech warning by the speaker button, and reading stops.
 
-## For a Read aloud page
+## In Read aloud
 
-The page renders a `ReadAloudText` with its own key, creates a `ReadAloud` with a `SpeechPlayer` and `api.voice.speak`, and calls `readFrom(key, word)` on Play (from the start, or the last word clicked) and on `seek`. Still to add there: pause and resume (suspend the player's clock), previous and next sentence, and an editable page.
+[Applications → Read aloud](reading.md) renders one `ReadAloudText` keyed by the text's id and reads it with `readFrom`. It uses the rest of the reader too:
+
+- `pause()` / `resume()` (`paused`): the player suspends its `AudioContext`, so the sound and the clock, and so the mark, hold where they are. Sentences go on being asked for, two ahead. Stopping or starting a reading ends a pause.
+- `cue(key, word)`: stops, and puts the mark on a word without saying anything (where reading stopped, or ⏮ ⏭ while not playing).
+- `spoken(key)`: a text's words and sentences as on screen, reactive, for the stats and for moving by sentence.
+- `onEnd(key)`: a reading reached the end of its text (not stopped).

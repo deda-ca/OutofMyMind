@@ -47,6 +47,8 @@ All in `json-db.ts`:
 
 ## Conversations: one file each
 
+(Texts to read aloud are kept the same way, in `<data>/readings/`, as `db.app.reading.*`: [Read aloud (Applications)](reading.md#storage). Both go through `FileCollection`, `db/file-collection.ts`, which holds the summaries in memory and one `JsonFile` per record.)
+
 Conversations grow, so they are not in `db.json`: each is its own file, `<data>/conversations/<id>.json` (`conversationDir` in the config), behind the same kind of queries, `db.assistant.conversation.*` ([Conversations → Storage](conversations.md#storage-one-json-file-per-conversation)).
 
 - **`JsonFile`** (`db/json-file.ts`) holds the file rules both use: read through the schema (a damaged or invalid file throws, and is never overwritten by it), write checked first, to `<file>.tmp`, renamed into place, mode `600`, writes queued; and `update`, which reads, changes and writes in the queue, so two changes to one conversation both apply. `JsonDB` writes `db.json` through one, and each conversation through another.

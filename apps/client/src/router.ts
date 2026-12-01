@@ -17,6 +17,7 @@ import { SECTIONS } from './pages/sections.ts';
 const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'assistant-conversation': () => import('./pages/assistant/ConversationPage.vue'),
     'assistant-agent': () => import('./pages/assistant/AgentPage.vue'),
+    'app-reading': () => import('./pages/app/ReadingPage.vue'),
     'ai-engine': () => import('./pages/ai/EnginePage.vue'),
     'ai-voice': () => import('./pages/ai/VoicePage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
@@ -25,9 +26,10 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'system-maintenance': () => import('./pages/system/MaintenancePage.vue')
 };
 
-/** Params after a screen's path, by route name: a conversation's id (none: a new conversation). */
+/** Params after a screen's path, by route name: a conversation's or a text's id (none: a new one). */
 const PARAMS: Record<string, string> = {
-    'assistant-conversation': '/:id(\\d+)?'
+    'assistant-conversation': '/:id(\\d+)?',
+    'app-reading': '/:id(\\d+)?'
 };
 
 declare module 'vue-router' {

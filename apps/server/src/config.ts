@@ -364,6 +364,8 @@ const DATA_PATHS = {
     db: 'db.json',
     /** The conversations, one JSON file each (docs/conversations.md). */
     conversations: 'conversations',
+    /** The texts kept to read aloud, one JSON file each (docs/reading.md). */
+    readings: 'readings',
     /** The secret that encrypts the private signing keys in the database. Created on first start. */
     keyEncryptionFile: '.key-encryption.key',
     /** The user's generated password, written when the server creates them. Delete it after signing in. */
@@ -542,6 +544,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         dbFile: path.join(dataDir, DATA_PATHS.db),
         /** The conversations folder: one file per conversation. */
         conversationDir: path.join(dataDir, DATA_PATHS.conversations),
+        /** The texts kept to read aloud: one file per text. */
+        readingDir: path.join(dataDir, DATA_PATHS.readings),
         /** The voice library: a folder per voice (docs/voices.md). */
         voiceDir: path.join(dataDir, DATA_PATHS.voices),
         auth: Object.freeze({

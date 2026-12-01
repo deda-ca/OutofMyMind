@@ -17,7 +17,7 @@ afterEach(() => {
     app = host = null;
 });
 
-const silent: SoundPlayer = { playing: ref(false), unlock() {}, play: () => null, now: () => 0, stop() {}, close() {} };
+const silent: SoundPlayer = { playing: ref(false), unlock() {}, play: () => null, now: () => 0, pause() {}, resume() {}, stop() {}, close() {} };
 
 function mount(initial: string, seekable = true) {
     const reader = new ReadAloud({ player: silent, speak: () => new Promise(() => undefined) });

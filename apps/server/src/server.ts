@@ -63,7 +63,7 @@ export class Server {
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
         // Create the database; it is read when the server starts.
-        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), { conversationDir: this.config.conversationDir });
+        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), { conversationDir: this.config.conversationDir, readingDir: this.config.readingDir });
         // Create the models; they start with the server.
         this.model = createModels(this.config, this.logger, this.db, version);
         // Create the routes.
@@ -79,6 +79,8 @@ export class Server {
         this.express.use('/api/v1/system/config', express.json({ limit: '512kb' }));
         // A new voice carries its recording (up to 5 MB) as base64.
         this.express.use('/api/v1/ai/voice', express.json({ limit: '8mb' }));
+        // A text to read aloud: up to READING_TEXT_MAX characters, escaped.
+        this.express.use('/api/v1/app/reading', express.json({ limit: '4mb' }));
         this.express.use(express.json());
 
         // Add the routes.
@@ -133,6 +135,7 @@ export class Server {
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
         await this.model.engine.start();
         await this.model.voice.start();
+        this.model.reading.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -167,6 +170,7 @@ export class Server {
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
+        this.model.reading.stop();
         this.model.voice.stop();
         await this.model.engine.stop();
         this.model.conversation.stop();

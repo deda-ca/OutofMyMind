@@ -38,6 +38,13 @@ class FakePlayer implements SoundPlayer {
         this.next = 0;
         this.playing.value = false;
     }
+    paused = false;
+    pause(): void {
+        this.paused = true;
+    }
+    resume(): void {
+        this.paused = false;
+    }
     close(): void {}
 }
 
@@ -77,7 +84,9 @@ describe('ReadAloud', () => {
         const player = new FakePlayer();
         const asked: string[] = [];
         const errors: unknown[] = [];
+        const ended: unknown[] = [];
         const read = new ReadAloud({
+            onEnd: (key) => ended.push(key),
             player,
             speak: (words) => {
                 asked.push(words);
@@ -85,7 +94,7 @@ describe('ReadAloud', () => {
             },
             onError: (error) => errors.push(error)
         });
-        return { read, player, asked, errors };
+        return { read, player, asked, errors, ended };
     }
 
     it('follows a fed stream: each sentence matched to the words, the mark moving word by word, and ending after the last', async () => {
@@ -172,5 +181,47 @@ describe('ReadAloud', () => {
         await read.readFrom(1, 0);
         expect(errors).toEqual([failure]);
         expect(read.key.value).toBeNull();
+    });
+
+    it('pauses and resumes, holding the mark, and says when a text was read to its end', async () => {
+        const { read, player, ended } = reader();
+        read.attach(1, SAMPLE);
+        const done = read.readFrom(1, 0);
+        await flush();
+        read.pause();
+        expect(read.paused.value).toBe(true);
+        expect(player.paused).toBe(true);
+        expect(read.key.value).toBe(1);
+        read.resume();
+        expect(player.paused).toBe(false);
+        await player.at(3);
+        await done;
+        await player.at(5);
+        read.tick();
+        expect(ended).toEqual([1]);
+        expect(read.paused.value).toBe(false);
+    });
+
+    it('stopping is not an end; cue marks where reading would start, saying nothing', async () => {
+        const { read, player, ended } = reader();
+        read.attach(1, SAMPLE);
+        void read.readFrom(1, 0);
+        await flush();
+        read.pause();
+        read.cue(1, 2);
+        expect(read.paused.value).toBe(false);
+        expect(read.key.value).toBeNull();
+        expect(read.mark.value).toEqual({ key: 1, word: 2, sentence: 1 });
+        expect(player.played).toHaveLength(2);
+        expect(ended).toEqual([]);
+    });
+
+    it('tells which texts are on screen, as they change', () => {
+        const { read } = reader();
+        expect(read.spoken(1)).toBeUndefined();
+        read.attach(1, SAMPLE);
+        expect(read.spoken(1)?.starts).toEqual([0, 2, 5]);
+        read.detach(1, SAMPLE);
+        expect(read.spoken(1)).toBeUndefined();
     });
 });

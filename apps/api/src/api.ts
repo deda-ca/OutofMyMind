@@ -50,7 +50,11 @@ import {
     type VoiceChoiceUpdate,
     type VoiceCreate,
     type VoiceListView,
-    type VoiceSpoken
+    type VoiceSpoken,
+    type Reading,
+    type ReadingCreate,
+    type ReadingSummary,
+    type ReadingUpdate
 } from './types.ts';
 
 /** How long before an access token expires to get a new one. */
@@ -361,6 +365,18 @@ export default class ApiClient {
         /** A voice's recording, as a WAV. */
         audio: (name: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/voice/${encodeURIComponent(name)}/audio`, undefined, { binary: true }),
         delete: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/voice/${encodeURIComponent(name)}`)
+    };
+
+    /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
+    reading = {
+        /** The summaries, the most recently changed first. */
+        list: (): Promise<ReadingSummary[]> => this.fetch<ReadingSummary[]>('GET', '/app/reading'),
+        /** The text, and the sentence reading stopped at. `404 api.reading.notFound`. */
+        get: (id: Id): Promise<Reading> => this.fetch<Reading>('GET', `/app/reading/${id}`),
+        create: (input: ReadingCreate = {}): Promise<{ success: true; _id: Id }> => this.fetch('POST', '/app/reading', input),
+        /** A new text goes back to the first sentence, unless `sentence` comes with it. */
+        update: (id: Id, input: ReadingUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/app/reading/${id}`, input),
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/app/reading/${id}`)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

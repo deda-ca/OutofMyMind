@@ -28,6 +28,8 @@ import {
     VoiceCreateSchema,
     VoiceNameParamSchema,
     VoiceSpeakSchema,
+    ReadingCreateSchema,
+    ReadingUpdateSchema,
     LogStreamQuerySchema
 } from './types/index.ts';
 
@@ -131,6 +133,13 @@ export class Routes {
         authed.post('/ai/voice/speak', this.voice.speak);
         authed.get('/ai/voice/:name/audio', this.voice.audio);
         authed.delete('/ai/voice/:name', this.voice.delete);
+
+        // Applications → Read aloud: the texts kept to read aloud (docs/reading.md).
+        authed.get('/app/reading', this.reading.list);
+        authed.post('/app/reading', this.reading.create);
+        authed.get('/app/reading/:id', this.reading.get);
+        authed.put('/app/reading/:id', this.reading.update);
+        authed.delete('/app/reading/:id', this.reading.delete);
 
         return router;
     }
@@ -353,6 +362,37 @@ export class Routes {
         stop: (request: Request, response: Response): void => {
             const stopped = this.model.conversation.stopReply(IdParamSchema.parse(request.params.id));
             response.json({ success: true, stopped });
+        }
+    };
+
+    /** The texts kept to read aloud (docs/reading.md). */
+    private readonly reading = {
+        /** GET /app/reading: the summaries, the most recently changed first. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.reading.list());
+        },
+
+        /** POST /app/reading: `{ title?, text? }`. */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const _id = await this.model.reading.create(ReadingCreateSchema.parse(request.body ?? {}));
+            response.status(StatusCode.Created).json({ success: true, _id });
+        },
+
+        /** GET /app/reading/:id: the text, and the sentence reading stopped at. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.reading.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /app/reading/:id: `{ title?, text?, sentence? }`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.reading.update(IdParamSchema.parse(request.params.id), ReadingUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /app/reading/:id */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.reading.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
         }
     };
 

@@ -13,6 +13,7 @@ import { ConversationModel, EngineResponder } from './conversation.ts';
 import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
 import { VoiceModel } from './voice.ts';
+import { ReadingModel } from './reading.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -26,6 +27,7 @@ export * from './conversation.ts';
 export * from './engine.ts';
 export * from './agent.ts';
 export * from './voice.ts';
+export * from './reading.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -50,6 +52,8 @@ export interface Model {
     engine: EngineModel;
     /** The voices Jarvis speaks with, and the speech model and voice chosen (docs/voices.md). */
     voice: VoiceModel;
+    /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
+    reading: ReadingModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -82,6 +86,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EngineResponder(engine, agent), checkAgent: (id) => agent.get(id), speaker: voice }),
         agent,
         engine,
-        voice
+        voice,
+        reading: new ReadingModel({ logger: log('Reading'), db })
     };
 }

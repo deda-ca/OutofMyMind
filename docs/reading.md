@@ -1,0 +1,43 @@
+# Read aloud (Applications)
+
+**Applications → Read aloud** (`/app/reading`) reads a pasted text out loud, sentence by sentence, with the sentence and the word being said highlighted ([Read aloud](read-aloud.md) is the part that does the reading). The texts are kept, so it is also a history: the right-hand panel lists them, **New** starts another, and each one opens where reading stopped. It is v1's Read aloud tab rebuilt as a screen.
+
+## On screen
+
+- **The text.** A new text (or an empty one) opens in a text box: paste or type, and it is saved as you go (0.8 s after the last keystroke). The first keystrokes create it, so New never leaves empty entries behind. **Pasting** into the box saves the text, shows it, and starts reading it from the top; typing stays in the box until **Done**. **Edit** goes back to the box, where pasting over the text replaces it (and reads the new one). Changing the text starts reading again from the top.
+- **The player.** ⏮ previous sentence, **Play / Pause / Resume**, ⏹ stop (back to the top), ⏭ next sentence. Pause holds the sound where it is (the player's clock is suspended) and Resume goes on mid-word. Previous and next read from that sentence while playing, and just move the highlight otherwise. A **double click on a word** reads from there.
+- **Where it is.** "Sentence 12 of 140 · 8% · about 9 min left · 2,310 words", from the words on screen (`readingStats`, at 160 words a minute times the speed).
+- **The voice.** The voice, speed and speech model pickers (`VoicePickers.vue`, shared with Conversations). The choice is the app's one choice (`PUT /ai/voice/choice`), so changing it here changes it in Conversations too. With no speech model, Play is off and the page says where to set one.
+- **The text size.** A− and A+ step through 85% to 280%, remembered in this browser (`localStorage`, `jarvis.reading.zoom`).
+- **Keys** (outside the text box): Space plays or pauses, ← and → move a sentence, + and − change the text size.
+- Coming back to the screen opens the last text, as Conversations does.
+
+## Where reading stopped
+
+Each text keeps `sentence`: the sentence reading is at. It is saved 5 s after the highlight moves, and at once on Pause, Stop, ⏮ ⏭, reaching the end (back to 0), and opening another text. Opening a text highlights that sentence, and Play starts there. A sentence is counted on screen (`SpokenWords.starts`), so it is only as stable as the text: editing the text sets it back to 0.
+
+## Storage
+
+Texts grow, so like conversations they are not in `db.json`: each is its own file, `<data>/readings/<id>.json` (`readingDir` in the config), through a `FileCollection` (`db/file-collection.ts`), the class conversations use too ([Database](database.md#conversations-one-file-each)). The queries are `db.app.reading.*`. A text is up to 500,000 characters (`READING_TEXT_MAX`); the route takes a 4 MB body. At most 500 texts are kept (`MAX_READINGS`); past that, the oldest go.
+
+Moving through a text doesn't change its `updatedAt`, so the list order (most recently changed first) doesn't jump while reading.
+
+## Routes
+
+| Route                     | Body                           | Answer                                                                                   |
+| ------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
+| `GET /app/reading`        |                                | The summaries (`_id`, `title`, `preview`, `length`, dates), most recently changed first. |
+| `POST /app/reading`       | `{ title?, text? }`            | `201 { success, _id }`                                                                   |
+| `GET /app/reading/:id`    |                                | The text, with `sentence`. `404 api.reading.notFound`.                                   |
+| `PUT /app/reading/:id`    | `{ title?, text?, sentence? }` | A new `text` sets `sentence` to 0 unless one comes with it.                              |
+| `DELETE /app/reading/:id` |                                |                                                                                          |
+
+## The parts
+
+| File                                                                    | Role                                                                                               |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `apps/server/src/types/reading.ts`, `models/reading.ts`                 | The schema and the model (`ReadingModel`).                                                         |
+| `apps/client/src/pages/app/ReadingPage.vue`                             | The page: player, stats, pickers, text box or text.                                                |
+| `apps/client/src/pages/app/ReadingList.vue`                             | The list in the panel: rename and delete on hover.                                                 |
+| `apps/client/src/pages/app/common/reading.ts`                           | The store (open, edit, save in line, rename, delete) and the helpers (`readingStats`, `zoomStep`). |
+| `apps/client/src/pages/ai/common/voice-settings.ts`, `VoicePickers.vue` | The voice, speed and speech model, for any screen that speaks.                                     |

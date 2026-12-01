@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import z from 'zod';
 
@@ -10,10 +9,12 @@ import {
     CryptoKeySchema,
     EngineRunSchema,
     LlamaPresetStoredSchema,
+    ReadingSchema,
     SessionSchema,
     UserSchema,
     VoiceChoiceSchema,
     summarizeConversation,
+    summarizeReading,
     type Agent,
     type Conversation,
     type AudioPreset,
@@ -25,11 +26,14 @@ import {
     type LlamaPreset,
     normalizePreset,
     type Id,
+    type Reading,
+    type ReadingSummary,
     type Session,
     type User,
     type VoiceChoice
 } from '../types/index.ts';
 import { JsonFile } from './json-file.ts';
+import { FileCollection } from './file-collection.ts';
 
 /**
  * Everything in `db.json`, built from the records' own schemas in `types/`. Those schemas do the conversions: an `IsoDate`
@@ -80,20 +84,14 @@ function emptyDb(): DbData {
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
 const copy = <T>(value: T): T => structuredClone(value);
 
-/** A conversation file larger than this logs a warning on each write: full rewrites may need revisiting. */
-export const CONVERSATION_FILE_WARN_BYTES = 1024 * 1024;
-
-/** A conversation's file name: its id. */
-const CONVERSATION_FILE = /^(\d+)\.json$/;
-
 /**
  * The database: one JSON file, `db.json`. All of it is held in memory and every read comes from memory; a change writes the
  * whole file back (to a temporary file renamed over the old one, so a crash mid-write can't leave half a file). There is
  * little in it, so this stays fast.
  *
- * Conversations are kept apart, one file each in the conversations folder (`<id>.json`), because they grow: only their
- * summaries are in memory, and a change rewrites that one conversation's file. A damaged conversation file is logged and
- * left out, never overwritten, and doesn't stop the server.
+ * Conversations and texts to read aloud are kept apart, one file each in their own folder (`<id>.json`, through a
+ * `FileCollection`), because they grow: only their summaries are in memory, and a change rewrites that one file. A
+ * damaged file there is logged and left out, never overwritten, and doesn't stop the server.
  *
  * Queries are grouped by area, then entity, like `db.auth.user.findOne(id)`, and are async so a slower storage could take
  * its place. Records go in and come out as the types in `types/`, and as copies: changing what you got changes nothing
@@ -104,20 +102,30 @@ export class JsonDB {
     readonly file: string;
     /** The conversations folder: one file per conversation. */
     readonly conversationDir: string;
+    /** The texts to read aloud: one file per text. */
+    readonly readingDir: string;
     private readonly logger: Logger;
     private readonly store: JsonFile<typeof DbDataSchema>;
     private current: DbData = emptyDb();
-    /** Every conversation's summary, by id: the list, without reading the files. */
-    private readonly summaries = new Map<Id, ConversationSummary>();
-    /** Each conversation's file, made when first needed, so its writes share one queue. */
-    private readonly conversationFiles = new Map<Id, JsonFile<typeof ConversationSchema>>();
+    private readonly conversations: FileCollection<typeof ConversationSchema, ConversationSummary>;
+    private readonly readings: FileCollection<typeof ReadingSchema, ReadingSummary>;
 
-    /** `conversationDir` defaults to `conversations` beside the file. */
-    constructor(file: string, logger: Logger, options: { conversationDir?: string } = {}) {
+    /** `conversationDir` and `readingDir` default to `conversations` and `readings` beside the file. */
+    constructor(file: string, logger: Logger, options: { conversationDir?: string; readingDir?: string } = {}) {
         this.file = file;
         this.conversationDir = options.conversationDir ?? path.join(path.dirname(file), 'conversations');
+        this.readingDir = options.readingDir ?? path.join(path.dirname(file), 'readings');
         this.logger = logger;
         this.store = new JsonFile(file, DbDataSchema);
+        this.conversations = new FileCollection({
+            dir: this.conversationDir,
+            schema: ConversationSchema,
+            summarize: summarizeConversation,
+            maxId: (conversation) => Math.max(conversation._id, ...conversation.messages.map((message) => message._id)),
+            logger,
+            noun: 'conversation'
+        });
+        this.readings = new FileCollection({ dir: this.readingDir, schema: ReadingSchema, summarize: summarizeReading, logger, noun: 'reading' });
     }
 
     /**
@@ -139,12 +147,13 @@ export class JsonDB {
             this.current = data;
             this.logger.debug({ file: this.file }, 'Database loaded.');
         }
-        await this.loadConversations();
+        // Ids continue after the largest stored one, so a clock set back can't reissue one.
+        initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load()));
     }
 
     /** Waits for the writes in line. Call on shutdown. */
     async disconnect(): Promise<void> {
-        await Promise.all([this.store.settled(), ...[...this.conversationFiles.values()].map((file) => file.settled())]);
+        await Promise.all([this.store.settled(), this.conversations.settled(), this.readings.settled()]);
     }
 
     /** Sign-in: the user, the signing keys and the sessions. */
@@ -340,23 +349,20 @@ export class JsonDB {
 
         conversation: {
             /** Every conversation's summary, in no order. */
-            findAllSummaries: async (): Promise<ConversationSummary[]> => copy([...this.summaries.values()]),
+            findAllSummaries: async (): Promise<ConversationSummary[]> => copy(this.conversations.allSummaries()),
 
             /** The conversation with its messages, read from its file; `null` when there is no such conversation. */
-            findOne: async (id: Id): Promise<Conversation | null> => (this.summaries.has(id) ? this.conversationFile(id).read() : null),
+            findOne: async (id: Id): Promise<Conversation | null> => this.conversations.read(id),
 
             /** Throws when the id is taken. */
             insertOne: async (conversation: Conversation): Promise<Id> => {
-                if (this.summaries.has(conversation._id)) throw new Error(`There is a conversation ${conversation._id} already.`);
-                const stored = copy(conversation);
-                const bytes = await this.conversationFile(stored._id).write(stored);
-                this.conversationWritten(stored, bytes);
-                return stored._id;
+                await this.conversations.insert(copy(conversation));
+                return conversation._id;
             },
 
             /** Sets the title, the pin, the model (`null`: none), the agent or `updatedAt`; `false` when there is no such conversation. */
             update: async (id: Id, change: ConversationChange): Promise<boolean> =>
-                this.changeConversation(id, (conversation) => {
+                this.conversations.change(id, (conversation) => {
                     if (change.title !== undefined) conversation.title = change.title;
                     if (change.pinned !== undefined) conversation.pinned = change.pinned;
                     if (change.model === null) delete conversation.model;
@@ -367,22 +373,42 @@ export class JsonDB {
 
             /** Adds messages at the end; `updatedAt` becomes the last one's time. `false` when there is no such conversation. */
             appendMessages: async (id: Id, messages: ConversationMessage[]): Promise<boolean> => {
-                if (messages.length === 0) return this.summaries.has(id);
+                if (messages.length === 0) return this.conversations.has(id);
                 const added = copy(messages);
-                return this.changeConversation(id, (conversation) => {
+                return this.conversations.change(id, (conversation) => {
                     conversation.messages.push(...added);
                     conversation.updatedAt = new Date(added[added.length - 1]!.createdAt);
                 });
             },
 
             /** Deletes the conversation and its file; `false` when there is no such conversation. */
-            deleteOne: async (id: Id): Promise<boolean> => {
-                if (!this.summaries.has(id)) return false;
-                this.summaries.delete(id);
-                await this.conversationFile(id).delete();
-                this.conversationFiles.delete(id);
-                return true;
-            }
+            deleteOne: async (id: Id): Promise<boolean> => this.conversations.delete(id)
+        }
+    };
+
+    /** Applications: the texts kept to read aloud, one file each (docs/reading.md). */
+    readonly app = {
+        reading: {
+            /** Every text's summary, in no order. */
+            findAllSummaries: async (): Promise<ReadingSummary[]> => copy(this.readings.allSummaries()),
+
+            /** The text, read from its file; `null` when there is no such text. */
+            findOne: async (id: Id): Promise<Reading | null> => this.readings.read(id),
+
+            /** Throws when the id is taken. */
+            insertOne: async (reading: Reading): Promise<Id> => {
+                await this.readings.insert(copy(reading));
+                return reading._id;
+            },
+
+            /** Sets any of its title, text, sentence and `updatedAt`. `false` when there is no such text. */
+            update: async (id: Id, change: Partial<Omit<Reading, '_id' | 'createdAt'>>): Promise<boolean> => {
+                const changed = Object.fromEntries(Object.entries(copy(change)).filter(([, value]) => value !== undefined));
+                return this.readings.change(id, (reading) => void Object.assign(reading, changed));
+            },
+
+            /** Deletes the text and its file; `false` when there is no such text. */
+            deleteOne: async (id: Id): Promise<boolean> => this.readings.delete(id)
         }
     };
 
@@ -402,67 +428,5 @@ export class JsonDB {
     /** Writes the whole file, after any write already in line. */
     private async save(): Promise<void> {
         await this.store.write(this.current);
-    }
-
-    /**
-     * Reads every conversation file once, for the summaries. A file that can't be read, isn't valid, or whose record isn't
-     * the id in its name is logged and left out (and left as it is). Ids continue after the largest found.
-     */
-    private async loadConversations(): Promise<void> {
-        this.summaries.clear();
-        this.conversationFiles.clear();
-        let names: string[];
-        try {
-            names = await fs.promises.readdir(this.conversationDir);
-        } catch (error: unknown) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-            throw error;
-        }
-        let maxId = 0;
-        for (const name of names) {
-            const id = Number(CONVERSATION_FILE.exec(name)?.[1] ?? NaN);
-            if (!Number.isSafeInteger(id) || id <= 0) continue;
-            try {
-                const conversation = await this.conversationFile(id).read();
-                if (conversation === null) continue;
-                if (conversation._id !== id) throw new Error(`it holds conversation ${conversation._id}, not ${id}`);
-                this.summaries.set(id, summarizeConversation(conversation));
-                maxId = Math.max(maxId, id, ...conversation.messages.map((message) => message._id));
-            } catch (error: unknown) {
-                this.conversationFiles.delete(id);
-                this.logger.error({ file: path.join(this.conversationDir, name), err: error }, 'A conversation file could not be read; it is left out, and left as it is.');
-            }
-        }
-        initIdGenerator(maxId);
-        this.logger.debug({ count: this.summaries.size }, 'Conversations loaded.');
-    }
-
-    /** A conversation's file (one per conversation, so its writes share a queue). */
-    private conversationFile(id: Id): JsonFile<typeof ConversationSchema> {
-        let file = this.conversationFiles.get(id);
-        if (!file) {
-            file = new JsonFile(path.join(this.conversationDir, `${id}.json`), ConversationSchema);
-            this.conversationFiles.set(id, file);
-        }
-        return file;
-    }
-
-    /** After a conversation is written: keeps its summary, and warns when its file has grown large. */
-    private conversationWritten(conversation: Conversation, bytes: number): void {
-        this.summaries.set(conversation._id, summarizeConversation(conversation));
-        if (bytes > CONVERSATION_FILE_WARN_BYTES) this.logger.warn({ conversationId: conversation._id, bytes }, 'A conversation file is over 1 MB; every change rewrites it.');
-    }
-
-    /** Changes a stored conversation (read, changed and written in its file's queue). `false` when there is no such conversation. */
-    private async changeConversation(id: Id, change: (conversation: Conversation) => void): Promise<boolean> {
-        if (!this.summaries.has(id)) return false;
-        let changed: Conversation | undefined;
-        const bytes = await this.conversationFile(id).update((conversation) => {
-            change(conversation);
-            changed = conversation;
-        });
-        if (bytes === null || !changed) return false;
-        this.conversationWritten(changed, bytes);
-        return true;
     }
 }

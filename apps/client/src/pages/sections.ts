@@ -40,6 +40,7 @@ export const SECTIONS: AppSection[] = [
         { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },
         { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
     ]),
+    section('app', 'menu.area.app', [{ domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' }]),
     section('ai', 'menu.area.ai', [
         { domain: 'engine', label: 'menu.item.engine', icon: ICONS.engine, description: 'menu.card.engine' },
         { domain: 'voice', label: 'menu.item.voice', icon: ICONS.voice, description: 'menu.card.voice' }

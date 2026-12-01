@@ -15,7 +15,9 @@ import { ReadAloud, type ReadKey } from '../../components/read-aloud.ts';
 import { SpeechPlayer } from '../../components/speech-player.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { STATUS_LABELS } from '../ai/common/engine.ts';
-import { createConversationStore, speedChoices, speedLabel, type ModelGroup } from './common/conversation.ts';
+import { createConversationStore, type ModelGroup } from './common/conversation.ts';
+import VoicePickers from '../ai/VoicePickers.vue';
+import { ttsCount } from '../ai/common/voice-settings.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
 
 /**
@@ -98,24 +100,6 @@ function startReply(): { end(): void } | null {
 function stopReading(): void {
     store.stopReplay();
     reader.stop();
-}
-
-// The speech pickers: the voice, and the model that speaks (which engine does the talking).
-const ttsListed = computed(() => state.ttsModels.some((group) => group.models.some((model) => model.ref === state.ttsChoice)));
-const ttsCount = computed(() => state.ttsModels.reduce((count, group) => count + group.models.length, 0));
-
-function chooseVoice(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    void store.chooseVoice(value === '' ? null : value);
-}
-
-function chooseSpeed(event: Event): void {
-    void store.chooseSpeed(Number((event.target as HTMLSelectElement).value));
-}
-
-function chooseTts(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    void store.chooseTts(value === '' ? null : value);
 }
 
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
@@ -341,41 +325,14 @@ function onKeydown(event: KeyboardEvent): void {
                 >
                     <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
                 </button>
-                <template v-if="state.speak && (state.voiceTts || ttsCount > 0)">
-                    <template v-if="state.voices.length > 0">
-                        <label for="conversation-voice" class="visually-hidden">{{ t('assistant.conversation.voiceLabel') }}</label>
-                        <select
-                            id="conversation-voice"
-                            class="form-control form-control-sm voice-picker"
-                            :value="state.voice ?? ''"
-                            :title="t('assistant.conversation.voiceTitle')"
-                            @change="chooseVoice"
-                        >
-                            <option value="">{{ t('assistant.conversation.voiceEngine') }}</option>
-                            <option v-for="voice in state.voices" :key="voice.name" :value="voice.name">{{ voice.name }}</option>
-                        </select>
-                    </template>
-                    <label for="conversation-speed" class="visually-hidden">{{ t('assistant.conversation.speedLabel') }}</label>
-                    <select id="conversation-speed" class="form-control form-control-sm voice-picker" :value="state.speed" :title="t('assistant.conversation.speedTitle')" @change="chooseSpeed">
-                        <option v-for="speed in speedChoices(state.speed)" :key="speed" :value="speed">{{ speedLabel(speed) }}</option>
-                    </select>
-                    <template v-if="ttsCount > 1 || (state.ttsChoice && !ttsListed)">
-                        <label for="conversation-tts" class="visually-hidden">{{ t('assistant.conversation.ttsLabel') }}</label>
-                        <select
-                            id="conversation-tts"
-                            class="form-control form-control-sm voice-picker"
-                            :value="state.ttsChoice ?? ''"
-                            :title="t('assistant.conversation.ttsTitle')"
-                            @change="chooseTts"
-                        >
-                            <option value="">{{ t('assistant.conversation.ttsDefault', { name: state.ttsDefault ?? '' }) }}</option>
-                            <option v-if="state.ttsChoice && !ttsListed" :value="state.ttsChoice">{{ state.ttsChoice }}</option>
-                            <optgroup v-for="group in state.ttsModels" :key="group.engine" :label="groupLabel(group)">
-                                <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
-                            </optgroup>
-                        </select>
-                    </template>
-                </template>
+                <VoicePickers
+                    v-if="state.speak && (state.voiceTts || ttsCount(state.ttsModels) > 0)"
+                    :settings="state"
+                    id-prefix="conversation"
+                    @voice="store.chooseVoice"
+                    @speed="store.chooseSpeed"
+                    @tts="store.chooseTts"
+                />
                 <ContextMeter v-if="context" :use="context" />
             </div>
         </form>
@@ -399,8 +356,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .model-picker,
-.agent-picker,
-.voice-picker {
+.agent-picker {
     width: auto;
     max-width: min(22rem, 100%);
 }

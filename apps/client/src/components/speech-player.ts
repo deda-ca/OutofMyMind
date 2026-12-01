@@ -27,6 +27,9 @@ export interface SoundPlayer {
     play(sound: PcmSound): Clip | null;
     /** The player's clock, in seconds. */
     now(): number;
+    /** Holds the sound and the clock where they are, until `resume`. */
+    pause(): void;
+    resume(): void;
     stop(): void;
     close(): void;
 }
@@ -54,6 +57,8 @@ export class SpeechPlayer implements SoundPlayer {
     private next = 0;
     /** What is scheduled, and how to say each has ended. */
     private readonly sources = new Map<AudioBufferSourceNode, () => void>();
+    /** Paused: sound arriving meanwhile waits, and `unlock` doesn't start the clock again. */
+    private paused = false;
 
     /**
      * Makes playback possible. Browsers only start audio after a click or a key, so call this from one (Send): later
@@ -61,7 +66,7 @@ export class SpeechPlayer implements SoundPlayer {
      */
     unlock(): void {
         this.context ??= new AudioContext();
-        if (this.context.state === 'suspended') void this.context.resume();
+        if (this.context.state === 'suspended' && !this.paused) void this.context.resume();
     }
 
     play(sound: PcmSound): Clip | null {
@@ -93,8 +98,20 @@ export class SpeechPlayer implements SoundPlayer {
         return this.context?.currentTime ?? 0;
     }
 
-    /** Stops what is playing and drops what is queued. */
+    /** Holds everything where it is: the clock stops, so what is scheduled waits too. */
+    pause(): void {
+        this.paused = true;
+        void this.context?.suspend();
+    }
+
+    resume(): void {
+        this.paused = false;
+        void this.context?.resume();
+    }
+
+    /** Stops what is playing and drops what is queued. A pause ends: the next `unlock` starts the clock again. */
     stop(): void {
+        this.paused = false;
         for (const [source, done] of this.sources) {
             source.onended = null;
             source.stop();

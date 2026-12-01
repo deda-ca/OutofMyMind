@@ -47,6 +47,9 @@ export default {
             speechFailed: 'Jarvis could not speak this reply.',
             messageNotFound: 'That reply no longer exists.'
         },
+        reading: {
+            notFound: 'That text no longer exists.'
+        },
         voice: {
             notFound: 'There is no voice “{name}”.',
             nameTaken: 'There is already a voice named “{name}”.',
@@ -86,7 +89,7 @@ export default {
         link: { menu: 'Menu', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
     },
     menu: {
-        area: { assistant: 'Assistant', ai: 'AI', system: 'System' },
+        area: { assistant: 'Assistant', app: 'Applications', ai: 'AI', system: 'System' },
         item: {
             conversation: 'Conversations',
             agent: 'Agents',
@@ -97,7 +100,8 @@ export default {
             config: 'Configuration',
             maintenance: 'Maintenance',
             engine: 'Engines',
-            voice: 'Voices'
+            voice: 'Voices',
+            reading: 'Read aloud'
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
@@ -109,7 +113,8 @@ export default {
             config: "The server's settings.",
             maintenance: 'Backups, the server, and its storage.',
             engine: 'The AI engines: start and stop them, their models and their output.',
-            voice: 'The voices Jarvis speaks with, and the model that speaks.'
+            voice: 'The voices Jarvis speaks with, and the model that speaks.',
+            reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.'
         }
     },
     ui: {
@@ -336,14 +341,6 @@ export default {
             play: 'Say it',
             playTitle: 'Say this reply aloud',
             playStop: 'Stop saying this reply',
-            voiceLabel: 'Voice',
-            voiceTitle: 'The voice Jarvis speaks with (AI → Voices)',
-            voiceEngine: 'Engine’s voice',
-            speedLabel: 'Speed',
-            speedTitle: 'How fast Jarvis speaks',
-            ttsLabel: 'Speech model',
-            ttsTitle: 'The model that speaks: which engine does the talking',
-            ttsDefault: 'Default: {name}',
             writing: 'Jarvis is writing…',
             hint: 'Enter sends, Shift+Enter adds a line.',
             agentLabel: 'Agent',
@@ -398,7 +395,58 @@ export default {
             discard: 'Discard the changes to this agent?'
         }
     },
+    app: {
+        reading: {
+            listTitle: 'Texts',
+            newButton: 'New',
+            newTitle: 'Paste in a new text',
+            new: 'New text',
+            untitled: 'Untitled',
+            noTexts: 'No texts yet. Paste one in.',
+            minutes: '{minutes} min',
+            rename: 'Rename',
+            nameLabel: 'Text name',
+            delete: 'Delete',
+            deleteConfirm: 'Delete “{name}”? This can’t be undone.',
+            loading: 'Loading…',
+            textLabel: 'The text to read aloud',
+            placeholder: 'Paste the text to read aloud and it starts reading, or type it (Markdown is fine). It is saved as you go.',
+            edit: 'Edit',
+            editTitle: 'Change the text: paste over it, or type',
+            done: 'Done',
+            doneTitle: 'Show the text, ready to read',
+            hint: 'Double-click a word to read from there. Keys: Space plays or pauses, ← and → move a sentence, + and − change the text size.',
+            player: 'Player',
+            play: 'Play',
+            playTitle: 'Read it aloud from the highlighted sentence (Space)',
+            pause: 'Pause',
+            resume: 'Resume',
+            stop: 'Stop, and go back to the start',
+            previous: 'Previous sentence (←)',
+            next: 'Next sentence (→)',
+            size: 'Text size',
+            smaller: 'Smaller text (−)',
+            bigger: 'Bigger text (+)',
+            noSpeech: 'There is no speech model to read with: choose one in AI → Voices, or set ai.voice.tts.',
+            statsSentence: 'Sentence {sentence} of {sentences}',
+            statsPercent: '{percent}%',
+            statsMinutes: 'about {minutes} min left',
+            statsUnderMinute: 'under a minute left',
+            statsWords: '{words} words'
+        }
+    },
     ai: {
+        voicePicker: {
+            voiceLabel: 'Voice',
+            voiceTitle: 'The voice Jarvis speaks with (AI → Voices)',
+            voiceEngine: 'Engine’s voice',
+            speedLabel: 'Speed',
+            speedTitle: 'How fast Jarvis speaks',
+            ttsLabel: 'Speech model',
+            ttsTitle: 'The model that speaks: which engine does the talking',
+            ttsDefault: 'Default: {name}',
+            engineStatus: '{name} ({status})'
+        },
         voice: {
             loading: 'Loading the voices…',
             speaking: 'Speaking with',

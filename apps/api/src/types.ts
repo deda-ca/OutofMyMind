@@ -805,3 +805,32 @@ export interface VoiceSpoken {
     channels: number;
     pcm: string;
 }
+
+/** A text kept to read aloud (Applications → Read aloud), and the sentence reading stopped at. */
+export interface Reading {
+    _id: Id;
+    /** Empty until named: the list shows the text's start instead. */
+    title: string;
+    text: string;
+    sentence: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** A text in the list: its start instead of the text. */
+export interface ReadingSummary {
+    _id: Id;
+    title: string;
+    /** The text's start, on one line and cut; empty when it has none. */
+    preview: string;
+    /** The text's length, in characters. */
+    length: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** Body of `POST /app/reading`: a new text, empty unless given. */
+export type ReadingCreate = Partial<Pick<Reading, 'title' | 'text'>>;
+
+/** Body of `PUT /app/reading/:id`: a new text goes back to the first sentence, unless `sentence` comes with it. */
+export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>>;

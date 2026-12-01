@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
-import type { Agent, Conversation, ConversationMessage, CryptoKey, Session, User } from '../src/types/index.ts';
+import type { Agent, Conversation, ConversationMessage, CryptoKey, Reading, Session, User } from '../src/types/index.ts';
 
 let dir: string;
 let file: string;
@@ -411,5 +411,40 @@ describe('ai.engine', () => {
         expect(await db.ai.engine.deleteOne('llama')).toBe(false);
         expect((await db.ai.engine.findAll()).map((run) => run.id)).toEqual(['basalt']);
         await reopened.disconnect();
+    });
+});
+
+describe('app.reading', () => {
+    const readingFile = (id: number) => path.join(dir, 'readings', `${id}.json`);
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 14, minute));
+    const reading = (id: number, text = 'First line.\nSecond line.'): Reading => ({ _id: id, title: '', text, sentence: 0, createdAt: at(0), updatedAt: at(0) });
+
+    it('keeps each text in its own file, lists summaries, and survives a reopen', async () => {
+        await db.app.reading.insertOne(reading(100, `Start  of\n\nthe text ${'word '.repeat(60)}`));
+        expect((fs.statSync(readingFile(100)).mode & 0o777).toString(8)).toBe('600');
+        const [summary] = await db.app.reading.findAllSummaries();
+        expect(summary).toMatchObject({ _id: 100, title: '', updatedAt: at(0) });
+        expect(summary!.preview.startsWith('Start of the text word')).toBe(true);
+        expect(summary!.preview).toHaveLength(120);
+        await db.disconnect();
+        db = await open();
+        expect(await db.app.reading.findOne(100)).toEqual(reading(100, `Start  of\n\nthe text ${'word '.repeat(60)}`));
+    });
+
+    it('changes only the fields given, and answers false for a missing text', async () => {
+        await db.app.reading.insertOne(reading(100));
+        expect(await db.app.reading.update(100, { sentence: 3, title: undefined })).toBe(true);
+        expect(await db.app.reading.findOne(100)).toMatchObject({ sentence: 3, title: '', text: 'First line.\nSecond line.' });
+        expect(await db.app.reading.update(5, { sentence: 1 })).toBe(false);
+        expect(await db.app.reading.deleteOne(100)).toBe(true);
+        expect(fs.existsSync(readingFile(100))).toBe(false);
+        expect(await db.app.reading.deleteOne(100)).toBe(false);
+    });
+
+    it('refuses a taken id, and an invalid change', async () => {
+        await db.app.reading.insertOne(reading(100));
+        await expect(db.app.reading.insertOne(reading(100))).rejects.toThrow(/already/);
+        await expect(db.app.reading.update(100, { sentence: -1 })).rejects.toThrow();
+        expect((await db.app.reading.findOne(100))?.sentence).toBe(0);
     });
 });

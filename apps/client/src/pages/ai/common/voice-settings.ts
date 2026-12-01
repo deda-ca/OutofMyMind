@@ -1,0 +1,95 @@
+import { reactive } from 'vue';
+import type { ApiClient, VoiceInfo } from '@jarvis/api';
+import { errorMessage } from '../../../api/errors.ts';
+import { t } from '../../../i18n/index.ts';
+import { modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
+import { STATUS_LABELS } from './engine.ts';
+
+// What speaks, for a screen that reads aloud (docs/voices.md): the voice, the speed and the speech model chosen. The
+// choice is one for the whole app (`PUT /ai/voice/choice`), so Conversations and Read aloud speak alike.
+
+/** What the voice pickers show (`VoicePickers.vue`): this store's state, or the Conversations store's. */
+export interface VoicePickerState {
+    voices: VoiceInfo[];
+    /** The voice chosen; null: the engine's own. */
+    voice: string | null;
+    speed: number;
+    /** The speech model chosen; null: the default (`ttsDefault`). */
+    ttsChoice: string | null;
+    ttsDefault: string | null;
+    ttsModels: ModelGroup[];
+}
+
+/** The calls it makes: `api.voice.list` and `choose`, and `api.engine.list` for the speech models. */
+export type VoiceSettingsApi = { voice: Pick<ApiClient['voice'], 'list' | 'choose'>; engine: Pick<ApiClient['engine'], 'list'> };
+
+/** How many speech models there are, across engines. */
+export function ttsCount(groups: ModelGroup[]): number {
+    return groups.reduce((count, group) => count + group.models.length, 0);
+}
+
+/** A group of the speech model picker: the engine's name, and its status when it isn't running. */
+export function engineGroupLabel(group: ModelGroup): string {
+    return group.status === 'running' ? group.name : t('ai.voicePicker.engineStatus', { name: group.name, status: t(STATUS_LABELS[group.status]) });
+}
+
+export type VoiceSettings = ReturnType<typeof createVoiceSettings>;
+
+/** The voice, speed and speech model, and choosing them. A failed choice goes back, and says why in `error`. */
+export function createVoiceSettings(api: VoiceSettingsApi) {
+    const state = reactive({
+        voices: [] as VoiceInfo[],
+        voice: null as string | null,
+        speed: 1,
+        ttsChoice: null as string | null,
+        ttsDefault: null as string | null,
+        ttsModels: [] as ModelGroup[],
+        /** Loaded at least once. */
+        loaded: false,
+        error: ''
+    });
+
+    /** The model that speaks: the one chosen, else the default; null: none, so nothing can be read. */
+    function speaker(): string | null {
+        return state.ttsChoice ?? state.ttsDefault;
+    }
+
+    async function load(): Promise<void> {
+        try {
+            const [view, engines] = await Promise.all([api.voice.list(), api.engine.list()]);
+            state.voices = view.voices;
+            state.voice = view.voice;
+            state.speed = view.speed;
+            state.ttsChoice = view.model;
+            state.ttsDefault = view.defaultModel;
+            state.ttsModels = modelGroups(engines, 'tts');
+            state.error = '';
+        } catch (error) {
+            state.error = errorMessage(error);
+        } finally {
+            state.loaded = true;
+        }
+    }
+
+    /** Sets `key` to `value` at once, and keeps it if the server takes it. */
+    async function choose<K extends 'voice' | 'speed' | 'ttsChoice'>(key: K, value: (typeof state)[K]): Promise<void> {
+        const before = state[key];
+        state[key] = value;
+        try {
+            await api.voice.choose(key === 'ttsChoice' ? { model: value as string | null } : { [key]: value });
+            state.error = '';
+        } catch (error) {
+            state[key] = before;
+            state.error = errorMessage(error);
+        }
+    }
+
+    return {
+        state,
+        speaker,
+        load,
+        chooseVoice: (name: string | null) => choose('voice', name),
+        chooseSpeed: (speed: number) => choose('speed', speed),
+        chooseTts: (ref: string | null) => choose('ttsChoice', ref)
+    };
+}
