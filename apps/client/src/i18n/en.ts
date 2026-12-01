@@ -415,7 +415,7 @@ export default {
             editTitle: 'Change the text: paste over it, or type',
             done: 'Done',
             doneTitle: 'Show the text, ready to read',
-            hint: 'Double-click a word to read from there. Keys: Space plays or pauses, ← and → move a sentence, + and − change the text size.',
+            hint: 'Double-click a word to read from there. Paste anywhere on the page to read a new text. Keys: Space plays or pauses, ← and → move a sentence, + and − change the text size.',
             player: 'Player',
             play: 'Play',
             playTitle: 'Read it aloud from the highlighted sentence (Space)',

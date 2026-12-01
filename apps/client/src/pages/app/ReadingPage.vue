@@ -15,7 +15,7 @@ import { t } from '../../i18n/index.ts';
 import VoicePickers from '../ai/VoicePickers.vue';
 import { createVoiceSettings } from '../ai/common/voice-settings.ts';
 import ReadingList from './ReadingList.vue';
-import { createReadingStore, readingLabel, readingStats, previewOf, zoomStep, ZOOMS } from './common/reading.ts';
+import { READING_TEXT_MAX, createReadingStore, readingLabel, readingStats, previewOf, zoomStep, ZOOMS } from './common/reading.ts';
 
 /**
  * Applications → Read aloud (docs/reading.md): a text pasted in, read aloud sentence by sentence with the sentence and the
@@ -192,6 +192,32 @@ function onKeydown(event: KeyboardEvent): void {
 }
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onUnmounted(() => window.removeEventListener('keydown', onKeydown));
+
+/**
+ * A paste anywhere on the page, outside a box: a new text, saved and read from the top. The one open is kept as it is,
+ * where it stopped. The paste is the key that lets sound start, so the player is unlocked now.
+ */
+async function onPagePaste(event: ClipboardEvent): Promise<void> {
+    if (editing.value) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const text = (event.clipboardData?.getData('text/plain') ?? '').slice(0, READING_TEXT_MAX);
+    if (!text.trim()) return;
+    event.preventDefault();
+    reader.unlock();
+    stopReading();
+    speechError.value = '';
+    await store.open(null);
+    store.edit(text);
+    // Saved first, so it is read under the id it keeps (the URL follows it).
+    await store.flush();
+    if (!state.reading) return;
+    editing.value = false;
+    await nextTick();
+    if (canSpeak.value) play();
+}
+onMounted(() => window.addEventListener('paste', onPagePaste));
+onUnmounted(() => window.removeEventListener('paste', onPagePaste));
 
 // The open text follows the URL.
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
@@ -379,7 +405,7 @@ async function remove(): Promise<void> {
                     id="reading-text"
                     ref="editor"
                     class="form-control reading-editor"
-                    maxlength="500000"
+                    :maxlength="READING_TEXT_MAX"
                     :value="state.text"
                     :placeholder="t('app.reading.placeholder')"
                     @input="store.edit(($event.target as HTMLTextAreaElement).value)"

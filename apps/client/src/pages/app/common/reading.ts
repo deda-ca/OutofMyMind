@@ -9,6 +9,9 @@ import type { SpokenWords } from '../../../components/spoken-words.ts';
 /** The calls this screen makes: `api.reading`. */
 export type ReadingApi = ApiClient['reading'];
 
+/** The longest text the server keeps, in characters. */
+export const READING_TEXT_MAX = 500_000;
+
 /** How long after the last keystroke the text is saved. */
 export const TEXT_SAVE_MS = 800;
 /** How long after the sentence moves on where reading is saved (it is saved at once on pause, stop and leaving). */
