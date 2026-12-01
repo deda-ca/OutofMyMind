@@ -146,8 +146,11 @@ export const ConversationMessageCreateSchema = z.object({
 
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
 
-/** Asking again for a reply: whether to speak it. The body may be empty. */
-export const ConversationRetrySchema = z.object({ speak: z.boolean().optional() });
+/**
+ * Asking again for a reply: whether to speak it, and, when it replaces a stopped reply, whether to go on from it (its
+ * thinking, tool calls and text given to the model as notes) rather than start over. The body may be empty.
+ */
+export const ConversationRetrySchema = z.object({ speak: z.boolean().optional(), goOn: z.boolean().optional() });
 
 export type ConversationRetry = z.infer<typeof ConversationRetrySchema>;
 

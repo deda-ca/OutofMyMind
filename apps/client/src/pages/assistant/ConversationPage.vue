@@ -124,10 +124,10 @@ function readFrom(key: ReadKey, word: number): void {
     void reader.readFrom(source(key), word);
 }
 
-/** Retry: the reply asked for again, spoken as it comes, like a sent message's. */
-async function retry(): Promise<void> {
+/** Retry (or Go on, from a stopped reply): the reply asked for again, spoken as it comes, like a sent message's. */
+async function retry(goOn: boolean): Promise<void> {
     const feed = startReply();
-    await store.retry();
+    await store.retry(goOn);
     feed?.end();
 }
 

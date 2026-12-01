@@ -335,6 +335,7 @@ describe('conversation', () => {
         await api.conversation.delete(5);
         await api.conversation.send(5, { text: 'More' });
         await api.conversation.retry(5);
+        await api.conversation.retry(5, {}, { goOn: true });
         await api.conversation.stop(5);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/conversation`, undefined],
@@ -344,6 +345,7 @@ describe('conversation', () => {
             ['DELETE', `${BASE}/assistant/conversation/5`, undefined],
             ['POST', `${BASE}/assistant/conversation/5/message`, JSON.stringify({ text: 'More' })],
             ['POST', `${BASE}/assistant/conversation/5/reply`, undefined],
+            ['POST', `${BASE}/assistant/conversation/5/reply`, JSON.stringify({ goOn: true })],
             ['POST', `${BASE}/assistant/conversation/5/stop`, undefined]
         ]);
     });

@@ -35,7 +35,7 @@ const props = defineProps<{
     /** The spoken message whose recordings are playing, if any. */
     hearing?: Id | null;
 }>();
-const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: []; saveFile: [attachment: Attachment]; hear: [message: ShownMessage] }>();
+const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: [goOn: boolean]; saveFile: [attachment: Attachment]; hear: [message: ShownMessage] }>();
 
 /** The reply being said: its play button is a stop button. */
 const readingKey = computed(() => props.reader.key.value);
@@ -46,6 +46,8 @@ const scroller = useTemplateRef<HTMLDivElement>('scroller');
 const following = ref(true);
 
 const dividers = computed(() => timeDividers(state.value.messages));
+/** The messages on screen: all but a stopped reply being replaced (Retry, Go on) while the new one is written. */
+const shown = computed(() => state.value.messages.filter((message) => message._id !== state.value.replacing));
 
 /** A message's images, shown as thumbnails; its other files, as chips. */
 function imagesOf(message: ShownMessage): Attachment[] {
@@ -101,7 +103,7 @@ function statsTitle(message: ShownMessage): string {
             <p v-if="state.loading" class="fg-2 text-center my-5"><span class="spinner-border spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.loading') }}</p>
             <p v-else-if="!state.messages.length" class="fg-2 text-center my-5">{{ t('assistant.conversation.start') }}</p>
 
-            <template v-for="message in state.messages" :key="message._id">
+            <template v-for="message in shown" :key="message._id">
                 <div v-if="dividers.get(message._id)" class="text-center text-xs fg-2 my-3">{{ dividers.get(message._id) }}</div>
                 <div v-if="message.role === 'user'" class="d-flex justify-content-end mb-3">
                     <div
@@ -186,10 +188,19 @@ function statsTitle(message: ShownMessage): string {
                 </div>
                 <p v-else-if="!state.thinkingNow" class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
             </template>
-            <div v-else-if="state.replyError || store.unanswered()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
-                <span :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>
-                <button v-if="store.unanswered()" type="button" class="btn-outline theme-secondary btn-sm" @click="emit('retry')">
+            <div v-else-if="state.replyError || store.unanswered() || store.stoppedLast()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
+                <span v-if="state.replyError || store.unanswered()" :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>
+                <button
+                    v-if="store.unanswered() || store.stoppedLast()"
+                    type="button"
+                    class="btn-outline theme-secondary btn-sm"
+                    :title="store.stoppedLast() ? t('assistant.conversation.retryHint') : undefined"
+                    @click="emit('retry', false)"
+                >
                     <i class="fa-solid fa-rotate-right me-1" aria-hidden="true"></i>{{ t('assistant.conversation.retry') }}
+                </button>
+                <button v-if="store.stoppedLast()" type="button" class="btn-outline theme-secondary btn-sm" :title="t('assistant.conversation.goOnHint')" @click="emit('retry', true)">
+                    <i class="fa-solid fa-forward me-1" aria-hidden="true"></i>{{ t('assistant.conversation.goOn') }}
                 </button>
             </div>
         </div>

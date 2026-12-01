@@ -1,8 +1,8 @@
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
-import type { Toolset } from '../tools/index.ts';
 import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
+import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
 import { REPLY_MAX } from '../types/index.ts';
 import type {
@@ -30,10 +30,16 @@ import type { ChatContentPart, ChatMessage, ChatOptions } from './engine.ts';
  */
 export type ReplyPiece = { agent: ReplyAgent } | { model: string } | LoopPiece;
 
+/** How a reply is asked for, beyond the conversation itself. */
+export interface ReplyOptions {
+    /** A stopped reply to go on from (Go on, docs/conversations.md): given to the model as notes with the user's last message. */
+    earlier?: ConversationMessage;
+}
+
 /** Writes the assistant's reply to a conversation, whose last message is the user's, a piece at a time. */
 export interface ConversationResponder {
     /** Aborting `signal` ends the reply: the iteration just stops. A failure throws (an `AppError` passes its key on). */
-    reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece>;
+    reply(conversation: Conversation, signal: AbortSignal, options?: ReplyOptions): AsyncIterable<ReplyPiece>;
 }
 
 /** The stand-in without a model (and in tests): quotes the user's last message back, in Markdown, a word at a time. */
@@ -92,7 +98,7 @@ export class EngineResponder implements ConversationResponder {
         this.tools = tools ?? null;
     }
 
-    async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece> {
+    async *reply(conversation: Conversation, signal: AbortSignal, options: ReplyOptions = {}): AsyncIterable<ReplyPiece> {
         const agent = await this.agents.resolve(conversation.agent);
         yield { agent: { _id: agent._id, name: agent.name, icon: agent.icon } };
         const ref = conversation.model ?? agent.model ?? this.engines.defaultModel();
@@ -110,6 +116,9 @@ export class EngineResponder implements ConversationResponder {
             else if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
             else if (message.text !== '') messages.push({ role: message.role, content: message.text });
         }
+        // Go on: the stopped reply goes with the user's last message, as notes.
+        const last = messages.at(-1);
+        if (options.earlier && last?.role === 'user') messages[messages.length - 1] = { ...last, content: withNotes(last.content, earlierNotes(options.earlier)) };
         const all = system ? [{ role: 'system' as const, content: system }, ...messages] : messages;
         if (!toolset || toolset.empty) {
             for await (const piece of this.engines.chat(ref, all, signal)) if (!('toolCalls' in piece)) yield piece;
@@ -132,6 +141,32 @@ export class EngineResponder implements ConversationResponder {
             })
         );
     }
+}
+
+/**
+ * What a stopped reply had done, for the model to go on from (docs/conversations.md, Retry and Go on): its thinking, its
+ * finished tool calls and the text it had written. The new reply replaces it, so the answer is written in full again.
+ */
+export function earlierNotes(earlier: ConversationMessage): string {
+    const parts = [
+        '[Notes: your earlier reply to this message was stopped before it was finished, and the user asked you to go on. What it had done is below. Build on it rather than starting over: don’t repeat its tool calls or redo the thinking it finished. The user won’t see it any more, so write your whole answer.]'
+    ];
+    if (earlier.thinking) parts.push(`<earlier-thinking>\n${earlier.thinking}\n</earlier-thinking>`);
+    for (const call of earlier.tools ?? []) {
+        const name = call.provider ? toolName(call.provider, call.tool) : call.tool;
+        parts.push(`<earlier-tool-call name="${attribute(name)}">\nArguments: ${call.args}\n${call.isError ? 'Error' : 'Result'}: ${call.result}\n</earlier-tool-call>`);
+    }
+    if (earlier.text) parts.push(`<earlier-answer>\n${earlier.text}\n</earlier-answer>`);
+    return parts.join('\n\n');
+}
+
+/** A user's message with notes after its text (in its first text part, when it has images). */
+export function withNotes(content: ChatMessage['content'], notes: string): ChatMessage['content'] {
+    if (typeof content === 'string') return content ? `${content}\n\n${notes}` : notes;
+    if (!content) return notes;
+    const at = content.findIndex((part) => part.type === 'text');
+    if (at < 0) return [{ type: 'text', text: notes }, ...content];
+    return content.map((part, index) => (index === at && part.type === 'text' ? { ...part, text: `${part.text}\n\n${notes}` } : part));
 }
 
 /** A name or a type in a `<file>` tag's attribute. */
@@ -256,6 +291,12 @@ class ReplyVoice {
 export interface ReplyEnd {
     message?: ConversationMessage;
     error?: AppError;
+}
+
+/** A retry that replaces a stopped reply: that reply, and whether to go on from it. */
+interface Again {
+    replaces: ConversationMessage;
+    goOn: boolean;
 }
 
 /** What the conversation model receives. */
@@ -388,12 +429,17 @@ export class ConversationModel {
         });
     }
 
-    /** Asks again for the reply to the last message, when it is the user's and has none. Throws `nothingToRetry` otherwise. */
+    /**
+     * Asks again for the reply to the last message: when it is the user's and has none, or when its reply was stopped.
+     * A new reply replaces the stopped one once it is saved (stopped before a word, the old one stays); with `goOn` the
+     * model is given what the stopped one had done, as notes, and otherwise starts over. Throws `nothingToRetry` otherwise.
+     */
     public async retry(id: Id, events: ReplyEvents, signal: AbortSignal, options: ConversationRetry = {}): Promise<ReplyEnd> {
         return this.exclusive(id, async () => {
-            const conversation = await this.get(id);
-            if (conversation.messages.at(-1)?.role !== 'user') throw new AppError(StatusCode.Conflict, 'api.conversation.nothingToRetry');
-            return this.answer(id, events, signal, options.speak ?? false);
+            const last = (await this.get(id)).messages.at(-1);
+            const again = last?.role === 'assistant' && last.stopped ? { replaces: last, goOn: options.goOn ?? false } : undefined;
+            if (last?.role !== 'user' && !again) throw new AppError(StatusCode.Conflict, 'api.conversation.nothingToRetry');
+            return this.answer(id, events, signal, options.speak ?? false, again);
         });
     }
 
@@ -426,13 +472,13 @@ export class ConversationModel {
      * each sentence is spoken as it is finished, and this resolves after the last one's audio (docs/engines.md, Jarvis
      * speaks); a stop while it speaks ends the speech, and the reply, already complete, isn't marked stopped.
      */
-    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal, speak: boolean): Promise<ReplyEnd> {
+    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal, speak: boolean, again?: Again): Promise<ReplyEnd> {
         const controller = new AbortController();
         this.writing.set(id, controller);
         const stop = AbortSignal.any([signal, controller.signal]);
         const voice = speak && this.speaker ? new ReplyVoice(this.speaker, events, stop, this.logger) : null;
         try {
-            const end = await this.write(id, events, stop, controller, voice);
+            const end = await this.write(id, events, stop, controller, voice, again);
             await voice?.finished(!end.message?.stopped && !end.error);
             return end;
         } finally {
@@ -440,8 +486,8 @@ export class ConversationModel {
         }
     }
 
-    /** Streams the reply and saves it (see `answer`). Each piece of text also goes to `voice`. */
-    private async write(id: Id, events: ReplyEvents, stop: AbortSignal, controller: AbortController, voice: ReplyVoice | null): Promise<ReplyEnd> {
+    /** Streams the reply and saves it (see `answer`), in the place of the stopped one it replaces. Each piece of text also goes to `voice`. */
+    private async write(id: Id, events: ReplyEvents, stop: AbortSignal, controller: AbortController, voice: ReplyVoice | null, again?: Again): Promise<ReplyEnd> {
         const started = performance.now();
         let firstTokenMs: number | undefined;
         let text = '';
@@ -464,7 +510,10 @@ export class ConversationModel {
         };
 
         try {
-            for await (const piece of this.responder.reply(await this.get(id), stop)) {
+            // The stopped reply being replaced isn't part of the conversation the model sees (with Go on, it is its notes).
+            const conversation = await this.get(id);
+            if (again) conversation.messages = conversation.messages.filter((message) => message._id !== again.replaces._id);
+            for await (const piece of this.responder.reply(conversation, stop, again?.goOn ? { earlier: again.replaces } : {})) {
                 if ('toolCall' in piece) {
                     thoughtEnds();
                     // A call that ended is part of the reply even when the reply was stopped as it ended.
@@ -541,7 +590,8 @@ export class ConversationModel {
             ...(tools.length ? { tools } : {})
         };
         // Deleted while it was being written: nothing to save it to.
-        if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) return error ? { error } : {};
+        const saved = again ? await this.db.assistant.conversation.replaceMessage(id, again.replaces._id, message) : await this.db.assistant.conversation.appendMessages(id, [message]);
+        if (!saved) return error ? { error } : {};
         this.logger.info({ conversationId: id, model, stopped: message.stopped ?? false, tools: tools.length, ...stats }, 'Reply saved.');
         return error ? { message, error } : { message };
     }

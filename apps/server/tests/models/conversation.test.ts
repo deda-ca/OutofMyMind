@@ -3,8 +3,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../../src/db/index.ts';
-import { ConversationModel, EchoResponder, EngineResponder, type ConversationResponder, type ReplyAudio, type ReplyEvents, type ReplyPiece, type Speaker } from '../../src/models/conversation.ts';
+import {
+    ConversationModel,
+    EchoResponder,
+    EngineResponder,
+    earlierNotes,
+    withNotes,
+    type ConversationResponder,
+    type ReplyAudio,
+    type ReplyEvents,
+    type ReplyOptions,
+    type ReplyPiece,
+    type Speaker
+} from '../../src/models/conversation.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
+import { toolName } from '../../src/tools/index.ts';
 import type { Agent, Conversation } from '../../src/types/index.ts';
 
 let dir: string;
@@ -59,9 +72,11 @@ class ScriptedResponder implements ConversationResponder {
     /** Waits for this before each text piece after the first. */
     gate: Promise<void> | null = null;
     seen: Conversation[] = [];
+    options: ReplyOptions[] = [];
 
-    async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece> {
+    async *reply(conversation: Conversation, signal: AbortSignal, options: ReplyOptions = {}): AsyncIterable<ReplyPiece> {
         this.seen.push(conversation);
+        this.options.push(options);
         let texts = 0;
         for (const piece of this.pieces) {
             if ('text' in piece && texts++ > 0 && this.gate) await this.gate;
@@ -141,6 +156,33 @@ describe('EngineResponder', () => {
                 { role: 'user', content: 'three' }
             ]
         });
+    });
+
+    it('goes on from a stopped reply: its thinking, tool calls and text as notes after the user’s last message', async () => {
+        const fake = engines('llama/default');
+        const earlier: Conversation['messages'][number] = {
+            _id: 4,
+            role: 'assistant',
+            text: 'Half an',
+            createdAt: at,
+            thinking: 'Look it up.',
+            stopped: true,
+            tools: [{ id: 'c1', round: 1, at: 0, provider: 'clock', providerName: 'Clock', providerIcon: '', tool: 'now', args: '{}', result: 'noon', isError: false, durationMs: 1 }]
+        };
+        const pieces: ReplyPiece[] = [];
+        for await (const piece of new EngineResponder(fake, agents()).reply(conversationOf(messages), signal(), { earlier })) pieces.push(piece);
+        const sent = fake.calls[0]!.messages as { role: string; content: string }[];
+        expect(sent.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user']);
+        expect(sent[3]!.content).toBe(`three\n\n${earlierNotes(earlier)}`);
+        expect(earlierNotes(earlier)).toContain('<earlier-thinking>\nLook it up.\n</earlier-thinking>');
+        expect(earlierNotes(earlier)).toContain(`<earlier-tool-call name="${toolName('clock', 'now')}">\nArguments: {}\nResult: noon\n</earlier-tool-call>`);
+        expect(earlierNotes(earlier)).toContain('<earlier-answer>\nHalf an\n</earlier-answer>');
+    });
+
+    it('puts notes after the text of a message with images, or alone in one with no text', () => {
+        const image = { type: 'image_url' as const, image_url: { url: 'data:x' } };
+        expect(withNotes([{ type: 'text', text: 'Look' }, image], 'N')).toEqual([{ type: 'text', text: 'Look\n\nN' }, image]);
+        expect(withNotes('', 'N')).toBe('N');
     });
 
     it("picks the model: the conversation's, else the agent's, else the default", async () => {
@@ -330,6 +372,46 @@ describe('ConversationModel', () => {
         expect(end.error).toBeUndefined();
         expect(end.message).toMatchObject({ role: 'assistant', text: '', thinking: 'Let me see', stopped: true });
         expect((await conversations.get(end._id)).messages).toHaveLength(2);
+    });
+
+    it('retries a stopped reply from the user’s message, replacing it, and goes on from it with its notes', async () => {
+        const responder = new ScriptedResponder();
+        responder.pieces = [{ model: 'fake/model' }, { thinking: 'Let me see' }, { text: 'never' }];
+        const conversations = model(responder);
+        const stop = new AbortController();
+        const first = await conversations.create({ text: 'Why?' }, { ...recorder().events, thinking: () => stop.abort() }, stop.signal);
+        const stopped = first.message!;
+        expect(stopped).toMatchObject({ thinking: 'Let me see', stopped: true });
+
+        // Stopped again before a word: nothing saved, and the stopped reply stays.
+        responder.pieces = [{ model: 'fake/model' }, { text: 'Gone' }];
+        const quick = new AbortController();
+        quick.abort();
+        expect(await conversations.retry(first._id, recorder().events, quick.signal)).toEqual({});
+        expect((await conversations.get(first._id)).messages.at(-1)?._id).toBe(stopped._id);
+
+        // Retry: the model sees the user's message alone, and the new reply takes the stopped one's place.
+        responder.pieces = [{ model: 'fake/model' }, { text: 'Because.' }];
+        const retried = await conversations.retry(first._id, recorder().events, signal());
+        expect(responder.seen.at(-1)!.messages.map((message) => message.text)).toEqual(['Why?']);
+        expect(responder.options.at(-1)).toEqual({});
+        let messages = (await conversations.get(first._id)).messages;
+        expect(messages.map((message) => message.text)).toEqual(['Why?', 'Because.']);
+        expect(messages[1]!._id).toBe(retried.message!._id);
+        // Answered and not stopped: nothing to retry.
+        expect(await key(conversations.retry(first._id, recorder().events, signal()))).toBe('409 api.conversation.nothingToRetry');
+
+        // Go on: the stopped reply is given to the responder.
+        responder.pieces = [{ text: 'Half' }];
+        responder.failWith = new Error('cut');
+        const half = (await conversations.send(first._id, { text: 'More?' }, recorder().events, signal())).message!;
+        expect(half.stopped).toBe(true);
+        responder.failWith = null;
+        responder.pieces = [{ text: 'Whole.' }];
+        await conversations.retry(first._id, recorder().events, signal(), { goOn: true });
+        expect(responder.options.at(-1)).toEqual({ earlier: half });
+        messages = (await conversations.get(first._id)).messages;
+        expect(messages.map((message) => message.text)).toEqual(['Why?', 'Because.', 'More?', 'Whole.']);
     });
 
     it('saves the thinking with the error when the model only thought', async () => {

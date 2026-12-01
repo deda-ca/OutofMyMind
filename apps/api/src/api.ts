@@ -297,9 +297,16 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/conversation/${id}`),
         /** Sends a message, then the reply, streamed. Throws only when the message wasn't saved; a reply that failed is the end's `error`. */
         send: (id: Id, input: ConversationMessageCreate, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply(`/assistant/conversation/${id}/message`, input, handlers),
-        /** Asks again for the reply to the last message, streamed (and spoken, with `speak`). `409 api.conversation.nothingToRetry` when it already has one. */
-        retry: (id: Id, handlers: ReplyHandlers = {}, options: { speak?: boolean } = {}): Promise<ReplyEnd> =>
-            this.streamReply(`/assistant/conversation/${id}/reply`, options.speak ? { speak: true } : undefined, handlers),
+        /**
+         * Asks again for the reply to the last message, streamed (and spoken, with `speak`): one with no reply, or one whose
+         * reply was stopped, which the new one replaces (`goOn`: building on it). `409 api.conversation.nothingToRetry` otherwise.
+         */
+        retry: (id: Id, handlers: ReplyHandlers = {}, options: { speak?: boolean; goOn?: boolean } = {}): Promise<ReplyEnd> =>
+            this.streamReply(
+                `/assistant/conversation/${id}/reply`,
+                options.speak || options.goOn ? { ...(options.speak ? { speak: true } : {}), ...(options.goOn ? { goOn: true } : {}) } : undefined,
+                handlers
+            ),
         /**
          * Says a reply again (its play button): an `audio` handler call per sentence. Resolves when it has all been said, with
          * `error` when speaking failed part-way; aborting `signal` stops it (resolving with no error). Throws an

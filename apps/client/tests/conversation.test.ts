@@ -297,6 +297,31 @@ describe('conversation store', () => {
         ]);
         expect(store.state.replyError).toBe('llama.cpp could not reply: out of memory');
         expect(store.unanswered()).toBe(false);
+        expect(store.stoppedLast()).toBe(true);
+
+        // Go on: the stopped reply is hidden while the new one is written, then replaced by it.
+        let finish!: (end: ReplyEnd) => void;
+        api.retry = vi.fn(() => new Promise<ReplyEnd>((resolve) => (finish = resolve))) as typeof api.retry;
+        const going = store.retry(true);
+        expect(api.retry).toHaveBeenCalledWith(9, expect.anything(), { speak: false, goOn: true });
+        expect(store.state.replacing).toBe(62);
+        expect(store.stoppedLast()).toBe(false);
+        finish({ message: message(71, 'assistant', 'Whole'), error: null });
+        await going;
+        expect(store.state.messages.map((m) => m._id)).toEqual([61, 71]);
+        expect(store.state.replacing).toBeNull();
+        expect(store.stoppedLast()).toBe(false);
+    });
+
+    it('keeps a stopped reply when its retry saves nothing', async () => {
+        const partial = { ...message(62, 'assistant', 'Half'), stopped: true };
+        const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [message(61, 'user', 'Hi'), partial])), retry: vi.fn(async () => ({ message: null, error: null })) });
+        const store = createConversationStore(api);
+        await store.open(9);
+        await store.retry();
+        expect(api.retry).toHaveBeenCalledWith(9, expect.anything(), { speak: false });
+        expect(store.state.messages.map((m) => m._id)).toEqual([61, 62]);
+        expect(store.stoppedLast()).toBe(true);
     });
 
     it('stops the reply being written', async () => {

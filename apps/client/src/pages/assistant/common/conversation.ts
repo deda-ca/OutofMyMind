@@ -144,6 +144,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         streamingTools: [] as ToolCallView[],
         /** Stop was pressed: waiting for the reply to end. */
         stopping: false,
+        /** The stopped reply a retry or Go on is replacing: hidden while the new one is written; null: none. */
+        replacing: null as Id | null,
         /** Opening or sending failed: shown above the message box. */
         error: '',
         /** The last reply failed (or none came): why, shown under it. Empty: no reason known. */
@@ -338,9 +340,9 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     }
 
     /** Shows how a reply ended, when its conversation is still on screen. */
-    function ended(end: ReplyEnd): void {
+    function ended(end: ReplyEnd, replaces: Id | null = null): void {
         if (end.message) {
-            state.messages = [...state.messages, end.message];
+            state.messages = [...state.messages.filter((message) => message._id !== replaces), end.message];
             hooks.replied?.(end.message);
         }
         if (end.error) state.replyError = errorMessage(end.error);
@@ -472,6 +474,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.streamingTools = [];
         state.streamingThinking = '';
         state.thinkingNow = false;
+        state.replacing = null;
     }
 
     /** The last message is the user's, with no reply (and none is on its way). */
@@ -480,13 +483,24 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         return !state.sending && last?.role === 'user' && !last.pending;
     }
 
-    /** Asks again for the reply to the last message. */
-    async function retry(): Promise<void> {
+    /** The last message is a reply that was stopped (and none is on its way): Retry or Go on replaces it. */
+    function stoppedLast(): boolean {
+        const last = state.messages[state.messages.length - 1];
+        return !state.sending && last?.role === 'assistant' && last.stopped === true;
+    }
+
+    /**
+     * Asks again for the reply to the last message: one with none, or one whose reply was stopped, which the new one
+     * replaces once it is saved. `goOn`: the model builds on the stopped reply, rather than starting over.
+     */
+    async function retry(goOn = false): Promise<void> {
         const conversation = state.conversation;
         if (!conversation || state.sending) return;
         const token = openToken;
         const mine = ++replyToken;
+        const replaces = stoppedLast() ? state.messages[state.messages.length - 1]!._id : null;
         state.sending = true;
+        state.replacing = replaces;
         state.streaming = '';
         state.streamingTools = [];
         state.streamingThinking = '';
@@ -494,8 +508,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.replyError = '';
         state.speechError = '';
         try {
-            const end = await api.retry(conversation._id, streamInto(token), { speak: speaking() });
-            if (token === openToken) ended(end);
+            const end = await api.retry(conversation._id, streamInto(token), { speak: speaking(), ...(goOn && replaces !== null ? { goOn: true } : {}) });
+            if (token === openToken) ended(end, replaces);
             void loadList();
         } catch (error) {
             if (token === openToken) state.replyError = errorMessage(error);
@@ -571,6 +585,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         open,
         send,
         unanswered,
+        stoppedLast,
         retry,
         stop,
         replay,

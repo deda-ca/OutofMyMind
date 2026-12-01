@@ -459,6 +459,23 @@ export class JsonDB {
                 });
             },
 
+            /**
+             * Puts `message` in the place of the message `messageId`; `updatedAt` becomes its time. `false` when there is
+             * no such conversation or message.
+             */
+            replaceMessage: async (id: Id, messageId: Id, message: ConversationMessage): Promise<boolean> => {
+                const added = copy(message);
+                let found = false;
+                await this.conversations.change(id, (conversation) => {
+                    const at = conversation.messages.findIndex((item) => item._id === messageId);
+                    if (at < 0) return;
+                    found = true;
+                    conversation.messages[at] = added;
+                    conversation.updatedAt = new Date(added.createdAt);
+                });
+                return found;
+            },
+
             /** Deletes the conversation and its file; `false` when there is no such conversation. */
             deleteOne: async (id: Id): Promise<boolean> => this.conversations.delete(id)
         }

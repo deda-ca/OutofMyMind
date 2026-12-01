@@ -455,7 +455,10 @@ export class Routes {
             await this.streamReply(response, (events, signal) => this.model.conversation.send(id, input, events, signal));
         },
 
-        /** POST /assistant/conversation/:id/reply: `{ speak? }`. Asks again for the reply to the last message, streamed. `409` when it already has one. */
+        /**
+         * POST /assistant/conversation/:id/reply: `{ speak?, goOn? }`. Asks again for the reply to the last message, streamed:
+         * one it has none, or one whose reply was stopped (replaced; `goOn` builds on it). `409` otherwise.
+         */
         retry: async (request: Request, response: Response): Promise<void> => {
             const id = IdParamSchema.parse(request.params.id);
             const options = ConversationRetrySchema.parse(request.body ?? {});
