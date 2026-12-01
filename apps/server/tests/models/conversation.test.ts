@@ -160,6 +160,29 @@ describe('EngineResponder', () => {
         expect(context.bytes).toBe(19);
     });
 
+    it('puts the screen before a message: the latest in full, earlier ones short, and counts it as its own part', async () => {
+        const screen = { app: 'todo', title: 'To-do › Home', selected: [{ kind: 'todo', _id: 123, label: 'Buy milk' }], view: 'Groceries: Buy milk (123)' };
+        const list: Conversation['messages'] = [
+            { _id: 1, role: 'user', text: 'one', createdAt: at, screen },
+            { _id: 2, role: 'assistant', text: 'two', createdAt: at, model: 'x/y' },
+            { _id: 3, role: 'user', text: 'mark it done', createdAt: at, screen: { ...screen, selected: [] } }
+        ];
+        const fake = engines('llama/default');
+        await collect(new EngineResponder(fake, agents()), conversationOf(list));
+        const sent = (fake.calls[0]!.messages as { content: string }[]).map((message) => message.content);
+        expect(sent[1]).toBe('<screen app="todo" title="To-do › Home" selected="todo 123: Buy milk"/>\n\none');
+        expect(sent[3]).toMatch(/^<screen app="todo" title="To-do › Home">\n\[What the user has open/);
+        expect(sent[3]).toContain('\nSelected: nothing\nOn screen:\nGroceries: Buy milk (123)\n</screen>\n\nmark it done');
+
+        const context = await new EngineResponder(
+            engines(),
+            agents(() => '')
+        ).context(conversationOf(list));
+        const size = (key: string) => context.parts.find((part) => part.key === key)?.bytes;
+        expect(size('messages')).toBe(Buffer.byteLength('onemark it done'));
+        expect(size('screen')).toBe(Buffer.byteLength(sent[1]!) + Buffer.byteLength(sent[3]!) - Buffer.byteLength('onemark it done'));
+    });
+
     it('replies as the default agent, its system message first, then the messages as chat messages', async () => {
         const fake = engines('llama/default');
         expect(await collect(new EngineResponder(fake, agents()), conversationOf(messages))).toEqual([jarvis, { model: 'llama/default' }, { text: 'Hi' }]);
@@ -348,6 +371,15 @@ describe('ConversationModel', () => {
         await conversations.send(_id, { text: 'Typed' }, recorder().events, signal());
         const users = (await conversations.get(_id)).messages.filter((message) => message.role === 'user');
         expect(users.map((message) => message.dictations)).toEqual([[7, 9], undefined]);
+    });
+
+    it('keeps the screen a message was sent from, and none on one without', async () => {
+        const conversations = model();
+        const screen = { app: 'todo', title: 'To-do › Home', selected: [{ kind: 'todo', _id: 123, label: 'Buy milk' }] };
+        const { _id } = await conversations.create({ text: 'Done', screen }, recorder().events, signal());
+        await conversations.send(_id, { text: 'Typed' }, recorder().events, signal());
+        const users = (await conversations.get(_id)).messages.filter((message) => message.role === 'user');
+        expect(users.map((message) => message.screen)).toEqual([screen, undefined]);
     });
 
     it('keeps the message when the reply fails before a word, and retries it', async () => {

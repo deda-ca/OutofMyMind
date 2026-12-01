@@ -484,7 +484,7 @@ export interface ReplyStats {
 }
 
 /** A part of the context (docs/conversations.md, Context breakdown). */
-export type ContextPartKey = 'instructions' | 'agent' | 'toolNotes' | 'skills' | 'toolDefinitions' | 'messages' | 'files' | 'replies' | 'toolCalls';
+export type ContextPartKey = 'instructions' | 'agent' | 'toolNotes' | 'skills' | 'toolDefinitions' | 'messages' | 'files' | 'screen' | 'replies' | 'toolCalls';
 
 /** How much of the context one part takes, in bytes of text. */
 export interface ContextPart {
@@ -525,6 +525,29 @@ export interface Attachment {
     pages?: number;
 }
 
+/** The longest `view` of a screen, in characters. */
+export const SCREEN_VIEW_MAX = 8_000;
+/** The most items a screen's `selected` lists. */
+export const SCREEN_SELECTED_MAX = 50;
+
+/** One selected thing on a screen: its kind (the record's domain: `todo`), the id its tools take, and its name. */
+export interface ScreenItem {
+    kind: string;
+    _id: Id;
+    label: string;
+}
+
+/** What the user has open as they talk to Jarvis (docs/bubble.md): the app, the screen in words, the selection, and what is shown. */
+export interface ScreenContext {
+    /** The app, by its domain: `todo`. */
+    app: string;
+    /** "To-do › Home". */
+    title: string;
+    selected?: ScreenItem[];
+    /** What is on the screen, as short text the page writes (up to `SCREEN_VIEW_MAX`). */
+    view?: string;
+}
+
 /** One message: its text as written (Markdown). The time is an ISO string. */
 export interface ConversationMessage {
     _id: Id;
@@ -549,6 +572,8 @@ export interface ConversationMessage {
     attachments?: Attachment[];
     /** The user's, when it was spoken: its recordings, by id (`api.dictation.audio(id)`). */
     dictations?: Id[];
+    /** The user's, sent from the bubble: what was on the screen and selected (docs/bubble.md). */
+    screen?: ScreenContext;
     /** A reply: the tools it called, in order (docs/tools.md). */
     tools?: ToolCallRecord[];
 }
@@ -956,13 +981,14 @@ export interface ConversationSummary {
 
 /**
  * Body of `POST /assistant/conversation/:id/message`: the message, the files with it (added first, by id), the
- * dictations it was spoken in (by id: it is marked as spoken), and whether to speak the reply. The text may be empty when
+ * dictations it was spoken in (by id: it is marked as spoken), the screen it was sent from (the bubble), and whether to speak the reply. The text may be empty when
  * there are files.
  */
 export interface ConversationMessageCreate {
     text: string;
     attachments?: Id[];
     dictations?: Id[];
+    screen?: ScreenContext;
     speak?: boolean;
 }
 

@@ -36,6 +36,7 @@ const PART_LABELS: Record<ContextPartKey, TranslationKey> = {
     toolDefinitions: 'assistant.conversation.contextPartToolDefinitions',
     messages: 'assistant.conversation.contextPartMessages',
     files: 'assistant.conversation.contextPartFiles',
+    screen: 'assistant.conversation.contextPartScreen',
     replies: 'assistant.conversation.contextPartReplies',
     toolCalls: 'assistant.conversation.contextPartToolCalls'
 };
@@ -49,6 +50,7 @@ const PART_THEMES: Record<ContextPartKey, string> = {
     toolDefinitions: 'warning',
     messages: 'success',
     files: 'danger',
+    screen: 'secondary',
     replies: 'primary',
     toolCalls: 'info'
 };

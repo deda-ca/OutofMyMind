@@ -303,7 +303,14 @@ describe('/assistant/conversation', () => {
             expect(response.status).toBe(422);
             expect(((await response.json()) as { key: string }).key).toBe('api.conversation.emptyMessage');
         }
-        for (const body of [{ text: 'x'.repeat(32_001) }, { text: 'hi', model: 'no-slash' }, { text: 'hi', attachments: Array.from({ length: 11 }, (_, i) => i + 1) }]) {
+        for (const body of [
+            { text: 'x'.repeat(32_001) },
+            { text: 'hi', model: 'no-slash' },
+            { text: 'hi', attachments: Array.from({ length: 11 }, (_, i) => i + 1) },
+            { text: 'hi', screen: { title: 'No app' } },
+            { text: 'hi', screen: { app: 'todo', title: 'To-do', view: 'x'.repeat(8_001) } },
+            { text: 'hi', screen: { app: 'todo', title: 'To-do', selected: [{ kind: 'todo', _id: 'abc', label: 'x' }] } }
+        ]) {
             const response = await call('', { method: 'POST', body });
             expect(response.status).toBe(400);
             expect(((await response.json()) as { key: string }).key).toBe('api.error.validation');

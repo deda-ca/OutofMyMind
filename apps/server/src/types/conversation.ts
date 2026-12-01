@@ -4,6 +4,7 @@ import { EffortSchema, ModelRefSchema, TemperatureSchema, type Effort } from './
 import { ReplyAgentSchema } from './agent.ts';
 import { AttachmentSchema, MESSAGE_ATTACHMENTS_MAX } from './attachment.ts';
 import { TOOL_CALLS_MAX, ToolCallRecordSchema } from './tool.ts';
+import { ScreenContextSchema } from './screen.ts';
 
 // A conversation with Jarvis (docs/conversations.md). Each is kept in its own file, `<data>/conversations/<id>.json`,
 // through these schemas: dates are `Date`s in memory and ISO strings in the file.
@@ -48,7 +49,7 @@ export const ReplyStatsSchema = z.object({
 export type ReplyStats = z.infer<typeof ReplyStatsSchema>;
 
 /** What a part of the context is (docs/conversations.md, Context breakdown). */
-export const CONTEXT_PART_KEYS = ['instructions', 'agent', 'toolNotes', 'skills', 'toolDefinitions', 'messages', 'files', 'replies', 'toolCalls'] as const;
+export const CONTEXT_PART_KEYS = ['instructions', 'agent', 'toolNotes', 'skills', 'toolDefinitions', 'messages', 'files', 'screen', 'replies', 'toolCalls'] as const;
 
 export type ContextPartKey = (typeof CONTEXT_PART_KEYS)[number];
 
@@ -90,7 +91,9 @@ export const ConversationMessageSchema = z.object({
     /** The user's: the files sent with it (docs/attachments.md), as they were then. */
     attachments: z.array(AttachmentSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
     /** The user's, when it was spoken: the recordings of its dictations (docs/dictation.md), by id. */
-    dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional()
+    dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional(),
+    /** The user's, sent from the bubble: what was on the screen and selected (docs/bubble.md). */
+    screen: ScreenContextSchema.optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -163,13 +166,15 @@ export function summarizeConversation(conversation: Conversation): ConversationS
 
 /**
  * Sending to a conversation: the message, the files that go with it (uploaded first, by id), the dictations it was
- * spoken in, and whether to speak the reply. The text may be empty when there are files (the model checks: `api.conversation.emptyMessage`).
+ * spoken in, the screen it was sent from, and whether to speak the reply. The text may be empty when there are files (the model checks: `api.conversation.emptyMessage`).
  */
 export const ConversationMessageCreateSchema = z.object({
     text: z.string().trim().max(MESSAGE_MAX),
     attachments: z.array(IdSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
     /** The dictations it was spoken in, by id: it is marked as spoken, and their recordings linked. */
     dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional(),
+    /** What the user has on the screen as they send it (the bubble, docs/bubble.md); saved on the message. */
+    screen: ScreenContextSchema.optional(),
     speak: z.boolean().optional()
 });
 

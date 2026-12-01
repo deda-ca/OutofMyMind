@@ -4,7 +4,7 @@ import type { ChatPiece } from '../utility/engine.ts';
 import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, type ContextPartKey } from '../types/index.ts';
+import { CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, screenBlock, type ContextPartKey } from '../types/index.ts';
 import type {
     Agent,
     Attachment,
@@ -125,11 +125,18 @@ export class EngineResponder implements ConversationResponder {
         const system = await this.agents.systemPrompt(agent, now, toolset?.prompt() ?? '');
         // A reply stopped before its first word was never saved; one with text or tool calls, stopped or not, is part of
         // the conversation, with its calls (so the model sees what it really did). A message of the user's may be only files.
+        // The screen a message was sent from goes before its text: the latest in full, earlier ones short (docs/bubble.md).
         const messages: ChatMessage[] = [];
-        for (const message of options.fresh ? conversation.messages.slice(-1) : conversation.messages) {
-            if (message.role === 'assistant') messages.push(...replyHistory(message));
-            else if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
-            else if (message.text !== '') messages.push({ role: message.role, content: message.text });
+        const history = options.fresh ? conversation.messages.slice(-1) : conversation.messages;
+        const latest = lastUserIndex(history);
+        for (const [index, message] of history.entries()) {
+            if (message.role === 'assistant') {
+                messages.push(...replyHistory(message));
+                continue;
+            }
+            const text = withScreen(message, index === latest);
+            if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(text, await this.files(message.attachments)) });
+            else if (text !== '') messages.push({ role: message.role, content: text });
         }
         // Go on: the stopped reply goes with the user's last message, as notes.
         const last = messages.at(-1);
@@ -162,10 +169,12 @@ export class EngineResponder implements ConversationResponder {
             toolDefinitions: toolset && !toolset.empty ? bytes(JSON.stringify(toolset.chatTools())) : 0,
             messages: 0,
             files: 0,
+            screen: 0,
             replies: 0,
             toolCalls: 0
         };
-        for (const message of conversation.messages) {
+        const latest = lastUserIndex(conversation.messages);
+        for (const [index, message] of conversation.messages.entries()) {
             if (message.role === 'assistant') {
                 for (const sent of replyHistory(message)) {
                     if (sent.role === 'tool') sizes.toolCalls += contentBytes(sent.content);
@@ -174,12 +183,14 @@ export class EngineResponder implements ConversationResponder {
                         for (const call of sent.tool_calls ?? []) sizes.toolCalls += bytes(call.function.name) + bytes(call.function.arguments);
                     }
                 }
-            } else if (message.attachments?.length) {
-                const total = contentBytes(messageContent(message.text, await this.files(message.attachments)));
-                const own = bytes(message.text);
-                sizes.messages += own;
-                sizes.files += Math.max(0, total - own);
-            } else sizes.messages += bytes(message.text);
+                continue;
+            }
+            const text = withScreen(message, index === latest);
+            const own = bytes(message.text);
+            const screen = bytes(text) - own;
+            sizes.messages += own;
+            sizes.screen += screen;
+            if (message.attachments?.length) sizes.files += Math.max(0, contentBytes(messageContent(text, await this.files(message.attachments))) - own - screen);
         }
         const parts: ContextPart[] = CONTEXT_PART_KEYS.filter((key) => sizes[key] > 0).map((key) => ({ key, bytes: sizes[key] }));
         return { parts, bytes: parts.reduce((sum, part) => sum + part.bytes, 0) };
@@ -225,6 +236,19 @@ export function withNotes(content: ChatMessage['content'], notes: string): ChatM
     const at = content.findIndex((part) => part.type === 'text');
     if (at < 0) return [{ type: 'text', text: notes }, ...content];
     return content.map((part, index) => (index === at && part.type === 'text' ? { ...part, text: `${part.text}\n\n${notes}` } : part));
+}
+
+/** Where the user's last message is; -1 with none. */
+function lastUserIndex(messages: ConversationMessage[]): number {
+    for (let index = messages.length - 1; index >= 0; index--) if (messages[index]?.role === 'user') return index;
+    return -1;
+}
+
+/** A user's message's text with the screen it was sent from before it (docs/bubble.md): in full when it is the latest. */
+export function withScreen(message: ConversationMessage, latest: boolean): string {
+    if (!message.screen) return message.text;
+    const block = screenBlock(message.screen, latest);
+    return message.text ? `${block}\n\n${message.text}` : block;
 }
 
 /** A name or a type in a `<file>` tag's attribute. */
@@ -720,7 +744,15 @@ export class ConversationModel {
         if (ids.length && !this.attachments) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
         const attachments = ids.length && this.attachments ? await this.attachments.getMany(ids) : [];
         const dictations = [...new Set(input.dictations ?? [])];
-        return { _id: generateId(), role: 'user', text: input.text, createdAt: new Date(), ...(attachments.length ? { attachments } : {}), ...(dictations.length ? { dictations } : {}) };
+        return {
+            _id: generateId(),
+            role: 'user',
+            text: input.text,
+            createdAt: new Date(),
+            ...(attachments.length ? { attachments } : {}),
+            ...(dictations.length ? { dictations } : {}),
+            ...(input.screen ? { screen: input.screen } : {})
+        };
     }
 
     /** Runs `task` after the send or retry under way on this conversation, so replies stay in order. */

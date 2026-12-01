@@ -444,6 +444,7 @@ export default {
             contextPartToolDefinitions: 'Tool definitions',
             contextPartMessages: 'Your messages',
             contextPartFiles: 'Files',
+            contextPartScreen: 'Screen',
             contextPartReplies: 'Jarvis’s replies',
             contextPartToolCalls: 'Tool calls and results'
         },
