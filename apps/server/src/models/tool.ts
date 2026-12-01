@@ -6,6 +6,7 @@ import {
     Toolset,
     type NotifyBackend,
     type ScheduleBackend,
+    type TodoBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -50,6 +51,8 @@ export interface ToolContext {
     notify?: NotifyBackend;
     /** The schedules, for the Schedule tools (docs/schedules.md): a getter, as they are made after the tools. */
     schedule?: () => ScheduleBackend;
+    /** The to-do lists, for the To-do tools (docs/todos.md): a getter, like the schedules. */
+    todo?: () => TodoBackend;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -92,7 +95,7 @@ export class ToolModel {
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
-        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir, ...(ctx.notify ? { notify: ctx.notify } : {}), ...(ctx.schedule ? { schedule: ctx.schedule } : {}) });
+        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir, ...(ctx.notify ? { notify: ctx.notify } : {}), ...(ctx.schedule ? { schedule: ctx.schedule } : {}), ...(ctx.todo ? { todo: ctx.todo } : {}) });
         this.mcpEntries = ctx.mcp;
     }
 

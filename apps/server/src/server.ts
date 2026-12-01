@@ -82,6 +82,8 @@ export class Server {
         this.express.use('/api/v1/ai/voice', express.json({ limit: '8mb' }));
         // A text to read aloud: up to READING_TEXT_MAX characters, escaped.
         this.express.use('/api/v1/app/reading', express.json({ limit: '4mb' }));
+        // A v1 to-do file brought over whole (docs/todos.md).
+        this.express.use('/api/v1/assistant/todo/list/import', express.json({ limit: '1mb' }));
         // A file given in a conversation is sent as it is, whatever its type. A little over the limit, so the model's own
         // check (with its message) is the one that answers.
         this.express.post('/api/v1/assistant/attachment', express.raw({ type: () => true, limit: ATTACHMENT_MAX_BYTES + 1024 }));
@@ -151,6 +153,7 @@ export class Server {
         await this.model.notification.start();
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
         await this.model.schedule.start();
+        this.model.todo.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -192,6 +195,7 @@ export class Server {
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();
+        this.model.todo.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).

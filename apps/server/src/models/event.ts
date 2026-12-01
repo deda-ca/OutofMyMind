@@ -4,7 +4,7 @@ import type { Logger } from '../utility/index.ts';
 // at once when something happens (a notification to show or stop, the schedules changed).
 
 /** What a screen is told: an event's name and its data (JSON). */
-export type ScreenEvent = { type: 'notification'; notification: unknown } | { type: 'schedule' } | { type: 'away'; notifications: unknown[] };
+export type ScreenEvent = { type: 'notification'; notification: unknown } | { type: 'schedule' } | { type: 'todo' } | { type: 'away'; notifications: unknown[] };
 
 /** Sends one event to one screen. */
 export type ScreenSend = (event: ScreenEvent) => void;

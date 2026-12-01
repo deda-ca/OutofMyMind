@@ -22,6 +22,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'assistant-reading': () => import('./pages/app/ReadingPage.vue'),
     'assistant-notification': () => import('./pages/assistant/NotificationPage.vue'),
     'assistant-schedule': () => import('./pages/assistant/SchedulePage.vue'),
+    'assistant-todo': () => import('./pages/assistant/TodoPage.vue'),
     'ai-engine': () => import('./pages/ai/EnginePage.vue'),
     'ai-voice': () => import('./pages/ai/VoicePage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
@@ -33,7 +34,9 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
 /** Params after a screen's path, by route name: a conversation's or a text's id (none: a new one). */
 const PARAMS: Record<string, string> = {
     'assistant-conversation': '/:id(\\d+)?',
-    'assistant-reading': '/:id(\\d+)?'
+    'assistant-reading': '/:id(\\d+)?',
+    // A list's id; none: the master to-do.
+    'assistant-todo': '/:id(\\d+)?'
 };
 
 declare module 'vue-router' {

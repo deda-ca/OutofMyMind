@@ -43,7 +43,8 @@ export const LOG_MODULES = [
     'Notification',
     'Telegram',
     'Schedule',
-    'Event'
+    'Event',
+    'Todo'
 ] as const;
 
 /** One of `LOG_MODULES`. */
@@ -51,3 +52,4 @@ export type LogModule = (typeof LOG_MODULES)[number];
 export * from './src/preset.ts';
 export * from './src/audio-preset.ts';
 export * from './src/speech-text.ts';
+export * from './src/todo.ts';

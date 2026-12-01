@@ -22,6 +22,7 @@ import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
 import { EventModel } from './event.ts';
+import { TodoModel } from './todo.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
@@ -48,6 +49,7 @@ export * from './tool-loop.ts';
 export * from './notification.ts';
 export * from './schedule.ts';
 export * from './event.ts';
+export * from './todo.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -90,6 +92,8 @@ export interface Model {
     schedule: ScheduleModel;
     /** The open Jarvis screens and what they are told (the app-wide event stream). */
     event: EventModel;
+    /** To-do lists and the master to-do (docs/todos.md). */
+    todo: TodoModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -119,7 +123,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.
-        schedule: () => schedule
+        schedule: () => schedule,
+        todo: () => todo
     });
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName, builtInTools: () => tool.builtInToolNames() });
     // Every sentence is spoken through it, with the chosen model and voice.
@@ -143,6 +148,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         attachments: attachment
     });
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
+    // Every change is told to the open screens, which reload.
+    const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
     const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
     return {
         system,
@@ -175,6 +182,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         skill,
         notification,
         schedule,
-        event
+        event,
+        todo
     };
 }

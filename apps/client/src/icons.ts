@@ -10,6 +10,7 @@ export const ICONS = {
     reading: 'fa-solid fa-book-open-reader',
     notification: 'fa-solid fa-bell',
     schedule: 'fa-solid fa-clock',
+    todo: 'fa-solid fa-list-check',
     overview: 'fa-solid fa-gauge',
     log: 'fa-solid fa-scroll',
     config: 'fa-solid fa-sliders',

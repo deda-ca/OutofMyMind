@@ -17,6 +17,11 @@ import {
     NotificationSendSchema,
     NotificationSnoozeSchema,
     ScheduleUpdateSchema,
+    TodoCreateSchema,
+    TodoImportSchema,
+    TodoListCreateSchema,
+    TodoListUpdateSchema,
+    TodoUpdateSchema,
     ToolEffectsUpdateSchema,
     ToolNameSchema,
     ToolUpdateSchema,
@@ -163,6 +168,18 @@ export class Routes {
         authed.put('/assistant/schedule/:id', this.schedule.update);
         authed.post('/assistant/schedule/:id/run', this.schedule.run);
         authed.delete('/assistant/schedule/:id', this.schedule.delete);
+        // To-do lists and the master to-do (docs/todos.md): what the screen does; Jarvis has the To-do tools.
+        authed.get('/assistant/todo/list', this.todo.lists);
+        authed.post('/assistant/todo/list', this.todo.createList);
+        authed.post('/assistant/todo/list/import', this.todo.importList);
+        authed.get('/assistant/todo/list/:id', this.todo.list);
+        authed.put('/assistant/todo/list/:id', this.todo.updateList);
+        authed.delete('/assistant/todo/list/:id', this.todo.deleteList);
+        authed.delete('/assistant/todo/list/:id/done', this.todo.clearDone);
+        authed.get('/assistant/todo/master', this.todo.master);
+        authed.post('/assistant/todo/item', this.todo.create);
+        authed.put('/assistant/todo/item/:id', this.todo.update);
+        authed.delete('/assistant/todo/item/:id', this.todo.delete);
         // Skills (docs/skills.md).
         authed.get('/assistant/skill', this.skill.list);
         authed.post('/assistant/skill', this.skill.create);
@@ -459,6 +476,70 @@ export class Routes {
         /** DELETE /assistant/schedule/:id: stops it ringing too. */
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.schedule.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        }
+    };
+
+    /** The to-do lists' handlers (docs/todos.md). */
+    private readonly todo = {
+        /** GET /assistant/todo/list: `{ lists }`, each with its open and overdue counts. */
+        lists: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.lists());
+        },
+
+        /** POST /assistant/todo/list: `{ name, icon? }` → `{ _id }`. `409 listTaken`, `400 tooMany`. */
+        createList: async (request: Request, response: Response): Promise<void> => {
+            const list = await this.model.todo.createList(TodoListCreateSchema.parse(request.body));
+            response.json({ _id: list._id });
+        },
+
+        /** POST /assistant/todo/list/import: `{ name?, markdown }`, a v1 to-do file → the new list and its to-dos. `400 importEmpty`. */
+        importList: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.importList(TodoImportSchema.parse(request.body)));
+        },
+
+        /** GET /assistant/todo/list/:id: `{ list, todos }`, open ones in the list's order, then done ones. `404 listNotFound`. */
+        list: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.list(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /assistant/todo/list/:id: any of `{ name, icon, inMaster, sort, headings }`. `409 listTaken`, `409 headingTaken`. */
+        updateList: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.updateList(IdParamSchema.parse(request.params.id), TodoListUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/todo/list/:id: the list and its to-dos. */
+        deleteList: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.deleteList(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/todo/list/:id/done: Clear done → `{ deleted }`. */
+        clearDone: async (request: Request, response: Response): Promise<void> => {
+            response.json({ deleted: await this.model.todo.clearDone(IdParamSchema.parse(request.params.id)) });
+        },
+
+        /** GET /assistant/todo/master: `{ parts, lists }`, built from the lists now. */
+        master: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.master());
+        },
+
+        /** POST /assistant/todo/item: a new to-do, made on the screen → `{ _id }`. */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const todo = await this.model.todo.create(TodoCreateSchema.parse(request.body), { kind: 'screen' });
+            response.json({ _id: todo._id });
+        },
+
+        /** PUT /assistant/todo/item/:id: any of its fields, `done`, `master`. `404 notFound`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.update(IdParamSchema.parse(request.params.id), TodoUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/todo/item/:id. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.delete(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
         }
     };

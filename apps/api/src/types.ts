@@ -1,3 +1,5 @@
+import type { TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
+
 export const ApiMethod = {
     GET: 'GET',
     POST: 'POST',
@@ -345,6 +347,8 @@ export interface ScreenEventHandlers {
     notification?(notification: Notification): void;
     /** The timers, alarms, reminders or tasks changed. */
     schedule?(): void;
+    /** The to-do lists changed (a to-do added, ticked, moved…). */
+    todo?(): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
 }
@@ -768,6 +772,111 @@ export interface ScheduleUpdate {
     pause?: boolean;
     resume?: boolean;
     add?: number;
+}
+
+/** A heading of a to-do list (docs/todos.md). */
+export interface TodoHeading {
+    _id: Id;
+    name: string;
+}
+
+/** A to-do list: Home, Work… (docs/todos.md). Dates are ISO strings. */
+export interface TodoList {
+    _id: Id;
+    createdAt: string;
+    updatedAt: string;
+    name: string;
+    /** One emoji, or empty. */
+    icon: string;
+    /** Its to-dos go into the master. */
+    inMaster: boolean;
+    sort: TodoSort;
+    /** In order. */
+    headings: TodoHeading[];
+    /** How many to-dos are open, and how many of those are overdue. */
+    open: number;
+    overdue: number;
+}
+
+export interface TodoStep {
+    title: string;
+    done: boolean;
+}
+
+/** A to-do (docs/todos.md). Dates are ISO strings; `due.day` is a `YYYY-MM-DD` day. */
+export interface Todo {
+    _id: Id;
+    createdAt: string;
+    updatedAt: string;
+    listId: Id;
+    /** null: at the top of the list, under no heading. */
+    headingId: Id | null;
+    title: string;
+    notes: string;
+    steps: TodoStep[];
+    priority: TodoPriority;
+    due: TodoDue | null;
+    pinned: boolean;
+    /** Its place in the master: by its list, always, or never. */
+    master: 'auto' | 'show' | 'hide';
+    done: boolean;
+    doneAt: string | null;
+    /** Who made it: on the screen, in a conversation (its id), or brought over from v1. */
+    createdBy: { kind: 'screen' | 'conversation' | 'import'; id?: Id };
+}
+
+/** A to-do in the master: with its list's and heading's names. */
+export interface TodoMasterItem extends Todo {
+    listName: string;
+    listIcon: string;
+    headingName: string | null;
+}
+
+/** GET /assistant/todo/list. */
+export interface TodoListsView {
+    lists: TodoList[];
+}
+
+/** GET /assistant/todo/list/:id: the list, and its to-dos: open ones in the list's order, then done ones. */
+export interface TodoListDetail {
+    list: TodoList;
+    todos: Todo[];
+}
+
+/** GET /assistant/todo/master: its parts in order (empty ones too), and the lists. */
+export interface TodoMasterView {
+    parts: { part: TodoMasterPart; todos: TodoMasterItem[] }[];
+    lists: TodoList[];
+}
+
+/**
+ * PUT /assistant/todo/list/:id. `headings` is the whole list, in order: one with an `_id` is kept (and renamed), one
+ * without is new, one left out is deleted (its to-dos move to the top of the list).
+ */
+export interface TodoListUpdate {
+    name?: string;
+    icon?: string;
+    inMaster?: boolean;
+    sort?: TodoSort;
+    headings?: { _id?: Id; name: string }[];
+}
+
+/** POST /assistant/todo/item. */
+export interface TodoCreate {
+    listId: Id;
+    headingId?: Id | null;
+    title: string;
+    notes?: string;
+    steps?: TodoStep[];
+    priority?: TodoPriority;
+    due?: TodoDue | null;
+    pinned?: boolean;
+    master?: Todo['master'];
+}
+
+/** PUT /assistant/todo/item/:id: any of its fields; `listId` and `headingId` move it. */
+export interface TodoUpdate extends Partial<TodoCreate> {
+    done?: boolean;
 }
 
 /** A skill: how to do a task (docs/skills.md). Dates are ISO strings. */

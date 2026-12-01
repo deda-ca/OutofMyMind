@@ -218,13 +218,14 @@ describe('log', () => {
 
     it('reads the screen’s event stream: ready, notifications and schedule changes', async () => {
         const notification = { _id: 4, status: 'waiting', ring: true };
-        const seen = withToken(() => events(`event: ready\ndata: {}\n\nevent: notification\ndata: ${JSON.stringify({ notification })}\n\nevent: schedule\ndata: {}\n\n`));
-        const handlers = { ready: vi.fn(), notification: vi.fn(), schedule: vi.fn() };
+        const seen = withToken(() => events(`event: ready\ndata: {}\n\nevent: notification\ndata: ${JSON.stringify({ notification })}\n\nevent: schedule\ndata: {}\n\nevent: todo\ndata: {}\n\n`));
+        const handlers = { ready: vi.fn(), notification: vi.fn(), schedule: vi.fn(), todo: vi.fn() };
         await client().system.events(handlers, new AbortController().signal);
         expect(seen[1]!.url).toBe(`${BASE}/system/event`);
         expect(handlers.ready).toHaveBeenCalledOnce();
         expect(handlers.notification).toHaveBeenCalledWith(notification);
         expect(handlers.schedule).toHaveBeenCalledOnce();
+        expect(handlers.todo).toHaveBeenCalledOnce();
     });
 
     it('throws the server error when the stream is refused', async () => {
@@ -510,6 +511,17 @@ describe('notification', () => {
         await api.schedule.update(7, { pause: true });
         await api.schedule.run(7);
         await api.schedule.delete(7);
+        await api.todo.lists();
+        await api.todo.list(7);
+        await api.todo.createList({ name: 'Home' });
+        await api.todo.updateList(7, { sort: 'priority' });
+        await api.todo.deleteList(7);
+        await api.todo.clearDone(7);
+        await api.todo.importList({ markdown: '# To-do' });
+        await api.todo.master();
+        await api.todo.create({ listId: 7, title: 'Tap' });
+        await api.todo.update(8, { done: true });
+        await api.todo.delete(8);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/notification`, undefined],
             ['POST', `${BASE}/assistant/notification`, JSON.stringify({ text: 'Hello', every: '2min', times: 5 })],
@@ -521,7 +533,18 @@ describe('notification', () => {
             ['GET', `${BASE}/assistant/schedule`, undefined],
             ['PUT', `${BASE}/assistant/schedule/7`, JSON.stringify({ pause: true })],
             ['POST', `${BASE}/assistant/schedule/7/run`, undefined],
-            ['DELETE', `${BASE}/assistant/schedule/7`, undefined]
+            ['DELETE', `${BASE}/assistant/schedule/7`, undefined],
+            ['GET', `${BASE}/assistant/todo/list`, undefined],
+            ['GET', `${BASE}/assistant/todo/list/7`, undefined],
+            ['POST', `${BASE}/assistant/todo/list`, JSON.stringify({ name: 'Home' })],
+            ['PUT', `${BASE}/assistant/todo/list/7`, JSON.stringify({ sort: 'priority' })],
+            ['DELETE', `${BASE}/assistant/todo/list/7`, undefined],
+            ['DELETE', `${BASE}/assistant/todo/list/7/done`, undefined],
+            ['POST', `${BASE}/assistant/todo/list/import`, JSON.stringify({ markdown: '# To-do' })],
+            ['GET', `${BASE}/assistant/todo/master`, undefined],
+            ['POST', `${BASE}/assistant/todo/item`, JSON.stringify({ listId: 7, title: 'Tap' })],
+            ['PUT', `${BASE}/assistant/todo/item/8`, JSON.stringify({ done: true })],
+            ['DELETE', `${BASE}/assistant/todo/item/8`, undefined]
         ]);
     });
 });

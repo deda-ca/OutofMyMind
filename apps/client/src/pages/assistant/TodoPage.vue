@@ -1,0 +1,441 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import type { Id, Todo, TodoList, TodoListDetail, TodoMasterView, TodoUpdate } from '@jarvis/api';
+import { TODO_SORTS, localDay, type TodoMasterPart, type TodoSort } from '@jarvis/shared';
+import { api } from '../../api/index.ts';
+import { onScreenEvent } from '../../alerts.ts';
+import { errorMessage } from '../../api/errors.ts';
+import PageHeader from '../../components/PageHeader.vue';
+import SidePanel from '../../components/SidePanel.vue';
+import { closeNarrowPanel } from '../../components/side-panel.ts';
+import { ICONS } from '../../icons.ts';
+import { t } from '../../i18n/index.ts';
+import TodoDialog from './TodoDialog.vue';
+import TodoListDialog from './TodoListDialog.vue';
+import TodoRow from './TodoRow.vue';
+import { PART_LABEL, SORT_LABEL, sections } from './common/todo.ts';
+
+/**
+ * Assistant → To-do (docs/todos.md, The To-do screen): the chosen list in the middle, by heading, or the master to-do
+ * when none is chosen; the lists in the right-hand panel, the master first. Ticking, pinning and adding are here; the
+ * rest of a to-do is in its dialog, and the list's settings in theirs. Anything changed elsewhere (by Jarvis, on another
+ * screen) comes on the event stream, and the page reloads.
+ */
+const route = useRoute();
+const router = useRouter();
+const rowDialog = useTemplateRef<InstanceType<typeof TodoDialog>>('rowDialog');
+const listDialog = useTemplateRef<InstanceType<typeof TodoListDialog>>('listDialog');
+const importInput = useTemplateRef<HTMLInputElement>('importInput');
+
+const lists = ref<TodoList[] | null>(null);
+const detail = ref<TodoListDetail | null>(null);
+const master = ref<TodoMasterView | null>(null);
+const error = ref('');
+/** A note about one list ("Brought over 43 to-dos…"), shown while that list is open. */
+const notice = ref<{ listId: Id; text: string } | null>(null);
+const busy = ref(false);
+const today = ref(localDay(new Date()));
+const newList = ref('');
+const newHeading = ref('');
+/** What is typed into each heading's add box, by heading (`top`: no heading). */
+const adding = ref<Record<string, string>>({});
+
+/** The list in the route; null: the master. */
+const listId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
+const list = computed(() => (listId.value !== null ? (detail.value?.list ?? lists.value?.find((item) => item._id === listId.value) ?? null) : null));
+const title = computed(() => (listId.value === null ? t('assistant.todo.master') : list.value ? `${list.value.icon ? `${list.value.icon} ` : ''}${list.value.name}` : t('menu.item.todo')));
+const masterOpen = computed(() => master.value?.parts.reduce((sum, part) => sum + part.todos.length, 0) ?? 0);
+
+// ------------------------------------------------------------------ folded headings and parts, remembered here
+
+const FOLD_KEY = 'jarvis.todo.folded';
+/** Folded until unfolded: the master's Later. */
+const FOLDED_FIRST = ['master:later'];
+const folded = ref(new Set<string>(readFolded()));
+
+function readFolded(): string[] {
+    try {
+        const saved = window.localStorage.getItem(FOLD_KEY);
+        return saved ? (JSON.parse(saved) as string[]) : FOLDED_FIRST;
+    } catch {
+        return FOLDED_FIRST;
+    }
+}
+
+function toggleFold(key: string): void {
+    const next = new Set(folded.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    folded.value = next;
+    try {
+        window.localStorage.setItem(FOLD_KEY, JSON.stringify([...next]));
+    } catch {
+        // Storage blocked: remembered until reload.
+    }
+}
+
+const sectionKey = (headingId: Id | null) => `${listId.value}:${headingId ?? 'top'}`;
+/** The done to-dos of a heading show only when asked; not remembered. */
+const showDone = ref(new Set<string>());
+
+function toggleDone(key: string): void {
+    const next = new Set(showDone.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    showDone.value = next;
+}
+
+// ------------------------------------------------------------------ loading
+
+async function load(): Promise<void> {
+    today.value = localDay(new Date());
+    try {
+        const id = listId.value;
+        if (id === null) {
+            const view = await api.todo.master();
+            master.value = view;
+            lists.value = view.lists;
+            detail.value = null;
+        } else {
+            const [all, one] = await Promise.all([api.todo.lists(), api.todo.list(id)]);
+            if (id !== listId.value) return;
+            lists.value = all.lists;
+            detail.value = one;
+        }
+        error.value = '';
+    } catch (caught) {
+        error.value = errorMessage(caught);
+    }
+}
+
+watch(listId, () => {
+    detail.value = null;
+    void load();
+});
+
+const offs: (() => void)[] = [];
+onMounted(() => {
+    void load();
+    // A to-do added, ticked or moved by Jarvis or on another screen shows at once.
+    offs.push(onScreenEvent('todo', () => void load()));
+});
+onUnmounted(() => {
+    for (const off of offs) off();
+});
+
+/** Runs an action, then reloads; its error is shown. */
+async function act(run: () => Promise<unknown>): Promise<void> {
+    busy.value = true;
+    try {
+        await run();
+        error.value = '';
+    } catch (caught) {
+        error.value = errorMessage(caught);
+    } finally {
+        busy.value = false;
+        await load();
+    }
+}
+
+// ------------------------------------------------------------------ to-dos
+
+/** Ticks or pins at once on the screen, then saves. */
+function change(todo: Todo, input: TodoUpdate): void {
+    Object.assign(todo, input, input.done !== undefined ? { doneAt: input.done ? new Date().toISOString() : null } : {});
+    void act(() => api.todo.update(todo._id, input));
+}
+
+function add(headingId: Id | null): void {
+    const key = String(headingId ?? 'top');
+    const text = adding.value[key]?.trim();
+    if (!text || listId.value === null) return;
+    const id = listId.value;
+    adding.value = { ...adding.value, [key]: '' };
+    void act(() => api.todo.create({ listId: id, headingId, title: text }));
+}
+
+function addHeading(): void {
+    const name = newHeading.value.trim();
+    const current = list.value;
+    if (!name || !current) return;
+    newHeading.value = '';
+    void act(() => api.todo.updateList(current._id, { headings: [...current.headings.map((heading) => ({ _id: heading._id, name: heading.name })), { name }] }));
+}
+
+function setSort(sort: TodoSort): void {
+    if (!list.value) return;
+    const id = list.value._id;
+    void act(() => api.todo.updateList(id, { sort }));
+}
+
+/** "Home › Repairs", for a to-do in the master. */
+function whereOf(item: { listName: string; listIcon: string; headingName: string | null }): string {
+    return `${item.listIcon ? `${item.listIcon} ` : ''}${item.listName}${item.headingName ? ` › ${item.headingName}` : ''}`;
+}
+
+// ------------------------------------------------------------------ lists
+
+function openList(id: Id | null): void {
+    closeNarrowPanel();
+    if (id !== listId.value) void router.push({ name: 'assistant-todo', params: id === null ? {} : { id } });
+}
+
+function createList(): void {
+    const name = newList.value.trim();
+    if (!name) return;
+    newList.value = '';
+    void act(async () => {
+        const { _id } = await api.todo.createList({ name });
+        openList(_id);
+    });
+}
+
+async function importFile(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const markdown = await file.text();
+    await act(async () => {
+        const made = await api.todo.importList({ markdown });
+        notice.value = { listId: made.list._id, text: t('assistant.todo.imported', { count: made.todos.length, name: made.list.name }) };
+        openList(made.list._id);
+    });
+}
+
+function onDeleted(): void {
+    void router.replace({ name: 'assistant-todo' });
+    void load();
+}
+</script>
+
+<template>
+    <div>
+        <PageHeader :title="title" :icon="ICONS.todo" truncate>
+            <template v-if="list">
+                <label class="visually-hidden" for="todo-sort">{{ t('assistant.todo.sortLabel') }}</label>
+                <select id="todo-sort" class="form-control form-control-sm sort-select" :value="list.sort" :disabled="busy" @change="setSort(($event.target as HTMLSelectElement).value as TodoSort)">
+                    <option v-for="sort in TODO_SORTS" :key="sort" :value="sort">{{ t(SORT_LABEL[sort]) }}</option>
+                </select>
+                <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.settings')" :aria-label="t('assistant.todo.settings')" @click="listDialog?.open(list)">
+                    <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                </button>
+            </template>
+        </PageHeader>
+
+        <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
+        <div v-if="notice && notice.listId === listId" class="alert theme-info" role="status">{{ notice.text }}</div>
+        <p v-if="!lists && !error" class="fg-2">{{ t('assistant.todo.loading') }}</p>
+
+        <!-- The master: built from the lists, in parts. -->
+        <template v-else-if="listId === null && master">
+            <p class="fg-2 text-sm mb-2">{{ t('assistant.todo.masterIntro') }}</p>
+            <div v-if="master.lists.length" class="d-flex flex-wrap align-items-center gap-2 mb-3" role="group" :aria-label="t('assistant.todo.masterLists')">
+                <button
+                    v-for="item in master.lists"
+                    :key="item._id"
+                    type="button"
+                    class="btn-sm"
+                    :class="item.inMaster ? 'btn-solid theme-primary' : 'btn-outline theme-secondary'"
+                    :aria-pressed="item.inMaster"
+                    :title="item.inMaster ? t('assistant.todo.masterListOn', { name: item.name }) : t('assistant.todo.masterListOff', { name: item.name })"
+                    :disabled="busy"
+                    @click="act(() => api.todo.updateList(item._id, { inMaster: !item.inMaster }))"
+                >
+                    <i :class="item.inMaster ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash'" class="me-1" aria-hidden="true"></i>{{ item.icon ? `${item.icon} ` : '' }}{{ item.name }}
+                </button>
+            </div>
+            <p v-if="!master.lists.length" class="fg-2">{{ t('assistant.todo.noLists') }}</p>
+            <p v-else-if="masterOpen === 0" class="fg-2">{{ t('assistant.todo.masterEmpty') }}</p>
+            <template v-for="part in master.parts" :key="part.part">
+                <section v-if="part.todos.length" class="mb-3">
+                    <button
+                        type="button"
+                        class="section-toggle"
+                        :aria-expanded="!folded.has(`master:${part.part}`)"
+                        :class="{ 'fg-danger': part.part === 'overdue' }"
+                        @click="toggleFold(`master:${part.part}`)"
+                    >
+                        <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(`master:${part.part}`) }" aria-hidden="true"></i>
+                        {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ part.todos.length }}</span>
+                    </button>
+                    <ul v-if="!folded.has(`master:${part.part}`)" class="list-group">
+                        <TodoRow
+                            v-for="todo in part.todos"
+                            :key="todo._id"
+                            :todo="todo"
+                            :today="today"
+                            :where="whereOf(todo)"
+                            :busy="busy"
+                            @done="(done) => change(todo, { done })"
+                            @pin="(pinned) => change(todo, { pinned })"
+                            @open="rowDialog?.open(todo)"
+                        />
+                    </ul>
+                </section>
+            </template>
+        </template>
+
+        <!-- A list: by heading. -->
+        <template v-else-if="detail">
+            <p v-if="!detail.todos.length" class="fg-2 text-sm">{{ t('assistant.todo.emptyList', { name: detail.list.name }) }}</p>
+            <section v-for="section in sections(detail.list, detail.todos)" :key="section.headingId ?? 'top'" class="mb-3">
+                <button
+                    v-if="section.name"
+                    type="button"
+                    class="section-toggle"
+                    :aria-expanded="!folded.has(sectionKey(section.headingId))"
+                    :title="folded.has(sectionKey(section.headingId)) ? t('assistant.todo.unfold', { name: section.name }) : t('assistant.todo.fold', { name: section.name })"
+                    @click="toggleFold(sectionKey(section.headingId))"
+                >
+                    <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(sectionKey(section.headingId)) }" aria-hidden="true"></i>
+                    {{ section.name }} <span class="fg-2 fw-normal">{{ section.open.length }}</span>
+                </button>
+                <template v-if="!folded.has(sectionKey(section.headingId))">
+                    <ul v-if="section.open.length" class="list-group mb-1">
+                        <TodoRow
+                            v-for="todo in section.open"
+                            :key="todo._id"
+                            :todo="todo"
+                            :today="today"
+                            :busy="busy"
+                            @done="(done) => change(todo, { done })"
+                            @pin="(pinned) => change(todo, { pinned })"
+                            @open="rowDialog?.open(todo)"
+                        />
+                    </ul>
+                    <input
+                        v-model="adding[String(section.headingId ?? 'top')]"
+                        class="form-control form-control-sm add-input"
+                        maxlength="200"
+                        :placeholder="section.name ? t('assistant.todo.addTo', { name: section.name }) : t('assistant.todo.addPlaceholder')"
+                        :aria-label="section.name ? t('assistant.todo.addTo', { name: section.name }) : t('assistant.todo.addPlaceholder')"
+                        :disabled="busy"
+                        @keydown.enter.prevent="add(section.headingId)"
+                    />
+                    <template v-if="section.done.length">
+                        <button type="button" class="btn-text btn-sm mt-1 fg-2" :aria-expanded="showDone.has(sectionKey(section.headingId))" @click="toggleDone(sectionKey(section.headingId))">
+                            <i class="fa-solid fa-chevron-down fold-icon me-1" :class="{ 'is-folded': !showDone.has(sectionKey(section.headingId)) }" aria-hidden="true"></i
+                            >{{ t('assistant.todo.doneCount', { count: section.done.length }) }}
+                        </button>
+                        <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group mt-1">
+                            <TodoRow v-for="todo in section.done" :key="todo._id" :todo="todo" :today="today" :busy="busy" @done="(done) => change(todo, { done })" @open="rowDialog?.open(todo)" />
+                        </ul>
+                    </template>
+                </template>
+            </section>
+            <input
+                v-model="newHeading"
+                class="form-control form-control-sm add-input heading-input"
+                maxlength="80"
+                :placeholder="t('assistant.todo.addHeading')"
+                :aria-label="t('assistant.todo.addHeadingLabel')"
+                :disabled="busy"
+                @keydown.enter.prevent="addHeading"
+            />
+        </template>
+
+        <SidePanel :title="t('assistant.todo.listsTitle')">
+            <template #actions>
+                <button type="button" class="btn-outline theme-secondary btn-sm" :title="t('assistant.todo.importTitle')" :disabled="busy" @click="importInput?.click()">
+                    <i class="fa-solid fa-file-import me-1" aria-hidden="true"></i>{{ t('assistant.todo.import') }}
+                </button>
+                <input ref="importInput" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" class="d-none" @change="importFile" />
+            </template>
+            <ul class="list-group list-group-flush">
+                <li class="list-group-item list-item" :class="{ 'is-active': listId === null }">
+                    <button type="button" class="list-open" :aria-current="listId === null ? 'true' : undefined" @click="openList(null)">
+                        <span class="text-truncate fw-semibold"><i class="fa-solid fa-star me-2 fg-warning" aria-hidden="true"></i>{{ t('assistant.todo.master') }}</span>
+                    </button>
+                </li>
+                <li v-for="item in lists ?? []" :key="item._id" class="list-group-item list-item" :class="{ 'is-active': item._id === listId }">
+                    <button type="button" class="list-open" :aria-current="item._id === listId ? 'true' : undefined" @click="openList(item._id)">
+                        <span class="text-truncate">
+                            <span v-if="item.icon" class="me-2" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
+                            <i v-if="!item.inMaster" class="fa-solid fa-eye-slash text-xs fg-2 ms-1" :title="t('assistant.todo.masterListOff', { name: item.name })" aria-hidden="true"></i>
+                        </span>
+                        <span class="d-flex gap-1 flex-shrink-0">
+                            <span v-if="item.overdue" class="badge theme-danger">{{ item.overdue }}</span>
+                            <span class="text-xs fg-2">{{ item.open }}</span>
+                        </span>
+                    </button>
+                </li>
+            </ul>
+            <p v-if="lists && !lists.length" class="text-sm fg-2 m-3">{{ t('assistant.todo.noLists') }}</p>
+            <div class="p-2">
+                <input
+                    v-model="newList"
+                    class="form-control form-control-sm"
+                    maxlength="60"
+                    :placeholder="t('assistant.todo.newList')"
+                    :aria-label="t('assistant.todo.newListLabel')"
+                    :disabled="busy"
+                    @keydown.enter.prevent="createList"
+                />
+            </div>
+        </SidePanel>
+
+        <TodoDialog ref="rowDialog" :lists="lists ?? []" :today="today" @changed="load" />
+        <TodoListDialog ref="listDialog" @changed="load" @deleted="onDeleted" />
+    </div>
+</template>
+
+<style scoped>
+.sort-select {
+    width: auto;
+}
+
+.section-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: none;
+    border: 0;
+    padding: 0.25rem 0;
+    margin-bottom: 0.25rem;
+    color: inherit;
+    font-weight: 600;
+}
+
+.fold-icon {
+    font-size: 0.75em;
+    transition: transform 0.15s;
+}
+
+.fold-icon.is-folded {
+    transform: rotate(-90deg);
+}
+
+.add-input {
+    max-width: 32rem;
+    border-style: dashed;
+}
+
+.heading-input {
+    margin-top: 1.5rem;
+}
+
+.list-item {
+    padding: 0;
+}
+
+.list-item.is-active {
+    background: var(--bs-bg-3);
+    box-shadow: inset 3px 0 0 var(--bs-primary-bg);
+}
+
+.list-open {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    background: none;
+    border: 0;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+</style>

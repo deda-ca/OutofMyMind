@@ -42,6 +42,12 @@ import {
     type NotificationSend,
     type ScheduleListView,
     type ScheduleUpdate,
+    type TodoCreate,
+    type TodoListDetail,
+    type TodoListUpdate,
+    type TodoListsView,
+    type TodoMasterView,
+    type TodoUpdate,
     type ScreenEventHandlers,
     type Notification,
     type SkillListView,
@@ -286,6 +292,7 @@ export default class ApiClient {
                 if (name === 'ready') handlers.ready?.();
                 else if (name === 'notification') handlers.notification?.(json.notification as Notification);
                 else if (name === 'schedule') handlers.schedule?.();
+                else if (name === 'todo') handlers.todo?.();
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
@@ -413,6 +420,31 @@ export default class ApiClient {
         run: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/schedule/${id}/run`),
         /** Deletes it, and stops it ringing. */
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/schedule/${id}`)
+    };
+
+    /** To-do lists and the master to-do (docs/todos.md): Jarvis keeps them by talking; the screen shows and ticks them. */
+    todo = {
+        /** Every list, in order, with its open and overdue counts. */
+        lists: (): Promise<TodoListsView> => this.fetch<TodoListsView>('GET', '/assistant/todo/list'),
+        /** One list and its to-dos. `404 api.todo.listNotFound`. */
+        list: (id: Id): Promise<TodoListDetail> => this.fetch<TodoListDetail>('GET', `/assistant/todo/list/${id}`),
+        /** A new list. `409 api.todo.listTaken`, `400 api.todo.tooMany`. */
+        createList: (input: { name: string; icon?: string }): Promise<{ _id: Id }> => this.fetch<{ _id: Id }>('POST', '/assistant/todo/list', input),
+        /** Its name, icon, place in the master, order or headings. `409 api.todo.listTaken`, `409 api.todo.headingTaken`. */
+        updateList: (id: Id, input: TodoListUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/todo/list/${id}`, input),
+        /** Deletes the list and its to-dos. */
+        deleteList: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/list/${id}`),
+        /** Deletes the list's done to-dos. */
+        clearDone: (id: Id): Promise<{ deleted: number }> => this.fetch<{ deleted: number }>('DELETE', `/assistant/todo/list/${id}/done`),
+        /** A v1 to-do file (Markdown) as a new list. `400 api.todo.importEmpty`. */
+        importList: (input: { name?: string; markdown: string }): Promise<TodoListDetail> => this.fetch<TodoListDetail>('POST', '/assistant/todo/list/import', input),
+        /** The master to-do, built from the lists now. */
+        master: (): Promise<TodoMasterView> => this.fetch<TodoMasterView>('GET', '/assistant/todo/master'),
+        /** A new to-do. */
+        create: (input: TodoCreate): Promise<{ _id: Id }> => this.fetch<{ _id: Id }>('POST', '/assistant/todo/item', input),
+        /** Any of its fields; `done` ticks it. `404 api.todo.notFound`. */
+        update: (id: Id, input: TodoUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/todo/item/${id}`, input),
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`)
     };
 
     /** How to do a task: instructions, templates and the tools it needs (docs/skills.md). */

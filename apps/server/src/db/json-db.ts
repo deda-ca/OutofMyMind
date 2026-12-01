@@ -11,6 +11,8 @@ import {
     LlamaPresetStoredSchema,
     NotificationSchema,
     ScheduleSchema,
+    TodoListSchema,
+    TodoSchema,
     ReadingSchema,
     SessionSchema,
     SkillSchema,
@@ -32,6 +34,8 @@ import {
     type LlamaPreset,
     type Notification,
     type Schedule,
+    type Todo,
+    type TodoList,
     normalizePreset,
     type Id,
     type Reading,
@@ -87,9 +91,12 @@ const DbDataSchema = z.object({
             /** The notifications sent to the owner, the most recent (docs/notifications.md). */
             notifications: z.array(NotificationSchema).default([]),
             /** The timers, alarms, reminders and tasks (docs/schedules.md). */
-            schedules: z.array(ScheduleSchema).default([])
+            schedules: z.array(ScheduleSchema).default([]),
+            /** The to-do lists and their to-dos (docs/todos.md). */
+            todoLists: z.array(TodoListSchema).default([]),
+            todos: z.array(TodoSchema).default([])
         })
-        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [] })
+        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [], todoLists: [], todos: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -103,7 +110,7 @@ function emptyDb(): DbData {
         keys: [],
         sessions: [],
         ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [] }
+        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [], todoLists: [], todos: [] }
     };
 }
 
@@ -493,6 +500,85 @@ export class JsonDB {
                 if (!this.current.assistant.schedules.some((item) => item._id === id)) return false;
                 await this.update((data) => void (data.assistant.schedules = data.assistant.schedules.filter((item) => item._id !== id)));
                 return true;
+            }
+        },
+
+        /** The to-do lists (docs/todos.md). Deleting one deletes its to-dos with it. */
+        todoList: {
+            /** Every list, in order. */
+            findAll: async (): Promise<TodoList[]> => copy(this.current.assistant.todoLists),
+
+            findOne: async (id: Id): Promise<TodoList | null> => copy(this.current.assistant.todoLists.find((item) => item._id === id) ?? null),
+
+            /** Adds a list, and its to-dos (an import) in the same write. */
+            insertOne: async (list: TodoList, todos: Todo[] = []): Promise<Id> => {
+                if (this.current.assistant.todoLists.some((item) => item._id === list._id)) throw new Error(`There is a to-do list ${list._id} already.`);
+                await this.update((data) => {
+                    data.assistant.todoLists.push(copy(list));
+                    data.assistant.todos.push(...copy(todos));
+                });
+                return list._id;
+            },
+
+            /** Replaces every field except `_id` and `createdAt`; `false` when there is no such list. */
+            replaceOne: async (list: TodoList): Promise<boolean> => {
+                const at = this.current.assistant.todoLists.findIndex((item) => item._id === list._id);
+                if (at < 0) return false;
+                await this.update((data) => {
+                    const stored = data.assistant.todoLists[at]!;
+                    data.assistant.todoLists[at] = { ...copy(list), _id: stored._id, createdAt: stored.createdAt };
+                    // A heading that is gone: its to-dos go to the top of the list.
+                    const headings = new Set(list.headings.map((heading) => heading._id));
+                    for (const todo of data.assistant.todos) if (todo.listId === list._id && todo.headingId !== null && !headings.has(todo.headingId)) todo.headingId = null;
+                });
+                return true;
+            },
+
+            /** Deletes the list and its to-dos; `false` when there is no such list. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.todoLists.some((item) => item._id === id)) return false;
+                await this.update((data) => {
+                    data.assistant.todoLists = data.assistant.todoLists.filter((item) => item._id !== id);
+                    data.assistant.todos = data.assistant.todos.filter((item) => item.listId !== id);
+                });
+                return true;
+            }
+        },
+
+        /** The to-dos of every list (docs/todos.md). */
+        todo: {
+            /** Every to-do, of every list. */
+            findAll: async (): Promise<Todo[]> => copy(this.current.assistant.todos),
+
+            findOne: async (id: Id): Promise<Todo | null> => copy(this.current.assistant.todos.find((item) => item._id === id) ?? null),
+
+            insertOne: async (todo: Todo): Promise<Id> => {
+                if (this.current.assistant.todos.some((item) => item._id === todo._id)) throw new Error(`There is a to-do ${todo._id} already.`);
+                await this.update((data) => void data.assistant.todos.push(copy(todo)));
+                return todo._id;
+            },
+
+            /** Replaces each one's fields except `_id` and `createdAt`, in one write; how many there were. */
+            replaceMany: async (todos: Todo[]): Promise<number> => {
+                const byId = new Map(todos.map((todo) => [todo._id, todo]));
+                const found = this.current.assistant.todos.filter((item) => byId.has(item._id)).length;
+                if (found === 0) return 0;
+                await this.update((data) => {
+                    data.assistant.todos = data.assistant.todos.map((stored) => {
+                        const todo = byId.get(stored._id);
+                        return todo ? { ...copy(todo), _id: stored._id, createdAt: stored.createdAt } : stored;
+                    });
+                });
+                return found;
+            },
+
+            /** Deletes these, in one write; how many there were. */
+            deleteMany: async (ids: Id[]): Promise<number> => {
+                const gone = new Set(ids);
+                const found = this.current.assistant.todos.filter((item) => gone.has(item._id)).length;
+                if (found === 0) return 0;
+                await this.update((data) => void (data.assistant.todos = data.assistant.todos.filter((item) => !gone.has(item._id))));
+                return found;
             }
         },
 

@@ -26,6 +26,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Voices](voices.md): AI → Voices: the voice library in the data folder, sent with every sentence so llama.cpp and audio.cpp both clone it; the speech model chosen; and saying a reply again with ▶.
 - [Notifications and Telegram](notifications.md): notifications to the owner on Telegram, repeated until they press ✓ Got it, set up by talking to Jarvis; channels and the rules between them designed for later.
 - [Timers, alarms, reminders and tasks](schedules.md): named timers and alarms that ring until stopped or snoozed, reminders and scheduled tasks, set up by talking to Jarvis, delivered on Telegram.
+- [To-do lists](todos.md): Assistant → To-do: separate lists with headings and to-dos (due, priority, pin, steps, who made them), and a master to-do built from them, the urgent first, kept in step because it is the same to-dos; kept by talking to Jarvis, and v1's to-do files brought over with Import.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.

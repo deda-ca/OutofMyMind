@@ -356,3 +356,80 @@ function ordinal(n: number): string {
     const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th');
     return `${n}${s}`;
 }
+
+// ------------------------------------------------------------------ to-dos' due days (docs/todos.md)
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** When a to-do is due, as `@jarvis/shared`'s `TodoDue`: a day, and whether it is that day or by the end of its week or month. */
+export interface DueDay {
+    day: string;
+    within: 'day' | 'week' | 'month';
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const dayOf = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+/**
+ * What was said about when a to-do is due → its day, or null for none ("someday", "no date"). Takes what `parseDate`
+ * takes ("friday", "tomorrow", "2026-12-24"), "this week", "next week", "this month", "end of month", "next month",
+ * "in 3 days", "in 2 weeks", and a day of a month ("Dec 24", "24 december", "december 24 2027"). Weeks end on Sunday.
+ * Throws WhenError with a message for the LLM.
+ */
+export function parseDue(text: string, now = new Date()): DueDay | null {
+    const t = text
+        .trim()
+        .toLowerCase()
+        .replace(/[.,]/g, ' ')
+        .replace(/^(by|before|due|on|for)\s+/, '')
+        .replace(/^the\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!t || /^(none|no date|no due date|someday|some day|later|whenever|never|-)$/.test(t)) return null;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekEnd = (d: Date) => addDays(d, (7 - d.getDay()) % 7);
+    const monthEnd = (d: Date, ahead = 0) => new Date(d.getFullYear(), d.getMonth() + 1 + ahead, 0);
+    if (/^(this week|end of (the |this )?week|eow|this weekend|the weekend|weekend)$/.test(t)) return { day: dayOf(weekEnd(today)), within: 'week' };
+    if (/^(next week|end of next week)$/.test(t)) return { day: dayOf(weekEnd(addDays(today, 7))), within: 'week' };
+    if (/^(this month|end of (the |this )?month|eom)$/.test(t)) return { day: dayOf(monthEnd(today)), within: 'month' };
+    if (/^(next month|end of next month)$/.test(t)) return { day: dayOf(monthEnd(today, 1)), within: 'month' };
+    const ahead = /^in (.+)$/.exec(t);
+    if (ahead) {
+        const ms = parseSpokenDuration(ahead[1]!);
+        return { day: dayOf(addDays(today, Math.max(0, Math.round(ms / 86_400_000)))), within: 'day' };
+    }
+    const named = /^(?:(\d{1,2})(?:st|nd|rd|th)? (?:of )?([a-z]+)|([a-z]+) (\d{1,2})(?:st|nd|rd|th)?)(?: (\d{4}))?$/.exec(t);
+    if (named) {
+        const month = MONTHS.indexOf((named[2] ?? named[3])!.slice(0, 3));
+        const date = Number(named[1] ?? named[4]);
+        if (month >= 0) {
+            let year = named[5] ? Number(named[5]) : today.getFullYear();
+            let d = new Date(year, month, date);
+            if (!named[5] && d < today) d = new Date(++year, month, date);
+            if (d.getMonth() !== month) throw new WhenError(`"${text}" isn't a valid date.`);
+            return { day: dayOf(d), within: 'day' };
+        }
+    }
+    try {
+        return { day: dayOf(parseDate(t, now)), within: 'day' };
+    } catch {
+        throw new WhenError(`"${text}" isn't a due date I understand (e.g. "friday", "this week", "end of month", "Dec 24", "YYYY-MM-DD", or "none").`);
+    }
+}
+
+/** "today", "tomorrow", "Friday 4 December", "this week (by Sunday 6 December)", "overdue: was due Monday 30 November". */
+export function describeDue(due: DueDay | null, now = new Date()): string {
+    if (!due) return 'no due date';
+    const [y, m, d] = due.day.split('-').map(Number);
+    const date = new Date(y!, m! - 1, d!);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.round((date.getTime() - today.getTime()) / 86_400_000);
+    const named = `${WEEKDAY_NAMES[date.getDay()]} ${date.getDate()} ${date.toLocaleString('en-GB', { month: 'long' })}${date.getFullYear() !== today.getFullYear() ? ` ${date.getFullYear()}` : ''}`;
+    if (days < 0) return `overdue: was due ${due.within === 'day' ? named : `by ${named}`} (${-days} day${days === -1 ? '' : 's'} ago)`;
+    if (due.within === 'week') return `${days <= (7 - today.getDay()) % 7 ? 'this week' : 'the week ending'} (by ${named})`;
+    if (due.within === 'month')
+        return `${date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear() ? 'this month' : `in ${date.toLocaleString('en-GB', { month: 'long' })}`} (by ${named})`;
+    if (days === 0) return 'today';
+    if (days === 1) return 'tomorrow';
+    return named;
+}

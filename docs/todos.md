@@ -1,0 +1,228 @@
+# To-do lists
+
+> **Status: built (2026-12-01).** Lists with headings and to-dos (due, priority, pin, steps, notes, who made them), the master to-do built from them, the 📝 To-do tools, **Assistant → To-do**, and v1's to-do files brought over with **Import**. [Decided](#decided) records the choices made in review; [Later](#later) what is designed but not built.
+
+Separate **to-do lists** (Work, Home, JustWash…), each with its own **headings** that group its **to-dos**, so no one list gets overwhelming. On top of them, one **master to-do**: built from all the lists, the important and urgent first, that nobody edits by hand. Ticking a to-do off in the master ticks it off in its list, and the other way round, because they are the same to-do.
+
+Most to-dos are added by talking to Jarvis ("add call Orkin to Home, this week"), so the tools take everything a to-do can be. The screen is for seeing the lists, ticking things off, and quick changes by hand.
+
+```
+List (Home)                       ← a "file": separate, its own screen
+ └─ Heading (Repairs)             ← groups to-dos; many per list
+     └─ To-do (Order window handles · due this week · high · 📌)
+```
+
+```mermaid
+flowchart LR
+    C[Conversation: todo__add, todo__done…] --> M[TodoModel]
+    S[To-do screen] --> M
+    M --> D[(db.json: lists, to-dos)]
+    M -->|computed, never stored| X[Master to-do]
+    M -->|"event { type: 'todo' }"| E[every open screen reloads]
+```
+
+## What v1 did, and what changes
+
+v1 kept to-dos as Markdown files (`todo.md`, `todo-justwash.md`) that the model edited by following the To-do skill, and a **master to-do** as one more Markdown file the model wrote.
+
+| v1                                                                                                                                                                                                                                       | v2                                                                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Markdown edited by the model.** The format drifted: a due date written `DUE:2026-11-30` in the text in one place and `· due …` in another, priority tags on some lines only, empty sections left behind. A tick was read, edit, write. | **Records in `db.json`**, changed only through `TodoModel`. The tools take fields (`due`, `priority`), so the shape can't drift, and a tick is one call.                                        |
+| **The master was a copy**, written by the model. It went out of step: items in the master that weren't in `todo.md`, sections in `todo.md` missing from the master, a tick in one not in the other.                                      | **The master is computed**, every time it is shown, from the lists. There is nothing to keep in step: it has no to-dos of its own, only the lists' to-dos, sorted.                              |
+| **Priority meant time**: `[P1]` this week, `[P2]` this month, `[P3]` someday; deadlines a separate `due`.                                                                                                                                | **Two things**: when it's due (a day, or "this week", "this month") and how much it matters (high, normal, low). "Not important, later" is low with no date.                                    |
+| **The model worked out dates** ("Friday" → 2026-11-13) by itself.                                                                                                                                                                        | **The model never works out a date** (as in [Schedules](schedules.md)): it passes what was said ("friday", "this week", "end of month"), `when.ts` reads it, and the tool answers with the day. |
+| Done items kept, moved to the bottom of their section with a done stamp; never deleted.                                                                                                                                                  | Kept: done to-dos stay under their heading, folded into "Done (3)", newest first, until **Clear done**.                                                                                         |
+| Added stamp on each line; sub-tasks indented; notes after a dash; reminders were cron jobs named in the line.                                                                                                                            | Created and changed times, **who** made it (you or Jarvis, and the conversation), **steps** (one level of sub-tasks), **notes**. Reminders for a to-do: [Later](#later).                        |
+| No screen: the master and lists were read as files.                                                                                                                                                                                      | **Assistant → To-do**: the chosen list in the middle, the lists in the right-hand panel, the master first.                                                                                      |
+| The [apps paradigm shift](../../jarvis/docs/apps-paradigm-shift.md) proposed no to-do tools at all (skills over files).                                                                                                                  | **To-do tools**, because a tool enforces what a skill only asks for, and that is exactly where v1 drifted. The model still decides _what_ to add and _where_.                                   |
+
+## The to-do
+
+```ts
+interface TodoList {
+    _id: Id;
+    createdAt: Date;
+    updatedAt: Date;
+    name: string; // "Home", "Work", "JustWash"; unique
+    icon: string; // one emoji, optional ("🏠")
+    inMaster: boolean; // its to-dos go into the master (default true)
+    sort: 'due' | 'priority'; // how its to-dos are ordered (pinned always first)
+    headings: TodoHeading[]; // in order
+}
+
+interface TodoHeading {
+    _id: Id;
+    name: string; // "Repairs", "Health"; unique within its list
+}
+
+interface Todo {
+    _id: Id;
+    createdAt: Date;
+    updatedAt: Date;
+    listId: Id;
+    headingId: Id | null; // null: at the top of the list, under no heading
+    title: string; // short, a verb first: "Call Orkin to book an inspection"
+    notes: string; // anything else: a phone number, what was decided
+    steps: { title: string; done: boolean }[]; // one level of sub-tasks
+    priority: 'high' | 'normal' | 'low'; // default normal
+    /** When it's due: a day, and how exact it is. "friday" → { day, within: 'day' }; "this week" → its last day, 'week'. */
+    due: { day: string; within: 'day' | 'week' | 'month' } | null; // day: YYYY-MM-DD
+    pinned: boolean; // first in its heading, and in the master
+    /** Its place in the master: auto (by its list), always, or never ("take it off the master" without ticking it). */
+    master: 'auto' | 'show' | 'hide';
+    done: boolean;
+    doneAt: Date | null;
+    /** Who made it: you on the screen, or Jarvis in a conversation (a link back to it). */
+    createdBy: { kind: 'screen' } | { kind: 'conversation'; id: Id };
+}
+```
+
+- **Due "this week"** is stored as the week's last day with `within: 'week'`. It shows as "this week", and becomes **overdue** only once the week is over. "This month" the same. A day ("friday", "Dec 24") is overdue the day after.
+- **Order within a heading** is worked out, not dragged, by the list's **sort**: **by due date** (the soonest first, then priority) or **by priority** (then the soonest due). Pinned to-dos are always first; then the oldest first when all else is equal. Done to-dos go under **Done (n)**, folded, newest first. (Dragging: [Later](#later).)
+- **The priorities** are one list, `TODO_PRIORITIES` in `apps/shared/src/todo.ts`, most important first (`high`, `normal`, `low`). Adding or renaming one is that list and its text in `en.ts`: the server's checks, the order and the screen follow. The first counts as urgent (no date: the master's This week).
+- **A heading is made when first used**: "add X to Home under Garden" makes _Garden_ if Home has none (v1's rule). A list is made only when asked ("make a list for the cottage"), so a typo doesn't make a new list.
+- **Deleting a heading** moves its to-dos to the top of the list (no heading); deleting a list deletes its to-dos, and asks first.
+- **Size**: at most 50 lists, 50 headings per list, 5,000 to-dos.
+
+## The master to-do
+
+The master is **not stored**: `TodoModel.master()` builds it from the lists each time. It has no to-dos of its own, so it can't go out of step; ticking, pinning or changing one there changes that to-do, in its list.
+
+**What's in it**: every open to-do whose list has `inMaster`, except those set to `master: 'hide'`; plus those set to `master: 'show'` from lists that aren't in it.
+
+**How it's laid out**: in parts by urgency, each to-do showing its list and heading.
+
+```
+📌 Pinned        what you pinned, wherever it is
+⚠ Overdue        past its due day, week or month
+Today            due today
+This week        due this week, or high with no date
+This month       due this month
+Later            the rest: normal or low, no date or further off
+```
+
+Within a part: high before normal before low, then by due day, then oldest first.
+
+**Hiding and showing parts**: each part folds (Later folded by default), and chips at the top show or hide each list ("hide Work at the weekend"). The chips are `inMaster` on the list, so the screen and Jarvis change the same thing.
+
+**What "Jarvis controls the master" means here**: the master's _content_ is always the lists'; what Jarvis controls is what goes in and how it reads.
+
+| You say                                                 | Jarvis does                                                                                |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| "Update the master with Work and Home only"             | `todo__master`: `inMaster` on for Work and Home, off for the rest                          |
+| "Put the GST registration on my master"                 | `todo__change`: that to-do `master: 'show'` (its list may be out)                          |
+| "Take the closet off the master, it's not for now"      | `todo__change`: `master: 'hide'`; it stays in Home, open                                   |
+| "Add buy a vacuum bag to the master"                    | `todo__add`: it must live in a list, so Jarvis picks one (Home) or asks; it's then in both |
+| "Done with the vacuum bag" (in the master, or anywhere) | `todo__done`: ticked in Home; gone from the master's open parts                            |
+| "What's on my master?" / "What should I do today?"      | `todo__read` with `list: "master"`: the parts, in order                                    |
+
+On the screen the master is **read-only in shape**: no adding, renaming or moving there. You can tick, pin, and **Hide from master** a to-do, since those are the to-do's own.
+
+## The tools
+
+A built-in provider, **📝 To-do** (`todo`):
+
+| Tool             | Effect      | Arguments                                                                                                                                            | Does                                                                                                                                          |
+| ---------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `todo__read`     | read        | `list?` (a name, or `"master"`; none: every list with its headings and counts); `heading?`; `done?`; `search?`                                       | The to-dos, in the screen's order: id, title, due ("this week", "Fri 4 Dec", "overdue 2 days"), priority, pinned, steps, notes.               |
+| `todo__add`      | write       | `list`; `heading?`; `title`; `notes?`; `steps?`; `priority?`; `due?` (what was said: "friday", "this week", "end of month", "2026-12-24"); `pinned?` | Adds it, making the heading if needed; answers: "Added to Home → Repairs: _Order window handles_, due this week (by Sun 6 Dec), high. Id 42." |
+| `todo__change`   | write       | `id` or `title`; any of `add`'s fields; `list?`, `heading?` (moves it); `master?` (`auto`, `show`, `hide`); `step?` (tick or add a step)             | Changes it; answers with what it is now.                                                                                                      |
+| `todo__done`     | write       | `ids` or `titles` (several at once); `undo?`; `note?` ("paid by card", added to its notes)                                                           | Ticks them off (or back on); answers with what was ticked, and from which list.                                                               |
+| `todo__delete`   | destructive | `id` or `title`; or `done: true` with a `list` (clear its done to-dos)                                                                               | Deletes it. Ticking off is the usual way; this is for mistakes and clearing.                                                                  |
+| `todo__organize` | write       | `create`, `rename`, `delete` a list or a heading; `move` a heading up or down; a list's `icon`                                                       | Shapes the lists. Deleting a list with open to-dos answers with the count and needs `confirm: true`.                                          |
+| `todo__master`   | write       | `lists` (the names to include; the rest are left out), or `include`, `exclude`                                                                       | Sets which lists feed the master; answers with what it now holds.                                                                             |
+
+- **Found by id or title**: exact, then partial, across every list ("the Orkin one"); several matches are listed back for the model to ask which. `list` and `heading` names match the same way ("work" finds _Work_).
+- **Dates**: `due` goes through `when.ts` (the one [Schedules](schedules.md) uses), extended with "this week", "next week", "this month", "end of month". The answer says the real day for the model to say back.
+- **Who made it**: a to-do added by a tool records the conversation; on the screen, the screen.
+- The provider's instructions tell the model: never work out a date, pass what was said; add to an existing heading when one fits, and make a new one only when nothing does; titles short, a verb first; "done with", "finished", "I did" is `todo__done`; a to-do with no list said: ask, unless one list clearly fits.
+
+## The To-do screen
+
+**Assistant → To-do** (area `assistant`, domain `todo`), at `/assistant/todo` (the master) and `/assistant/todo/:id` (a list). The app's standard layout: the page in the middle, the lists in the right-hand panel.
+
+```
+┌──────────────────────────────────────────────────────────┬──────────────────────┐
+│ ☰ Home                       [By due date ▾] [⚙] [◫]     │ To-do lists [Import] │
+│ ▾ Repairs  3                                             │ ★ Master to-do       │
+│   ☐ 📌 Order window handles             📅 This week     │ 💼 Work        ⚠1  8 │
+│   ☐ ⌃ Call Orkin for an inspection      📅 Fri 4 Dec     │ 🏠 Home            6 │
+│   ☐ Clean basement + reorganize                          │ 🧽 JustWash        3 │
+│   ┆ Add to Repairs…                                      │ ┆ New list…          │
+│   ▸ Done (2)                                             │                      │
+│ ▾ Errands  1                                             │                      │
+│   ☐ Buy bedding vacuum bag  ⋮ 1/3                        │                      │
+│ ┆ Add a heading…                                         │                      │
+└──────────────────────────────────────────────────────────┴──────────────────────┘
+```
+
+- **The panel**: ★ Master to-do first, then the lists, each with its open count and, in red, how many are overdue (an eye crossed out: left out of the master). **New list…** at the bottom; **Import** at the top brings a v1 to-do file over as a new list. On a narrow screen the panel slides over the page, as on every screen.
+- **A list**: its headings, each folding (remembered in this browser), with its open to-dos, an **Add to <heading>…** box, and **Done (n)**. A row has its box (ticks at once), the title (opens it), the high or low priority mark, its due day (red when overdue, amber today or tomorrow), steps done (1/3), a notes mark, and the pin (on hover; always when pinned). **Add a heading…** is at the end. The header has the order (**By due date**, **By priority**) and ⚙ the list's settings: name, icon, in the master or not, the headings (rename, move up or down, delete, add), **Clear done**, **Delete list**.
+- **The master**: a button per list to show or leave it out (the list's `inMaster`), then its parts, each folding (Later folded at first), each to-do showing `Home › Repairs`. Ticking, pinning and opening work as in a list.
+- **A to-do opened** (its dialog): title, due (no date, today, tomorrow, this week, next week, this month, next month, or a day), priority, steps (tick, rename, remove, add), notes, its list and heading (to move it), its place in the master (as its list, always, never), pinned; who made it (here, Jarvis in a conversation, with a link, or v1) and when, changed and done times; **Delete**.
+- **Live**: a change anywhere (Jarvis, another screen) sends `{ type: 'todo' }` on the event stream, and the screen reloads.
+
+## Bringing v1's lists over
+
+**Import** (in the panel) takes a v1 to-do file (`todo.md`, `todo-justwash.md`) and makes it a new list (`utility/todo-import.ts`, `TodoModel.importList`). It reads v1's format as it was written, including where it drifted:
+
+- `# To Do - JustWash` names the list ("JustWash"; a name already taken gets " (2)"); `## …` are the headings, in order.
+- `- [ ]` and `- [x]` are to-dos, open and done; indented ones under a to-do are its **steps**; other indented lines its **notes**.
+- `· added …` and `· done …` become its created and done times; `· due …` and `DUE:…` in the text its due day; `[P1]`, `P1`, `[P2]`, `[P3]` high, normal, low. A note after a stamp ("done 2026-11-09 20:00 — took 45 minutes") goes to its notes.
+- Each is marked as brought over from v1. Lines it doesn't know (v1's conventions paragraph) are left out.
+
+## Code
+
+| Piece                                                             | Where                                                                                                                   |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| The shared rules: priorities, sorts, the master's parts, due days | `apps/shared/src/todo.ts`: `TODO_PRIORITIES`, `TODO_SORTS`, `masterPart`, `compareTodos`, `compareMaster`, `endOfWeek`  |
+| Types                                                             | `apps/server/src/types/todo.ts`: `TodoListSchema`, `TodoSchema`, the create, update and import schemas                  |
+| Due days said ("this week", "end of month", "Dec 24")             | `apps/server/src/utility/when.ts`: `parseDue`, `describeDue`                                                            |
+| v1's files                                                        | `apps/server/src/utility/todo-import.ts`: `parseV1Todo`                                                                 |
+| The rules: lists, headings, to-dos, the master, finding           | `apps/server/src/models/todo.ts`: `TodoModel`                                                                           |
+| The tools                                                         | `apps/server/src/tools/todo.ts`: `TodoProvider`                                                                         |
+| Data                                                              | `db.assistant.todoList.*`, `db.assistant.todo.*` in `JsonDB`                                                            |
+| Live updates                                                      | `{ type: 'todo' }` on the event stream (`models/event.ts`); `onScreenEvent('todo', …)` in the client                    |
+| Log module                                                        | `'Todo'` in `LOG_MODULES`                                                                                               |
+| API client                                                        | `api.todo.*`                                                                                                            |
+| Screen                                                            | `apps/client/src/pages/assistant/TodoPage.vue`, `TodoRow.vue`, `TodoDialog.vue`, `TodoListDialog.vue`, `common/todo.ts` |
+
+### Routes (area `assistant`, domain `todo`, on the `authed` router)
+
+| Route                                         | Body                                                                      | Answer                                                                                 |
+| --------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/todo/list`             |                                                                           | `{ lists }`: each with its headings, open and overdue counts.                          |
+| `POST /api/v1/assistant/todo/list`            | `{ name, icon? }`                                                         | `{ _id }`. `409 api.todo.listTaken`; `400 api.todo.tooMany`.                           |
+| `POST /api/v1/assistant/todo/list/import`     | `{ name?, markdown }`                                                     | `{ list, todos }`: the new list. `400 api.todo.importEmpty`.                           |
+| `GET /api/v1/assistant/todo/list/:id`         |                                                                           | `{ list, todos }`: open in the list's order, then done. `404 api.todo.listNotFound`.   |
+| `PUT /api/v1/assistant/todo/list/:id`         | any of `{ name, icon, inMaster, sort, headings }`                         | `{ success }`. `headings` is all of them, in order. `409 api.todo.headingTaken`.       |
+| `DELETE /api/v1/assistant/todo/list/:id`      |                                                                           | `{ success }`: the list and its to-dos.                                                |
+| `DELETE /api/v1/assistant/todo/list/:id/done` |                                                                           | `{ deleted }`: Clear done.                                                             |
+| `GET /api/v1/assistant/todo/master`           |                                                                           | `{ parts: [{ part, todos }], lists }`, each to-do with its list's and heading's names. |
+| `POST /api/v1/assistant/todo/item`            | `{ listId, headingId?, title, notes?, steps?, priority?, due?, pinned? }` | `{ _id }`. `due` is a day and `within`: the screen picks them, so nothing is parsed.   |
+| `PUT /api/v1/assistant/todo/item/:id`         | any of the above, `done`, `master`                                        | `{ success }`. `404 api.todo.notFound`.                                                |
+| `DELETE /api/v1/assistant/todo/item/:id`      |                                                                           | `{ success }`.                                                                         |
+
+## Trying it with the model
+
+"Make a Work list", "add register for GST to Work, high, by the end of the month", "add call Orkin to Home under Repairs, this week", "what's on my master?", "done with Orkin" (gone from the master, ticked in Home), "take the closet off the master", "update the master with Work and Home only".
+
+## Decided
+
+In review (2026-12-01):
+
+1. **Layout**: the app's standard one: the list in the middle, the lists in the right-hand panel, the master first.
+2. **Ticking in the master**: yes; it is the same to-do as in its list.
+3. **Priorities**: high, normal, low, kept in one place (`TODO_PRIORITIES`) so they are easy to add to or change.
+4. **Steps**: yes, one level, as in v1.
+5. **v1's lists**: imported with their stamps, through **Import** on the screen.
+6. **Order**: no dragging; pin, and sort each list by due date or by priority.
+
+## Later
+
+- **Reminders for a to-do**: "remind me about the passports on Friday" makes a [schedule](schedules.md) linked to the to-do (`source: { kind: 'todo', id }`), shown on the to-do, and **Done** on its notification ticks it off.
+- **Repeating to-dos**: "pay the rent every 1st", back to open each time it's due (reusing `Repeat` from Schedules).
+- **Dragging** to reorder to-dos and headings, and between lists.
+- **A daily summary**: a scheduled task that reads the master each morning and sends today's and the overdue on Telegram (possible already with a task once the tools exist; a ready-made one later).
+- **Jarvis's own order** for the master ("what matters most this week"), if the fixed rules aren't enough: the model ranks, the rules stay the fallback.
+- **The master on the timer board** or a tablet view, and to-dos over Telegram with ✓ buttons.
