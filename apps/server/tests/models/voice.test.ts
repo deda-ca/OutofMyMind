@@ -175,6 +175,18 @@ describe('VoiceModel', () => {
         expect(Buffer.from((await voices.try({ text: 'Try.' })).pcm, 'base64').length).toBe(Math.round(24000 / 1.25) * 2);
     });
 
+    it('changes a voice\'s transcript and recording, keeping its name', async () => {
+        const { voices } = await model();
+        await voices.add({ name: 'zoe', transcript: 'I am Zoe.', audio: wav(10).toString('base64') });
+        await voices.update('Zoe', { transcript: 'I am still Zoe.' });
+        expect((await voices.list()).voices[0]).toMatchObject({ name: 'zoe', transcript: 'I am still Zoe.' });
+        expect((await voices.audio('zoe')).equals(wav(10))).toBe(true);
+        await voices.update('zoe', { audio: wav(20).toString('base64') });
+        expect((await voices.audio('zoe')).equals(wav(20))).toBe(true);
+        expect(await keyOf(voices.update('zoe', { audio: Buffer.from('nope').toString('base64') }))).toBe('api.voice.badAudio');
+        expect(await keyOf(voices.update('nobody', { transcript: 'x' }))).toBe('api.voice.notFound');
+    });
+
     it('deletes a voice; when it was chosen, none is any more', async () => {
         const { voices } = await model();
         await voices.add({ name: 'zoe', transcript: 'I am Zoe.', audio: wav(10).toString('base64') });

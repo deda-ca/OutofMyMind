@@ -73,6 +73,7 @@ import {
     type VoiceCreate,
     type VoiceListView,
     type VoiceSpoken,
+    type VoiceUpdate,
     type Reading,
     type ReadingCreate,
     type ReadingSummary,
@@ -497,6 +498,8 @@ export default class ApiClient {
         list: (): Promise<VoiceListView> => this.fetch<VoiceListView>('GET', '/ai/voice'),
         /** Adds a voice. `409 api.voice.nameTaken`, `413 api.voice.tooLarge`, `422 api.voice.badAudio` (not a 16-bit PCM WAV). */
         add: (input: VoiceCreate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/ai/voice', input),
+        /** Changes a voice's transcript and/or recording. `404 api.voice.notFound`, `413 api.voice.tooLarge`, `422 api.voice.badAudio`. */
+        update: (name: string, input: VoiceUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/ai/voice/${encodeURIComponent(name)}`, input),
         /** Chooses the speech model, the voice (null goes back to the default) or the speed (0.5 to 2). `404 api.voice.notFound`. */
         choose: (input: VoiceChoiceUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/ai/voice/choice', input),
         /**

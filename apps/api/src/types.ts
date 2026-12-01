@@ -1332,6 +1332,12 @@ export interface VoiceCreate {
     audio: string;
 }
 
+/** Body of `PUT /ai/voice/:name`: a new transcript and/or a new recording (base64 WAV); the name stays. */
+export interface VoiceUpdate {
+    transcript?: string;
+    audio?: string;
+}
+
 /** Body of `PUT /ai/voice/choice`: any of them; null goes back to the default. */
 export interface VoiceChoiceUpdate {
     model?: string | null;

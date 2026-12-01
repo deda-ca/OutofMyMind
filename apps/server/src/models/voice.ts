@@ -5,7 +5,7 @@ import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { changeTempo, parseWav, type PcmAudio } from '../utility/speech.ts';
 import { VOICE_AUDIO_MAX } from '../types/index.ts';
-import type { VoiceChoice, VoiceChoiceUpdate, VoiceCreate, VoiceInfo, VoiceListView, VoiceSample, VoiceSpeak, VoiceSpoken } from '../types/index.ts';
+import type { VoiceChoice, VoiceChoiceUpdate, VoiceCreate, VoiceInfo, VoiceListView, VoiceSample, VoiceSpeak, VoiceSpoken, VoiceUpdate } from '../types/index.ts';
 
 /** A voice's recording and transcript, in its folder. */
 const AUDIO_FILE = 'reference.wav';
@@ -76,14 +76,7 @@ export class VoiceModel {
     /** Adds a voice: its recording (a 16-bit PCM WAV, base64) and transcript. `409 nameTaken`, `413 tooLarge`, `422 badAudio`. */
     public async add(input: VoiceCreate): Promise<void> {
         if ((await this.find(input.name)) !== null) throw new AppError(StatusCode.Conflict, 'api.voice.nameTaken', { params: { name: input.name } });
-        const wav = Buffer.from(input.audio, 'base64');
-        if (wav.length > VOICE_AUDIO_MAX) throw new AppError(StatusCode.PayloadTooLarge, 'api.voice.tooLarge', { params: { size: String(VOICE_AUDIO_MAX / 1024 / 1024) } });
-        try {
-            const audio = parseWav(wav);
-            if (audio.pcm.length === 0) throw new Error('The WAV has no sound.');
-        } catch (error) {
-            throw new AppError(StatusCode.UnprocessableEntity, 'api.voice.badAudio', { params: { reason: (error as Error).message } });
-        }
+        const wav = this.checkWav(input.audio);
         // Written beside it, then renamed: a half-written voice never shows in the list.
         const folder = path.join(this.dir, input.name);
         const temporary = path.join(this.dir, `.adding-${process.pid}-${Date.now()}`);
@@ -97,6 +90,17 @@ export class VoiceModel {
             throw error;
         }
         this.logger.info({ voice: input.name, bytes: wav.length }, 'Voice added.');
+    }
+
+    /** Changes a voice's transcript and/or recording; its name stays. `404 notFound`, `413 tooLarge`, `422 badAudio`. */
+    public async update(name: string, input: VoiceUpdate): Promise<void> {
+        const found = await this.require(name);
+        const folder = path.join(this.dir, found);
+        const wav = input.audio === undefined ? null : this.checkWav(input.audio);
+        if (wav) await fs.writeFile(path.join(folder, AUDIO_FILE), wav);
+        if (input.transcript !== undefined) await fs.writeFile(path.join(folder, TRANSCRIPT_FILE), `${input.transcript}\n`);
+        this.samples.delete(found);
+        this.logger.info({ voice: found, audio: wav !== null, transcript: input.transcript !== undefined }, 'Voice updated.');
     }
 
     /** Deletes a voice. When it was the one chosen, none is chosen any more. `404 notFound`. */
@@ -159,6 +163,19 @@ export class VoiceModel {
     }
 
     // Internals.
+
+    /** The recording from base64, checked: up to 5 MB and a 16-bit PCM WAV with sound. */
+    private checkWav(base64: string): Buffer {
+        const wav = Buffer.from(base64, 'base64');
+        if (wav.length > VOICE_AUDIO_MAX) throw new AppError(StatusCode.PayloadTooLarge, 'api.voice.tooLarge', { params: { size: String(VOICE_AUDIO_MAX / 1024 / 1024) } });
+        try {
+            const audio = parseWav(wav);
+            if (audio.pcm.length === 0) throw new Error('The WAV has no sound.');
+        } catch (error) {
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.voice.badAudio', { params: { reason: (error as Error).message } });
+        }
+        return wav;
+    }
 
     /** The voice folders' names, sorted. A folder without both files isn't a voice. */
     private async names(): Promise<string[]> {

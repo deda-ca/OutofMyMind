@@ -30,6 +30,14 @@ export const VoiceCreateSchema = z.object({
 
 export type VoiceCreate = z.infer<typeof VoiceCreateSchema>;
 
+/** `PUT /ai/voice/:name`: a new transcript and/or a new recording (the name stays). */
+export const VoiceUpdateSchema = z
+    .object({ transcript: VoiceCreateSchema.shape.transcript, audio: VoiceCreateSchema.shape.audio })
+    .partial()
+    .refine((value) => value.transcript !== undefined || value.audio !== undefined, 'Expected a transcript or a recording');
+
+export type VoiceUpdate = z.infer<typeof VoiceUpdateSchema>;
+
 /** How fast Jarvis speaks: 1 as the model speaks, 1.2 a fifth faster. */
 export const VoiceSpeedSchema = z.number().min(SPEED_MIN).max(SPEED_MAX);
 

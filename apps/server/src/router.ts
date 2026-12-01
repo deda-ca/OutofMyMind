@@ -46,6 +46,7 @@ import {
     VoiceCreateSchema,
     VoiceNameParamSchema,
     VoiceSpeakSchema,
+    VoiceUpdateSchema,
     ReadingCreateSchema,
     ReadingUpdateSchema,
     AttachmentUploadQuerySchema,
@@ -209,6 +210,7 @@ export class Routes {
         authed.put('/ai/voice/choice', this.voice.choose);
         authed.post('/ai/voice/speak', this.voice.speak);
         authed.get('/ai/voice/:name/audio', this.voice.audio);
+        authed.put('/ai/voice/:name', this.voice.update);
         authed.delete('/ai/voice/:name', this.voice.delete);
 
         // Applications → Read aloud: the texts kept to read aloud (docs/reading.md).
@@ -776,6 +778,12 @@ export class Routes {
         audio: async (request: Request, response: Response): Promise<void> => {
             const wav = await this.model.voice.audio(VoiceNameParamSchema.parse(request.params.name));
             response.type('audio/wav').send(wav);
+        },
+
+        /** PUT /ai/voice/:name: `{ transcript?, audio? }`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.voice.update(VoiceNameParamSchema.parse(request.params.name), VoiceUpdateSchema.parse(request.body));
+            response.json({ success: true });
         },
 
         /** DELETE /ai/voice/:name */
