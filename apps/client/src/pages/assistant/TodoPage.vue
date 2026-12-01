@@ -145,6 +145,30 @@ useScreen(() => {
     return detail.value ? listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId))) : null;
 });
 
+// ------------------------------------------------------------------ the list open last, remembered here
+
+/** The list open last ('' or none: the master), opened again when To-do is opened without one (from the menu, or after a reload). */
+const LAST_KEY = 'jarvis.todo.list';
+
+function readLast(): Id | null {
+    try {
+        return Number(window.localStorage.getItem(LAST_KEY)) || null;
+    } catch {
+        return null;
+    }
+}
+
+function saveLast(id: Id | null): void {
+    try {
+        window.localStorage.setItem(LAST_KEY, id === null ? '' : String(id));
+    } catch {
+        // Storage blocked: To-do opens on the master.
+    }
+}
+
+/** The list opened from memory, not by a click: if it is gone, the master is shown instead of an error. */
+let restored: Id | null = null;
+
 // ------------------------------------------------------------------ loading
 
 async function load(): Promise<void> {
@@ -164,18 +188,31 @@ async function load(): Promise<void> {
         }
         error.value = '';
     } catch (caught) {
+        if (restored !== null && restored === listId.value) {
+            restored = null;
+            void router.replace({ name: 'assistant-todo' });
+            return;
+        }
         error.value = errorMessage(caught);
     }
 }
 
-watch(listId, () => {
+watch(listId, (id) => {
+    saveLast(id);
     detail.value = null;
     void load();
 });
 
 const offs: (() => void)[] = [];
 onMounted(() => {
-    void load();
+    const last = listId.value === null ? readLast() : null;
+    if (last !== null) {
+        restored = last;
+        void router.replace({ name: 'assistant-todo', params: { id: last } });
+    } else {
+        saveLast(listId.value);
+        void load();
+    }
     // A to-do added, ticked or moved by Jarvis or on another screen shows at once.
     offs.push(onScreenEvent('todo', () => void load()));
     window.addEventListener('keydown', onKeydown);
