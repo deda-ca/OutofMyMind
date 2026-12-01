@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { SKILL_TEXT_MAX, type Skill, type ToolListView } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
-import { skillDraft, type SkillDraft, type SkillStore } from './common/skill.ts';
+import { skillDraft, syncEditor, type SkillDraft, type SkillEditorView, type SkillStore } from './common/skill.ts';
 import ToolPicker from './ToolPicker.vue';
 
 /**
  * Adds or edits a skill (docs/skills.md, Client): its icon, name, when to use it, its instructions (templates in them), the
- * tools it needs, and whether it is always loaded. Delete is here too.
+ * tools it needs, and whether it is always loaded. Delete is here too. While it is open it follows the list: a skill changed
+ * meanwhile (by Jarvis, say) is shown as saved, or, when the form has changes of its own, flagged.
  */
 const props = defineProps<{ store: SkillStore; tools: ToolListView | null }>();
 
@@ -20,9 +21,20 @@ const error = ref('');
 const busy = ref(false);
 /** Counts the times the dialog opens, so the tool picker starts afresh from each record's list. */
 const openCount = ref(0);
+/** Whether the dialog is open. */
+const isOpen = ref(false);
+/** The ids the skills had when the list was last checked, to see a new skill appear. */
+let knownIds: number[] = [];
+/** The skill was changed while the form had changes of its own. */
+const outdated = ref(false);
+/** What happened to the skill while the dialog was open, in words. */
+const notice = ref('');
 
 const changed = computed(() => JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => draft.value.name.trim() !== '' && changed.value && !busy.value);
+
+/** What the form holds now, for Jarvis (the screen); null when the dialog is closed. */
+const editor = computed<SkillEditorView | null>(() => (isOpen.value ? { skill: editing.value, draft: draft.value, changed: changed.value } : null));
 
 /** Opens the dialog on a skill, or on a new one. */
 function open(skill: Skill | null): void {
@@ -31,8 +43,42 @@ function open(skill: Skill | null): void {
     draft.value = skillDraft(skill);
     baseline.value = JSON.stringify(draft.value);
     error.value = '';
+    outdated.value = false;
+    notice.value = '';
+    knownIds = props.store.state.skills.map((skill) => skill._id);
+    isOpen.value = true;
     dialog.value?.showModal();
 }
+
+/** Shows `skill` as it is saved, dropping what the form held. */
+function take(skill: Skill, words: string): void {
+    editing.value = skill;
+    openCount.value++;
+    draft.value = skillDraft(skill);
+    baseline.value = JSON.stringify(draft.value);
+    outdated.value = false;
+    notice.value = words;
+}
+
+/** The saved version, in place of what the form holds. */
+function loadSaved(): void {
+    const saved = props.store.state.skills.find((skill) => skill._id === editing.value?._id);
+    if (saved) take(saved, t('assistant.skill.changedMeanwhile'));
+}
+
+// The list is read again when a skill changes, here or elsewhere (Jarvis): follow it, unless this dialog is the one saving.
+watch(
+    () => props.store.state.skills,
+    (skills) => {
+        if (!isOpen.value || busy.value) return;
+        const sync = syncEditor(editing.value, knownIds, skills, changed.value);
+        knownIds = skills.map((skill) => skill._id);
+        if (sync.kind === 'gone') dialog.value?.close();
+        else if (sync.kind === 'outdated') outdated.value = true;
+        else if (sync.kind === 'reload') take(sync.skill, t('assistant.skill.changedMeanwhile'));
+        else if (sync.kind === 'saved') take(sync.skill, t('assistant.skill.madeMeanwhile'));
+    }
+);
 
 function close(): void {
     if (changed.value && !window.confirm(t('assistant.skill.discard'))) return;
@@ -56,11 +102,11 @@ async function remove(): Promise<void> {
     if (!error.value) dialog.value?.close();
 }
 
-defineExpose({ open });
+defineExpose({ open, editor });
 </script>
 
 <template>
-    <dialog ref="dialog" class="dialog dialog-lg dialog-scrollable skill-dialog" aria-labelledby="skill-dialog-title" @cancel.prevent="close">
+    <dialog ref="dialog" class="dialog dialog-lg dialog-scrollable skill-dialog" aria-labelledby="skill-dialog-title" @cancel.prevent="close" @close="isOpen = false">
         <div class="dialog-header">
             <h2 id="skill-dialog-title" class="dialog-title h5">
                 <span v-if="draft.icon" class="me-2" aria-hidden="true">{{ draft.icon }}</span>{{ editing ? t('assistant.skill.editTitle', { name: editing.name }) : t('assistant.skill.newTitle') }}
@@ -69,6 +115,13 @@ defineExpose({ open });
         </div>
 
         <form class="dialog-body d-grid gap-3" @submit.prevent="save">
+            <div v-if="outdated" class="alert theme-warning d-flex flex-wrap align-items-center gap-2 mb-0" role="alert">
+                <span class="me-auto">{{ t('assistant.skill.outdated') }}</span>
+                <button type="button" class="btn-outline theme-secondary btn-sm" @click="loadSaved">
+                    {{ t('assistant.skill.loadSaved') }}
+                </button>
+            </div>
+            <div v-else-if="notice" class="alert theme-info mb-0" role="status">{{ notice }}</div>
             <div class="d-flex gap-3">
                 <div class="icon-field">
                     <label class="form-label text-sm" for="skill-icon">{{ t('assistant.skill.icon') }}</label>

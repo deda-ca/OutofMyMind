@@ -805,7 +805,11 @@ export default {
             close: 'Close',
             delete: 'Delete',
             deleteConfirm: 'Delete the skill “{name}”? It is taken off every agent that has it.',
-            discard: 'Discard the changes to this skill?'
+            discard: 'Discard the changes to this skill?',
+            changedMeanwhile: 'This skill was changed while it was open: this is the saved version.',
+            outdated: 'This skill was changed while you were editing it. Saving replaces those changes.',
+            loadSaved: 'Load the saved version',
+            madeMeanwhile: 'This skill was saved while it was open: this is the saved version.'
         },
         thought: {
             active: 'Thinking…',

@@ -349,6 +349,8 @@ export interface ScreenEventHandlers {
     schedule?(): void;
     /** The to-do lists changed (a to-do added, ticked, moved…). */
     todo?(): void;
+    /** The skills changed (one added, edited or deleted, by hand or by Jarvis). */
+    skill?(): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
 }

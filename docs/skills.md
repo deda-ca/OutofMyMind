@@ -1,6 +1,6 @@
 # Skills
 
-> **Status: built.** Skills with instructions (templates in them), the tools each needs, loaded by the model when it needs one (or always), a skills list per agent. [Later](#later) lists what comes next.
+> **Status: built.** Skills with instructions (templates in them), the tools each needs, loaded by the model when it needs one (or always), a skills list per agent, and [Jarvis can write and edit them](#editing-skills-with-jarvis) from a conversation or the bubble. [Later](#later) lists what comes next.
 
 A **skill** tells the model **how** to do something: the rules to follow, the templates to fill, and the tools it needs. "Shopping list": where the list is kept, how it is grouped, never to add an item twice. "Meeting notes": the template, what goes in each part, where the file goes.
 
@@ -122,6 +122,29 @@ export const SkillSchema = z.object({
 
 All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 
+## Editing skills with Jarvis
+
+Jarvis helps write skills: you say what the task is, it asks what it needs to, shows a draft in the format above, and makes it; later you say "add a rule about duplicates to this skill" and it changes just that. It works from any conversation, and best from the bubble on the Skills screen, where it can see what is open.
+
+**The tools** (provider `skills`, 🧩 Skill editor, [built in](tools.md#built-in-tools); `apps/server/src/tools/skills.ts`). They are on the Tools screen like any others, and an agent has them only when it lists them, so tick them on the Jarvis agent ([Agents](agents.md#tools-and-skills)).
+
+| Tool                | Effect      | What it does                                                                                                                                                                                                                   |
+| ------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `skills__guide`     | read        | How a skill is written (`SKILL_GUIDE`): the fields, how to word the description (when to use it, not what it holds), how to lay out the instructions and templates, and every tool a skill may list. Read before writing one. |
+| `skills__list`      | read        | Every skill, a line each: id, name, what it is for, the tools it needs.                                                                                                                                                        |
+| `skills__read`      | read        | One skill in full, found by its id or its name (or words of it).                                                                                                                                                               |
+| `skills__create`    | write       | A new skill. Tools are checked against the tools there are; a name in use is refused.                                                                                                                                         |
+| `skills__change`    | write       | Any field. For the instructions, `edits` (replace a passage that is in the text exactly once, all or nothing) and `append` are there so a small change doesn't rewrite 20,000 characters; `instructions` replaces them all.      |
+| `skills__delete`    | destructive | Asks first: without `confirm: true` it only says what would go.                                                                                                                                                                |
+
+- **The guide is a tool, not part of the system prompt**, so its text only costs context when a skill is being written. The provider's own lines in the system prompt are short: use the guide first, show a draft, read before changing, never delete without a yes.
+- **A change is saved at once**, through `SkillModel`, and tells the open screens (`{ type: 'skill' }` on the [event stream](notifications.md#the-jarvis-screen)), so the Skills screen reloads as Jarvis works. There is no undo yet ([Later](#later)): `skills__change` answers with the skill as it is now, so the conversation shows what it became.
+- **A skill a task needs** is still loaded with `skill__load`; these tools are for writing them, not for following them.
+
+**On the Skills screen** the page tells the bubble what is open ([The bubble](bubble.md)): the skills with their ids, which one is **selected** (a click on its card; again or Esc clears; Edit opens it, which selects it too), and, with the dialog open, the skill being edited, and its form when it holds changes that aren't saved (a new skill's draft too), since Jarvis can't read a form any other way. "This skill" means the open one, else the selected one.
+
+**The dialog follows Jarvis.** While it is open it watches the skills ([`syncEditor`](../apps/client/src/pages/assistant/common/skill.ts)): a skill changed meanwhile is shown as saved, unless the form has changes of its own, when it says so and offers **Load the saved version** (saving replaces them); one deleted closes the dialog; and a **new** skill's dialog turns into the skill Jarvis made when exactly one was added. The bubble works over the dialog ([Bubble → Over a dialog](bubble.md#over-a-dialog)).
+
 ## What v1 did, and what changes
 
 | v1                                                                                                                               | v2                                                                                                                         |
@@ -139,6 +162,8 @@ All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 
 ## Later
 
+- **Undo and a history of changes** to skills, for Jarvis's and your own: today a `skills__change` that replaces the instructions, or a delete, can't be taken back (the model is asked to prefer `edits`, and to ask before deleting). Planned for every app with the change history ([Bubble → Later](bubble.md#later)).
+- **Testing a skill**: running a task with it and showing what the model did, to tune the wording.
 - **Import and export as `SKILL.md`** (frontmatter and Markdown), so skills can be shared and dropped in like plugins.
 - **Asking before a destructive tool** comes with tools ([Tools → Later](tools.md#later)); a skill can't override it.
 ````

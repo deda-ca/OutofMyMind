@@ -23,6 +23,7 @@ To say "this", a screen needs a selection. On the To-do screen (and every app af
 - **A pencil button on the row edits it** (opens the to-do dialog), instead of the click doing it; a double click still opens it. The pencil shows on hover or when the row is selected (always on a touch screen). The tick box still ticks at once.
 - **Opening a to-do selects it**: talking while it is open is about that to-do.
 - The selection is the page's own; the bubble only reads it when it sends.
+- **The Skills screen works the same way**: a click on a card selects it, Edit opens it (and selects it), and the skill open in the dialog, with its form when it holds changes not saved, goes with the message ([Skills → Editing skills with Jarvis](skills.md#editing-skills-with-jarvis)).
 
 ## How it works
 
@@ -91,6 +92,10 @@ A scheduled task's run sends no screen. Nothing is added to the system prompt: t
 **The To-do screen, as Jarvis reads it.** A list: `List: Home (list 1), ordered by due date.`, then each heading with its id and its open to-dos, one a line, `- [ ] Buy milk (todo 5) · Today · high · pinned · steps 1/3 · notes`, how many are done (hidden), and `[folded on screen]` on a folded heading. The master: the lists it is built from and those left out, with their ids, then each part with its to-dos and where they are (`🏠 Home › Repairs`). The title is `To-do › Home` or `To-do › Master to-do`.
 
 **Sound.** A reply's audio can only start after a click or a key, and a reply sent after a quiet spell has neither, so the tap that starts listening unlocks the player (`reader.unlock()`).
+
+## Over a dialog
+
+A modal dialog (a skill, a to-do) makes the rest of the page inert and paints over it, which would put the bubble out of reach exactly when you want to talk about what is open. So while one is open the bubble moves **into it** (`components/modal-host.ts`: a `MutationObserver` on the dialogs' `open` attribute finds the top modal one, and the bubble's `<Teleport>` target follows it) and back out when it closes; its state, its panel and a recording in progress are kept, since the elements are moved, not made again. Esc closes the bubble's panel first and leaves the dialog open. A dialog opened with `show()` (not modal) needs none of this.
 
 ## Order of work
 

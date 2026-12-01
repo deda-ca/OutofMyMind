@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type Skill, type ToolListView, type ToolView } from '@jarvis/api';
-import { createSkillStore, skillBody, skillDraft, type SkillScreenApi } from '../src/pages/assistant/common/skill.ts';
+import { createSkillStore, skillBody, skillDraft, skillScreen, syncEditor, type SkillScreenApi } from '../src/pages/assistant/common/skill.ts';
 import { effectAllowed, findTool, goneTools, isOffered, missingTools, shortcutTools, toolsMode } from '../src/pages/assistant/common/tools.ts';
 
 const skill = (id: number, extra: Partial<Skill> = {}): Skill => ({
@@ -127,5 +127,55 @@ describe('tools', () => {
         expect(goneTools(view, ['files__read', 'mail__send'])).toEqual(['mail__send']);
         expect(goneTools(null, ['mail__send'])).toEqual([]);
         expect(findTool(view, 'weather__forecast')?.provider.name).toBe('Weather');
+    });
+});
+
+describe('the Skills screen for Jarvis', () => {
+    const shopping = skill(7, { name: 'Shopping list', icon: '🛒', description: 'Use for the shopping list.', tools: ['files__read'], alwaysLoad: true });
+    const notes = skill(8, { name: 'Notes' });
+
+    it('lists the skills with their ids, and says which is selected', () => {
+        const screen = skillScreen([shopping, notes], notes, null);
+        expect(screen).toMatchObject({ app: 'skill', title: 'Skills', selected: [{ kind: 'skill', _id: 8, label: 'Notes' }] });
+        expect(screen.view).toBe('Skills: 2.\n- 🛒 Shopping list (skill 7): Use for the shopping list. · needs files__read · always loaded\n- Notes (skill 8)');
+    });
+
+    it('names the skill open in the editor, and gives a draft that is not saved', () => {
+        const clean = skillScreen([shopping], null, { skill: shopping, draft: skillDraft(shopping), changed: false });
+        expect(clean.title).toBe('Skills › Shopping list');
+        expect(clean.selected).toEqual([{ kind: 'skill', _id: 7, label: 'Shopping list' }]);
+        expect(clean.view).toMatch(/^Open in the editor: Shopping list \(skill 7\)\.\n\nSkills: 1\./);
+
+        const edited = skillScreen([shopping], null, { skill: shopping, draft: { ...skillDraft(shopping), instructions: 'Read first.' }, changed: true });
+        expect(edited.view).toMatch(
+            /^Open in the editor: Shopping list \(skill 7\)\.\nThe form holds changes not saved yet \(skills__read gives the saved skill\):\nName: Shopping list\n.*\nInstructions:\nRead first\.\n\nSkills: 1\./s
+        );
+
+        const fresh = skillScreen([], notes, { skill: null, draft: { ...skillDraft(), name: 'Meeting notes' }, changed: true });
+        expect(fresh.title).toBe('Skills › New skill');
+        expect(fresh.selected).toEqual([]);
+        expect(fresh.view).toMatch(/^A new skill is open in the editor, not saved yet\.\nWhat the form holds now:\nName: Meeting notes\n/);
+    });
+});
+
+describe('following the list while the dialog is open', () => {
+    const open = skill(1, { name: 'Open' });
+
+    it('keeps what is as it was, and drops a skill that is gone', () => {
+        expect(syncEditor(open, [1], [open], false)).toEqual({ kind: 'keep' });
+        expect(syncEditor(open, [1], [skill(2)], true)).toEqual({ kind: 'gone' });
+    });
+
+    it('shows a skill changed meanwhile, or flags it when the form has changes of its own', () => {
+        const later = skill(1, { name: 'Open', instructions: 'New.', updatedAt: '2026-12-01T13:00:00.000Z' });
+        expect(syncEditor(open, [1], [later], false)).toEqual({ kind: 'reload', skill: later });
+        expect(syncEditor(open, [1], [later], true)).toEqual({ kind: 'outdated', skill: later });
+    });
+
+    it('moves a new skill’s dialog to the skill that was added, only when it is one', () => {
+        const made = skill(5);
+        expect(syncEditor(null, [1], [open, made], true)).toEqual({ kind: 'saved', skill: made });
+        expect(syncEditor(null, [1], [open], true)).toEqual({ kind: 'keep' });
+        expect(syncEditor(null, [1], [open, made, skill(6)], true)).toEqual({ kind: 'keep' });
     });
 });

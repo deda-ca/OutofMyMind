@@ -294,6 +294,7 @@ export default class ApiClient {
                 else if (name === 'notification') handlers.notification?.(json.notification as Notification);
                 else if (name === 'schedule') handlers.schedule?.();
                 else if (name === 'todo') handlers.todo?.();
+                else if (name === 'skill') handlers.skill?.();
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }

@@ -7,6 +7,7 @@ import { errorMessage } from '../api/errors.ts';
 import MarkdownText from '../components/MarkdownText.vue';
 import { BUBBLE_SIZE, DRAG_SLOP, besideBubble, parsePlace, pixelsToPlace, placeToPixels, type BubblePlace } from '../components/bubble.ts';
 import { Dictation } from '../components/dictation.ts';
+import { useModalHost } from '../components/modal-host.ts';
 import type { ReadSource } from '../components/read-aloud.ts';
 import { LIVE, ensureConversation, openConversation, setSpeak, useConversations } from '../conversations.ts';
 import { t } from '../i18n/index.ts';
@@ -28,6 +29,12 @@ const state = store.state;
 const { reader, voice } = useSpeech();
 const route = useRoute();
 const router = useRouter();
+// Over an open modal dialog the bubble lives inside it, so it can still be used (docs/bubble.md, Over a dialog).
+const { host: modalHost, refresh: refreshModalHost } = useModalHost();
+watch(
+    () => route.fullPath,
+    () => void nextTick(refreshModalHost)
+);
 
 // ------------------------------------------------------------------ where it is
 
@@ -381,6 +388,8 @@ const caption = computed(() => {
 
 function onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || !panelOpen.value) return;
+    // The bubble has the key: an open dialog keeps open.
+    event.preventDefault();
     // Esc stops listening first (the words stay), then closes the panel.
     if (listening.value) {
         relisten = false;
@@ -403,105 +412,107 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt }]" :style="bubbleStyle">
-        <button
-            type="button"
-            class="bubble-main rounded-circle shadow-lg"
-            :title="PHASE_LABEL"
-            :aria-label="PHASE_LABEL"
-            :aria-pressed="listening"
-            @pointerdown="onPointerDown"
-            @pointermove="onPointerMove"
-            @pointerup="onPointerUp"
-            @pointercancel="onPointerUp"
-            @click="tap"
-        >
-            <i class="fa-solid" :class="PHASE_ICON[phase]" aria-hidden="true"></i>
-        </button>
-        <button
-            type="button"
-            class="bubble-more rounded-circle bg-body border"
-            :title="panelOpen ? t('ui.bubble.closePanel') : t('ui.bubble.openPanel')"
-            :aria-label="panelOpen ? t('ui.bubble.closePanel') : t('ui.bubble.openPanel')"
-            :aria-expanded="panelOpen"
-            @click="togglePanel"
-        >
-            <i class="fa-solid" :class="panelOpen ? 'fa-xmark' : 'fa-comment-dots'" aria-hidden="true"></i>
-        </button>
-    </div>
-
-    <div v-if="caption" class="bubble-caption bg-body border shadow-lg rounded-3 px-3 py-2 text-sm" :style="besideStyle" role="status" aria-live="polite">{{ caption }}</div>
-
-    <aside v-if="panelOpen" class="bubble-panel bg-body border shadow-lg rounded-3 d-flex flex-column" :style="besideStyle" :aria-label="t('ui.bubble.panelLabel')">
-        <div class="d-flex align-items-center gap-1 px-2 py-1 border-bottom">
-            <router-link :to="conversationRoute" class="text-sm fw-semibold text-truncate flex-grow-1 min-w-0" :title="t('ui.bubble.openConversation')">{{ title }}</router-link>
+    <Teleport :to="modalHost ?? 'body'" :disabled="!modalHost">
+        <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt }]" :style="bubbleStyle">
             <button
-                v-if="canSpeak"
                 type="button"
-                class="btn-text btn-icon btn-sm"
-                :aria-pressed="state.speak"
-                :title="state.speak ? t('ui.bubble.speakOn') : t('ui.bubble.speakOff')"
-                :aria-label="state.speak ? t('ui.bubble.speakOn') : t('ui.bubble.speakOff')"
-                @click="toggleSpeak"
+                class="bubble-main rounded-circle shadow-lg"
+                :title="PHASE_LABEL"
+                :aria-label="PHASE_LABEL"
+                :aria-pressed="listening"
+                @pointerdown="onPointerDown"
+                @pointermove="onPointerMove"
+                @pointerup="onPointerUp"
+                @pointercancel="onPointerUp"
+                @click="tap"
             >
-                <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
+                <i class="fa-solid" :class="PHASE_ICON[phase]" aria-hidden="true"></i>
             </button>
-            <button type="button" class="btn-text btn-sm" :title="t('ui.bubble.newTitle')" :disabled="state.sending" @click="newConversation">
-                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ui.bubble.new') }}
+            <button
+                type="button"
+                class="bubble-more rounded-circle bg-body border"
+                :title="panelOpen ? t('ui.bubble.closePanel') : t('ui.bubble.openPanel')"
+                :aria-label="panelOpen ? t('ui.bubble.closePanel') : t('ui.bubble.openPanel')"
+                :aria-expanded="panelOpen"
+                @click="togglePanel"
+            >
+                <i class="fa-solid" :class="panelOpen ? 'fa-xmark' : 'fa-comment-dots'" aria-hidden="true"></i>
             </button>
         </div>
-        <div class="bubble-messages flex-grow-1 px-2 py-2 text-sm">
-            <p v-if="!recent.length && !state.sending" class="fg-2 mb-0">{{ t('ui.bubble.empty') }}</p>
-            <div v-for="message in recent" :key="message._id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
-                <div v-if="message.role === 'user'" class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start">
-                    <div v-if="message.screen" class="text-xs fg-2"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(message.screen) }}</div>
-                    {{ message.text }}
-                </div>
-                <MarkdownText v-else :text="message.text" />
+
+        <div v-if="caption" class="bubble-caption bg-body border shadow-lg rounded-3 px-3 py-2 text-sm" :style="besideStyle" role="status" aria-live="polite">{{ caption }}</div>
+
+        <aside v-if="panelOpen" class="bubble-panel bg-body border shadow-lg rounded-3 d-flex flex-column" :style="besideStyle" :aria-label="t('ui.bubble.panelLabel')">
+            <div class="d-flex align-items-center gap-1 px-2 py-1 border-bottom">
+                <router-link :to="conversationRoute" class="text-sm fw-semibold text-truncate flex-grow-1 min-w-0" :title="t('ui.bubble.openConversation')">{{ title }}</router-link>
+                <button
+                    v-if="canSpeak"
+                    type="button"
+                    class="btn-text btn-icon btn-sm"
+                    :aria-pressed="state.speak"
+                    :title="state.speak ? t('ui.bubble.speakOn') : t('ui.bubble.speakOff')"
+                    :aria-label="state.speak ? t('ui.bubble.speakOn') : t('ui.bubble.speakOff')"
+                    @click="toggleSpeak"
+                >
+                    <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn-text btn-sm" :title="t('ui.bubble.newTitle')" :disabled="state.sending" @click="newConversation">
+                    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ui.bubble.new') }}
+                </button>
             </div>
-            <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
-            <p v-else-if="state.sending" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
-        </div>
-        <div v-for="error in errors" :key="error" class="alert theme-danger text-xs mx-2 mb-1 py-1 px-2" role="alert">{{ error }}</div>
-        <div class="border-top px-2 py-2">
-            <div v-if="screenNow" class="text-xs fg-2 text-truncate mb-1" :title="t('ui.bubble.screenTitle')">
-                <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(screenNow) }}
-            </div>
-            <form class="d-flex gap-1 align-items-end" @submit.prevent="sendDraft">
-                <textarea
-                    ref="box"
-                    v-model="draft"
-                    class="form-control form-control-sm bubble-box"
-                    :class="{ 'is-listening': listening }"
-                    rows="3"
-                    maxlength="32000"
-                    :placeholder="listening ? t('ui.bubble.placeholderListening') : t('ui.bubble.placeholder')"
-                    :aria-label="t('ui.bubble.placeholder')"
-                    @input="onInput"
-                    @keydown="onBoxKeydown"
-                    @keyup="onCursor"
-                    @pointerup="onCursor"
-                ></textarea>
-                <div class="d-flex flex-column gap-1">
-                    <button
-                        v-if="canListen || listening"
-                        type="button"
-                        class="btn-sm btn-icon"
-                        :class="listening ? 'btn-solid theme-danger' : 'btn-text'"
-                        :aria-pressed="listening"
-                        :title="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
-                        :aria-label="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
-                        @click="toggleMic"
-                    >
-                        <i class="fa-solid" :class="dictation.state.value === 'starting' || dictation.state.value === 'finishing' ? 'fa-spinner fa-spin' : 'fa-microphone'" aria-hidden="true"></i>
-                    </button>
-                    <button type="submit" class="btn-solid theme-primary btn-sm btn-icon" :disabled="!draft.trim() || state.sending" :title="t('ui.bubble.send')" :aria-label="t('ui.bubble.send')">
-                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
-                    </button>
+            <div class="bubble-messages flex-grow-1 px-2 py-2 text-sm">
+                <p v-if="!recent.length && !state.sending" class="fg-2 mb-0">{{ t('ui.bubble.empty') }}</p>
+                <div v-for="message in recent" :key="message._id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
+                    <div v-if="message.role === 'user'" class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start">
+                        <div v-if="message.screen" class="text-xs fg-2"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(message.screen) }}</div>
+                        {{ message.text }}
+                    </div>
+                    <MarkdownText v-else :text="message.text" />
                 </div>
-            </form>
-        </div>
-    </aside>
+                <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
+                <p v-else-if="state.sending" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
+            </div>
+            <div v-for="error in errors" :key="error" class="alert theme-danger text-xs mx-2 mb-1 py-1 px-2" role="alert">{{ error }}</div>
+            <div class="border-top px-2 py-2">
+                <div v-if="screenNow" class="text-xs fg-2 text-truncate mb-1" :title="t('ui.bubble.screenTitle')">
+                    <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(screenNow) }}
+                </div>
+                <form class="d-flex gap-1 align-items-end" @submit.prevent="sendDraft">
+                    <textarea
+                        ref="box"
+                        v-model="draft"
+                        class="form-control form-control-sm bubble-box"
+                        :class="{ 'is-listening': listening }"
+                        rows="3"
+                        maxlength="32000"
+                        :placeholder="listening ? t('ui.bubble.placeholderListening') : t('ui.bubble.placeholder')"
+                        :aria-label="t('ui.bubble.placeholder')"
+                        @input="onInput"
+                        @keydown="onBoxKeydown"
+                        @keyup="onCursor"
+                        @pointerup="onCursor"
+                    ></textarea>
+                    <div class="d-flex flex-column gap-1">
+                        <button
+                            v-if="canListen || listening"
+                            type="button"
+                            class="btn-sm btn-icon"
+                            :class="listening ? 'btn-solid theme-danger' : 'btn-text'"
+                            :aria-pressed="listening"
+                            :title="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
+                            :aria-label="listening ? t('ui.bubble.micStop') : t('ui.bubble.micStart')"
+                            @click="toggleMic"
+                        >
+                            <i class="fa-solid" :class="dictation.state.value === 'starting' || dictation.state.value === 'finishing' ? 'fa-spinner fa-spin' : 'fa-microphone'" aria-hidden="true"></i>
+                        </button>
+                        <button type="submit" class="btn-solid theme-primary btn-sm btn-icon" :disabled="!draft.trim() || state.sending" :title="t('ui.bubble.send')" :aria-label="t('ui.bubble.send')">
+                            <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </aside>
+    </Teleport>
 </template>
 
 <style scoped>

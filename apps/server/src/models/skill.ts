@@ -6,6 +6,8 @@ import type { Id, Skill, SkillCreate, SkillListView, SkillUpdate } from '../type
 export interface SkillContext {
     logger: Logger;
     db: JsonDB;
+    /** Called after a skill is added, changed or deleted (told to the open screens, which reload). */
+    onChange?: () => void;
 }
 
 /**
@@ -15,10 +17,12 @@ export interface SkillContext {
 export class SkillModel {
     private readonly logger: Logger;
     private readonly db: JsonDB;
+    private readonly onChange: () => void;
 
     constructor(ctx: SkillContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
+        this.onChange = ctx.onChange ?? (() => {});
     }
 
     /** Every skill, by name. */
@@ -55,6 +59,7 @@ export class SkillModel {
             updatedAt: now
         });
         this.logger.info({ skillId: _id, name: input.name }, 'Skill added.');
+        this.onChange();
         return _id;
     }
 
@@ -62,6 +67,7 @@ export class SkillModel {
         await this.get(id);
         if (input.name !== undefined) await this.checkNameFree(input.name, id);
         await this.db.assistant.skill.update(id, { ...input, ...(input.tools ? { tools: [...new Set(input.tools)] } : {}), updatedAt: new Date() });
+        this.onChange();
     }
 
     /** Deletes a skill, and takes it off the agents that have it. */
@@ -69,6 +75,7 @@ export class SkillModel {
         const skill = await this.get(id);
         await this.db.assistant.skill.deleteOne(id);
         this.logger.info({ skillId: id, name: skill.name }, 'Skill deleted.');
+        this.onChange();
     }
 
     private async checkNameFree(name: string, exceptId?: Id): Promise<void> {

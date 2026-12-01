@@ -103,9 +103,10 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const system = new SystemModel({ logger: log('System'), config, version });
     // Built first: the config model tells it when the config file is saved.
     const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
-    const skill = new SkillModel({ logger: log('Skill'), db });
     // The channels set up in the config file, sent on together: the Jarvis screens, and Telegram.
     const event = new EventModel({ logger: log('Event') });
+    // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
+    const skill = new SkillModel({ logger: log('Skill'), db, onChange: () => event.publish({ type: 'skill' }) });
     const channels: NotificationChannel[] = [];
     if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
     const telegram = config.notification.telegram;
@@ -124,7 +125,16 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.
         schedule: () => schedule,
-        todo: () => todo
+        todo: () => todo,
+        // The Skill editor tools: the skills, and which tools a skill may need.
+        skill: () => ({
+            all: () => skill.all(),
+            get: (id) => skill.get(id),
+            create: (input) => skill.create(input),
+            update: (id, input) => skill.update(id, input),
+            delete: (id) => skill.delete(id),
+            toolNames: async () => (await tool.list()).providers.flatMap((provider) => provider.tools.map((item) => item.name))
+        })
     });
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName, builtInTools: () => tool.builtInToolNames() });
     // Every sentence is spoken through it, with the chosen model and voice.
