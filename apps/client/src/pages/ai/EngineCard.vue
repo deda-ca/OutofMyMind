@@ -6,7 +6,7 @@ import { errorMessage } from '../../api/errors.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import AudioModelsDialog from './AudioModelsDialog.vue';
 import LlamaModelsDialog from './LlamaModelsDialog.vue';
-import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
+import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, STATE_ICONS, TASK_ICONS, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
 
 // One engine on AI → Engines (docs/engines.md): its status, Start and Stop, a link to its settings in the configuration,
 // the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or Off, and a
@@ -29,6 +29,8 @@ const copied = ref<string | null>(null);
 /** Whether any model has a Startup or an On/Off button: only then is there a column for it. */
 const hasStartup = computed(() => props.engine.models.some((model) => model.loadOnStartup !== null));
 const hasToggle = computed(() => props.engine.models.some((model) => model.enabled !== null));
+/** Whether any model can be opened to edit: only then is there a column for the pencil. */
+const hasEdit = hasToggle;
 
 /** The Start/Stop button: the pressed action stays on screen (disabled, with its "-ing" label) until the status has moved on. */
 const powerButton = computed<{ action: 'start' | 'stop'; label: TranslationKey; pending: boolean } | null>(() => {
@@ -91,11 +93,6 @@ async function setStartup(model: EngineModelInfo) {
         modelBusy.value = null;
         emit('changed');
     }
-}
-
-/** The theme of a model's state badge. */
-function stateTheme(state: EngineModelInfo['state']): string {
-    return state === 'loaded' ? 'theme-success' : state === 'failed' ? 'theme-danger' : 'theme-secondary';
 }
 
 async function copy(text: string) {
@@ -228,76 +225,93 @@ onUnmounted(() => {
                 </tbody>
             </table>
 
-            <!-- The models: the name and aliases first; then, lined up in columns, what it is and its state, and its switches. -->
+            <!-- The models: its state as a dot, then the name and aliases, what it is as an icon, and its switches; the edit pencil is last. -->
             <div class="table-responsive mb-2">
-                <table class="table table-sm align-middle mb-0">
+                <table class="table table-sm table-hover align-middle mb-0">
                     <thead>
                         <tr>
+                            <th scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.modelState') }}</span></th>
                             <th scope="col">{{ t('ai.engine.models') }}</th>
-                            <th scope="col" class="text-end">
-                                <span class="visually-hidden">{{ t('ai.engine.modelStatus') }}</span>
-                            </th>
-                            <th v-if="hasStartup" scope="col" class="text-center text-nowrap engine-col">{{ t('ai.engine.startupColumn') }}</th>
-                            <th v-if="hasToggle" scope="col" class="text-center text-nowrap engine-col">{{ t('ai.engine.routerColumn') }}</th>
+                            <th scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.modelStatus') }}</span></th>
+                            <th v-if="hasStartup" scope="col" class="text-center text-nowrap engine-col text-sm fw-normal fg-2">{{ t('ai.engine.startupColumn') }}</th>
+                            <th v-if="hasToggle" scope="col" class="text-center text-nowrap engine-col text-sm fw-normal fg-2">{{ t('ai.engine.routerColumn') }}</th>
+                            <th v-if="hasEdit" scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.editModel') }}</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr v-for="model in engine.models" :key="model.ref" :class="{ 'engine-model-off': model.enabled === false }">
-                            <td class="ps-4">
+                            <td class="text-center">
+                                <i
+                                    v-if="model.state"
+                                    class="text-xs"
+                                    :class="STATE_ICONS[model.state]"
+                                    :title="t(MODEL_STATE_LABELS[model.state])"
+                                    role="img"
+                                    :aria-label="t(MODEL_STATE_LABELS[model.state])"
+                                ></i>
+                            </td>
+                            <td>
                                 <div class="d-flex flex-wrap align-items-center gap-1">
-                                    <!-- A preset model opens in the dialog, at that model; the pencil says it can be edited here. -->
-                                    <button
-                                        v-if="model.enabled !== null"
-                                        type="button"
-                                        class="btn-text btn-sm p-0 font-monospace text-sm"
-                                        :title="t('ai.engine.editModel')"
-                                        @click="modelsDialog?.open(model.id)"
-                                    >
-                                        <i class="fa-solid fa-pen-to-square me-2 fg-2" aria-hidden="true"></i>{{ model.name }}
-                                    </button>
-                                    <span v-else class="font-monospace text-sm">{{ model.name }}</span>
+                                    <span class="font-monospace text-sm">{{ model.name }}</span>
                                     <span v-for="alias in model.aliases" :key="alias" class="badge theme-info text-xs font-monospace">{{ t('ai.engine.aliasShort', { alias }) }}</span>
+                                    <span v-if="model.source === 'file' && model.enabled !== false" class="badge theme-secondary text-xs">{{ t('ai.engine.fromFile') }}</span>
                                 </div>
                             </td>
-                            <td class="text-end">
-                                <div class="d-flex flex-wrap align-items-center justify-content-end gap-1">
-                                    <span v-if="model.source === 'file' && model.enabled !== false" class="badge theme-secondary text-xs">{{ t('ai.engine.fromFile') }}</span>
-                                    <span v-if="model.task" class="badge theme-secondary text-xs">{{ t(TASK_LABELS[model.task]) }}</span>
-                                    <span v-if="model.state" class="badge text-xs" :class="stateTheme(model.state)">{{ t(MODEL_STATE_LABELS[model.state]) }}</span>
-                                </div>
+                            <td class="text-center">
+                                <i
+                                    v-if="model.task"
+                                    class="fg-2"
+                                    :class="TASK_ICONS[model.task]"
+                                    :title="t(TASK_LABELS[model.task])"
+                                    role="img"
+                                    :aria-label="t(TASK_LABELS[model.task])"
+                                ></i>
                             </td>
                             <td v-if="hasStartup" class="text-center">
                                 <button
                                     v-if="model.loadOnStartup !== null"
                                     type="button"
-                                    class="btn-sm text-nowrap w-100"
-                                    :class="model.loadOnStartup ? 'btn-solid theme-info' : 'btn-outline theme-secondary'"
+                                    class="btn-icon btn-sm"
+                                    :class="model.loadOnStartup ? 'fg-info' : 'fg-3'"
                                     :aria-pressed="model.loadOnStartup"
+                                    :aria-label="model.loadOnStartup ? t('ai.engine.startupOn') : t('ai.engine.startupOff')"
                                     :disabled="modelBusy !== null"
                                     :title="model.loadOnStartup ? t('ai.engine.startupOnHint') : t('ai.engine.startupOffHint')"
                                     @click="setStartup(model)"
                                 >
-                                    <i class="fa-solid me-1" :class="model.loadOnStartup ? 'fa-bolt' : 'fa-hourglass-half'" aria-hidden="true"></i
-                                    >{{ model.loadOnStartup ? t('ai.engine.startupOn') : t('ai.engine.startupOff') }}
+                                    <i class="fa-solid" :class="model.loadOnStartup ? 'fa-bolt' : 'fa-hourglass-half'" aria-hidden="true"></i>
                                 </button>
                             </td>
                             <td v-if="hasToggle" class="text-center">
                                 <button
                                     v-if="model.enabled !== null"
                                     type="button"
-                                    class="btn-sm text-nowrap w-100"
-                                    :class="model.enabled ? 'btn-solid theme-success' : 'btn-outline theme-secondary'"
+                                    class="btn-icon btn-sm"
+                                    :class="model.enabled ? 'fg-success' : 'fg-3'"
                                     :aria-pressed="model.enabled"
+                                    :aria-label="model.enabled ? t('ai.engine.modelOn') : t('ai.engine.modelOff')"
                                     :disabled="modelBusy !== null"
                                     :title="model.enabled ? t('ai.engine.modelOnHint') : t('ai.engine.modelOffHint')"
                                     @click="setModel(model)"
                                 >
-                                    <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ model.enabled ? t('ai.engine.modelOn') : t('ai.engine.modelOff') }}
+                                    <i class="fa-solid fa-power-off" aria-hidden="true"></i>
+                                </button>
+                            </td>
+                            <td v-if="hasEdit" class="text-end">
+                                <button
+                                    v-if="model.enabled !== null"
+                                    type="button"
+                                    class="btn-icon btn-sm fg-2"
+                                    :title="t('ai.engine.editModel')"
+                                    :aria-label="t('ai.engine.editModel')"
+                                    @click="modelsDialog?.open(model.id)"
+                                >
+                                    <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
                                 </button>
                             </td>
                         </tr>
                         <tr v-if="engine.models.length === 0">
-                            <td :colspan="2 + (hasStartup ? 1 : 0) + (hasToggle ? 1 : 0)" class="fg-2 text-sm">{{ t('ai.engine.noModels') }}</td>
+                            <td :colspan="3 + (hasStartup ? 1 : 0) + (hasToggle ? 1 : 0) + (hasEdit ? 1 : 0)" class="fg-2 text-sm">{{ t('ai.engine.noModels') }}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -331,7 +345,13 @@ onUnmounted(() => {
 /* The switch columns: as narrow as their buttons, which fill them so they line up from row to row. */
 .engine-col {
     width: 1%;
-    min-width: 7.5rem;
+    min-width: 4.5rem;
+}
+/* The icon columns (state, task, edit): as narrow as an icon. */
+.engine-col-icon {
+    width: 1%;
+    white-space: nowrap;
+    text-align: center;
 }
 /* Bootstrap has no height cap for a scrolling block. */
 .engine-log {

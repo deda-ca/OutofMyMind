@@ -41,6 +41,21 @@ export const TASK_LABELS: Record<NonNullable<EngineModelInfo['task']>, Translati
     tts: 'ai.engine.taskTts'
 };
 
+/** A model's state as a dot: filled green when loaded, an empty circle when not. */
+export const STATE_ICONS: Record<NonNullable<EngineModelInfo['state']>, string> = {
+    loaded: 'fa-solid fa-circle fg-success',
+    loading: 'fa-solid fa-circle fg-success fa-fade',
+    unloaded: 'fa-regular fa-circle fg-3',
+    failed: 'fa-solid fa-circle fg-danger'
+};
+
+/** What a model is for, as an icon (the label stays as its title). */
+export const TASK_ICONS: Record<NonNullable<EngineModelInfo['task']>, string> = {
+    chat: 'fa-solid fa-comment',
+    stt: 'fa-solid fa-microphone',
+    tts: 'fa-solid fa-volume-high'
+};
+
 /** Whether Start applies: Jarvis runs it, and it isn't up or on its way. */
 export function canStart(engine: Pick<EngineView, 'managed' | 'status'>): boolean {
     return engine.managed && (engine.status === 'stopped' || engine.status === 'failed');

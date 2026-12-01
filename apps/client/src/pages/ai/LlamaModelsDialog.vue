@@ -5,6 +5,7 @@ import { ApiError } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t } from '../../i18n/index.ts';
+import { useModelOrder } from './common/model-order.ts';
 import LlamaParamRows from './LlamaParamRows.vue';
 import { EFFORTS, effortKey, isEffort } from '../assistant/common/tuning.ts';
 import { blankModel, copyModel, findModel, hasIssueUnder, isAbsolutePath, issuesByPath, nameFromFile, newName, settingCount, warningsByPath } from './common/llama-preset.ts';
@@ -173,6 +174,12 @@ async function save() {
     }
 }
 
+/** Dragging a model to reorder the list: the order is kept in the file, so it is the order the engine lists them in. */
+const { dragStart, dragEnd, dragHover, drop, keyMove, rowClass } = useModelOrder(models, picked, () => {
+    issues.value = {};
+    warnings.value = [];
+});
+
 defineExpose({ open });
 </script>
 
@@ -201,13 +208,24 @@ defineExpose({ open });
                                 <span class="badge theme-secondary">{{ settingCount(global) }}</span>
                                 <i v-if="hasIssueUnder(issues, 'global')" class="fa-solid fa-circle-exclamation fg-danger" aria-hidden="true"></i>
                             </button>
-                            <button
+                            <!-- A div, not a button: Firefox can't drag a button. Drag a model to where it should be in the list. -->
+                            <div
                                 v-for="(model, index) in models"
                                 :key="index"
-                                type="button"
-                                class="list-group-item list-group-item-action d-flex align-items-center gap-2"
-                                :class="{ active: picked === index, 'fg-3': !model.enabled && picked !== index }"
+                                role="button"
+                                tabindex="0"
+                                draggable="true"
+                                class="list-group-item list-group-item-action d-flex align-items-center gap-2 model-row"
+                                :class="[{ active: picked === index, 'fg-3': !model.enabled && picked !== index }, rowClass(index)]"
+                                :title="t('ai.llama.dragModel')"
                                 @click="pick(index)"
+                                @keydown.enter.self.prevent="pick(index)"
+                                @keydown.space.self.prevent="pick(index)"
+                                @keydown="keyMove($event, index)"
+                                @dragstart="dragStart($event, index)"
+                                @dragend="dragEnd"
+                                @dragover="dragHover($event, index)"
+                                @drop="drop($event, index)"
                             >
                                 <i class="fa-solid fa-cube" aria-hidden="true"></i>
                                 <span class="me-auto min-w-0">
@@ -217,7 +235,7 @@ defineExpose({ open });
                                 <span v-if="!model.enabled" class="badge theme-secondary">{{ t('ai.llama.off') }}</span>
                                 <i v-if="hasIssueUnder(issues, `models.${index}`)" class="fa-solid fa-circle-exclamation fg-danger" aria-hidden="true"></i>
                                 <i v-else-if="hasIssueUnder(missing, `models.${index}`)" class="fa-solid fa-triangle-exclamation fg-warning" :title="t('ai.llama.hasMissing')" aria-hidden="true"></i>
-                            </button>
+                            </div>
                         </div>
                         <button type="button" class="btn-outline theme-primary btn-sm w-100" @click="addModel">
                             <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.llama.addModel') }}
@@ -337,6 +355,20 @@ defineExpose({ open });
 </template>
 
 <style scoped>
+/* Bootstrap has no class for a row being dragged or a drop line. */
+.model-row {
+    cursor: pointer;
+}
+.model-dragging {
+    opacity: 0.4;
+}
+.model-drop-above {
+    box-shadow: inset 0 2px 0 var(--bs-primary, #0d6efd);
+}
+.model-drop-below {
+    box-shadow: inset 0 -2px 0 var(--bs-primary, #0d6efd);
+}
+
 .effort-field {
     max-width: 16rem;
 }
