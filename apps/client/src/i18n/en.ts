@@ -525,6 +525,12 @@ export default {
             deleteConfirm: 'Delete the skill “{name}”? It is taken off every agent that has it.',
             discard: 'Discard the changes to this skill?'
         },
+        thought: {
+            active: 'Thinking…',
+            done: 'Thought',
+            doneIn: 'Thought for {time}',
+            label: "The model's thinking"
+        },
         tool: {
             loading: 'Loading…',
             intro: 'What Jarvis can do while it replies. An agent is offered a tool only while the tool is on, its effect is on, and the agent has it (Assistant → Agents).',

@@ -705,7 +705,7 @@ export class Routes {
 
     /**
      * A reply as Server-Sent Events (docs/conversations.md, The stream): `message` once the user's message is saved
-     * (`{ conversationId, message }`), a `delta` per piece of text (`{ text }`), then `done` (`{ message }`, the saved
+     * (`{ conversationId, message }`), a `delta` per piece of text (`{ text }`) and a `thinking` per piece of the model's thinking (`{ text }`), then `done` (`{ message }`, the saved
      * reply, null when stopped before a word) or `error` (the error's client body, with `message` when part of the reply
      * was saved). A reply with tools carries a `tool` event as each call starts and ends (`{ call }`, docs/tools.md). A spoken reply also carries an `audio` event per sentence (`{ seq, rate, channels, pcm, text }`, base64
      * 16-bit PCM), and `audio-error` once if speaking fails; `done` comes after the last audio. The stream opens with the first event: a failure before it (a bad id, no conversation) is a JSON error
@@ -728,6 +728,7 @@ export class Routes {
             const events: ReplyEvents = {
                 saved: (message, conversationId) => send('message', { conversationId, message }),
                 delta: (text) => send('delta', { text }),
+                thinking: (text) => send('thinking', { text }),
                 tool: (call) => send('tool', { call }),
                 audio: (audio) => send('audio', audio),
                 audioError: (error) => send('audio-error', error.toClientResponse())

@@ -25,7 +25,7 @@ import type {
 import type { ChatContentPart, ChatMessage, ChatOptions } from './engine.ts';
 
 /**
- * One piece of a reply, as a responder yields it: the agent and model writing it (first), some text, a tool call as it
+ * One piece of a reply, as a responder yields it: the agent and model writing it (first), some text or thinking, a tool call as it
  * starts and ends (docs/tools.md), or what the engine said about it.
  */
 export type ReplyPiece = { agent: ReplyAgent } | { model: string } | LoopPiece;
@@ -181,6 +181,8 @@ export interface ReplyEvents {
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta(text: string): void;
+    /** More of the model's thinking (docs/conversations.md, Thinking); a later round's starts with a blank line. */
+    thinking?(text: string): void;
     /** A tool call started (`status: 'running'`) or ended (`'done'`), docs/tools.md. */
     tool?(call: ToolCallView): void;
     /** A sentence spoken, when the reply is spoken. */
@@ -449,10 +451,22 @@ export class ConversationModel {
         let error: AppError | undefined;
         let cut = false;
         const tools: ToolCallRecord[] = [];
+        let thinking = '';
+        let thinkingMs = 0;
+        /** When the thinking under way started; undefined between stretches of it. */
+        let thinkingSince: number | undefined;
+        /** Something came after the thinking so far: the next starts on a new paragraph. */
+        let thinkingBreak = false;
+        const thoughtEnds = () => {
+            if (thinkingSince !== undefined) thinkingMs += performance.now() - thinkingSince;
+            thinkingSince = undefined;
+            if (thinking) thinkingBreak = true;
+        };
 
         try {
             for await (const piece of this.responder.reply(await this.get(id), stop)) {
                 if ('toolCall' in piece) {
+                    thoughtEnds();
                     // A call that ended is part of the reply even when the reply was stopped as it ended.
                     const { status, ...record } = piece.toolCall;
                     if (status === 'done') tools.push(record);
@@ -462,8 +476,20 @@ export class ConversationModel {
                 if (stop.aborted) break;
                 if ('agent' in piece) agent = piece.agent;
                 else if ('model' in piece) model = piece.model;
-                else if ('stats' in piece) reported = { ...reported, ...piece.stats };
-                else if (piece.text) {
+                else if ('stats' in piece) {
+                    thoughtEnds();
+                    reported = { ...reported, ...piece.stats };
+                } else if ('thinking' in piece) {
+                    if (!piece.thinking) continue;
+                    firstTokenMs ??= performance.now() - started;
+                    thinkingSince ??= performance.now();
+                    // Past the longest a reply can be: the rest of the thinking isn't kept, but the answer may still come.
+                    const part = `${thinkingBreak ? '\n\n' : ''}${piece.thinking}`.slice(0, REPLY_MAX - thinking.length);
+                    thinkingBreak = false;
+                    thinking += part;
+                    if (part) events.thinking?.(part);
+                } else if (piece.text) {
+                    thoughtEnds();
                     firstTokenMs ??= performance.now() - started;
                     // Past the longest a message can be: kept to there, and stopped.
                     const room = REPLY_MAX - text.length;
@@ -484,11 +510,13 @@ export class ConversationModel {
             error = caught instanceof AppError ? caught : new AppError(StatusCode.ServerError, 'api.conversation.replyFailed', { cause: caught });
             this.logger.error({ conversationId: id, model, err: caught }, 'The reply failed; the message is kept.');
         }
+        thoughtEnds();
 
         if (text === '' && tools.length === 0) {
-            // Nothing written: nothing saved. Stopped by the user, that's all; otherwise the model gave nothing.
+            // No answer. Stopped by the user, that's all; otherwise the model gave nothing (it may have only thought).
             if (!error && !stop.aborted) error = new AppError(StatusCode.BadGateway, 'api.conversation.emptyReply');
-            return error ? { error } : {};
+            // Nothing written at all: nothing saved. Thinking alone is saved, marked stopped, so it isn't lost.
+            if (thinking === '') return error ? { error } : {};
         }
 
         const durationMs = performance.now() - started;
@@ -498,6 +526,7 @@ export class ConversationModel {
         const writingMs = durationMs - (firstTokenMs ?? 0);
         if (stats.tokensPerSecond === undefined && stats.outputTokens && writingMs > 0) stats.tokensPerSecond = stats.outputTokens / (writingMs / 1000);
         if (stats.tokensPerSecond !== undefined) stats.tokensPerSecond = Math.round(stats.tokensPerSecond * 10) / 10;
+        if (thinkingMs > 0) stats.thinkingMs = Math.round(thinkingMs);
 
         const message: ConversationMessage = {
             _id: generateId(),
@@ -506,6 +535,7 @@ export class ConversationModel {
             createdAt: new Date(),
             ...(model ? { model } : {}),
             ...(agent ? { agent } : {}),
+            ...(thinking ? { thinking } : {}),
             ...(stop.aborted || error || cut ? { stopped: true } : {}),
             stats,
             ...(tools.length ? { tools } : {})

@@ -180,6 +180,30 @@ describe('conversation store', () => {
         expect(store.state.streaming).toBe('');
     });
 
+    it("shows the model's thinking as it comes, and whether it is thinking now, until the reply is saved", async () => {
+        let handlers!: ReplyHandlers;
+        let finish!: (end: ReplyEnd) => void;
+        const api = fakeApi({
+            send: vi.fn((_id: number, _input, given?: ReplyHandlers) => {
+                handlers = given!;
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const sending = store.send('Why?');
+        handlers.thinking!('Hmm');
+        handlers.thinking!(', because.');
+        expect(store.state).toMatchObject({ streamingThinking: 'Hmm, because.', thinkingNow: true });
+        handlers.delta!('Because.');
+        expect(store.state.thinkingNow).toBe(false);
+        handlers.thinking!('\n\nMore.');
+        expect(store.state.thinkingNow).toBe(true);
+        finish({ message: message(62, 'assistant', 'Because.'), error: null });
+        await sending;
+        expect(store.state).toMatchObject({ streamingThinking: '', thinkingNow: false });
+    });
+
     it('shows the tools the reply calls as they start and end, until the reply is saved', async () => {
         let handlers!: ReplyHandlers;
         let finish!: (end: ReplyEnd) => void;

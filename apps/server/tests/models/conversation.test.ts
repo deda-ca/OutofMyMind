@@ -203,6 +203,27 @@ describe('ConversationModel', () => {
         expect(stats.contextSize).toBeUndefined();
     });
 
+    it("streams the model's thinking apart from the text, and saves it, its rounds a paragraph each, with its time", async () => {
+        const responder = new ScriptedResponder();
+        const done: ReplyPiece = {
+            toolCall: { id: 'c1', round: 1, at: 0, provider: 'p', tool: 't', args: '{}', result: 'ok', isError: false, durationMs: 1, providerName: 'P', providerIcon: '', status: 'done' }
+        };
+        responder.pieces = [{ thinking: 'Look it' }, { thinking: ' up.' }, done, { stats: { outputTokens: 9 } }, { thinking: 'Found it.' }, { text: 'Here.' }];
+        const thoughts: string[] = [];
+        const { events, deltas } = recorder();
+        const end = await model(responder).create({ text: 'x' }, { ...events, thinking: (text) => thoughts.push(text) }, signal());
+        expect(thoughts).toEqual(['Look it', ' up.', '\n\nFound it.']);
+        expect(deltas()).toEqual(['Here.']);
+        expect(end.message).toMatchObject({ text: 'Here.', thinking: 'Look it up.\n\nFound it.' });
+        expect(end.message!.stats!.thinkingMs).toBeGreaterThanOrEqual(0);
+    });
+
+    it('saves no thinking on a reply without any', async () => {
+        const end = await model(new ScriptedResponder()).create({ text: 'x' }, recorder().events, signal());
+        expect(end.message!.thinking).toBeUndefined();
+        expect(end.message!.stats!.thinkingMs).toBeUndefined();
+    });
+
     it('sends to a conversation, in order, even when sent at once', async () => {
         const conversations = model();
         const { _id } = await conversations.create({ text: 'First' }, recorder().events, signal());
@@ -297,6 +318,26 @@ describe('ConversationModel', () => {
         const end = await conversations.create({ text: 'Hello' }, recorder().events, gone.signal);
         expect(end).toEqual({ _id: end._id });
         expect((await conversations.get(end._id)).messages).toHaveLength(1);
+    });
+
+    it('saves the thinking, marked stopped, when stopped before the model answered', async () => {
+        const responder = new ScriptedResponder();
+        responder.pieces = [{ model: 'fake/model' }, { thinking: 'Let me see' }, { text: 'never' }];
+        const conversations = model(responder);
+        // Stopped as the thinking arrives: the text after it never comes.
+        const stop = new AbortController();
+        const end = await conversations.create({ text: 'Why?' }, { ...recorder().events, thinking: () => stop.abort() }, stop.signal);
+        expect(end.error).toBeUndefined();
+        expect(end.message).toMatchObject({ role: 'assistant', text: '', thinking: 'Let me see', stopped: true });
+        expect((await conversations.get(end._id)).messages).toHaveLength(2);
+    });
+
+    it('saves the thinking with the error when the model only thought', async () => {
+        const responder = new ScriptedResponder();
+        responder.pieces = [{ thinking: 'Hmm.' }];
+        const end = await model(responder).create({ text: 'x' }, recorder().events, signal());
+        expect(end.error?.key).toBe('api.conversation.emptyReply');
+        expect(end.message).toMatchObject({ text: '', thinking: 'Hmm.', stopped: true });
     });
 
     it('lists pinned first, then the most recently updated', async () => {

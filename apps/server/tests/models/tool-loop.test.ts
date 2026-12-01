@@ -73,14 +73,16 @@ const call = (id: string, name: string, args: string) => ({ id, type: 'function'
 
 async function collect(pieces: AsyncIterable<LoopPiece>) {
     let text = '';
+    let thinking = '';
     const calls: ToolCallView[] = [];
     let stats = {};
     for await (const piece of pieces) {
         if ('text' in piece) text += piece.text;
+        else if ('thinking' in piece) thinking += piece.thinking;
         else if ('toolCall' in piece) calls.push(piece.toolCall);
         else stats = piece.stats;
     }
-    return { text, calls, stats, done: calls.filter((item) => item.status === 'done') };
+    return { text, thinking, calls, stats, done: calls.filter((item) => item.status === 'done') };
 }
 
 const user: ChatMessage[] = [{ role: 'user', content: 'What is 2 + 3?' }];
@@ -214,10 +216,20 @@ describe('runToolLoop', () => {
         await expect(collect(runToolLoop(chat, user, toolsetOf(new MathsProvider()), new AbortController().signal))).rejects.toMatchObject({ key: 'api.engine.unreachable' });
     });
 
+    it("passes the thinking on, and gives each round's back with its calls", async () => {
+        const { chat, requests } = scripted([
+            [{ thinking: 'I should add.' }, { toolCalls: [call('c1', 'maths__add', '{"a":2,"b":3}')], cutOff: false }, { stats: { outputTokens: 10 } }],
+            [{ thinking: 'Got 5.' }, { text: 'It is 5.' }, { stats: { outputTokens: 4 } }]
+        ]);
+        const out = await collect(runToolLoop(chat, user, toolsetOf(new MathsProvider()), new AbortController().signal));
+        expect(out).toMatchObject({ text: 'It is 5.', thinking: 'I should add.Got 5.' });
+        expect(requests[1]!.messages[1]).toEqual({ role: 'assistant', content: null, reasoning_content: 'I should add.', tool_calls: [call('c1', 'maths__add', '{"a":2,"b":3}')] });
+    });
+
     it('with no tools, is just the model', async () => {
-        const { chat, requests } = scripted([[{ text: 'Hi.' }, { stats: { outputTokens: 2 } }]]);
+        const { chat, requests } = scripted([[{ thinking: 'Greet.' }, { text: 'Hi.' }, { stats: { outputTokens: 2 } }]]);
         const out = await collect(runToolLoop(chat, user, toolsetOf(), new AbortController().signal));
-        expect(out).toMatchObject({ text: 'Hi.', stats: { outputTokens: 2 } });
+        expect(out).toMatchObject({ text: 'Hi.', thinking: 'Greet.', stats: { outputTokens: 2 } });
         expect(requests[0]!.options).toEqual({});
     });
 });

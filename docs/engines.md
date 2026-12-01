@@ -435,7 +435,7 @@ event: error      data: { "statusCode": 409, "key": "api.engine.notRunning", …
 **What's stored.** `ConversationSchema` has `model?: string` (optional, so existing files load; absent means `defaultModel` at the time; `PUT /assistant/conversation/:id` accepts `{ model }`, and creating one accepts `model` beside `text`). Assistant messages have `model?: string` (which model wrote it), `stopped?: boolean` and `stats?` (see [Conversations → Reply stats](conversations.md#reply-stats)). Later, user messages get `voice?: true` when they were spoken.
 
 - **Jarvis always uses OpenAI chat completions.** Every chat engine supports them, so Jarvis needs only one dialect. The Anthropic URLs are for other projects.
-- llama.cpp's and Basalt's reasoning (`reasoning_content` deltas) are ignored for now, and never spoken. Later they are shown as a collapsible "thinking" block.
+- llama.cpp's and Basalt's reasoning (`reasoning_content` deltas) is kept as the reply's thinking, shown as a collapsible block and never spoken ([Conversations → Thinking](conversations.md#thinking)).
 - There is no system prompt yet: the model sees only the conversation.
 
 ### The picker

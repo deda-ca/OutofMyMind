@@ -19,7 +19,7 @@ The first version was **text only**, with an echo for a reply: it set up the str
 
 **Not yet** (see [Later](#later))
 
-- Agents, a voice picker, a system prompt, the model's "thinking".
+- A voice picker.
 - The microphone, wake word, speech and speaker badges.
 - Tool calls, the document viewer. (Files and drag and drop are built: [Files in conversations](attachments.md).)
 - Automatic titles, search, live updates across devices.
@@ -156,9 +156,21 @@ export interface ConversationResponder {
 `createModels` gives it `EngineResponder`: the conversation's `model`, else `ai.defaultModel`, on its engine ([Engines → Talking to a model](engines.md#talking-to-a-model-conversations)); no model at all is `api.conversation.noModel`. `EchoResponder` (the message quoted back, a word at a time) stays for tests.
 
 - **Saved once, at the end.** The reply is built up in memory while it streams and saved when it ends, with its `model` and `stats`.
-- **Stopped or failed part-way:** what was written is saved, marked `stopped: true`. Stopped before the first word: nothing is saved. A reply that ends with no text and no error is `api.conversation.emptyReply`.
+- **Stopped or failed part-way:** what was written is saved, marked `stopped: true`. Stopped before the first word: nothing is saved, unless the model had begun [thinking](#thinking). A reply that ends with no text and no error is `api.conversation.emptyReply`.
 - **Length.** A message you type is at most `MESSAGE_MAX` (32,000 characters); a reply may be up to `REPLY_MAX` (200,000), and a model that writes more is stopped there.
 - **The model sees** every message with text, in order, as OpenAI chat messages. There is no system prompt yet.
+
+### Thinking
+
+A model that thinks before it answers (Qwen3, DeepSeek, gpt-oss) streams its thinking apart from its answer: llama.cpp and Basalt send it as `reasoning_content` deltas (some servers call it `reasoning`; both are read). Jarvis keeps it:
+
+- **Streamed** as `thinking` events, beside the text's `delta`s, and **saved** on the reply as `thinking` (up to `REPLY_MAX`; past that the rest of the thinking is dropped, but the answer still comes). A reply with tools thinks once per round: each round's thinking after the first starts on a new paragraph, so `thinking` is one text.
+- **Timed.** `stats.thinkingMs` adds up each stretch of thinking, from its first word to whatever comes next (text, a tool call or the round's end). The first word of thinking ends the wait (`firstTokenMs`).
+- **Never spoken**, and **not sent back** with later messages: chat templates drop past thinking anyway, and it would fill the context. **Within a reply**, though, each round's thinking goes back with its tool calls (`reasoning_content` on the assistant message), because models that think between calls expect it.
+- **Stopped while thinking**, before any text or tool call, the thinking is still saved, as a reply with no text marked `stopped`, so it isn't lost. The same when the model only thought and gave no answer, with `api.conversation.emptyReply`.
+- **On screen**, above the reply's tool calls and text: a block that opens and closes (`ThinkingBlock`). While the model thinks it is open, "Thinking…", following the text; when it answers or calls a tool it closes, and a saved reply's says "Thought for 12 s". Opened, it is the thinking as plain text, scrolling inside the block.
+
+Models whose engine doesn't split the thinking out (`<think>` tags in the text, llama.cpp with `--reasoning-format none`) show it as part of the answer: set the engine to split it.
 
 ### Reply stats
 
@@ -172,6 +184,7 @@ Each reply is saved with `stats`, so they show for old replies too:
 | `outputTokens`    | The engine's `usage.completion_tokens`: this reply.                                                                        |
 | `tokensPerSecond` | llama.cpp's `timings.predicted_per_second`; else `outputTokens` over the time spent writing (`durationMs - firstTokenMs`). |
 | `contextSize`     | The model's context window: llama.cpp's `GET /props?model=…` (`n_ctx`), asked after the reply and kept for a minute.       |
+| `thinkingMs`      | Jarvis: the time the model spent thinking ([Thinking](#thinking)); only when it thought.                                   |
 
 All but `durationMs` are optional: an engine that doesn't report usage (Basalt, if it ignores `include_usage`) still shows the model and the time. Under each reply the transcript shows **Stopped** (when it was), the model, the tokens written, tokens per second and the time; the tooltip adds the tokens read and the wait for the first word.
 
@@ -198,6 +211,7 @@ Sending, creating and retrying answer with **Server-Sent Events** (`text/event-s
 ```
 event: message   data: { conversationId, message }   // the user's message, saved (not on a retry); a new conversation's id
 event: delta     data: { text }                       // as many as the model writes
+event: thinking  data: { text }                       // the model's thinking, as it comes (see Thinking)
 event: tool      data: { call }                       // a tool call starting (`status: 'running'`) and ending (`'done'`): docs/tools.md
 event: audio     data: { seq, rate, channels, pcm, text }   // with `speak: true`: a sentence's sound (base64 16-bit PCM)
 event: audio-error data: { statusCode, key, params? } // speaking failed (once); the text goes on
@@ -320,9 +334,9 @@ Each step has its tests: `apps/server/tests/json-file.test.ts`, `db.test.ts` (co
 Roughly in order, each one added on top of this structure:
 
 - ✅ **Model replies**, **streamed**, with Stop, the model picker, each reply's stats and the context meter.
-- **A system prompt** (who Jarvis is), and the model's **thinking** (`reasoning_content`) as a collapsible block.
+- ✅ **A system prompt** (who Jarvis is, [Agents](agents.md)), and ✅ the model's **thinking** (`reasoning_content`) as a collapsible block ([Thinking](#thinking)).
 - **Automatic titles** from the first exchange.
-- **Agents and voice** per conversation (v1's pickers).
+- ✅ **Agents** per conversation ([Agents](agents.md)); **voice** per conversation (v1's pickers).
 - **Voice**: ✅ replies spoken, with ▶ to say one again and a voice and speech model picker ([Voices](voices.md)); ✅ the microphone, typing what you say into the box as you say it ([Dictation](dictation.md)); then talking straight to Jarvis, a wake word, speaker badges.
-- ✅ **Files** (drop, paste, attach), sent to the model with the message ([Files in conversations](attachments.md)). Next: **tool calls** shown in a reply (v1's `ToolCallLine`), the document viewer.
+- ✅ **Files** (drop, paste, attach), sent to the model with the message ([Files in conversations](attachments.md)). ✅ **Tool calls** shown in a reply ([Tools](tools.md)). Next: the document viewer.
 - **Live updates** across devices and tabs, **search**, **export** as Markdown.

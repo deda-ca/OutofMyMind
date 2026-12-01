@@ -397,19 +397,21 @@ describe('chat streams', () => {
         expect(await data(bytes.slice(0, 7), bytes.slice(7))).toEqual(['é']);
     });
 
-    it('takes the text of a chunk, and the counts and speed of the last', () => {
-        expect(parseChatChunk({ choices: [{ delta: { content: 'Hi' } }] })).toEqual({ text: 'Hi', stats: null });
-        expect(parseChatChunk({ choices: [{ delta: { reasoning_content: 'hmm' } }] })).toEqual({ text: '', stats: null });
+    it('takes the text and thinking of a chunk, and the counts and speed of the last', () => {
+        expect(parseChatChunk({ choices: [{ delta: { content: 'Hi' } }] })).toEqual({ text: 'Hi', thinking: '', stats: null });
+        // llama.cpp's and Basalt's `reasoning_content`, and the `reasoning` some servers send.
+        expect(parseChatChunk({ choices: [{ delta: { reasoning_content: 'hmm' } }] })).toEqual({ text: '', thinking: 'hmm', stats: null });
+        expect(parseChatChunk({ choices: [{ delta: { reasoning: 'so', content: null } }] })).toEqual({ text: '', thinking: 'so', stats: null });
         expect(
             parseChatChunk({
                 choices: [],
                 usage: { prompt_tokens: 18, completion_tokens: 8 },
                 timings: { prompt_n: 18, cache_n: 0, predicted_n: 8, predicted_per_second: 58.56 }
             })
-        ).toEqual({ text: '', stats: { inputTokens: 18, outputTokens: 8, tokensPerSecond: 58.56 } });
+        ).toEqual({ text: '', thinking: '', stats: { inputTokens: 18, outputTokens: 8, tokensPerSecond: 58.56 } });
         // Timings only: the prompt is what was read plus what was cached.
         expect(parseChatChunk({ timings: { prompt_n: 5, cache_n: 100, predicted_n: 3 } }).stats).toEqual({ inputTokens: 105, outputTokens: 3 });
-        expect(parseChatChunk({ usage: null, choices: [{ delta: { content: '' } }] })).toEqual({ text: '', stats: null });
+        expect(parseChatChunk({ usage: null, choices: [{ delta: { content: '' } }] })).toEqual({ text: '', thinking: '', stats: null });
     });
 
     it("reads a model's context size, and an engine's error message", () => {

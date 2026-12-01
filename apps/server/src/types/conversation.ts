@@ -40,7 +40,9 @@ export const ReplyStatsSchema = z.object({
     /** Writing speed, in tokens per second: the engine's own measure when it gives one, else output tokens over the time spent writing. */
     tokensPerSecond: z.number().nonnegative().optional(),
     /** The model's context window, in tokens; with `inputTokens + outputTokens`, how full it is. */
-    contextSize: z.int().positive().optional()
+    contextSize: z.int().positive().optional(),
+    /** How long the model spent thinking, in ms: from each first word of its thinking to what came after it, added up. */
+    thinkingMs: z.number().nonnegative().optional()
 });
 
 export type ReplyStats = z.infer<typeof ReplyStatsSchema>;
@@ -59,6 +61,8 @@ export const ConversationMessageSchema = z.object({
     stopped: z.boolean().optional(),
     /** A reply: its timing and token counts. */
     stats: ReplyStatsSchema.optional(),
+    /** A reply: what the model thought before it answered (`reasoning_content`), its rounds' thinking joined by a blank line. Never spoken or sent back. */
+    thinking: z.string().max(REPLY_MAX).optional(),
     /** A reply: the tools it called, in order (docs/tools.md, What is saved). */
     tools: z.array(ToolCallRecordSchema).max(TOOL_CALLS_MAX).optional(),
     /** The user's: the files sent with it (docs/attachments.md), as they were then. */

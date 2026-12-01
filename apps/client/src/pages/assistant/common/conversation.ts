@@ -136,6 +136,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         sending: false,
         /** The reply so far, while it is written. */
         streaming: '',
+        /** What the model has thought so far, while the reply is written (docs/conversations.md, Thinking). */
+        streamingThinking: '',
+        /** The model is thinking now: thinking came last, not text or a tool call. */
+        thinkingNow: false,
         /** The tools the reply being written has called so far, each as it started or ended (docs/skills.md). */
         streamingTools: [] as ToolCallView[],
         /** Stop was pressed: waiting for the reply to end. */
@@ -347,14 +351,22 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         return state.speak && (voice?.speaker() ?? null) !== null;
     }
 
-    /** What a reply's pieces do on screen while `token` is still the open conversation: the text, and its audio to the page. */
-    function streamInto(token: number): Pick<ReplyHandlers, 'delta' | 'tool' | 'audio' | 'audioError'> {
+    /** What a reply's pieces do on screen while `token` is still the open conversation: the text, thinking and tool calls, and its audio to the page. */
+    function streamInto(token: number): Pick<ReplyHandlers, 'delta' | 'thinking' | 'tool' | 'audio' | 'audioError'> {
         return {
             delta: (text) => {
-                if (token === openToken) state.streaming += text;
+                if (token !== openToken) return;
+                state.streaming += text;
+                state.thinkingNow = false;
+            },
+            thinking: (text) => {
+                if (token !== openToken) return;
+                state.streamingThinking += text;
+                state.thinkingNow = true;
             },
             tool: (call) => {
                 if (token !== openToken) return;
+                state.thinkingNow = false;
                 const at = state.streamingTools.findIndex((shown) => shown.id === call.id && shown.round === call.round);
                 if (at >= 0) state.streamingTools.splice(at, 1, call);
                 else state.streamingTools.push(call);
@@ -393,6 +405,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.sending = true;
         state.streaming = '';
         state.streamingTools = [];
+        state.streamingThinking = '';
+        state.thinkingNow = false;
         state.error = '';
         state.replyError = '';
         state.speechError = '';
@@ -456,6 +470,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.stopping = false;
         state.streaming = '';
         state.streamingTools = [];
+        state.streamingThinking = '';
+        state.thinkingNow = false;
     }
 
     /** The last message is the user's, with no reply (and none is on its way). */
@@ -473,6 +489,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.sending = true;
         state.streaming = '';
         state.streamingTools = [];
+        state.streamingThinking = '';
+        state.thinkingNow = false;
         state.replyError = '';
         state.speechError = '';
         try {

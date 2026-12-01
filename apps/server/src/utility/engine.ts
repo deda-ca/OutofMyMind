@@ -399,11 +399,11 @@ export interface ChatToolCall {
 }
 
 /**
- * One piece of a streamed reply: some text; the tool calls the model made (once, at the end, when it made any; `cutOff`
+ * One piece of a streamed reply: some text; some of the model's thinking (docs/conversations.md, Thinking); the tool calls the model made (once, at the end, when it made any; `cutOff`
  * when the reply hit its length limit, so the last call may be unfinished); or (once, at the end) what the engine said
  * about it.
  */
-export type ChatPiece = { text: string } | { toolCalls: ChatToolCall[]; cutOff: boolean } | { stats: ChatStats };
+export type ChatPiece = { text: string } | { thinking: string } | { toolCalls: ChatToolCall[]; cutOff: boolean } | { stats: ChatStats };
 
 /** The pieces of tool calls in one chunk of an OpenAI chat stream (`choices[0].delta.tool_calls`), by index. */
 export function parseToolCallDeltas(json: unknown): { index: number | undefined; id?: string; name?: string; arguments?: string }[] {
@@ -467,16 +467,23 @@ export async function* sseData(body: AsyncIterable<Uint8Array>): AsyncGenerator<
 const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
 
 /**
- * One chunk of an OpenAI chat stream: the text it adds (`choices[0].delta.content`; reasoning is left out), and, on the
- * chunk that has them, the usage (`stream_options.include_usage`) and llama.cpp's `timings`.
+ * One chunk of an OpenAI chat stream: the text it adds (`choices[0].delta.content`), the model's thinking it adds
+ * (`reasoning_content`, as llama.cpp and Basalt send it, or `reasoning`), and, on the chunk that has them, the usage
+ * (`stream_options.include_usage`) and llama.cpp's `timings`.
  */
-export function parseChatChunk(json: unknown): { text: string; stats: ChatStats | null } {
-    const chunk = json as { choices?: { delta?: { content?: unknown } }[]; usage?: Record<string, unknown> | null; timings?: Record<string, unknown> | null };
-    const content = chunk?.choices?.[0]?.delta?.content;
-    const text = typeof content === 'string' ? content : '';
+export function parseChatChunk(json: unknown): { text: string; thinking: string; stats: ChatStats | null } {
+    const chunk = json as {
+        choices?: { delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }[];
+        usage?: Record<string, unknown> | null;
+        timings?: Record<string, unknown> | null;
+    };
+    const delta = chunk?.choices?.[0]?.delta;
+    const text = typeof delta?.content === 'string' ? delta.content : '';
+    const reasoning = delta?.reasoning_content ?? delta?.reasoning;
+    const thinking = typeof reasoning === 'string' ? reasoning : '';
     const usage = chunk?.usage;
     const timings = chunk?.timings;
-    if (!usage && !timings) return { text, stats: null };
+    if (!usage && !timings) return { text, thinking, stats: null };
     const stats: ChatStats = {};
     const input = count(usage?.prompt_tokens) ?? (timings ? (count(timings.prompt_n) ?? 0) + (count(timings.cache_n) ?? 0) || undefined : undefined);
     const output = count(usage?.completion_tokens) ?? count(timings?.predicted_n);
@@ -484,7 +491,7 @@ export function parseChatChunk(json: unknown): { text: string; stats: ChatStats 
     if (input !== undefined) stats.inputTokens = input;
     if (output !== undefined) stats.outputTokens = output;
     if (typeof speed === 'number' && Number.isFinite(speed) && speed > 0) stats.tokensPerSecond = speed;
-    return { text, stats };
+    return { text, thinking, stats };
 }
 
 /** The context size in a llama.cpp `/props` answer (`default_generation_settings.n_ctx`); null when it has none. */

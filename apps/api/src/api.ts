@@ -519,6 +519,7 @@ export default class ApiClient {
                 const json = JSON.parse(data) as Record<string, unknown>;
                 if (name === 'message') handlers.saved?.(json.message as ConversationMessage, json.conversationId as Id);
                 else if (name === 'delta') handlers.delta?.(json.text as string);
+                else if (name === 'thinking') handlers.thinking?.(json.text as string);
                 else if (name === 'tool') handlers.tool?.(json.call as ToolCallView);
                 else if (name === 'audio') handlers.audio?.(json as unknown as ReplyAudio);
                 else if (name === 'audio-error') {

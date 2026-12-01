@@ -8,8 +8,8 @@ import type { ChatMessage, ChatOptions } from './engine.ts';
 /** One request to the model: its messages and options, streamed back. */
 export type ChatRound = (messages: ChatMessage[], options: ChatOptions) => AsyncIterable<ChatPiece>;
 
-/** What the loop yields: text, a tool call as it starts and ends, and the reply's stats (after each round, added up). */
-export type LoopPiece = { text: string } | { toolCall: ToolCallView } | { stats: ChatStats };
+/** What the loop yields: text, the model's thinking, a tool call as it starts and ends, and the reply's stats (after each round, added up). */
+export type LoopPiece = { text: string } | { thinking: string } | { toolCall: ToolCallView } | { stats: ChatStats };
 
 /** Said when tool-call markup turned up in the text and the reply can't go on. */
 export const LEAKED_NOTE = 'I couldn’t finish that in one go: ask me again and I’ll pick it up.';
@@ -22,7 +22,7 @@ export const LEAKED_NOTE = 'I couldn’t finish that in one go: ask me again and
 export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], toolset: Toolset, signal: AbortSignal, maxRounds = TOOL_ROUNDS_MAX): AsyncGenerator<LoopPiece> {
     const tools = toolset.chatTools();
     if (tools.length === 0) {
-        for await (const piece of chat(messages, {})) if ('text' in piece || 'stats' in piece) yield piece;
+        for await (const piece of chat(messages, {})) if (!('toolCalls' in piece)) yield piece;
         return;
     }
 
@@ -37,6 +37,8 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
         const last = round === maxRounds;
         const filter = new ToolMarkupFilter();
         let roundText = '';
+        /** What the model thought this round: given back with its calls, for models that think between them. */
+        let roundThinking = '';
         let calls: ChatToolCall[] = [];
         let cutOff = false;
         /** Text of this round, joined to the last round's with a space when neither side has one. */
@@ -57,6 +59,9 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
             if ('text' in piece) {
                 const out = emit(filter.push(piece.text));
                 if (out) yield out;
+            } else if ('thinking' in piece) {
+                roundThinking += piece.thinking;
+                yield piece;
             } else if ('toolCalls' in piece) {
                 calls = piece.toolCalls;
                 cutOff = piece.cutOff;
@@ -83,6 +88,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
         transcript.push({
             role: 'assistant',
             content: roundText || null,
+            ...(roundThinking ? { reasoning_content: roundThinking } : {}),
             tool_calls: calls.map((call) => (broken.has(call.id) ? { ...call, function: { ...call.function, arguments: '{}' } } : call))
         });
         for (const call of calls) {

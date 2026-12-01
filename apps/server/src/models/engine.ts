@@ -87,11 +87,13 @@ export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_ur
 /**
  * A message as a chat model reads it (OpenAI's chat completions): text, or parts when it carries images. An assistant's
  * may carry the tools it called (`tool_calls`, its content then null when it said nothing), and a `tool` message is a
- * call's result (docs/tools.md).
+ * call's result (docs/tools.md). Within a reply, an assistant's message that called tools carries what the model thought
+ * before the calls (`reasoning_content`): models that think between calls expect it back (docs/conversations.md, Thinking).
  */
 export interface ChatMessage {
     role: 'system' | 'user' | 'assistant' | 'tool';
     content: string | ChatContentPart[] | null;
+    reasoning_content?: string;
     tool_calls?: ChatToolCall[];
     tool_call_id?: string;
 }
@@ -360,7 +362,7 @@ export class EngineModel {
 
     /**
      * A reply from a model (`<engine>/<model>`), streamed: `POST <url>/v1/chat/completions` with `stream: true`, yielding
-     * the text as it arrives, then (once) what the engine says about the reply, with the model's context size. Aborting
+     * the text (and the model's thinking) as it arrives, then (once) what the engine says about the reply, with the model's context size. Aborting
      * `signal` cancels the engine's request and ends the stream quietly. Throws `api.engine.notFound`, `notRunning`,
      * `starting`, `unreachable`, `noAnswer` (nothing for `CHAT_IDLE_MS`) or `replyFailed`. With `options.tools`, the
      * model may call them: the calls come once, after the text, as `{ toolCalls }` (docs/tools.md, The loop).
@@ -433,6 +435,7 @@ export class EngineModel {
                     if (finish === 'length') cutOff = true;
                     addToolCallDeltas(calls, json);
                     const chunk = parseChatChunk(json);
+                    if (chunk.thinking) yield { thinking: chunk.thinking };
                     if (chunk.text) yield { text: chunk.text };
                     if (chunk.stats) stats = { ...stats, ...chunk.stats };
                 }

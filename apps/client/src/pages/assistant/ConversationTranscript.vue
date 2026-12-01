@@ -4,6 +4,7 @@ import type { Attachment, Id } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
 import AttachmentChip from './AttachmentChip.vue';
 import AttachmentImage from './AttachmentImage.vue';
+import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCallList from './ToolCallList.vue';
 import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
@@ -18,7 +19,8 @@ import { messageKey, type ConversationStore, type ShownMessage } from './common/
  * speed and how long it took, and a play button that says it aloud (when there is a voice). A reply being said has its
  * sentence and word highlighted (docs/read-aloud.md); a double click on a word of a reply reads it from there. It stays
  * at the bottom while the person is there; scrolled up, a "Latest" button brings them back. Below the last message: the
- * reply as it is written ("thinking" before its first word), or why there is none, with Retry. A message that was spoken
+ * reply as it is written ("thinking" before its first word; the model's own thinking, when it shows it, above the
+ * reply in a block that opens and closes), or why there is none, with Retry. A message that was spoken
  * (docs/dictation.md) says so, with a button that plays what was said.
  */
 const props = defineProps<{
@@ -68,7 +70,7 @@ async function toBottom(): Promise<void> {
 
 // A new message, "thinking", or more of the reply: follow it when at the bottom. Another conversation: start at its bottom.
 watch(
-    () => [state.value.messages.length, state.value.sending, state.value.streaming, state.value.streamingTools.length, state.value.replyError, props.store.unanswered()],
+    () => [state.value.messages.length, state.value.sending, state.value.streaming, state.value.streamingThinking, state.value.streamingTools.length, state.value.replyError, props.store.unanswered()],
     () => following.value && void toBottom()
 );
 watch(
@@ -145,6 +147,7 @@ function statsTitle(message: ShownMessage): string {
                 </div>
                 <div v-else class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
+                    <ThinkingBlock v-if="message.thinking" :text="message.thinking" :duration-ms="message.stats?.thinkingMs" />
                     <ToolCallList v-if="message.tools?.length" :calls="message.tools" />
                     <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
                     <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
@@ -174,13 +177,14 @@ function statsTitle(message: ShownMessage): string {
             </template>
 
             <template v-if="state.sending">
+                <ThinkingBlock v-if="state.streamingThinking" :text="state.streamingThinking" :active="state.thinkingNow" />
                 <ToolCallList v-if="state.streamingTools.length" :calls="state.streamingTools" />
                 <div v-if="state.streaming" class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                     <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />
                     <span class="spinner-grow spinner-sm fg-2" :title="t('assistant.conversation.writing')" aria-hidden="true"></span>
                 </div>
-                <p v-else class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
+                <p v-else-if="!state.thinkingNow" class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
             </template>
             <div v-else-if="state.replyError || store.unanswered()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
                 <span :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>

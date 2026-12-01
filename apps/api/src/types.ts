@@ -449,6 +449,8 @@ export interface ReplyStats {
     tokensPerSecond?: number;
     /** The model's context window, in tokens. */
     contextSize?: number;
+    /** How long the model spent thinking, in ms. */
+    thinkingMs?: number;
 }
 
 /**
@@ -489,6 +491,8 @@ export interface ConversationMessage {
     agent?: ReplyAgent;
     /** A reply cut short: stopped, or the model failed part-way. */
     stopped?: boolean;
+    /** A reply: what the model thought before it answered, its rounds' thinking joined by a blank line (docs/conversations.md, Thinking). */
+    thinking?: string;
     /** A reply: its timing and token counts. */
     stats?: ReplyStats;
     /** The user's: the files sent with it, as they were then. */
@@ -738,6 +742,8 @@ export interface ReplyHandlers {
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta?(text: string): void;
+    /** More of the model's thinking; a later round's starts with a blank line. */
+    thinking?(text: string): void;
     /** A tool call started, or ended (docs/skills.md). */
     tool?(call: ToolCallView): void;
     /** A sentence spoken, when the reply is spoken. */
