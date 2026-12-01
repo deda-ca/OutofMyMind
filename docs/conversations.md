@@ -46,7 +46,7 @@ Jarvis has one user and no admin, operator or user split, so nothing is under `/
 | Area      | Screen (client)                                          | API (`/api/v1/…`)                              |
 | --------- | -------------------------------------------------------- | ---------------------------------------------- |
 | Assistant | `/assistant/conversation`, `/assistant/conversation/:id` | `/assistant/conversation…`                     |
-|           | `/assistant/skill`, `/assistant/device` (placeholders)   | later                                          |
+|           | `/assistant/skill` (placeholder)                      | later                                          |
 | System    | `/system/overview` (today's home page: status and cards) | `/system/info`                                 |
 |           | `/system/log`                                            | `/system/log`, `/system/log/stream`            |
 |           | `/system/config`                                         | `/system/config`, `/system/config/validate`    |

@@ -40,8 +40,7 @@ export const SECTIONS: AppSection[] = [
         { domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' },
         { domain: 'todo', label: 'menu.item.todo', icon: ICONS.todo, description: 'menu.card.todo' },
         { domain: 'schedule', label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
-        { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount },
-        { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
+        { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount }
     ]),
     section('ai', 'menu.area.ai', [
         { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
