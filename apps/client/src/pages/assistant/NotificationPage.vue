@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Id, Notification, NotificationListView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
-import { onScreenEvent } from '../../alerts.ts';
+import { onScreenEvent, screenSettings } from '../../alerts.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
@@ -115,6 +115,24 @@ async function copy(text: string): Promise<void> {
             </div>
         </li>
     </ul>
+
+    <h2 class="h6 mb-2">{{ t('assistant.notification.screen') }}</h2>
+    <div class="list-group mb-4">
+        <div class="list-group-item d-flex align-items-start gap-2">
+            <input id="screen-speak" v-model="screenSettings.speak" type="checkbox" class="check mt-1" />
+            <label for="screen-speak">
+                {{ t('assistant.notification.screenSpeak') }}
+                <span class="d-block text-xs fg-2">{{ t('assistant.notification.screenSpeakHint') }}</span>
+            </label>
+        </div>
+        <div class="list-group-item d-flex align-items-start gap-2">
+            <input id="screen-listen" v-model="screenSettings.listen" type="checkbox" class="check mt-1" />
+            <label for="screen-listen">
+                {{ t('assistant.notification.screenListen') }}
+                <span class="d-block text-xs fg-2">{{ t('assistant.notification.screenListenHint') }}</span>
+            </label>
+        </div>
+    </div>
 
     <h2 class="h6 mb-2">{{ t('assistant.notification.history') }}</h2>
     <p v-if="!view && !error" class="fg-2">{{ t('assistant.notification.loading') }}</p>

@@ -345,6 +345,8 @@ export interface ScreenEventHandlers {
     notification?(notification: Notification): void;
     /** The timers, alarms, reminders or tasks changed. */
     schedule?(): void;
+    /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
+    away?(notifications: Notification[]): void;
 }
 
 /** The body of an error response, as the server sends it. */
@@ -686,6 +688,8 @@ export interface Notification {
     snooze: number | null;
     /** Where the sends of its current round start (a snooze starts a new one). */
     round: number;
+    /** No Jarvis screen was open when it was sent: shown "while you were away". */
+    away: boolean;
     source: NotificationSource;
     status: NotificationStatus;
     sends: NotificationSendRecord[];

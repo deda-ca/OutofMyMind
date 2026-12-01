@@ -1,5 +1,5 @@
 import type { Notification, NotificationChannelView } from '../types/index.ts';
-import type { ChannelHandlers, NotificationChannel } from './channel.ts';
+import { ChannelUnavailable, type ChannelHandlers, type NotificationChannel } from './channel.ts';
 
 /** What the screen channel needs from the event stream (`EventModel`). */
 export interface ScreenEvents {
@@ -34,7 +34,7 @@ export class ScreenChannel implements NotificationChannel {
     }
 
     public async send(notification: Notification): Promise<string[]> {
-        if (this.events.count === 0) throw new Error('No Jarvis screen is open.');
+        if (this.events.count === 0) throw new ChannelUnavailable('No Jarvis screen is open.');
         this.events.publish({ type: 'notification', notification });
         return [];
     }

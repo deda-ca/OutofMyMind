@@ -505,6 +505,7 @@ describe('notification', () => {
         await api.notification.acknowledge(7);
         await api.notification.cancel(7);
         await api.notification.snooze(7, 10);
+        await api.notification.clearAway();
         await api.schedule.list();
         await api.schedule.update(7, { pause: true });
         await api.schedule.run(7);
@@ -516,6 +517,7 @@ describe('notification', () => {
             ['POST', `${BASE}/assistant/notification/7/acknowledge`, undefined],
             ['POST', `${BASE}/assistant/notification/7/cancel`, undefined],
             ['POST', `${BASE}/assistant/notification/7/snooze`, JSON.stringify({ minutes: 10 })],
+            ['POST', `${BASE}/assistant/notification/away/clear`, undefined],
             ['GET', `${BASE}/assistant/schedule`, undefined],
             ['PUT', `${BASE}/assistant/schedule/7`, JSON.stringify({ pause: true })],
             ['POST', `${BASE}/assistant/schedule/7/run`, undefined],

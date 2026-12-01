@@ -13,6 +13,9 @@ export interface ChannelHandlers {
     snooze: (id: Id) => Promise<boolean>;
 }
 
+/** A send that failed in the ordinary way (no Jarvis screen open): recorded, and logged quietly, not as a warning. */
+export class ChannelUnavailable extends Error {}
+
 export interface NotificationChannel {
     /** Its id, as in the config file and in a notification's sends: `telegram`. */
     readonly id: string;

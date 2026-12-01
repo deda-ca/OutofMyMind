@@ -1,5 +1,5 @@
 import type { JsonDB } from '../db/index.ts';
-import type { ChannelHandlers, NotificationChannel } from '../channels/channel.ts';
+import { ChannelUnavailable, type ChannelHandlers, type NotificationChannel } from '../channels/channel.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { SNOOZE_DEFAULT, SNOOZE_MAX, type Id, type Notification, type NotificationListView, type NotificationRepeat, type NotificationSend, type NotificationSource } from '../types/index.ts';
 
@@ -7,6 +7,8 @@ import { SNOOZE_DEFAULT, SNOOZE_MAX, type Id, type Notification, type Notificati
 export const MAX_NOTIFICATIONS = 200;
 /** The most sends an hour from the model's tool, so a model in a loop can't flood the phone. */
 export const TOOL_SENDS_PER_HOUR = 20;
+/** "While you were away" shows what was missed in the last day. */
+const AWAY_MS = 86_400_000;
 /** The repeat timer never sleeps longer than this, so a clock change or a sleeping machine doesn't hold it up long. */
 const MAX_SLEEP_MS = 60_000;
 
@@ -100,6 +102,7 @@ export class NotificationModel {
             ring: input.ring === true,
             snooze: input.snooze ?? null,
             round: 0,
+            away: false,
             source,
             status: 'sending',
             sends: [],
@@ -196,14 +199,16 @@ export class NotificationModel {
                 } catch (error) {
                     const message = (error as Error).message.slice(0, 500);
                     records.push({ at, channel: channel.id, ok: false, error: message });
-                    this.logger.warn({ notificationId: id, channel: channel.id, error: message }, 'A notification could not be sent.');
+                    this.logger[error instanceof ChannelUnavailable ? 'debug' : 'warn']({ notificationId: id, channel: channel.id, error: message }, 'A notification could not be sent.');
                 }
             }
             // It may have been acknowledged or cancelled while it was being sent: keep that, add the sends.
             const now = (await this.db.assistant.notification.findOne(id)) ?? before;
             const sends = [...now.sends, ...records];
             const delivered = records.some((record) => record.ok);
-            const next: Notification = { ...now, sends };
+            // No screen open to show it on: kept for "while you were away".
+            const away = now.away || records.some((record) => record.channel === 'screen' && !record.ok);
+            const next: Notification = { ...now, sends, away };
             if (now.status === 'sending' || now.status === 'waiting') {
                 if (!now.repeat) next.status = delivered ? 'delivered' : 'failed';
                 else {
@@ -275,6 +280,22 @@ export class NotificationModel {
     /** The notifications still open (being sent, waiting for ✓ Got it, snoozed): what a screen that opens is shown. */
     public async open(): Promise<Notification[]> {
         return (await this.db.assistant.notification.findAll()).filter(isOpen);
+    }
+
+    /**
+     * What was sent while no Jarvis screen was open, in the last day, and is over (what is still open is shown as it is):
+     * a screen that opens shows them "while you were away", newest first.
+     */
+    public async away(): Promise<Notification[]> {
+        const since = this.now().getTime() - AWAY_MS;
+        return (await this.db.assistant.notification.findAll()).filter((item) => item.away && !isOpen(item) && item.createdAt.getTime() >= since).reverse();
+    }
+
+    /** "While you were away" was closed: none of them is shown again. Returns how many. */
+    public async clearAway(): Promise<number> {
+        const all = (await this.db.assistant.notification.findAll()).filter((item) => item.away && !isOpen(item));
+        for (const item of all) await this.db.assistant.notification.replaceOne({ ...item, away: false });
+        return all.length;
     }
 
     /** Its notifications from one source (a schedule's), newest first. */

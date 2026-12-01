@@ -205,6 +205,7 @@ describe('NotificationModel', () => {
                 ring: false,
                 snooze: null,
                 round: 0,
+                away: false,
                 source: { kind: 'system' },
                 status: 'sending',
                 sends: [],
@@ -271,5 +272,28 @@ describe('NotificationModel', () => {
         expect(await model.cancel(sent._id)).toBe(true);
         await minutes(15);
         expect(channel.sent).toHaveLength(1);
+    });
+    it('keeps what no screen was open for, to show "while you were away" once it is over, until that is closed', async () => {
+        await model.stop();
+        const screen = Object.assign(new FakeChannel(), { id: 'screen' }) as FakeChannel;
+        screen.failing = 'No Jarvis screen is open.';
+        model = await startModel([screen, channel]);
+        const missed = await model.send({ text: 'The backup failed' }, { kind: 'system' });
+        expect(missed).toMatchObject({ status: 'delivered', away: true });
+        const ringing = await model.send({ text: 'Alarm', ring: true }, { kind: 'system' });
+        // Still ringing: shown as it is, not "while you were away".
+        expect((await model.away()).map((item) => item._id)).toEqual([missed._id]);
+        await model.acknowledge(ringing._id, 'telegram');
+        expect((await model.away()).map((item) => item._id)).toEqual([ringing._id, missed._id]);
+        screen.failing = null;
+        const seen = await model.send({ text: 'Seen' }, { kind: 'system' });
+        expect(seen.away).toBe(false);
+        expect(await model.clearAway()).toBe(2);
+        expect(await model.away()).toEqual([]);
+        // A day later it is no longer news.
+        screen.failing = 'No Jarvis screen is open.';
+        await model.send({ text: 'Old' }, { kind: 'system' });
+        vi.setSystemTime(new Date('2026-12-02T10:01:00Z'));
+        expect(await model.away()).toEqual([]);
     });
 });

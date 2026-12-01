@@ -60,6 +60,8 @@ export const NotificationSchema = z.object({
     snooze: z.int().min(REPEAT_EVERY_MIN).max(SNOOZE_MAX).nullable().default(null),
     /** Where the sends of its current round start: a snooze starts a new round, counted from 1 again. */
     round: z.int().min(0).default(0),
+    /** No Jarvis screen was open when it was sent: shown "while you were away" when one opens, until that is closed. */
+    away: z.boolean().default(false),
     source: NotificationSourceSchema,
     status: NotificationStatusSchema,
     sends: z.array(NotificationSendRecordSchema),

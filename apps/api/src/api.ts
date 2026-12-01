@@ -286,6 +286,7 @@ export default class ApiClient {
                 if (name === 'ready') handlers.ready?.();
                 else if (name === 'notification') handlers.notification?.(json.notification as Notification);
                 else if (name === 'schedule') handlers.schedule?.();
+                else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
     };
@@ -396,6 +397,8 @@ export default class ApiClient {
         acknowledge: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/acknowledge`),
         /** Stops it repeating, without it being acknowledged. `404 api.notification.notFound`. */
         cancel: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/cancel`),
+        /** Closes "while you were away" on every screen. */
+        clearAway: (): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/assistant/notification/away/clear'),
         /** Snoozes it: it stops now and comes again after `minutes` (default: its own snooze). */
         snooze: (id: Id, minutes?: number): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/snooze`, minutes !== undefined ? { minutes } : {})
     };

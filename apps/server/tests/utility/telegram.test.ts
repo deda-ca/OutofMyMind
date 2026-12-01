@@ -40,6 +40,7 @@ function notification(change: Partial<Notification> = {}): Notification {
         ring: false,
         snooze: null,
         round: 0,
+        away: false,
         source: { kind: 'system' },
         status: 'waiting',
         sends: [],

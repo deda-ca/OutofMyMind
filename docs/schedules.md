@@ -205,7 +205,7 @@ Every timer and alarm, and a reminder or task sent until ✓ Got it, has a **�
 
 ## Later
 
-- **A tablet view**: the timers counting down, big, on a screen left open. **Speaking** what goes off. With routes, "the screen if I'm at one, else my phone" ([Notifications → Later](notifications.md#later)).
+- **To do: a tablet view**: the timers counting down, big, on a screen left open (a kitchen tablet). With routes, "the screen if I'm at one, else my phone" ([Notifications → Later](notifications.md#later)).
 - **Time zones**: a schedule in another zone ("9am Paris time"); this release uses the server's.
 - **The calendar**: schedules from calendar events ("remind me 30 minutes before each meeting").
 - **Conditions**: a task that notifies only when something changed since its last run, by keeping a note between runs.

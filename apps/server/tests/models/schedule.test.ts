@@ -31,6 +31,7 @@ class FakeNotifier implements ScheduleNotifier {
             ring: input.ring ?? false,
             snooze: input.snooze ?? null,
             round: 0,
+            away: false,
             source,
             status: input.ring || input.untilAcknowledged ? 'waiting' : 'delivered',
             sends: [{ at: new Date(), channel: 'fake', ok: true }],

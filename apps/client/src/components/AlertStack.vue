@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { RouterLink } from 'vue-router';
 import type { Notification } from '@jarvis/api';
 import { errorMessage } from '../api/errors.ts';
-import { acknowledgeAlert, alerts, closeAlert, enableSound, snoozeAlert, sound } from '../alerts.ts';
+import { acknowledgeAlert, alerts, clearAway, closeAlert, enableSound, listen, screenSettings, snoozeAlert, sound } from '../alerts.ts';
+import { whenText } from '../pages/assistant/common/notification.ts';
 import { t } from '../i18n/index.ts';
 
 /**
@@ -47,11 +49,42 @@ function snoozeLabel(item: Notification): string {
             <button v-if="sound.blocked" type="button" class="btn-solid theme-warning" @click="enableSound">
                 <i class="fa-solid fa-volume-xmark me-2" aria-hidden="true"></i>{{ t('assistant.notification.soundBlocked') }}
             </button>
+            <div v-if="screenSettings.listen" class="listening text-center">
+                <span v-if="alerts.listening === 'on'" class="listening-on">
+                    <i class="fa-solid fa-microphone me-2" aria-hidden="true"></i>{{ t('assistant.notification.listening') }}
+                    <span v-if="alerts.heard" class="heard">“{{ alerts.heard }}”</span>
+                </span>
+                <span v-else-if="alerts.listening === 'starting'"><i class="fa-solid fa-microphone me-2" aria-hidden="true"></i>{{ t('assistant.notification.listenStarting') }}</span>
+                <button v-else type="button" class="btn-outline theme-secondary" @click="listen(true)">
+                    <i class="fa-solid fa-microphone me-2" aria-hidden="true"></i>{{ alerts.listening === 'error' ? t('assistant.notification.listenAgain') : t('assistant.notification.listen') }}
+                </button>
+            </div>
             <div v-if="error" class="alert theme-danger mb-0" role="alert">{{ error }}</div>
         </div>
     </div>
 
-    <div v-if="others.length" class="toast-stack" aria-live="polite">
+    <div v-if="others.length || alerts.away.length" class="toast-stack" aria-live="polite">
+        <section v-if="alerts.away.length" class="toast-card" role="status">
+            <div class="d-flex align-items-start gap-2">
+                <i class="fa-solid fa-clock-rotate-left mt-1" aria-hidden="true"></i>
+                <div class="flex-grow-1 min-w-0">
+                    <div class="fw-semibold">{{ t('assistant.notification.away', { count: alerts.away.length }) }}</div>
+                    <ul class="away-list">
+                        <li v-for="item in alerts.away.slice(0, 6)" :key="item._id">
+                            <span class="fg-2 me-1">{{ whenText(item.createdAt) }}</span>
+                            <span v-if="item.title" class="fw-semibold me-1">{{ item.title }}</span>
+                            <span>{{ item.text }}</span>
+                        </li>
+                    </ul>
+                    <RouterLink v-if="alerts.away.length > 6" :to="{ name: 'assistant-notification' }" class="text-sm">{{
+                        t('assistant.notification.awayMore', { count: alerts.away.length - 6 })
+                    }}</RouterLink>
+                </div>
+            </div>
+            <div class="d-flex gap-2 mt-2">
+                <button type="button" class="btn-solid theme-primary btn-sm" @click="run(clearAway)">{{ t('assistant.notification.awaySeen') }}</button>
+            </div>
+        </section>
         <section v-for="item in others" :key="item._id" class="toast-card" role="status">
             <div class="d-flex align-items-start gap-2">
                 <i class="fa-solid fa-bell mt-1" aria-hidden="true"></i>
@@ -144,6 +177,45 @@ function snoozeLabel(item: Notification): string {
     background: var(--bs-bg-1);
     color: var(--bs-fg-1);
     box-shadow: var(--bs-box-shadow-lg);
+}
+
+.away-list {
+    margin: 0.25rem 0 0;
+    padding-left: 1rem;
+    max-height: 12rem;
+    overflow-y: auto;
+    font-size: 0.875rem;
+}
+
+.away-list li {
+    overflow-wrap: anywhere;
+}
+
+.listening {
+    color: #fff;
+}
+
+.listening-on {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+}
+
+.listening-on .fa-microphone {
+    animation: listen 1.2s ease-in-out infinite;
+}
+
+.heard {
+    opacity: 0.8;
+    font-style: italic;
+}
+
+@keyframes listen {
+    50% {
+        opacity: 0.4;
+    }
 }
 
 .toast-text {

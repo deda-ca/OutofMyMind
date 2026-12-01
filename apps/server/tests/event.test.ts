@@ -87,6 +87,17 @@ describe('The event stream and the screen channel', () => {
         late.close();
     });
 
+    it('shows a screen that opens what it missed, until "while you were away" is closed on any screen', async () => {
+        const { t, headers } = await signedIn();
+        const missed = await t.server.model.notification.send({ text: 'The backup failed' }, { kind: 'system' });
+        const screen = await openScreen(t.url, headers);
+        await expect.poll(() => screen.events.filter((event) => event.name === 'away').map((event) => (event.data.notifications as Notification[]).map((item) => item._id))).toEqual([[missed._id]]);
+        expect((await fetch(`${t.url}/assistant/notification/away/clear`, { method: 'POST', headers })).status).toBe(200);
+        await expect.poll(() => screen.events.filter((event) => event.name === 'away').length).toBe(2);
+        expect(await t.server.model.notification.away()).toEqual([]);
+        screen.close();
+    });
+
     it('needs the access token', async () => {
         const { t } = await signedIn();
         expect((await fetch(`${t.url}/system/event`)).status).toBe(401);

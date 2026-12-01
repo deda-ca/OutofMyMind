@@ -115,6 +115,22 @@ The second channel, `screen` (`channels/screen.ts`), on unless `notification.cha
     - Any other notification pops up in the corner with a two-note chime (again at each repeat): **✓ Got it** and **Snooze** when it waits for one, **✕** to close a one-off on this screen.
     - The menu's Notifications item shows how many are waiting.
 - **Sound** is made with Web Audio (no sound files, nothing from elsewhere). Browsers keep a page silent until it is clicked or typed in: until then a ringing pop-up shows "Click here to let this screen beep"; any click on the page turns sound on for as long as it stays open.
+- **Read aloud.** A notification that pops up is read in Jarvis's voice (its title without the icon, then its text; the speech model and voice chosen on AI → Voices), once, when it first appears. A ringing one's beeping waits while it is read. With no speech model, or before the page is clicked, nothing is read.
+
+### Stopping it by voice
+
+While a timer or alarm rings, the screen **listens**: the microphone, through the same speech-to-text as dictation (the dictation socket, so each time is kept as a recording, [Dictation](dictation.md)), with the browser's echo cancellation keeping the beeps out. "Stop", "I'm up", "turn it off" stop everything ringing; "snooze", "snooze for ten minutes" snooze it (its own length when no minutes are said). Since it only listens while something rings, a word is enough: "stop" or "snooze" anywhere in what was heard (`voice-commands.ts`, from v1). What Jarvis is saying meanwhile is ignored, so a notification read aloud can't stop itself. The pop-up shows it is listening, and the words it heard.
+
+- It starts on its own when the browser already allows the microphone for this site; otherwise the ringing pop-up has **Listen for "stop"**, a click that lets the browser ask.
+- It stops when nothing rings any more, and starts again if the speech-to-text was cut off while still ringing.
+
+### While you were away
+
+A notification sent while **no** Jarvis screen was open is marked `away`. When a screen next opens, what was missed in the last day (and is over: what still rings is shown as it is) pops up in one card, **While you were away**, newest first; **Seen** closes it on every screen (`POST /assistant/notification/away/clear`).
+
+### This screen's choices
+
+On the Notifications screen, **On this screen**: read notifications aloud, and listen for "stop" while a timer or alarm rings. Both on by default, kept in this browser (each screen chooses: a bedroom tablet might listen, a desk computer not).
 
 ## Settings
 
@@ -222,8 +238,6 @@ In order, each step tested before the next:
 
 Designed for, built when needed:
 
-- **Speaking** a notification on the screen in Jarvis's voice, and stopping or snoozing by voice ("stop", "snooze").
-- **Missed while no screen was open**: a one-off shown when a screen next opens ("while you were away").
 - **More channels**: the phone app (push), SMS, email. Each is a class with the channel interface, and a key under `notification.channels`.
 - **Rules between channels**: a notification or a reminder names a **route**, a list of steps, each a list of channels sent together (`[["telegram", "screen"]]`), the next step tried when one fails (`[["push"], ["sms"]]`); **escalation** to the next step when nobody acknowledges; **quiet hours**.
 - **The webhook** for Telegram, when Jarvis is reachable from outside ([above](#webhook-later)).

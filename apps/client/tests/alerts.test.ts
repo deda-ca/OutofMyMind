@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Notification } from '@jarvis/api';
 
-import { applyNotification, isRinging } from '../src/alerts.ts';
+import { applyNotification, isRinging, spokenText } from '../src/alerts.ts';
 
 // The Jarvis screen's alerts (docs/notifications.md, The Jarvis screen): what pops up, what goes, what chimes and rings.
 
@@ -15,6 +15,7 @@ function notification(change: Partial<Notification> = {}): Notification {
         ring: true,
         snooze: 300_000,
         round: 0,
+        away: false,
         source: { kind: 'schedule', id: 3 },
         status: 'sending',
         sends: [],
@@ -28,7 +29,7 @@ function notification(change: Partial<Notification> = {}): Notification {
 describe('alerts', () => {
     it('shows a ringing one, which rings (no chime) until it is stopped or snoozed', () => {
         const shown = applyNotification([], notification());
-        expect(shown).toEqual({ list: [notification()], chime: false });
+        expect(shown).toEqual({ list: [notification()], chime: false, fresh: true });
         expect(isRinging(shown.list)).toBe(true);
         // Sent again: updated, still one.
         const again = applyNotification(shown.list, notification({ status: 'waiting', sends: [{ at: 'x', channel: 'screen', ok: true }] }));
@@ -54,6 +55,11 @@ describe('alerts', () => {
     });
 
     it('ignores one that ended and was never shown', () => {
-        expect(applyNotification([], notification({ status: 'acknowledged' }))).toEqual({ list: [], chime: false });
+        expect(applyNotification([], notification({ status: 'acknowledged' }))).toEqual({ list: [], chime: false, fresh: false });
+    });
+
+    it('reads the title, without its icon, then the text', () => {
+        expect(spokenText(notification({ title: '⏲ Tea', text: '5 minutes are up.' }))).toBe('Tea. 5 minutes are up.');
+        expect(spokenText(notification({ title: '', text: 'Call Sam' }))).toBe('Call Sam');
     });
 });

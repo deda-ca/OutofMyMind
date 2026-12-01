@@ -71,6 +71,7 @@ describe('Notify tools', () => {
                     ring: false,
                     snooze: null,
                     round: 0,
+                    away: false,
                     source,
                     status: 'waiting',
                     sends: [{ at: new Date(), channel: 'telegram', ok: true }],

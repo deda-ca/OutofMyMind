@@ -154,6 +154,7 @@ export class Routes {
         authed.get('/assistant/notification', this.notification.list);
         authed.post('/assistant/notification', this.notification.send);
         authed.post('/assistant/notification/test', this.notification.test);
+        authed.post('/assistant/notification/away/clear', this.notification.clearAway);
         authed.post('/assistant/notification/:id/acknowledge', this.notification.acknowledge);
         authed.post('/assistant/notification/:id/cancel', this.notification.cancel);
         authed.post('/assistant/notification/:id/snooze', this.notification.snooze);
@@ -475,6 +476,13 @@ export class Routes {
             response.status(StatusCode.Created).json({ success: true, _id: notification._id });
         },
 
+        /** POST /assistant/notification/away/clear: "While you were away" was closed; every screen takes it down. */
+        clearAway: async (_request: Request, response: Response): Promise<void> => {
+            await this.model.notification.clearAway();
+            this.model.event.publish({ type: 'away', notifications: [] });
+            response.json({ success: true });
+        },
+
         /** POST /assistant/notification/test: a test that waits for ✓ Got it, sent twice a minute apart. */
         test: async (_request: Request, response: Response): Promise<void> => {
             const notification = await this.model.notification.test();
@@ -779,6 +787,8 @@ export class Routes {
             request.on('close', end);
             write('ready', {});
             for (const notification of await this.model.notification.open()) write('notification', { notification });
+            const away = await this.model.notification.away();
+            if (away.length) write('away', { notifications: away });
         }
     };
 
