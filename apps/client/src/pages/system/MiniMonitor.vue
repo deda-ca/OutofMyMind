@@ -1,0 +1,62 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { t } from '../../i18n/index.ts';
+import { HOT_C, formatPcie, loadTheme, percentOf } from './common/monitor.ts';
+import { useMonitor } from './common/use-monitor.ts';
+import CoreStrip from './CoreStrip.vue';
+import MiniMeter from './MiniMeter.vue';
+
+// The small system monitor at the bottom of the open menu (docs/monitor.md): each graphics card's memory (M) and utilization
+// (U), then the System's CPU with its cores, RAM (R) and disk (D). Bars only, no figures. It reads the machine only while
+// it is on screen, so the menu shows it open and not as the icon strip.
+
+const { view } = useMonitor();
+
+const ram = computed(() => (view.value ? percentOf(view.value.system.ram.usedBytes, view.value.system.ram.totalBytes) : 0));
+const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedBytes, view.value.system.disk.totalBytes) : 0));
+</script>
+
+<template>
+    <div v-if="view" class="d-flex flex-column gap-2 px-3 py-2 border-top">
+        <div v-for="gpu in view.gpus" :key="gpu.id" class="d-flex flex-column gap-1">
+            <div class="d-flex align-items-center justify-content-between gap-2">
+                <span class="mini-text fw-semibold text-truncate" :title="gpu.name">{{ gpu.name }}</span>
+                <span class="badge theme-secondary flex-shrink-0 mini-pill">{{ t(gpu.vendor === 'nvidia' ? 'system.monitor.vendorNvidia' : 'system.monitor.vendorAmd') }} {{ gpu.index }}</span>
+            </div>
+            <MiniMeter :label="t('system.monitor.miniMemory')" :name="t('system.monitor.memory')" :percent="percentOf(gpu.memoryUsedMb, gpu.memoryTotalMb)" theme="info" />
+            <MiniMeter
+                v-if="gpu.utilizationPct !== null"
+                :label="t('system.monitor.miniUtilization')"
+                :name="t('system.monitor.utilization')"
+                :percent="gpu.utilizationPct"
+                :theme="loadTheme(gpu.utilizationPct)"
+            />
+            <div class="d-flex flex-wrap justify-content-between gap-x-2 mini-text">
+                <span v-if="gpu.temperatureC !== null" :class="{ 'fg-danger': gpu.temperatureC > HOT_C }">
+                    <span class="fg-2 me-1">{{ t('system.monitor.temperature') }}</span>{{ Math.round(gpu.temperatureC) }}°C
+                </span>
+                <span v-if="gpu.powerDrawW !== null"><span class="fg-2 me-1">{{ t('system.monitor.power') }}</span>{{ Math.round(gpu.powerDrawW) }} W</span>
+                <span v-if="formatPcie(gpu.pcieGen, gpu.pcieWidth)">{{ formatPcie(gpu.pcieGen, gpu.pcieWidth) }}</span>
+            </div>
+        </div>
+        <div class="d-flex flex-column gap-1">
+            <span class="mini-text fw-semibold">{{ t('system.monitor.system') }}</span>
+            <MiniMeter :label="t('system.monitor.cpu')" :name="t('system.monitor.cpu')" :percent="view.system.cpu.overallPercent" :theme="loadTheme(view.system.cpu.overallPercent)" />
+            <CoreStrip compact :per-core="view.system.cpu.perCore" :core-count="view.system.cpu.coreCount" />
+            <MiniMeter :label="t('system.monitor.miniRam')" :name="t('system.monitor.ram')" :percent="ram" theme="info" />
+            <MiniMeter :label="t('system.monitor.miniDisk')" :name="t('system.monitor.disk')" :percent="disk" theme="accent" />
+        </div>
+    </div>
+</template>
+
+<style scoped>
+.mini-text {
+    font-size: 0.65rem;
+}
+.mini-pill {
+    --bs-badge-font-size: 0.5rem;
+    min-height: 0;
+    padding: 0.1rem 0.35rem;
+    line-height: 1;
+}
+</style>

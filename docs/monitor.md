@@ -1,6 +1,10 @@
 # Machine monitor
 
-Two cards on Admin → Maintenance show the machine now: **System** (CPU overall and per core, RAM, the data folder's disk with read and write speed) and **Graphics cards** (every NVIDIA and AMD card: memory, utilization, temperature, power, PCIe link). Ported from the llama.cpp config GUI, with AMD added.
+One card on Admin → Maintenance, **System monitor**, shows the machine now: a small card for every NVIDIA and AMD graphics card (memory, utilization, then temperature, power and PCIe link spread across one line), and below them a small **System** card (CPU overall and per core, RAM, the data folder's disk with read and write speed). Ported from the llama.cpp config GUI, with AMD added.
+
+## The mini monitor in the menu
+
+The open side menu ends with a small version of the same figures, above the version line (`MiniMonitor.vue`, put there through the `footer` slot of `SideNavLayout` / `SideNav`). It shows bars only, no figures: for each graphics card a heading (the card's name, with a `NVIDIA 0` / `AMD 0` pill at the right) with **Mem** (memory) and **Util** (utilization), then a line with temperature, power and PCIe link; then **System** with **CPU**, the per-core strip, **Ram** and **Disk**. In the icon strip it is not rendered, and it polls (`use-monitor.ts`) only while it is on screen.
 
 ## Route
 
@@ -24,4 +28,4 @@ A figure a card doesn't report is `null` and its row is left out. Cards are `nvi
 
 ## Files
 
-`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `SystemCard.vue`, `GpuCard.vue`, `MeterBar.vue`, `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling). The cards take their data as props, so they can be reused smaller elsewhere.
+`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `MonitorCard.vue` (the card and the graphics cards in it), `SystemCard.vue` (the small system card inside it), `CoreStrip.vue` (the per-core bars), `MiniMonitor.vue` and `MiniMeter.vue` (the menu's version), `MeterBar.vue`, `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling). The cards take their data as props, so they can be reused smaller elsewhere.

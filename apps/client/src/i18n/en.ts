@@ -213,8 +213,8 @@ export default {
             storageNote: 'The parts are inside the data folder total, unless they are set to live elsewhere.'
         },
         monitor: {
+            title: 'System monitor',
             system: 'System',
-            gpu: 'Graphics cards',
             collecting: 'Reading the machine…',
             cpu: 'CPU',
             cores: 'Usage of each of the {count} cores',
@@ -228,6 +228,10 @@ export default {
             vendorAmd: 'AMD',
             memory: 'Memory',
             utilization: 'Utilization',
+            miniMemory: 'Mem',
+            miniUtilization: 'Util',
+            miniRam: 'Ram',
+            miniDisk: 'Disk',
             temperature: 'Temp',
             power: 'Power'
         },

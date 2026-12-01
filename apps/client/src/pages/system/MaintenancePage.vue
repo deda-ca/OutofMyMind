@@ -7,8 +7,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import RestartStatus from './RestartStatus.vue';
-import SystemCard from './SystemCard.vue';
-import GpuCard from './GpuCard.vue';
+import MonitorCard from './MonitorCard.vue';
 import { useMonitor } from './common/use-monitor.ts';
 import { useRestart } from './common/restart.ts';
 import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts, type BackupState } from './common/maintenance.ts';
@@ -111,12 +110,6 @@ const { view: machine, error: machineError } = useMonitor();
     <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
 
     <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
-    <!-- The machine, live (docs/monitor.md). -->
-    <div v-if="machineError && !machine" class="alert theme-danger" role="alert">{{ machineError }}</div>
-    <div class="grid grid-cols-1 lg:grid-cols-2 mb-3">
-        <SystemCard :stats="machine?.system ?? null" />
-        <GpuCard :gpus="machine?.gpus ?? null" />
-    </div>
     <p v-if="loading && !view" class="fg-2">{{ t('system.maintenance.loading') }}</p>
 
     <template v-if="view">
@@ -245,9 +238,13 @@ const { view: machine, error: machineError } = useMonitor();
                 </div>
             </section>
         </div>
-
+    </template>
+    <!-- The machine, live (docs/monitor.md), beside the storage. -->
+    <div v-if="machineError && !machine" class="alert theme-danger mt-3" role="alert">{{ machineError }}</div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 mt-3">
+        <MonitorCard :view="machine" />
         <!-- Storage -->
-        <section class="card mt-3" aria-labelledby="maintenance-storage">
+        <section v-if="view" class="card" aria-labelledby="maintenance-storage">
             <div class="card-header">
                 <h2 id="maintenance-storage" class="h6 fw-semibold mb-0"><i :class="ICONS.storage" class="me-2 fg-primary" aria-hidden="true"></i>{{ t('system.maintenance.storage') }}</h2>
             </div>
@@ -284,5 +281,5 @@ const { view: machine, error: machineError } = useMonitor();
                 <p class="text-sm fg-2 mt-2 mb-0">{{ t('system.maintenance.storageNote') }}</p>
             </div>
         </section>
-    </template>
+    </div>
 </template>

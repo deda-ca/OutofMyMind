@@ -92,7 +92,9 @@ function toggle() {
                 </button>
                 <slot name="actions" :rail="rail" />
             </div>
-            <SideNav :nav-id="navId" :sections="sections" :rail="rail" />
+            <SideNav :nav-id="navId" :sections="sections" :rail="rail">
+                <template v-if="$slots.footer" #footer><slot name="footer" /></template>
+            </SideNav>
         </nav>
 
         <!-- A column as tall as the window: the page header stays put, and a page that is taller scrolls here. -->
