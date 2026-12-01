@@ -65,6 +65,13 @@ function removeItem(field: ConfigSetting, index: number) {
     emit('set', pathOf(field), items.length > 0 ? items : undefined);
 }
 
+/** A list item's label: its name when it has one (an engine's), else its place in the list. */
+function itemLabel(field: ConfigSetting, index: number): string {
+    const item = itemsOf(field)[index];
+    const name = item !== null && typeof item === 'object' ? (item as Record<string, unknown>).name : undefined;
+    return typeof name === 'string' && name.trim() !== '' ? name : t('system.config.item', { index: index + 1 });
+}
+
 function defaultLabel(field: ConfigSetting): string {
     return field.default === undefined ? t('system.config.none') : t('system.config.defaultValue', { value: String(field.default) });
 }
@@ -111,11 +118,10 @@ function inputId(field: ConfigSetting): string {
             <div v-for="issue in issuesAt(issues, pathOf(field))" :key="issue.message" class="text-sm" :class="issue.level === 'error' ? 'fg-danger' : 'fg-warning'">
                 {{ issue.message }}
             </div>
-            <fieldset v-for="(_item, index) in itemsOf(field)" :key="index" class="border rounded p-3 mb-2">
+            <fieldset v-for="(_item, index) in itemsOf(field)" :id="`cfg-${itemKey(field, index)}`" :key="index" class="border rounded p-3 mb-2">
                 <legend class="h6 float-none w-auto px-2 mb-0 d-flex align-items-center gap-2">
                     <button type="button" class="btn-text btn-sm fw-semibold" :aria-expanded="!collapsed.has(itemKey(field, index))" @click="toggleItem(itemKey(field, index))">
-                        <i class="fa-solid fa-fw me-1" :class="collapsed.has(itemKey(field, index)) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i
-                        >{{ t('system.config.item', { index: index + 1 }) }}
+                        <i class="fa-solid fa-fw me-1" :class="collapsed.has(itemKey(field, index)) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ itemLabel(field, index) }}
                     </button>
                     <button type="button" class="btn-text theme-danger btn-sm" :disabled="disabled" @click="removeItem(field, index)">{{ t('system.config.remove') }}</button>
                 </legend>

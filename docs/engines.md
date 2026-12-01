@@ -1,6 +1,6 @@
 # Engines and models
 
-> **Status: being built.** Step 1 of the [order of work](#order-of-work) (engines: file, processes, routes, screen) is built; step 2 is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
+> **Status: being built.** Step 1 of the [order of work](#order-of-work) (engines: file, processes, routes, screen) is built, and so are [llama.cpp's models](#llamacpp-models-the-router-preset) (done ahead of step 2). Step 2 is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
 
 Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are defined in **one hand-edited JSON file**. There is no editor at first.
 
@@ -19,7 +19,7 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 
 The first release is [steps 1 to 5 of the order of work](#order-of-work), and nothing else:
 
-1. **Engines and their config:** `engines.jsonc`, start and stop (by hand or `autoStart`), status, logs, Reload.
+1. **Engines and their config:** the `ai` section of `config.jsonc`, start and stop (by hand or `autoStart`), status, logs, Reload.
 2. **Jarvis responds, word by word:** pick an `engine/model` in a conversation, and its reply is streamed into the transcript as it is written.
 3. **Jarvis speaks:** the reply is read aloud while it streams, one sentence at a time, through audio.cpp's text-to-speech.
 4. **You speak:** hold the microphone button, talk, let go. audio.cpp's speech-to-text turns it into your message.
@@ -49,10 +49,10 @@ GET  http://jarvis:6081/llama/v1/models              →  GET  http://127.0.0.1:
 GET  http://jarvis:6081/                             →  the engines, their status and their two base URLs (JSON)
 ```
 
-| Client | Base URL |
-| ------ | -------- |
-| OpenAI SDK, Codex, most tools | `http://jarvis:6081/<engine>/v1` |
-| Anthropic SDK, Claude Code (`ANTHROPIC_BASE_URL`) | `http://jarvis:6081/<engine>` |
+| Client                                            | Base URL                         |
+| ------------------------------------------------- | -------------------------------- |
+| OpenAI SDK, Codex, most tools                     | `http://jarvis:6081/<engine>/v1` |
+| Anthropic SDK, Claude Code (`ANTHROPIC_BASE_URL`) | `http://jarvis:6081/<engine>`    |
 
 **What it does**, in about 100 lines and with no new dependency (`node:http`):
 
@@ -75,18 +75,18 @@ The gateway listens on **its own port**, separate from Jarvis's app port, but in
 
 **Why not just open each engine to the network?** It would work, but then every engine needs its own key set its own way (on Basalt's command line, in llama.cpp's flags), each port has to be opened in the firewall, and other projects have to know every port. With the gateway, the engines stay on `127.0.0.1` and there is one port and one key.
 
-**Why not nginx or Caddy?** A separate program to install and keep in step with `engines.jsonc`. Here the routes are the engine ids, so they change on **Reload** with nothing else to update.
+**Why not nginx or Caddy?** A separate program to install and keep in step with the engine settings. Here the routes are the engine ids, so they change when the settings do, with nothing else to update.
 
 ### Settings (in `config.jsonc`, new `ai.gateway` section)
 
-| Path | Default | Description |
-| ---- | ------- | ----------- |
-| `ai.gateway.enabled` | `true` | Run the gateway. |
-| `ai.gateway.host` | `127.0.0.1` | Where it listens. `127.0.0.1`: this machine only. `0.0.0.0`: the local network too. This is the "local network" switch. |
-| `ai.gateway.port` | `6081` | Its port. |
-| `ai.gateway.keys` | `[]` | Accepted keys, each from `.env` (`["${JARVIS_GATEWAY_KEY}"]`). **Required when `host` is not `127.0.0.1`**: start-up fails without one, so the gateway is never open to the network with no key. Empty and local: no key needed. |
+| Path                 | Default     | Description                                                                                                                                                                                                                      |
+| -------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ai.gateway.enabled` | `true`      | Run the gateway.                                                                                                                                                                                                                 |
+| `ai.gateway.host`    | `127.0.0.1` | Where it listens. `127.0.0.1`: this machine only. `0.0.0.0`: the local network too. This is the "local network" switch.                                                                                                          |
+| `ai.gateway.port`    | `6081`      | Its port.                                                                                                                                                                                                                        |
+| `ai.gateway.keys`    | `[]`        | Accepted keys, each from `.env` (`["${JARVIS_GATEWAY_KEY}"]`). **Required when `host` is not `127.0.0.1`**: start-up fails without one, so the gateway is never open to the network with no key. Empty and local: no key needed. |
 
-These go in `config.jsonc` rather than `engines.jsonc` because they describe the server, like its own port, and a change applies at the next start. Each engine can opt out with `"gateway": false` in `engines.jsonc`.
+These go in `config.jsonc` next to the engines (`ai.gateway`) because they describe the server, like its own port, and a change applies at the next start. Each engine can opt out with `"gateway": false` in its settings.
 
 Jarvis's own replies (Conversations) **don't** go through the gateway. The responder calls the engine's `url` directly, since it's in the same process.
 
@@ -94,7 +94,7 @@ Jarvis's own replies (Conversations) **don't** go through the gateway. The respo
 
 ```mermaid
 flowchart LR
-    F["engines.jsonc"] --> E1["Engine: llama<br/>llama-server :7001"]
+    F["config.jsonc: ai.engines"] --> E1["Engine: llama<br/>llama-server :7001"]
     F --> E3["Engine: basalt<br/>run.sh :5554"]
     E1 -->|"GET /v1/models"| M1["llama/qwen3-8b<br/>llama/gemma-3-12b"]
     E3 -->|"GET /v1/models"| M3["basalt/Qwen3.8-Flash-Next<br/>basalt/Inkling-2-Mini…"]
@@ -107,110 +107,111 @@ flowchart LR
 - A **model** is whatever the engine lists on `GET /v1/models`. Jarvis never sets models up itself: llama.cpp's router preset and `basalt_config.json` are named in the engine's arguments, as you would on the command line.
 - A **model reference** is `"<engine id>/<model id>"`, for example `llama/qwen3-8b`. Engine ids are slugs without `/`, so the text is split at the first `/`, and model ids that contain slashes (`unsloth/Qwen3-8B-GGUF`) still work.
 
-## The file: `<dataDir>/engines.jsonc`
+## The settings: `ai` in `config.jsonc`
 
-The engines get a file of their own instead of a section in `config.jsonc`, for two reasons:
+The engines, the default model and the voice models are the **`ai` section of `config.jsonc`**, the one file all of Jarvis's settings are in. (They started in a file of their own, `engines.jsonc`, because `config.jsonc` only applied at a restart and a restart used to stop every engine. Engines now outlive a restart, and the `ai` section applies **at once**: see below.) Secrets stay in `.env`, referred to as `${NAME}`; the llama.cpp models, which are edited in a dialog, are data in `db.json`.
 
-1. `config.jsonc` takes effect only when the server restarts, and a restart would stop every running engine. The engines file is reloaded on demand (**Reload** on the Engines screen), with no restart.
-2. It changes often and has nothing to do with the server's own settings.
-
-It works like `config.jsonc`: JSONC, `${NAME}` replaced from `.env` (for API keys), and checked by a zod schema. If the file is invalid when reloaded, the error is reported and the previous version stays in use. A missing file means no engines.
+- **Edit it** on System → Configuration (a form with a block per engine, or the source), or by hand. AI → Engines has a **Settings** button on each engine, and one at the top, that open the Configuration page at that engine's block, outlined.
+- **It applies without a restart.** Saving the config file in the editor reads the `ai` section again at once, and so does **Reload** on AI → Engines. A new engine appears, a changed one shows **Restart to apply** while it runs, and an engine removed from the settings is stopped. An invalid section is reported (on the Engines screen, and in the editor) and the engines stay as they were. Everything else in the file applies at the next start.
+- It is JSONC with `${NAME}` replaced from `.env`, and is checked by the schema in `apps/server/src/config.ts` and `types/engine.ts`, which also gives the form its descriptions. `config.example.jsonc` shows an engine to copy.
 
 ```jsonc
+// config.jsonc
 {
-    // The model a new conversation uses. Optional.
-    "defaultModel": "llama/qwen3-8b",
+    "ai": {
+    {
+        // The model a new conversation uses. Optional.
+        "defaultModel": "llama/qwen3-8b",
 
-    // Voice: which audio models Jarvis listens and speaks with. Optional; without it the mic and speaker are hidden.
-    "voice": {
-        "stt": "audio/Qwen3-ASR",
-        "tts": "audio/Qwen3-TTS",
-        // Extra fields for each speech request, passed as is (voice preset, reference voice, instruction, language).
-        "ttsOptions": { "language": "en" }
-    },
+        // Voice: which audio models Jarvis listens and speaks with. Optional; without it the mic and speaker are hidden.
+        "voice": {
+            "stt": "audio/Qwen3-ASR",
+            "tts": "audio/Qwen3-TTS",
+            // Extra fields for each speech request, passed as is (voice preset, reference voice, instruction, language).
+            "ttsOptions": { "language": "en" }
+        },
 
-    "engines": [
-        {
-            "id": "llama", // slug: [a-z0-9-], unique. Starts every model reference.
-            "name": "llama.cpp",
-            "kind": "llamacpp",
-            "command": "/home/ueiricho/Programs/AI/llama.cpp/build/bin/llama-server",
-            "args": ["--models-preset", "/home/ueiricho/.../router.ini", "--host", "127.0.0.1", "--port", "7001"],
-            "env": { "CUDA_VISIBLE_DEVICES": "0,1,2,3" },
-            "url": "http://127.0.0.1:7001",
-            "autoStart": false
-        },
-        {
-            // Its own run.sh sets PATH (venv, CUDA) and the working folder, then execs `basalt serve --config basalt_config.json "$@"`.
-            "id": "basalt",
-            "name": "Basalt",
-            "kind": "basalt",
-            "command": "/home/ueiricho/Programs/AI/basalt/run.sh",
-            "args": ["--port", "5554"],
-            "url": "http://127.0.0.1:5554",
-            "autoStart": true
-        },
-        {
-            // audio.cpp: models come only from its JSON file. Run from the checkout so it finds model_specs/.
-            "id": "audio",
-            "name": "audio.cpp",
-            "kind": "audiocpp",
-            "command": "/home/ueiricho/Programs/AI/audio.cpp/build/bin/audiocpp_server",
-            "args": ["--config", "/home/ueiricho/Programs/AI/audio-cpp.json", "--port", "5455"],
-            "cwd": "/home/ueiricho/Programs/AI/audio.cpp",
-            "env": { "CUDA_VISIBLE_DEVICES": "0" },
-            "url": "http://127.0.0.1:5455",
-            "autoStart": true,
-            "models": [
-                { "id": "Qwen3-ASR", "task": "stt" },
-                { "id": "Qwen3-TTS", "task": "tts" }
-            ]
-        },
-        {
-            // No command: already running somewhere (another machine, or the old GUI). Jarvis only talks to it.
-            "id": "lab",
-            "name": "Lab box",
-            "kind": "openai",
-            "url": "http://192.168.1.50:8080"
-        }
-    ]
+        "engines": [
+            {
+                "id": "llama", // slug: [a-z0-9-], unique. Starts every model reference.
+                "name": "llama.cpp",
+                "kind": "llamacpp",
+                "command": "/home/ueiricho/Programs/AI/llama.cpp/build/bin/llama-server",
+                "args": ["--host", "127.0.0.1", "--port", "7001"],
+                "env": { "CUDA_VISIBLE_DEVICES": "0,1,2,3" },
+                "url": "http://127.0.0.1:7001",
+                "autoStart": false
+            },
+            {
+                // Its own run.sh sets PATH (venv, CUDA) and the working folder, then execs `basalt serve --config basalt_config.json "$@"`.
+                "id": "basalt",
+                "name": "Basalt",
+                "kind": "basalt",
+                "command": "/home/ueiricho/Programs/AI/basalt/run.sh",
+                "args": ["--port", "5554"],
+                "url": "http://127.0.0.1:5554",
+                "autoStart": true
+            },
+            {
+                // audio.cpp: models come only from its JSON file. Run from the checkout so it finds model_specs/.
+                "id": "audio",
+                "name": "audio.cpp",
+                "kind": "audiocpp",
+                "command": "/home/ueiricho/Programs/AI/audio.cpp/build/bin/audiocpp_server",
+                "args": ["--config", "/home/ueiricho/Programs/AI/audio-cpp.json", "--port", "5455"],
+                "cwd": "/home/ueiricho/Programs/AI/audio.cpp",
+                "env": { "CUDA_VISIBLE_DEVICES": "0" },
+                "url": "http://127.0.0.1:5455",
+                "autoStart": true
+            },
+            {
+                // No command: already running somewhere (another machine, or the old GUI). Jarvis only talks to it.
+                "id": "lab",
+                "name": "Lab box",
+                "kind": "openai",
+                "url": "http://192.168.1.50:8080"
+            }
+        ]
+    }
+    }
 }
 ```
 
-| Field        | Required | Meaning |
-| ------------ | -------- | ------- |
-| `id`         | yes      | Slug, unique. Used in model references and URLs. |
-| `name`       | yes      | Shown in the menu and the picker. |
-| `kind`       | yes      | `basalt`, `llamacpp` or `openai` (generic). Later: `audiocpp`, `sdcpp`. See [Kinds](#kinds). |
-| `url`        | yes      | The engine's base URL, without `/v1`. Jarvis connects to it, and the screen builds the copyable URLs from it. |
-| `command`    | no       | The executable: an absolute path, or a name found on `PATH`. With no command, the engine is **unmanaged**: Jarvis never starts or stops it, and only talks to it. |
-| `args`       | no       | The argv array, passed exactly as written. There is no shell and no quoting. |
-| `cwd`        | no       | Working directory. By default, the command's folder. |
-| `env`        | no       | Added to Jarvis's environment. |
-| `apiKey`     | no       | Sent as `Authorization: Bearer …` (and as `x-api-key` for the Anthropic URL). Use `${NAME}`. |
-| `apis`       | no       | `["openai", "anthropic"]`. The kind provides the default; set it to override. Only affects which URLs the screen shows. |
-| `gateway`    | no       | `false` hides the engine from the [gateway](#the-gateway-one-entry-point-by-path). Default `true`. |
-| `autoStart`  | no       | `true`: start the engine whenever Jarvis starts, including after **Restart server**. By default (`false`) it waits for **Start**. |
-| `startTimeout` | no     | How long to wait for `/health` before giving up (default `5min`, because large models load slowly). |
-| `models`     | no       | `[{ "id", "name"?, "task"? }]`. Declares the models up front, so they appear in the picker while the engine is stopped. When the engine is running, the list it reports is used, with `name` and `task` still taken from here. `task` is `chat` (default for chat kinds), `stt` or `tts` (see [audio.cpp](#audiocpp)). |
+| Field          | Required | Meaning                                                                                                                                                                                                             |
+| -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | yes      | Slug, unique. Used in model references and URLs.                                                                                                                                                                    |
+| `name`         | yes      | Shown in the menu and the picker.                                                                                                                                                                                   |
+| `kind`         | yes      | `basalt`, `llamacpp` or `openai` (generic). Later: `audiocpp`, `sdcpp`. See [Kinds](#kinds).                                                                                                                        |
+| `url`          | yes      | The engine's base URL, without `/v1`. Jarvis connects to it, and the screen builds the copyable URLs from it.                                                                                                       |
+| `command`      | no       | The executable: an absolute path, or a name found on `PATH`. With no command, the engine is **unmanaged**: Jarvis never starts or stops it, and only talks to it.                                                   |
+| `args`         | no       | The argv array, passed exactly as written. There is no shell and no quoting.                                                                                                                                        |
+| `cwd`          | no       | Working directory. By default, the command's folder.                                                                                                                                                                |
+| `env`          | no       | Added to Jarvis's environment.                                                                                                                                                                                      |
+| `apiKey`       | no       | Sent as `Authorization: Bearer …` (and as `x-api-key` for the Anthropic URL). Use `${NAME}`.                                                                                                                        |
+| `apis`         | no       | `["openai", "anthropic"]`. The kind provides the default; set it to override. Only affects which URLs the screen shows.                                                                                             |
+| `modelDir`     | no       | llama.cpp preset: the folder relative model paths start from (see [Paths](#llamacpp-models-the-router-preset)). Absolute. Default: the folder it runs in.                                                           |
+| `preset`       | no       | llama.cpp only: its models are set up on AI → Engines → **Models**, and Jarvis writes the router preset and adds `--models-preset` (see [llama.cpp models](#llamacpp-models-the-router-preset)). Needs a `command`. |
+| `gateway`      | no       | `false` hides the engine from the [gateway](#the-gateway-one-entry-point-by-path). Default `true`.                                                                                                                  |
+| `autoStart`    | no       | `true`: start the engine whenever Jarvis starts, including after **Restart server**. By default (`false`) it waits for **Start**.                                                                                   |
+| `startTimeout` | no       | How long to wait for `/health` before giving up (default `5min`, because large models load slowly).                                                                                                                 |
 
-At the top level, besides `engines`: `defaultModel` (a chat model reference) and `voice` (`stt` and `tts` model references, and `ttsOptions`, merged into every speech request). A reload reports a reference that names no engine, or a model whose `task` doesn't match its use.
+Beside `engines` in `ai`: `defaultModel` (a chat model reference), `voice` (`stt` and `tts` model references, and `ttsOptions`, merged into every speech request) and `stopOnExit`. A reload reports a reference that names no engine, or a model whose `task` doesn't match its use.
 
 The port appears twice, once in `args` and once in `url`. That is on purpose: Jarvis does not need to understand each engine's flags. A reload warns when the port in `url` does not appear anywhere in `args` and both are set.
 
-**Security.** The command line comes **only from this file**, which only the user can edit, in the data folder. The API can start or stop an engine by `id`, but nothing it receives becomes part of a command.
+**Security.** The command line comes **only from the config file**, which only the user can edit, in the data folder. The API can start or stop an engine by `id`, but nothing it receives becomes part of a command.
 
 ## Kinds
 
 Jarvis never builds arguments from the kind. The kind only says what to expect from the engine:
 
-| Kind       | APIs (default)       | Extras |
-| ---------- | -------------------- | ------ |
-| `openai`   | openai               | None. The fallback for anything that serves OpenAI. |
-| `llamacpp` | openai, anthropic    | Router mode: `/v1/models` gives each model's `status.value` (loaded or not), and a request for an unloaded model loads it. Later: **Load/Unload** (`POST /models/load`, `/models/unload`), and the old GUI's log parser for tokens per second (`engines/llama.ts`). |
-| `basalt`   | openai, anthropic    | Several models per server, one loaded at a time. It swaps on request and reports `status.value` on `/v1/models`, the same shape as llama.cpp's router. See [Basalt](#basalt). Later: **Load/Unload** (`POST /v1/load`, `/v1/unload` with `{ model }`), and tokens per second from its `done` lines. |
-| `audiocpp` | openai (audio)       | Speech-to-text and text-to-speech (`/v1/audio/*`), not chat. Its models are offered as Jarvis's ears and voice, not in the chat picker. See [audio.cpp](#audiocpp). |
-| `sdcpp`    | openai (images)      | Images, not chat. Later. |
+| Kind       | APIs (default)    | Extras                                                                                                                                                                                                                                                                                              |
+| ---------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`   | openai            | None. The fallback for anything that serves OpenAI.                                                                                                                                                                                                                                                 |
+| `llamacpp` | openai, anthropic | Router mode: `/v1/models` gives each model's `status.value` (loaded or not), and a request for an unloaded model loads it. Later: **Load/Unload** (`POST /models/load`, `/models/unload`), and the old GUI's log parser for tokens per second (`engines/llama.ts`).                                 |
+| `basalt`   | openai, anthropic | Several models per server, one loaded at a time. It swaps on request and reports `status.value` on `/v1/models`, the same shape as llama.cpp's router. See [Basalt](#basalt). Later: **Load/Unload** (`POST /v1/load`, `/v1/unload` with `{ model }`), and tokens per second from its `done` lines. |
+| `audiocpp` | openai (audio)    | Speech-to-text and text-to-speech (`/v1/audio/*`), not chat. Its models are offered as Jarvis's ears and voice, not in the chat picker. See [audio.cpp](#audiocpp).                                                                                                                                 |
+| `sdcpp`    | openai (images)   | Images, not chat. Later.                                                                                                                                                                                                                                                                            |
 
 ### Basalt
 
@@ -236,11 +237,58 @@ Read from `~/Programs/AI/audio.cpp` (`app/server/api.md`, `model_specs/qwen3_*.j
 - **Speech-to-text:** `POST /v1/audio/transcriptions` (multipart `file`, `model`), OpenAI-compatible. With `stream=true` and a `mode: "streaming"` model it answers in SSE: `transcript.text.delta` events, then `transcript.text.done`. Qwen3-ASR wants mono 16 kHz; the client records it that way (see [Voice](#voice)).
 - **Live speech-to-text:** `POST /v1/audio/transcriptions/live` takes raw PCM as a chunked request body while it answers, for text that appears while you are still talking. A **browser can't send that** (fetch can't stream a request body over HTTP/1.1), so it needs Jarvis in the middle: browser → WebSocket → Jarvis → chunked request → audio.cpp. That is [Later](#later); the MVP sends the recording when you let go of the button.
 - **Text-to-speech:** `POST /v1/audio/speech` (`model`, `input`, plus model options such as `language`, `instruction`, `voice_ref`, a voice preset). By default it returns a WAV. With a `mode: "streaming"` model and `"response_format": "pcm", "stream_format": "sse"`, it streams `speech.audio.delta` events (base64 PCM) and `speech.audio.done`, so playback starts before the sentence is finished.
-- **Models.** `GET /v1/models` lists the configured ids, each with its `task` (`asr`, `tts`), `mode`, `family` and `loaded` (checked on the running server). Jarvis reads `asr` as speech-to-text and `tts` as text-to-speech; a `task` declared on `models` in `engines.jsonc` wins.
+- **Models.** `GET /v1/models` lists the configured ids, each with its `task` (`asr`, `tts`), `mode`, `family` and `loaded` (checked on the running server). Jarvis reads `asr` as speech-to-text and `tts` as text-to-speech; an engine that reports no task is taken as chat (or, for an `openai` engine, whatever its kind says).
 - **Health.** `GET /health` → `{ status: "ok", models, version, … }`. With `lazy_load`, models load on first use, so the first sentence spoken after a start is slower.
 - **One job at a time.** Without `--parallel-jobs`, a model busy with one request answers `503` to another, after `busy_timeout_ms`. Jarvis sends speech requests one after another, never in parallel (see [Voice](#voice)).
 
 **speech.cpp** hasn't been used yet. If it serves the same OpenAI audio routes (`/v1/audio/speech`, `/v1/audio/transcriptions`), it can be an `openai` engine with `task` on its models and needs no code. If it doesn't, it becomes its own kind later.
+
+### llama.cpp models: the router preset
+
+llama.cpp's router (`llama-server` with no model) serves several models, loading each when it is asked for. Their settings come from a preset file, an INI (`--models-preset`). With `"preset": true` on a `llamacpp` engine, **Jarvis owns that file**: the models are set up in a dialog, kept in `db.json` (`db.ai.preset`), and written to `<dataDir>/engines/<id>.ini`. The INI is written and read by `@jarvis/shared` (`apps/shared/src/preset.ts`), the one piece of code both the server and the dialog use.
+
+**On the engine's card.** The models are a table. The name and aliases come first; then, grouped at the end, the badges (what it is, `chat`, and its state, `loaded` while the router has it); then two columns of buttons that line up from row to row: **Loads** (`At startup` or `On demand`) and **Router** (On/Off). `At startup` writes the model's own `load-on-startup` setting (On, as a bare flag); `On demand` switches that row Off (a comment), or adds `load-on-startup = false` when the shared settings turn it on. It is the same setting as in the model's rows, nothing new is stored. The router reads it when it starts, so a running one says **Restart to apply**. The OpenAI and Anthropic URLs are links that open in a new tab, beside the copy button. Off means kept in the list but left out of the INI, so the router never sees it; the whole row is faded. **Click a model's name** and the dialog opens straight at that model. The **Models** button opens it at the first one.
+
+**Name and alias are separate.**
+
+- The **name** is the model's identity here and the INI section `[name]`; the router reports it as the model's `id`, and Jarvis lists it by it (`llama/<name>`). Names are unique, whatever the case.
+- The **alias** is llama.cpp's own `alias` argument (written as `alias = …` in the section): another name a client may ask for. Empty for none; several are comma-separated.
+- Checked against a real router: `GET /v1/models` shows `id = name` with `aliases: [alias]`, and a request for either one reaches the model.
+- **Variants of one model.** To try the same model several ways, give the variants the **same alias** and different names, and keep **one On at a time**. Clients ask for the alias and get whichever is On; Jarvis can still pick a variant by its name. **Duplicate** copies a model with a new name ("… copy") and starts the copy **Off** when it has an alias.
+- **The rule.** Among the models that are **On**, an alias can't be another model's name or alias, or the model's own name. llama.cpp enforces this by refusing to start at all (checked: _"failed to initialize router models: alias 'tiny' for model 'tiny-b' conflicts with alias of model 'tiny-a'"_), so Jarvis refuses it when you save or press On, naming the clash. Models that are Off clash with nothing.
+
+**The dialog** has two tabs over the same data; a change in one shows in the other.
+
+- **Settings.** A list of models on the left, with **Shared settings** first (the INI's `[*]`, which every model starts with; a model's own setting wins), and the picked one on the right: On/Off, Duplicate, Remove, name, alias, model file (`.gguf`), notes, and its settings. A vision projector is an ordinary setting, `mmproj = /path/to/mmproj.gguf`.
+- **Rows or INI.** Above a model's settings (and the shared ones) a **Rows / INI** switch shows the same list either way; the choice stays as you go from model to model. INI is that list as the lines llama.cpp reads in the model's section: `key = value` is a setting, a bare `key` a flag (read back from `= true`), `## Name` a header, `; key = value` (or `#`) a setting that is off. The model's own fields (`model`, `alias`) and `[sections]` are errors there (they have their own boxes), and a comment that isn't a setting is dropped with a warning (notes have their own box). The text is applied as you type **while it reads**; a line it can't read is shown with its number, nothing is applied, Save is off, and you can't switch to Rows or another model until it is fixed. Pasting lines from a command-line or another INI is how settings are brought in in bulk. (The whole file isn't shown: the INI Jarvis writes is `<dataDir>/engines/<id>.ini`.)
+
+**The settings table** (Settings tab): each row has a **handle** (three dots) first, then the argument and value, an **On/Off button**, and a delete button.
+
+- **Headers.** **Add a header** adds a row with just a name, to separate groups of settings (GPU & Offload, Sampling, …). It is written to the INI as a `## Name` comment (a blank name as `##`) and has no effect on llama.cpp. In the data, a header is a row with `header: true`, no argument, and its name in `value`.
+- **Moving.** Drag a row by its handle to where it should go (the row fades and a line shows where it will land), or focus the handle and press Up or Down. Headers move like settings. It is the browser's own drag and drop, so it works with a mouse and not on a touch screen; the arrow keys work everywhere. The handle is a `<span>` rather than a button because Firefox can't drag a button.
+- **Trying values**: every setting has its own On/Off button, so a setting can stay in the list, off, while another value is tried, without deleting and typing it again. A setting that is off has its whole row faded (still editable); it comes back to about 75% only while a text box in it has the focus, not when its On/Off button was just clicked.
+
+**Paths.** The preset keeps paths **as typed**, and the INI gets them **absolute**, so moving the models is a one-line change. The engine's **`modelDir`** setting (in `ai.engines`, absolute) is where relative paths start; without it, the folder the engine runs in.
+
+- A model file starting without `/` is relative to `modelDir` (`Qwen/qwen3-8b.gguf`). `/…` and `~/…` are used as they are.
+- A file setting (`mmproj`, `model-draft`, `chat-template-file`, `lora`, `control-vector`, `model-vocoder`, `grammar-file`, `json-schema-file`, and their short forms) starting `./` or `../` is relative to **the model file's folder**: `mmproj = ./mmproj-BF16.gguf`. Without `./`, it is read like a model file (from `modelDir`). Shared settings have no model file, so their `./` starts from `modelDir`. Other settings are never touched.
+- **Checks.** Every file named (the model, and each file setting) is checked once resolved. Saving only **warns** (an unmounted disk, or a model that is Off, may wait): the field is marked, and the list shows a warning icon. **Starting the engine refuses** with `422 api.engine.missingFiles` naming each file, but only for those the router would read: a model that is On, and a setting that is On. Off ones are ignored.
+
+**Saving** checks the preset (names unique and INI-safe; an alias free among the models that are On; nothing on two lines; `model` and `alias` only in their own fields; a header with no argument), stores it, and writes the INI at once. A file that doesn't exist is a warning, not an error (see Paths). Leading dashes on a setting are dropped (`--ctx-size` is `ctx-size`).
+
+**The INI** Jarvis writes: `version = 1`, a comment saying Jarvis wrote it, `[*]` with the shared settings (when there are any), then one section per model that is On: its notes as `;` comments, `model = …`, `alias = …`, then its settings in order (`mmproj` among them). A flag is written `= true`.
+
+**Starting the engine** writes the INI as it is now, then runs the engine's `command` and `args` followed by `--models-preset <dataDir>/engines/<id>.ini`.
+
+**A running router keeps the models it started with.** Saving, or pressing On/Off, while it runs says "Stop and start llama.cpp to use it", and the card shows **Restart to apply**. That check looks at what llama.cpp would actually read, so a change to a **header, a note, or a setting that is Off** (all comments in the file) does not ask for a restart.
+
+**Routes** (on the `authed` router): `GET /api/v1/ai/engine/:id/preset` → `{ engine, file, global, models, text, updatedAt }`; `PUT …/preset` with `{ global, models }` → `{ success, text, warnings, restart }`; `POST …/preset/enabled` with `{ name, enabled }` → `{ success, restart }` (the On/Off button; `409 api.engine.presetInvalid` for an alias clash); `POST …/preset/startup` with `{ name, loadOnStartup }` → `{ success, restart }` (the Loads button). An engine without `"preset": true` answers `409 api.engine.noPreset`.
+
+**Older data.** A model saved before names and aliases were separate has no `name`: its old alias is read as its name, with no alias, so its INI section and what clients ask for are unchanged. A vision projector saved in its own field (before it was a setting) is read as the model's first `mmproj` setting, which writes the same INI line in the same place. Both are rewritten in the new form the next time the preset is saved.
+
+**Later:** a fuller argument list with descriptions (the old GUI's `params.json`).
+
+Tried on this machine: Qwen3.6-35B-A3B set up with the old GUI's settings (CUDA2 and CUDA3, tensor split, 262k context, MTP drafting), started by Jarvis, loaded, and answered on both `/v1/chat/completions` and `/v1/messages` (about 126 tokens/s). The alias behaviour above was tried on a real router with a small model on the CPU.
 
 ### Kinds in code
 
@@ -250,52 +298,57 @@ Inside the server, a kind is a small object (`{ apis, defaultTask, parseModels(j
 
 ### What we take from the old GUI
 
-| Old GUI | Jarvis | What changes |
-| ------- | ------ | ------------ |
-| `engines/worker.ts` `ProcessWorker` | `apps/server/src/utility/process.ts` | Keep: SIGTERM then SIGKILL. Change: the engine is spawned **detached in its own process group** with its output going **to a log file, not through Jarvis**, so it can outlive Jarvis ([Engines outlive Jarvis](#engines-outlive-jarvis)). Stopping signals the whole group (`process.kill(-pid)`), so wrapper scripts and Basalt's Python server don't leave their engine children running. It is `running` only when `/health` answers, not as soon as it spawns. |
-| `engines/manager.ts` `EngineManager` | `models/engine.ts` `EngineModel` | Keep: a map from id to process, a ring of recent log lines per engine, and `stopAll()`. Drop the legacy `LlamaConfig` spec and the migration. |
-| `engines/args.ts` `splitArgs` | Not needed | `args` is already an array. |
-| `engines/llama.ts` log and metrics parsing | Later, in the `llamacpp` kind | |
-| `engines/strata.ts`, `strataDriver.ts`, `audio.ts`, `sd.ts`, `store.ts`, `launch.ts` | Not taken | These generate config files and convert between formats for the editors. The file names the configs directly instead. |
-| `proxy/*` | Not taken | See [Why not the old proxy](#why-not-the-old-proxy). |
+| Old GUI                                                                              | Jarvis                               | What changes                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `engines/worker.ts` `ProcessWorker`                                                  | `apps/server/src/utility/process.ts` | Keep: SIGTERM then SIGKILL. Change: the engine is spawned **detached in its own process group** with its output going **to a log file, not through Jarvis**, so it can outlive Jarvis ([Engines outlive Jarvis](#engines-outlive-jarvis)). Stopping signals the whole group (`process.kill(-pid)`), so wrapper scripts and Basalt's Python server don't leave their engine children running. It is `running` only when `/health` answers, not as soon as it spawns. |
+| `engines/manager.ts` `EngineManager`                                                 | `models/engine.ts` `EngineModel`     | Keep: a map from id to process, a ring of recent log lines per engine, and `stopAll()`. Drop the legacy `LlamaConfig` spec and the migration.                                                                                                                                                                                                                                                                                                                       |
+| `engines/args.ts` `splitArgs`                                                        | Not needed                           | `args` is already an array.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `engines/llama.ts` log and metrics parsing                                           | Later, in the `llamacpp` kind        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `engines/strata.ts`, `strataDriver.ts`, `audio.ts`, `sd.ts`, `store.ts`, `launch.ts` | Not taken                            | These generate config files and convert between formats for the editors. The file names the configs directly instead.                                                                                                                                                                                                                                                                                                                                               |
+| `proxy/*`                                                                            | Not taken                            | See [Why not the old proxy](#why-not-the-old-proxy).                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ### `EngineModel`
 
 ```ts
 /** One engine's state, as the screen sees it. */
 interface EngineView {
-    id: string; name: string; kind: EngineKind;
-    managed: boolean;                 // has a command
+    id: string;
+    name: string;
+    kind: EngineKind;
+    managed: boolean; // has a command
     status: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unreachable';
-    elsewhere: boolean;               // stopped as far as Jarvis knows, but its URL answers: started outside Jarvis
-    outdated: boolean;                // running with what the file no longer says
-    pid: number | null; startedAt: Date | null; exitCode: number | null; error: string | null;
-    urls: { openai: string; anthropic?: string };   // through the gateway when it's on: http://jarvis:6081/llama/v1, http://jarvis:6081/llama
+    elsewhere: boolean; // stopped as far as Jarvis knows, but its URL answers: started outside Jarvis
+    outdated: boolean; // running with what the file no longer says
+    pid: number | null;
+    startedAt: Date | null;
+    exitCode: number | null;
+    error: string | null;
+    urls: { openai: string; anthropic?: string }; // through the gateway when it's on: http://jarvis:6081/llama/v1, http://jarvis:6081/llama
     directUrls: { openai: string; anthropic?: string }; // the engine itself: http://127.0.0.1:7001/v1, http://127.0.0.1:7001
-    models: EngineModelInfo[];        // last known: discovered, or declared
+    models: EngineModelInfo[]; // what the running engine reports; a llama.cpp preset's models, on or off, even while it is stopped
 }
 
 interface EngineModelInfo {
-    ref: string;                      // "llama/qwen3-8b"
-    id: string;                       // "qwen3-8b"
+    ref: string; // "llama/qwen3-8b"
+    id: string; // "qwen3-8b"
     name: string;
-    task: 'chat' | 'stt' | 'tts' | null; // declared on `models`, else reported (audio.cpp's `task`), else the kind's (chat kinds: chat)
-    state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;    // llama.cpp's router and Basalt: `status.value`; audio.cpp: `loaded`
+    task: 'chat' | 'stt' | 'tts' | null; // reported by the engine (audio.cpp's `task`), else the kind's (chat kinds: chat)
+    state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null; // llama.cpp's router and Basalt: `status.value`; audio.cpp: `loaded`
     source: 'engine' | 'file';
 }
 ```
 
-| Method | Does |
-| ------ | ---- |
-| `start()` / `stop()` | The model's own lifecycle: read the file, take back recorded engines, start the `autoStart` ones, watch them; stop watching (and the engines, with `stopOnExit`). |
-| `list()` | Every engine with its status and models. A running engine's models are asked for when older than 10 s; an engine Jarvis doesn't have running is health-checked when older than 5 s (an unmanaged one is `running` or `unreachable`; a stopped one that answers is `elsewhere`). |
-| `startEngine(id)` / `stopEngine(id)` | Throws `api.engine.notFound`, `api.engine.unmanaged`, `api.engine.alreadyRunning`, `api.engine.notRunning`, `api.engine.portInUse` (something else answers on `url` already), or `api.engine.startFailed` (no such command). |
-| `log(id, after)` | The engine's log file from byte `after` on (at most 256 KB at a time), as lines, and the new offset. The first call (`after` absent) gets the last 64 KB. |
-| `reload()` | Reads the file again. Returns the issues. A running engine keeps running with its old command until it is restarted. Removing an engine from the file stops it. |
-| `catalog()` | Asks every running engine for `GET /v1/models` (2 s timeout, results cached for 10 s) and combines them with the declared models of stopped engines. |
-| `chat(ref, messages, signal)` | Sends `POST <url>/v1/chat/completions` with `stream: true` and yields the text as it arrives (an async iterator over the engine's SSE). Aborting `signal` cancels the engine's request. Throws `api.engine.modelNotFound`, `api.engine.notRunning`, `api.engine.unreachable`, or `api.engine.replyFailed`. |
-| `transcribe(audio)` | Sends a WAV to the `voice.stt` model (`POST /v1/audio/transcriptions`) and returns the text. Throws `api.engine.noVoice` when no STT model is set, plus the errors above. |
-| `speak(text, signal)` | Sends one sentence to the `voice.tts` model (`POST /v1/audio/speech`, PCM over SSE) and yields its audio chunks. |
+| Method                               | Does                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start()` / `stop()`                 | The model's own lifecycle: read the file, take back recorded engines, start the `autoStart` ones, watch them; stop watching (and the engines, with `stopOnExit`).                                                                                                                                          |
+| `list()`                             | Every engine with its status and models. A running engine's models are asked for when older than 10 s; an engine Jarvis doesn't have running is health-checked when older than 5 s (an unmanaged one is `running` or `unreachable`; a stopped one that answers is `elsewhere`).                            |
+| `startEngine(id)` / `stopEngine(id)` | Throws `api.engine.notFound`, `api.engine.unmanaged`, `api.engine.alreadyRunning`, `api.engine.notRunning`, `api.engine.portInUse` (something else answers on `url` already), or `api.engine.startFailed` (no such command).                                                                               |
+| `log(id, after)`                     | The engine's log file from byte `after` on (at most 256 KB at a time), as lines, and the new offset. The first call (`after` absent) gets the last 64 KB.                                                                                                                                                  |
+| `reload()`                           | Reads the file again. Returns the issues. A running engine keeps running with its old command until it is restarted. Removing an engine from the file stops it.                                                                                                                                            |
+| `catalog()`                          | Asks every running engine for `GET /v1/models` (2 s timeout, results cached for 10 s) and adds a llama.cpp preset's models, which are known while it is stopped.                                                                                                                                           |
+| `chat(ref, messages, signal)`        | Sends `POST <url>/v1/chat/completions` with `stream: true` and yields the text as it arrives (an async iterator over the engine's SSE). Aborting `signal` cancels the engine's request. Throws `api.engine.modelNotFound`, `api.engine.notRunning`, `api.engine.unreachable`, or `api.engine.replyFailed`. |
+| `transcribe(audio)`                  | Sends a WAV to the `voice.stt` model (`POST /v1/audio/transcriptions`) and returns the text. Throws `api.engine.noVoice` when no STT model is set, plus the errors above.                                                                                                                                  |
+| `speak(text, signal)`                | Sends one sentence to the `voice.tts` model (`POST /v1/audio/speech`, PCM over SSE) and yields its audio chunks.                                                                                                                                                                                           |
 
 **Status.** `starting`: spawned and checking `GET <url>/health` every second. `running`: `/health` answered 200. `failed`: exited without being asked to, or the start timed out (the process group is then killed). Every 2 s Jarvis checks that each running engine's process is still alive, so an engine that dies is `failed` within seconds, whether Jarvis started it in this run or an earlier one. An unmanaged engine is either `running` or `unreachable`, checked when the screen asks.
 
@@ -305,28 +358,27 @@ Jarvis can stop, crash or restart (and under `npm run dev`, `node --watch` resta
 
 - **Detached, with output to a file.** Each engine is spawned with `detached: true` (its own session and process group, so Ctrl+C in Jarvis's terminal doesn't reach it), stdin closed, and stdout and stderr opened on **`<dataDir>/logs/engines/<id>.log`**. Nothing connects it to Jarvis's process, so it doesn't die with it (an engine writing into a closed pipe would). Each start moves the previous log to `<id>.1.log`. The Engines screen reads the file, so the output is there across restarts too.
 - **Jarvis records what it started**, in `db.json` (`db.ai.engine`): `{ id, pid, startTime, spec, startedAt }` per running engine. `startTime` is the process's start time from `/proc/<pid>/stat`, so a PID reused by another program after a reboot is never mistaken for the engine. `spec` is a hash of the command, arguments, working folder and environment.
-- **At start-up Jarvis takes its engines back.** For each record: if the process is alive and its start time matches, the engine is **adopted**. It is `running` (or `starting` until `/health` answers), and Stop works as for one started in this run. If its `spec` no longer matches `engines.jsonc`, it is shown as **outdated** ("restart to apply"). An engine whose entry was removed from the file is stopped. A record whose process is gone is dropped. Then the `autoStart` engines that aren't running are started.
+- **At start-up Jarvis takes its engines back.** For each record: if the process is alive and its start time matches, the engine is **adopted**. It is `running` (or `starting` until `/health` answers), and Stop works as for one started in this run. If its `spec` no longer matches the settings, it is shown as **outdated** ("restart to apply"). An engine that is **not in the settings** at start-up (a config that moved or has a typo) is **left running, with its record kept**, and a warning is logged: stopping a loaded model for that would lose it. It is taken back as soon as its engine is in the settings again. An engine removed from the settings **while Jarvis runs** (a Reload, or a save in the config editor) is stopped: that was asked for. A record whose process is gone is dropped. Then the `autoStart` engines that aren't running are started.
 - **Port already in use.** Starting an engine whose `url` already answers, and which Jarvis didn't record, fails with `api.engine.portInUse` instead of starting a second copy. The list shows such an engine as **Running outside Jarvis** (`elsewhere`), with the models it reports, so a copy started by hand or by the old GUI is visible: stop that copy to manage it from Jarvis.
-- **When Jarvis stops**, the engines are stopped only when `ai.engines.stopOnExit` is on (in `config.jsonc`). Its default is **off in `development`** (saving a file doesn't touch the engines) and **on otherwise** (a shutdown or **Restart server** stops everything, and the `autoStart` engines come back). Either way, a crash leaves them running, and the next start adopts them.
+- **When Jarvis stops**, the engines are stopped only when `ai.stopOnExit` is on (in `config.jsonc`). Its default is **off in `development`** (saving a file doesn't touch the engines) and **on otherwise** (a shutdown or **Restart server** stops everything, and the `autoStart` engines come back). Either way, a crash leaves them running, and the next start adopts them.
 - **Linux only** for adoption (`/proc`). Elsewhere, a recorded engine that is still alive is adopted by PID alone.
 
-| Setting (`config.jsonc`) | Default | Description |
-| ------------------------ | ------- | ----------- |
-| `ai.engines.file` | `<dataDir>/engines.jsonc` | The engines file. |
-| `ai.engines.stopOnExit` | off in `development`, else on | Stop the engines when Jarvis stops. A crash never stops them. |
+| Setting (`config.jsonc`) | Default                       | Description                                                   |
+| ------------------------ | ----------------------------- | ------------------------------------------------------------- |
+| `ai.stopOnExit`          | off in `development`, else on | Stop the engines when Jarvis stops. A crash never stops them. |
 
 Log module: `'Engine'` in `LOG_MODULES`. Starts, stops, exits, adoptions and failed health checks are logged at `info` or `warn`. The engine's own output goes only to its log file, so it does not fill Jarvis's log.
 
 ### Routes (area `ai`, domain `engine`, on the `authed` router)
 
-| Route | Body | Answer |
-| ----- | ---- | ------ |
-| `GET /api/v1/ai/engine` | | `{ file, issues, defaultModel, engines: EngineView[] }` |
-| `POST /api/v1/ai/engine/reload` | | `{ success, issues }` |
-| `POST /api/v1/ai/engine/:id/start` | | `{ success }`. Returns right away; the status goes from `starting` to `running`. |
-| `POST /api/v1/ai/engine/:id/stop` | | `{ success }` |
-| `GET /api/v1/ai/engine/:id/log?after=<offset>` | | `{ text, offset, reset }`: the log from `after` on, and where to read next. `reset` when the file was replaced (a new start) since `after`. |
-| `GET /api/v1/ai/engine/model` | | `{ defaultModel, models: EngineModelInfo[] }` |
+| Route                                          | Body | Answer                                                                                                                                      |
+| ---------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/ai/engine`                        |      | `{ file, issues, defaultModel, engines: EngineView[] }`                                                                                     |
+| `POST /api/v1/ai/engine/reload`                |      | `{ success, issues }`                                                                                                                       |
+| `POST /api/v1/ai/engine/:id/start`             |      | `{ success }`. Returns right away; the status goes from `starting` to `running`.                                                            |
+| `POST /api/v1/ai/engine/:id/stop`              |      | `{ success }`                                                                                                                               |
+| `GET /api/v1/ai/engine/:id/log?after=<offset>` |      | `{ text, offset, reset }`: the log from `after` on, and where to read next. `reset` when the file was replaced (a new start) since `after`. |
+| `GET /api/v1/ai/engine/model`                  |      | `{ defaultModel, models: EngineModelInfo[] }`                                                                                               |
 
 The domain is `engine`, not `model`, because the server's "model" layer would turn `model` into `ModelModel` and `Model.model`. The model catalog is a sub-resource of the engines.
 
@@ -383,15 +435,15 @@ Model: [ llama.cpp ▸ qwen3-8b (loaded)        ▾ ]
          llama.cpp
            qwen3-8b            (loaded)
            gemma-3-12b
-         Basalt — stopped
-           Qwen3.8-Flash-Next  (from the file)
+         llama.cpp (stopped)
+           Qwen3.6-35B-A3B     (from the preset)
 ```
 
-A model on a stopped engine is still listed, marked with its engine's status. Picking one saves it to the conversation. Sending to it fails with `notRunning` until the engine is started. Starting the engine automatically on the first message (`autoStart: "onDemand"`) is in [Later](#later).
+Only the engines that are running list their models: an engine tells Jarvis what it serves once it is up. The exception is a llama.cpp engine with a preset, whose models are known while it is stopped, so they are listed, marked with the engine's status, and the default model can name one. Picking one saves it to the conversation. Sending to it fails with `notRunning` until the engine is started. Starting the engine automatically on the first message (`autoStart: "onDemand"`) is in [Later](#later).
 
 ## Voice
 
-The point of Jarvis is talking to it. The MVP does both directions in the browser, with audio.cpp doing the work, and the `voice` settings in `engines.jsonc` naming the models. Without `voice`, the microphone and speaker buttons are hidden.
+The point of Jarvis is talking to it. The MVP does both directions in the browser, with audio.cpp doing the work, and the `ai.voice` settings naming the models. Without `voice`, the microphone and speaker buttons are hidden.
 
 ```mermaid
 sequenceDiagram
@@ -426,7 +478,7 @@ sequenceDiagram
 
 - **Speaking is a toggle** next to the microphone (on by default when `voice` is set; remembered per browser). A message sent by voice is always spoken.
 - **Jarvis does the speech, inside the reply's stream.** The send request says `speak: true`. As deltas arrive, Jarvis cuts the text into **sentences** (at `.`, `!`, `?`, `:` or a line break followed by a space or the end, with a minimum length so "e.g." and "3.5" don't cut). Each finished sentence goes to `engine.speak`, and its audio comes back to the browser as `audio` events in the same stream. One connection carries words and sound, already in order, and the stop button stops both.
-  - Doing it on the server, not the browser, also keeps the door open for speaking through a device that isn't the browser (the Devices screen, later).
+    - Doing it on the server, not the browser, also keeps the door open for speaking through a device that isn't the browser (the Devices screen, later).
 - **One sentence at a time.** audio.cpp runs one job per model, so sentences queue and are spoken in order. The text keeps streaming at full speed; the voice follows behind. The reply's `done` event comes after the last audio.
 - **What's spoken is cleaned up first.** Markdown marks are removed, code blocks are skipped ("code shown on screen"), links are read as their text, and lists are read as sentences. Reasoning is never spoken.
 - **Playback.** The browser decodes each chunk (base64 s16le at the `rate` given) into an `AudioBuffer` and schedules it right after the previous one with Web Audio, so there are no gaps between chunks or sentences. Stop clears the queue.
@@ -442,28 +494,32 @@ Live transcription while you speak (WebSocket → `/v1/audio/transcriptions/live
 A new area in the side menu, `ai` (heading "AI"), with one screen for now, `ai-engine` (`pages/ai/EnginePage.vue`):
 
 ```
-Engines                                  engines.jsonc  [Reload]
-┌──────────────────────────────────────────────────────────────┐
-│ ● llama.cpp     llamacpp   running  pid 41872  2h 13m  [Stop] │
-│   OpenAI     http://jarvis:6081/llama/v1   [copy]             │
-│   Anthropic  http://jarvis:6081/llama      [copy]             │
-│   Models     qwen3-8b (loaded) · gemma-3-12b                  │
-│   ▸ Log                                                       │
-├──────────────────────────────────────────────────────────────┤
-│ ○ Basalt        basalt     stopped                    [Start] │
-│   ...                                                         │
-└──────────────────────────────────────────────────────────────┘
+Engines                      [⚙ Edit the engine settings] [Reload]
+Configured in: /…/.data/config.jsonc
+┌─────────────────────────────────────────────────────────────────────┐
+│ llama.cpp  llamacpp  Running      [⚙ Settings] [Models] [Stop]        │
+│   OpenAI     http://jarvis:6081/llama/v1   [copy]                     │
+│   Anthropic  http://jarvis:6081/llama      [copy]                     │
+│   Models     Qwen3.6-35B-A3B  alias: fast  chat  loaded        [On ]  │
+│              Qwen3.6-35B-A3B copy  alias: fast (faded)         [Off]  │
+│   ▸ Show the log                                                      │
+├─────────────────────────────────────────────────────────────────────┤
+│ Basalt  basalt  Stopped                  [⚙ Settings] [Start]         │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
+- **Settings** (the gear) opens System → Configuration at that engine's block (`/system/config?focus=ai.engines[<index>]`): the card and sections around it are opened, it is scrolled into view and outlined for a moment, and each block is labelled with the engine's name. The one at the top opens the `engines` list.
+- A llama.cpp engine's **models** are listed with an On/Off button each; clicking a name opens the dialog at it ([llama.cpp models](#llamacpp-models-the-router-preset)).
+
 - The status refreshes every 2 s while the screen is open, and the open log every 1 s (`?after=`). The app has no live push yet. When conversations get streaming, the same mechanism (SSE) can replace the polling here.
-- Problems from the last reload appear as a warning above the list.
+- Problems from the last reload appear as a warning above the list, with their path in the config (`ai.engines[0].url`).
 - All text goes through `t()` (`ai.engine.*`, `menu.item.engine`, `api.engine.*`). There are no third-party resources.
 
 ## Order of work
 
 Each step is complete and tested before the next, from the server to the API to the client. **Steps 1 to 5 are the [MVP](#mvp).**
 
-1. ✅ **Engines: file, processes, routes, screen.** The `engines.jsonc` schema and loader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
+1. ✅ **Engines: file, processes, routes, screen.** The `ai` settings schema and reader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
 2. **Streamed replies.** `catalog()`, `chat()` streaming, the streaming `Responder`, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation.send` with `onDelta`. Tests: deltas arrive in order, the reply is saved at `done`, Stop saves a partial reply and cancels the engine's request, each error key.
 3. **Jarvis speaks.** `speak()`, the sentence cutter and the text clean-up (both pure functions, well tested), `audio` events in the stream, the speaker toggle, Web Audio playback. Tests: sentence cutting on tricky text, speech requests never overlap, Stop ends the speech.
 4. **You speak.** The `AudioWorklet` recorder and WAV encoder, `POST /assistant/voice/transcribe`, `transcribe()`, the microphone button. Tests: the WAV header and down-sampling, the route against the fake engine, empty transcripts.
@@ -485,15 +541,14 @@ These count every request, whether it came through the gateway, straight to the 
 
 **Three tiers:**
 
-| Tier | What | How | Verdict |
-| ---- | ---- | --- | ------- |
-| 1 | Tokens for each of Jarvis's own replies | The reply already carries `usage: { prompt_tokens, completion_tokens }`. Store it on the assistant message (`usage?: { input, output }`) and show it under the reply. | Build first. Almost free. |
-| 2 | Totals per engine and model, by day | Every 30 s, read `/metrics` from each running engine. Add the increase since the last reading to that day's total for the engine and model in `db.json` (`db.ai.usage`). A counter that went down means the engine restarted, so its new value is the increase. Keep a capped number of days (like `MAX_SESSIONS`). The Engines screen shows tokens in and out for today, the week and all time. | Build next. Small, and covers all traffic. Can't tell which client used the tokens. |
-| 3 | Per request or per client, at the gateway | Read a copy of each response for its `usage`. Anthropic streams always include it (`message_start`, `message_delta`). OpenAI streams include it only when the client sets `stream_options.include_usage`, so getting it anyway would mean **rewriting request bodies**. | Leave out. This is the old proxy again. If per-client numbers are ever needed, give each client its own gateway key and attribute requests by key, without parsing them. |
+| Tier | What                                      | How                                                                                                                                                                                                                                                                                                                                                                                              | Verdict                                                                                                                                                                  |
+| ---- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1    | Tokens for each of Jarvis's own replies   | The reply already carries `usage: { prompt_tokens, completion_tokens }`. Store it on the assistant message (`usage?: { input, output }`) and show it under the reply.                                                                                                                                                                                                                            | Build first. Almost free.                                                                                                                                                |
+| 2    | Totals per engine and model, by day       | Every 30 s, read `/metrics` from each running engine. Add the increase since the last reading to that day's total for the engine and model in `db.json` (`db.ai.usage`). A counter that went down means the engine restarted, so its new value is the increase. Keep a capped number of days (like `MAX_SESSIONS`). The Engines screen shows tokens in and out for today, the week and all time. | Build next. Small, and covers all traffic. Can't tell which client used the tokens.                                                                                      |
+| 3    | Per request or per client, at the gateway | Read a copy of each response for its `usage`. Anthropic streams always include it (`message_start`, `message_delta`). OpenAI streams include it only when the client sets `stream_options.include_usage`, so getting it anyway would mean **rewriting request bodies**.                                                                                                                          | Leave out. This is the old proxy again. If per-client numbers are ever needed, give each client its own gateway key and attribute requests by key, without parsing them. |
 
 ## Later
 
-- An in-app editor for `engines.jsonc`, reusing the config editor (version hash, a copy kept before saving, issues).
 - The old GUI's friendlier editors (llama.cpp parameters, audio configs), if editing JSON by hand stops being enough.
 - GPU and VRAM panel (the old GUI's `gpu.ts`, `nvidia-smi`).
 - Token counts: see [Token counts](#token-counts-later).
@@ -506,6 +561,8 @@ These count every request, whether it came through the gateway, straight to the 
 - **MVP:** engines and their config, replies streamed word by word, Jarvis speaking them, you speaking to it (push to talk), and the gateway ([MVP](#mvp)). Token counts wait for a later release.
 - **Engines:** Basalt and llama.cpp for chat, audio.cpp (Qwen3-ASR, Qwen3-TTS) for voice. Strata is not used. speech.cpp later, if needed.
 - **Basalt** is the `basalt` kind, started through its `run.sh` (see [Basalt](#basalt)).
+- **One file for settings.** The engines, default model and voice models are the `ai` section of `config.jsonc` (no separate `engines.jsonc`), edited on System → Configuration, with jump links from each engine and hot reload on save.
+- **llama.cpp models** keep a **name** (identity, INI section) apart from an **alias** (llama.cpp's `alias`, what clients ask for), so variants of a model can be set up and swapped with On/Off.
 - **Engines outlive Jarvis.** Output goes to a log file, Jarvis records the engines it started and takes them back when it starts again (also after a crash), and `ai.engines.stopOnExit` decides whether stopping Jarvis stops them (off in development). Then the `autoStart` engines that aren't running are started.
 - **Your audio.cpp config** (Qwen3-TTS, the `task` array) is sorted out later; the code is built for Qwen3-ASR and Qwen3-TTS.
 - **The existing JSON setups** are dealt with at the end ([Later](#later)).

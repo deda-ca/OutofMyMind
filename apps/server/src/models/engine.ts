@@ -2,11 +2,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
-import type { Config } from '../config.ts';
+import { aliasList, presetEffective, presetIni } from '@jarvis/shared';
+
+import type { AiSettings, Config } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
-import { ENGINE_KIND_INFO, NO_ENGINES, authHeaders, engineApis, engineSpec, engineUrls, parseModels, readEnginesFile, specHash, type ReportedModel } from '../utility/engine.ts';
-import type { EngineEntry, EngineFileIssue, EngineListView, EngineLogView, EngineModelInfo, EngineRun, EngineStatus, EngineView, EnginesFile } from '../types/index.ts';
+import {
+    ENGINE_KIND_INFO,
+    authHeaders,
+    checkAi,
+    engineApis,
+    engineSpec,
+    engineUrls,
+    loadsOnStartup,
+    parseModels,
+    presetBase,
+    presetFiles,
+    readAiSettings,
+    resolvePresetPaths,
+    specHash,
+    withLoadOnStartup,
+    type ReportedModel
+} from '../utility/engine.ts';
+import type { ProcessSpec } from '../utility/index.ts';
+import type {
+    EngineEntry,
+    EngineFileIssue,
+    EngineListView,
+    EngineLogView,
+    EngineModelInfo,
+    EngineRun,
+    EngineStatus,
+    EngineView,
+    LlamaModelToggled,
+    LlamaPreset,
+    LlamaPresetSaved,
+    LlamaPresetUpdate,
+    LlamaPresetView
+} from '../types/index.ts';
+import { LlamaPresetUpdateSchema } from '../types/index.ts';
 
 /** How often the engines are checked: a starting one's health, a running one's process. */
 const TICK_MS = 1000;
@@ -23,10 +57,13 @@ const LOG_CHUNK_BYTES = 256 * 1024;
 
 /** What the engine model receives. */
 export interface EngineContext {
-    config: Config['ai']['engines'];
+    /** The `ai` section of the configuration, as the server started with it. */
+    config: Config['ai'];
+    /** The config file, which the engines are read from again on Reload and when the config editor saves it; null when the configuration was built in code. */
+    file: string | null;
     db: JsonDB;
     logger: Logger;
-    /** Where `${NAME}` in the engines file is read from. */
+    /** Where `${NAME}` in the config file is read from. */
     env?: NodeJS.ProcessEnv;
     /** How long stopping waits after SIGTERM before SIGKILL. Tests shorten it. */
     stopGraceMs?: number;
@@ -73,43 +110,53 @@ function newRuntime(): Runtime {
 }
 
 /**
- * The AI engines (docs/engines.md): the engines file, starting and stopping the engines, their status, models and logs.
+ * The AI engines (docs/engines.md): the engines in the config file, starting and stopping them, their status, models and logs.
  *
  * Engines outlive Jarvis: each is spawned detached with its output to a log file, and recorded in the database, so a
  * later Jarvis (after a restart or a crash) takes it back. Stopping Jarvis stops them only when `stopOnExit` is on.
  */
 export class EngineModel {
-    private readonly config: Config['ai']['engines'];
+    private readonly config: Config['ai'];
+    private readonly configFile: string | null;
     private readonly db: JsonDB;
     private readonly logger: Logger;
     private readonly env: NodeJS.ProcessEnv;
     private readonly stopGraceMs: number;
-    private file: EnginesFile = NO_ENGINES;
-    private exists = false;
-    private issues: EngineFileIssue[] = [];
+    /** The engines, the default model and the voice models: as the config file says, read again by `reload()`. */
+    private ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines'>;
+    private issues: EngineFileIssue[];
     private readonly runtimes = new Map<string, Runtime>();
+    /** The llama.cpp presets, by engine, as in the database. */
+    private readonly presets = new Map<string, LlamaPreset>();
     private timer: ReturnType<typeof setInterval> | null = null;
     private ticking = false;
 
     constructor(ctx: EngineContext) {
         this.config = ctx.config;
+        this.configFile = ctx.file;
+        this.ai = { defaultModel: ctx.config.defaultModel, voice: { ...ctx.config.voice }, engines: [...ctx.config.engines] };
+        this.issues = checkAi(this.ai);
         this.db = ctx.db;
         this.logger = ctx.logger;
         this.env = ctx.env ?? process.env;
         this.stopGraceMs = ctx.stopGraceMs ?? 10_000;
     }
 
-    /** Reads the engines file, takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
+    /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
     public async start(): Promise<void> {
-        this.read();
+        for (const issue of this.issues) this.logger.warn({ ...issue }, 'Engine settings warning.');
+        for (const engine of this.ai.engines) {
+            const preset = await this.db.ai.preset.findOne(engine.id);
+            if (preset) this.presets.set(engine.id, preset);
+        }
         await this.claimRuns();
-        for (const engine of this.file.engines) {
+        for (const engine of this.ai.engines) {
             if (!engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
             await this.startEngine(engine.id).catch((error: unknown) => this.logger.warn({ engine: engine.id, err: error }, 'An autoStart engine did not start.'));
         }
         this.timer = setInterval(() => void this.tick(), TICK_MS);
         this.timer.unref();
-        this.logger.debug({ engines: this.file.engines.length }, 'Engine model started.');
+        this.logger.debug({ engines: this.ai.engines.length }, 'Engine model started.');
     }
 
     /** Stops watching. Stops the running engines too when `stopOnExit` is on; otherwise they keep running for the next start. */
@@ -123,21 +170,23 @@ export class EngineModel {
 
     /** Every engine, with its status and models. Running engines are asked for their models when the last answer is old. */
     public async list(): Promise<EngineListView> {
-        await Promise.all(this.file.engines.map((engine) => this.refresh(engine)));
+        await Promise.all(this.ai.engines.map((engine) => this.refresh(engine)));
         return {
-            file: this.config.file,
-            exists: this.exists,
+            file: this.configFile ?? '',
             issues: this.issues.map((issue) => ({ ...issue })),
-            defaultModel: this.file.defaultModel ?? null,
-            engines: this.file.engines.map((engine) => this.view(engine))
+            defaultModel: this.ai.defaultModel ?? null,
+            engines: this.ai.engines.map((engine) => this.view(engine))
         };
     }
 
-    /** Reads the engines file again. Invalid: the issues are returned and the previous engines stay. An engine removed from the file is stopped. */
+    /**
+     * Reads the `ai` section of the config file again (Reload, and the config editor's save). Invalid: the issues are returned
+     * and the previous engines stay. An engine removed from the config is stopped.
+     */
     public async reload(): Promise<EngineFileIssue[]> {
-        const before = new Set(this.file.engines.map((engine) => engine.id));
+        const before = new Set(this.ai.engines.map((engine) => engine.id));
         if (!this.read()) return this.issues.map((issue) => ({ ...issue }));
-        const now = new Set(this.file.engines.map((engine) => engine.id));
+        const now = new Set(this.ai.engines.map((engine) => engine.id));
         for (const id of before) {
             if (now.has(id)) continue;
             const runtime = this.runtimes.get(id);
@@ -147,8 +196,13 @@ export class EngineModel {
             }
             this.runtimes.delete(id);
         }
+        for (const engine of this.ai.engines) {
+            if (this.presets.has(engine.id)) continue;
+            const preset = await this.db.ai.preset.findOne(engine.id);
+            if (preset) this.presets.set(engine.id, preset);
+        }
         await this.claimRuns();
-        this.logger.info({ engines: this.file.engines.length, issues: this.issues.length }, 'Engines file reloaded.');
+        this.logger.info({ engines: this.ai.engines.length, issues: this.issues.length }, 'Engine settings reloaded.');
         return this.issues.map((issue) => ({ ...issue }));
     }
 
@@ -162,7 +216,17 @@ export class EngineModel {
         }
         if (await portInUse(engine.url)) throw new AppError(StatusCode.Conflict, 'api.engine.portInUse', { params: { name: engine.name, url: engine.url } });
 
-        const spec = engineSpec(engine);
+        const { spec, text } = this.runSpec(engine);
+        if (engine.preset) {
+            // A model file (or a file setting) that isn't there would fail to load: say which, before starting.
+            const missing = this.missingFiles(engine).filter((ref) => ref.used);
+            if (missing.length > 0) {
+                const files = missing.map((ref) => `${ref.model ?? 'shared'}: ${ref.file}`).join('; ');
+                throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.missingFiles', { params: { name: engine.name, files } });
+            }
+            // The router reads its preset when it starts: write it as it is now.
+            await this.writePreset(engine.id, text);
+        }
         const header = `[jarvis] ${new Date().toISOString()} Starting ${engine.name}: ${[spec.command, ...spec.args].join(' ')}${spec.cwd ? ` (in ${spec.cwd})` : ''}`;
         let started;
         try {
@@ -178,7 +242,7 @@ export class EngineModel {
             pid: started.pid,
             startTime: started.startTime,
             startedAt,
-            spec: specHash(spec),
+            spec: specHash(spec, presetEffective(text)),
             child: started.child,
             deadline: Date.now() + engine.startTimeout
         });
@@ -237,23 +301,27 @@ export class EngineModel {
 
     // Internals.
 
-    /** Reads the engines file. False when it is invalid (the previous engines stay). */
+    /** Reads the `ai` section of the config file. False when it is invalid (the previous engines stay). */
     private read(): boolean {
-        const read = readEnginesFile(this.config.file, this.env);
+        // Built in code (tests): there is no file to read again.
+        if (!this.configFile) return true;
+        const read = readAiSettings(this.configFile, this.env);
         this.issues = read.issues;
         if (read.data === null) {
-            this.logger.warn({ file: this.config.file, issues: read.issues }, 'The engines file is invalid; the previous engines stay.');
+            this.logger.warn({ file: this.configFile, issues: read.issues }, 'The ai settings are not valid; the previous engines stay.');
             return false;
         }
-        this.exists = read.exists;
-        this.file = read.data;
-        for (const issue of read.issues) this.logger.warn({ file: this.config.file, ...issue }, 'Engines file warning.');
+        this.ai = { defaultModel: read.data.defaultModel, voice: read.data.voice, engines: read.data.engines };
+        for (const issue of read.issues) this.logger.warn({ file: this.configFile, ...issue }, 'Engine settings warning.');
         return true;
     }
 
     /**
      * Takes back the engines a previous Jarvis started (recorded in the database) that aren't known yet. A run whose
-     * process is gone is forgotten. A live one whose engine is no longer in the file (or has no command) is stopped.
+     * process is gone is forgotten. A live one whose engine isn't in the settings (or has no command) is **left running**
+     * with its record kept, and a warning says so: it may be a settings file that moved or has a typo, and stopping a
+     * loaded model for that would lose it. It is taken back as soon as its engine is in the settings again. (An engine
+     * removed from the settings while Jarvis runs is stopped by `reload()`: that was asked for.)
      */
     private async claimRuns(): Promise<void> {
         for (const run of await this.db.ai.engine.findAll()) {
@@ -262,11 +330,9 @@ export class EngineModel {
                 await this.db.ai.engine.deleteOne(run.id);
                 continue;
             }
-            const engine = this.file.engines.find((item) => item.id === run.id);
+            const engine = this.ai.engines.find((item) => item.id === run.id);
             if (!engine?.command) {
-                this.logger.info({ engine: run.id, pid: run.pid }, 'A running engine is no longer in the file; stopping it.');
-                await stopGroup(run.pid, this.stopGraceMs);
-                await this.db.ai.engine.deleteOne(run.id);
+                this.logger.warn({ engine: run.id, pid: run.pid }, 'A running engine is not in the settings (ai.engines). Left running: add it back to manage it, or stop its process.');
                 continue;
             }
             this.adopt(engine, run);
@@ -320,7 +386,7 @@ export class EngineModel {
         if (this.ticking) return;
         this.ticking = true;
         try {
-            for (const engine of this.file.engines) {
+            for (const engine of this.ai.engines) {
                 const runtime = this.runtimes.get(engine.id);
                 if (!runtime || runtime.pid === null || (runtime.status !== 'starting' && runtime.status !== 'running')) continue;
                 if (!isSameProcess(runtime.pid, runtime.startTime)) {
@@ -394,9 +460,10 @@ export class EngineModel {
             kind: engine.kind,
             managed: engine.command !== undefined,
             autoStart: engine.autoStart,
+            preset: engine.preset,
             status: runtime.status,
             elsewhere: runtime.elsewhere,
-            outdated: runtime.spec !== null && engine.command !== undefined && runtime.spec !== specHash(engineSpec(engine)),
+            outdated: runtime.spec !== null && engine.command !== undefined && runtime.spec !== this.runHash(engine),
             pid: runtime.pid,
             startedAt: runtime.startedAt,
             error: runtime.error,
@@ -407,33 +474,183 @@ export class EngineModel {
         };
     }
 
-    /** The engine's models: what it reports while running (named and tasked from the file), else what the file declares. */
+    /**
+     * The engine's models. A llama.cpp engine with a preset lists **every model of its preset**, on or off, with the
+     * router's state for those it serves, and then any model the router reports that the preset doesn't have. Any other
+     * engine lists what it reports while running, and nothing while it isn't: the models are the engine's own.
+     */
     private models(engine: EngineEntry, runtime: Runtime): EngineModelInfo[] {
-        const declared = new Map(engine.models.map((model) => [model.id, model]));
         const kindTask = ENGINE_KIND_INFO[engine.kind].task;
+
+        if (engine.preset) {
+            const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
+            const global = this.presets.get(engine.id)?.global ?? [];
+            const presetModels = this.presets.get(engine.id)?.models ?? [];
+            const list: EngineModelInfo[] = presetModels.map((model) => {
+                // The router serves only the models that are on.
+                const live = model.enabled ? reported.get(model.name) : undefined;
+                return {
+                    ref: `${engine.id}/${model.name}`,
+                    id: model.name,
+                    name: model.name,
+                    aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias),
+                    task: kindTask,
+                    state: live?.state ?? null,
+                    source: live ? ('engine' as const) : ('file' as const),
+                    enabled: model.enabled,
+                    loadOnStartup: loadsOnStartup(model, global)
+                };
+            });
+            for (const live of runtime.models ?? []) {
+                if (presetModels.some((model) => model.name === live.id)) continue;
+                list.push({
+                    ref: `${engine.id}/${live.id}`,
+                    id: live.id,
+                    name: live.id,
+                    aliases: live.aliases,
+                    task: live.task ?? kindTask,
+                    state: live.state,
+                    source: 'engine',
+                    enabled: null,
+                    loadOnStartup: null
+                });
+            }
+            return list;
+        }
+
         if (runtime.models !== null) {
             return runtime.models.map((model) => ({
                 ref: `${engine.id}/${model.id}`,
                 id: model.id,
-                name: declared.get(model.id)?.name ?? model.id,
-                task: declared.get(model.id)?.task ?? model.task ?? kindTask,
+                name: model.id,
+                aliases: model.aliases,
+                task: model.task ?? kindTask,
                 state: model.state,
-                source: 'engine' as const
+                source: 'engine' as const,
+                enabled: null,
+                loadOnStartup: null
             }));
         }
-        return engine.models.map((model) => ({
-            ref: `${engine.id}/${model.id}`,
-            id: model.id,
-            name: model.name ?? model.id,
-            task: model.task ?? kindTask,
-            state: null,
-            source: 'file' as const
-        }));
+        return [];
     }
 
-    /** The engine in the file, or `api.engine.notFound`. */
+    // llama.cpp presets.
+
+    /** An engine's preset (the models set up for llama.cpp's router), and the INI it writes. */
+    public async preset(id: string): Promise<LlamaPresetView> {
+        const engine = this.presetEngine(id);
+        const preset = this.presets.get(engine.id);
+        const content = { global: preset?.global ?? [], models: preset?.models ?? [] };
+        return {
+            engine: engine.id,
+            file: this.presetFile(engine.id),
+            modelDir: presetBase(engine),
+            ...structuredClone(content),
+            text: this.presetText(engine),
+            updatedAt: preset?.updatedAt ?? null
+        };
+    }
+
+    /**
+     * Saves an engine's preset and writes its INI. A running router keeps the preset it started with: `restart` says so.
+     * Files that aren't there (a model's, or a file setting's) are warnings here, not errors: a disk may be unmounted, and a
+     * model that is Off may wait. Starting the engine refuses them.
+     */
+    public async savePreset(id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> {
+        const engine = this.presetEngine(id);
+        const preset: LlamaPreset = { engine: engine.id, global: input.global, models: input.models, updatedAt: new Date() };
+        await this.db.ai.preset.replaceOne(preset);
+        this.presets.set(engine.id, structuredClone(preset));
+        const text = this.presetText(engine);
+        await this.writePreset(engine.id, text);
+
+        const warnings: EngineFileIssue[] = this.missingFiles(engine).map((ref) => ({ path: ref.path, message: `No such file: ${ref.file}`, level: 'warning' }));
+        const runtime = this.runtimes.get(engine.id);
+        const restart = this.isUp(engine.id) && runtime?.spec !== this.runHash(engine);
+        // Its models are now different: ask again.
+        if (runtime) runtime.modelsAt = 0;
+        this.logger.info({ engine: engine.id, models: input.models.length }, 'llama.cpp preset saved.');
+        return { success: true, text, warnings, restart };
+    }
+
+    /**
+     * Turns one model of the preset on or off (the On/Off button on its card), by name. Checked by the same rules as a
+     * save: turning one on can make its alias clash with another that is on (`api.engine.presetInvalid`).
+     */
+    public async setModelEnabled(id: string, name: string, enabled: boolean): Promise<LlamaModelToggled> {
+        const engine = this.presetEngine(id);
+        const preset = this.presets.get(engine.id);
+        const model = preset?.models.find((item) => item.name === name);
+        if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
+        const next = { global: preset.global, models: preset.models.map((item) => (item === model ? { ...item, enabled } : item)) };
+        const checked = LlamaPresetUpdateSchema.safeParse(next);
+        if (!checked.success) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason: checked.error.issues[0]?.message ?? '' } });
+        const saved = await this.savePreset(id, checked.data);
+        return { success: true, restart: saved.restart };
+    }
+
+    /**
+     * Turns one model's `load-on-startup` on or off (the Startup button on its card), by name: its own setting is switched
+     * On or Off, or added. The router reads it when it starts, so a running one needs a restart.
+     */
+    public async setModelStartup(id: string, name: string, loadOnStartup: boolean): Promise<LlamaModelToggled> {
+        const engine = this.presetEngine(id);
+        const preset = this.presets.get(engine.id);
+        const model = preset?.models.find((item) => item.name === name);
+        if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
+        const next = { global: preset.global, models: preset.models.map((item) => (item === model ? { ...item, params: withLoadOnStartup(item, preset.global, loadOnStartup) } : item)) };
+        const checked = LlamaPresetUpdateSchema.safeParse(next);
+        if (!checked.success) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason: checked.error.issues[0]?.message ?? '' } });
+        const saved = await this.savePreset(id, checked.data);
+        return { success: true, restart: saved.restart };
+    }
+
+    /** The preset's files (resolved) that don't exist. */
+    private missingFiles(engine: EngineEntry): ReturnType<typeof presetFiles> {
+        const preset = this.presets.get(engine.id);
+        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine));
+        return presetFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
+    }
+
+    /** The INI an engine's preset writes: every path made absolute (relative ones start from `modelDir`, or the model file's folder). */
+    private presetText(engine: EngineEntry): string {
+        const preset = this.presets.get(engine.id);
+        return presetIni(resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine)));
+    }
+
+    /** The engine, when it has a preset; `api.engine.noPreset` otherwise. */
+    private presetEngine(id: string): EngineEntry {
+        const engine = this.entry(id);
+        if (!engine.preset) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        return engine;
+    }
+
+    private presetFile(id: string): string {
+        return path.join(this.config.presetDir, `${id}.ini`);
+    }
+
+    private async writePreset(id: string, text: string): Promise<void> {
+        await fs.promises.mkdir(this.config.presetDir, { recursive: true });
+        const file = this.presetFile(id);
+        await fs.promises.writeFile(`${file}.tmp`, text);
+        await fs.promises.rename(`${file}.tmp`, file);
+    }
+
+    /** What an engine runs now, and the preset INI it reads (empty without a preset). */
+    private runSpec(engine: EngineEntry): { spec: ProcessSpec; text: string } {
+        const text = engine.preset ? this.presetText(engine) : '';
+        return { spec: engineSpec(engine, this.presetFile(engine.id)), text };
+    }
+
+    /** The hash of what an engine would run now: differs from a running one's when the file or its preset changed. */
+    private runHash(engine: EngineEntry): string {
+        const { spec, text } = this.runSpec(engine);
+        return specHash(spec, presetEffective(text));
+    }
+
+    /** The engine in the config, or `api.engine.notFound`. */
     private entry(id: string): EngineEntry {
-        const engine = this.file.engines.find((item) => item.id === id);
+        const engine = this.ai.engines.find((item) => item.id === id);
         if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
         return engine;
     }

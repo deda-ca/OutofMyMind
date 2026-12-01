@@ -97,6 +97,21 @@ function jsonLines(value: unknown, indent: string): string[] {
         .map((line, index) => (index === 0 ? line : `${indent}${line}`));
 }
 
+/** The value an example shows for a setting: its default, else its example, else an empty one. A list shows its example first: its default is empty. */
+function exampleValue(field: Setting): unknown {
+    if (field.kind === 'list') return field.example ?? field.default ?? [];
+    return field.default ?? field.example ?? '';
+}
+
+/** A list in the example: empty, with one item as a comment to copy (every field, with its default or an example). */
+function listLines(field: Setting, indent: string, comma: string): string[] {
+    const item = Object.fromEntries((field.fields ?? []).map((inner) => [inner.key, exampleValue(inner)]));
+    const body = JSON.stringify(item, null, 4)
+        .split('\n')
+        .map((line) => `${indent}    // ${line}`);
+    return [`${indent}${JSON.stringify(field.key)}: [`, `${indent}    // An item, to copy and change:`, ...body, `${indent}]${comma}`];
+}
+
 /** The lines of one section's settings at `indent`. */
 function sectionLines(fields: Setting[], indent: string, topLevel: boolean): string[] {
     const lines: string[] = [];
@@ -108,6 +123,8 @@ function sectionLines(fields: Setting[], indent: string, topLevel: boolean): str
         const comma = index < lastLive ? ',' : '';
         if (field.kind === 'section') {
             lines.push(`${indent}${JSON.stringify(field.key)}: {`, ...sectionLines(field.fields!, `${indent}    `, false), `${indent}}${comma}`);
+        } else if (field.kind === 'list') {
+            lines.push(...listLines(field, indent, comma));
         } else if (field.default !== undefined) {
             const value = jsonLines(field.default, indent);
             value[value.length - 1] += comma;

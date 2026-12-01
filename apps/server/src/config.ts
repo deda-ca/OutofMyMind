@@ -9,6 +9,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
+import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 
 /** The host name used when `domain` isn't set. */
 const DEFAULT_DOMAIN = 'localhost';
@@ -215,25 +216,26 @@ const BackupSchema = z
     })
     .strict();
 
-const EnginesSchema = z
+/**
+ * The AI engines and models (docs/engines.md). Saving this section in the config editor applies it at once: the engines
+ * are read again without a restart (the rest of the file applies at the next start).
+ */
+export const AiSchema = z
     .object({
-        file: Text.optional().meta({
-            description: "The engines file: the AI engines Jarvis starts and talks to (docs/engines.md). Relative: from the config file's folder. Default: <dataDir>/engines.jsonc.",
-            example: './engines.jsonc'
-        }),
         stopOnExit: Bool.optional().meta({
             description:
-                'Stop the engines when Jarvis stops (a shutdown or Restart server). A crash never stops them, and the next start takes them back. Default: off in development (so a code reload leaves models loaded), on otherwise.',
+                'Stop the engines when Jarvis stops (a shutdown or Restart server). A crash never stops them, and the next start takes them back. Default: off in development (so a code reload leaves models loaded), on otherwise. Applies at the next start.',
             example: true
-        })
+        }),
+        defaultModel: ModelRefSchema.optional().meta({ kind: 'text', description: 'The model a new conversation uses: engine/model.', example: 'llama/Qwen3.6-35B-A3B' }),
+        voice: VoiceSettingsSchema.prefault({}).meta({ description: 'Which audio models Jarvis listens and speaks with.' }),
+        engines: z.array(EngineEntrySchema).max(50).default([]).meta({ description: 'The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.' })
     })
-    .strict();
+    .strict()
+    .superRefine(checkAiRules);
 
-const AiSchema = z
-    .object({
-        engines: EnginesSchema.prefault({}).meta({ description: 'The AI engines (llama.cpp, Basalt, audio.cpp, …).' })
-    })
-    .strict();
+/** The `ai` section as validated, with every default applied. */
+export type AiSettings = z.infer<typeof AiSchema>;
 
 /**
  * The config file: JSON (JSONC, with comments and trailing commas). Its shape is the configuration (see `Config`),
@@ -370,10 +372,10 @@ const DATA_PATHS = {
     tls: 'tls/server',
     /** The backup zips, unless `backup.dir` is set. */
     backups: 'backups',
-    /** The engines file, unless `ai.engines.file` is set (docs/engines.md). */
-    engines: 'engines.jsonc',
     /** The engines' output, one log file each (docs/engines.md). */
-    engineLogs: 'logs/engines'
+    engineLogs: 'logs/engines',
+    /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
+    engineFiles: 'engines'
 } as const;
 
 /** The minimum length of the key encryption secret. */
@@ -578,11 +580,13 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         }),
         restart: e.restart,
         ai: Object.freeze({
-            engines: Object.freeze({
-                file: e.ai.engines.file ? fromBase(e.ai.engines.file) : path.join(dataDir, DATA_PATHS.engines),
-                logDir: path.join(dataDir, DATA_PATHS.engineLogs),
-                stopOnExit: e.ai.engines.stopOnExit ?? e.env !== 'development'
-            })
+            stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
+            defaultModel: e.ai.defaultModel,
+            voice: Object.freeze({ ...e.ai.voice }),
+            /** The engines as the file says now. They are read again when the file is saved in the config editor (Reload on AI → Engines). */
+            engines: e.ai.engines,
+            logDir: path.join(dataDir, DATA_PATHS.engineLogs),
+            presetDir: path.join(dataDir, DATA_PATHS.engineFiles)
         })
     });
 }

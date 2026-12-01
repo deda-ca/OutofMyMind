@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import type { ConfigIssue, ConfigSetting } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
@@ -184,7 +184,32 @@ async function check() {
 
 onBeforeRouteLeave(() => !edited.value || window.confirm(t('system.config.leaveConfirm')));
 
-onMounted(() => void load(false));
+// A link from elsewhere (an engine's Settings button) opens the page at a setting: `?focus=ai.engines[1]`. Its card and
+// sections are opened, it is scrolled into view, and it is outlined for a moment so the eye finds it.
+const route = useRoute();
+const FLASH_MS = 2200;
+
+async function focusFromRoute() {
+    const focus = route.query.focus;
+    if (typeof focus !== 'string' || focus === '' || settings.value.length === 0) return;
+    tab.value = 'settings';
+    openAround(focus);
+    await nextTick();
+    const element = document.getElementById(`cfg-${focus}`);
+    if (!element) return;
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    element.style.outline = '3px solid var(--bs-primary, #0d6efd)';
+    element.style.outlineOffset = '3px';
+    setTimeout(() => {
+        element.style.outline = '';
+        element.style.outlineOffset = '';
+    }, FLASH_MS);
+}
+
+onMounted(async () => {
+    await load(false);
+    await focusFromRoute();
+});
 onBeforeUnmount(() => {
     clearTimeout(timer);
     clearTimeout(validTimer);

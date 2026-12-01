@@ -126,14 +126,44 @@
 
     // AI engines and models (docs/engines.md).
     "ai": {
-        // The AI engines (llama.cpp, Basalt, audio.cpp, …).
-        "engines": {
-            // The engines file: the AI engines Jarvis starts and talks to (docs/engines.md). Relative: from the config
-            // file's folder. Default: <dataDir>/engines.jsonc.
-            // "file": "./engines.jsonc"
-            // Stop the engines when Jarvis stops (a shutdown or Restart server). A crash never stops them, and the next
-            // start takes them back. Default: off in development (so a code reload leaves models loaded), on otherwise.
-            // "stopOnExit": true
-        }
+        // Stop the engines when Jarvis stops (a shutdown or Restart server). A crash never stops them, and the next
+        // start takes them back. Default: off in development (so a code reload leaves models loaded), on otherwise.
+        // Applies at the next start.
+        // "stopOnExit": true
+        // The model a new conversation uses: engine/model.
+        // "defaultModel": "llama/Qwen3.6-35B-A3B"
+        // Which audio models Jarvis listens and speaks with.
+        "voice": {
+            // The speech-to-text model: engine/model.
+            // "stt": "audio/Qwen3-ASR"
+            // The text-to-speech model: engine/model.
+            // "tts": "audio/Qwen3-TTS"
+            // Added as is to every speech request: language, an instruction, a voice preset, a reference voice.
+            "ttsOptions": {}
+        },
+        // The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.
+        "engines": [
+            // An item, to copy and change:
+            // {
+            //     "id": "llama",
+            //     "name": "llama.cpp",
+            //     "kind": "llamacpp",
+            //     "url": "http://127.0.0.1:5550",
+            //     "command": "/opt/llama.cpp/build/bin/llama-server",
+            //     "args": [],
+            //     "cwd": "/opt/llama.cpp",
+            //     "modelDir": "/home/me/models",
+            //     "env": {},
+            //     "apiKey": "${LLAMA_API_KEY}",
+            //     "apis": [
+            //         "openai",
+            //         "anthropic"
+            //     ],
+            //     "gateway": true,
+            //     "preset": false,
+            //     "autoStart": false,
+            //     "startTimeout": "5min"
+            // }
+        ]
     }
 }

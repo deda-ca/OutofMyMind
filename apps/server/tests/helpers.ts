@@ -52,7 +52,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         close: async () => {
             await new Promise((resolve) => listener.close(resolve));
             server.model.auth.stop();
-            // The test env stops the engines (ai.engines.stopOnExit is on outside development).
+            // The test env stops the engines (ai.stopOnExit is on outside development).
             await server.model.engine.stop();
             server.removeProcessErrorHandlers?.();
             await server.db.disconnect();

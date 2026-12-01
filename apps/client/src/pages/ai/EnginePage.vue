@@ -58,7 +58,10 @@ onUnmounted(() => {
 <template>
     <PageHeader :title="t('menu.item.engine')" :icon="ICONS.engine">
         <span v-if="reloaded" class="fg-success text-sm" role="status">{{ t('ai.engine.reloaded') }}</span>
-        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="reloading" @click="reload">
+        <RouterLink :to="{ name: 'system-config', query: { focus: 'ai.engines' } }" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('ai.engine.editAllTitle')">
+            <i class="fa-solid fa-gear me-1" aria-hidden="true"></i>{{ t('ai.engine.editAll') }}
+        </RouterLink>
+        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="reloading" :title="t('ai.engine.reloadTitle')" @click="reload">
             <i class="fa-solid fa-file-arrow-up me-1" :class="{ 'fa-fade': reloading }" aria-hidden="true"></i>{{ t('ai.engine.reload') }}
         </button>
     </PageHeader>
@@ -81,11 +84,10 @@ onUnmounted(() => {
             <div v-if="view.issues.some((issue) => issue.level === 'error')" class="mt-1 text-sm">{{ t('ai.engine.issuesKept') }}</div>
         </div>
 
-        <p v-if="!view.exists" class="fg-2">{{ t('ai.engine.noFile', { file: view.file }) }}</p>
-        <p v-else-if="view.engines.length === 0" class="fg-2">{{ t('ai.engine.noEngines') }}</p>
+        <p v-if="view.engines.length === 0" class="fg-2">{{ t('ai.engine.noEngines') }}</p>
 
         <div class="d-grid gap-3">
-            <EngineCard v-for="engine in view.engines" :key="engine.id" :engine="engine" @changed="load" />
+            <EngineCard v-for="(engine, index) in view.engines" :key="engine.id" :engine="engine" :index="index" @changed="load" />
         </div>
     </template>
 </template>

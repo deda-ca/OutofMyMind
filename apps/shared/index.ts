@@ -24,3 +24,4 @@ export const LOG_MODULES = ['Server', 'Routes', 'System', 'Auth', 'DB', 'Backup'
 
 /** One of `LOG_MODULES`. */
 export type LogModule = (typeof LOG_MODULES)[number];
+export * from './src/preset.ts';

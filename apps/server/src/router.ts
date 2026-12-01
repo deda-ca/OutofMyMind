@@ -13,6 +13,9 @@ import {
     EngineIdParamSchema,
     EngineLogQuerySchema,
     IdParamSchema,
+    LlamaModelEnabledSchema,
+    LlamaModelStartupSchema,
+    LlamaPresetUpdateSchema,
     LogQuerySchema,
     LogStreamQuerySchema
 } from './types/index.ts';
@@ -88,6 +91,10 @@ export class Routes {
         authed.post('/ai/engine/:id/start', this.engine.start);
         authed.post('/ai/engine/:id/stop', this.engine.stop);
         authed.get('/ai/engine/:id/log', this.engine.log);
+        authed.get('/ai/engine/:id/preset', this.engine.preset);
+        authed.put('/ai/engine/:id/preset', this.engine.savePreset);
+        authed.post('/ai/engine/:id/preset/enabled', this.engine.setModelEnabled);
+        authed.post('/ai/engine/:id/preset/startup', this.engine.setModelStartup);
 
         return router;
     }
@@ -171,6 +178,29 @@ export class Routes {
         log: async (request: Request, response: Response): Promise<void> => {
             const { after } = EngineLogQuerySchema.parse(request.query);
             response.json(await this.model.engine.log(EngineIdParamSchema.parse(request.params.id), after));
+        },
+
+        /** GET /ai/engine/:id/preset: a llama.cpp engine's models (its router preset), and the INI it writes. */
+        preset: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.preset(EngineIdParamSchema.parse(request.params.id)));
+        },
+
+        /** POST /ai/engine/:id/preset/enabled: `{ name, enabled }`. Turns one model of the preset on or off. */
+        setModelEnabled: async (request: Request, response: Response): Promise<void> => {
+            const { name, enabled } = LlamaModelEnabledSchema.parse(request.body);
+            response.json(await this.model.engine.setModelEnabled(EngineIdParamSchema.parse(request.params.id), name, enabled));
+        },
+
+        /** POST /ai/engine/:id/preset/startup: `{ name, loadOnStartup }`. Loads one model of the preset when the router starts, or not. */
+        setModelStartup: async (request: Request, response: Response): Promise<void> => {
+            const { name, loadOnStartup } = LlamaModelStartupSchema.parse(request.body);
+            response.json(await this.model.engine.setModelStartup(EngineIdParamSchema.parse(request.params.id), name, loadOnStartup));
+        },
+
+        /** PUT /ai/engine/:id/preset: `{ global, models }`. Saves them and writes the INI. */
+        savePreset: async (request: Request, response: Response): Promise<void> => {
+            const id = EngineIdParamSchema.parse(request.params.id);
+            response.json(await this.model.engine.savePreset(id, LlamaPresetUpdateSchema.parse(request.body)));
         }
     };
 

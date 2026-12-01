@@ -23,21 +23,28 @@ async function freePort(): Promise<number> {
     return port;
 }
 
-/** A server whose data folder has an engines file with one fake engine on `port`. */
+/** The engines of the tests: a fake one that runs, and a llama.cpp one with a preset (never started). */
+const engines = (port: number) => [
+    { id: 'fake', name: 'Fake', kind: 'basalt', url: `http://127.0.0.1:${port}`, command: process.execPath, args: [FAKE, '--port', String(port)] },
+    { id: 'llama', name: 'llama.cpp', kind: 'llamacpp', url: 'http://127.0.0.1:1', command: '/l/llama-server', preset: true }
+];
+
+/** A server whose config has those engines in its `ai` section. */
 async function setup(port: number): Promise<void> {
-    t = await startTestServer();
-    fs.writeFileSync(
-        path.join(t.dir, 'engines.jsonc'),
-        JSON.stringify({ engines: [{ id: 'fake', name: 'Fake', kind: 'basalt', url: `http://127.0.0.1:${port}`, command: process.execPath, args: [FAKE, '--port', String(port)] }] })
-    );
-    await t.server.model.engine.reload();
+    t = await startTestServer({ ai: { engines: engines(port) } });
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
     const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
     jwt = ((await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string }).jwt;
 }
 
-const call = (route: string, init: { method?: string; token?: boolean } = {}) =>
-    fetch(`${t.url}/ai/engine${route}`, { method: init.method ?? 'GET', headers: init.token === false ? {} : { authorization: `Bearer ${jwt}` } });
+const send = (url: string, init: { method?: string; body?: unknown; token?: boolean } = {}) =>
+    fetch(url, {
+        method: init.method ?? 'GET',
+        headers: { ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(init.token === false ? {} : { authorization: `Bearer ${jwt}` }) },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body)
+    });
+
+const call = (route: string, init: { method?: string; body?: unknown; token?: boolean } = {}) => send(`${t.url}/ai/engine${route}`, init);
 
 describe('/ai/engine', () => {
     it('needs the access token', async () => {
@@ -47,7 +54,10 @@ describe('/ai/engine', () => {
             ['/reload', 'POST'],
             ['/fake/start', 'POST'],
             ['/fake/stop', 'POST'],
-            ['/fake/log', 'GET']
+            ['/fake/log', 'GET'],
+            ['/llama/preset', 'GET'],
+            ['/llama/preset', 'PUT'],
+            ['/llama/preset/enabled', 'POST']
         ] as const) {
             expect((await call(route, { method, token: false })).status).toBe(401);
         }
@@ -56,10 +66,10 @@ describe('/ai/engine', () => {
     it('lists, starts, reads the log of, and stops an engine', async () => {
         const port = await freePort();
         await setup(port);
-        const list = (await (await call('')).json()) as { exists: boolean; file: string; engines: { id: string; status: string; urls: { openai: string } }[] };
-        expect(list.exists).toBe(true);
-        expect(list.file).toBe(path.join(t.dir, 'engines.jsonc'));
-        expect(list.engines).toMatchObject([{ id: 'fake', status: 'stopped', urls: { openai: `http://127.0.0.1:${port}/v1` } }]);
+        const list = (await (await call('')).json()) as { file: string; issues: unknown[]; engines: { id: string; status: string; urls: { openai: string } }[] };
+        expect(list.file).toBe(t.configFile);
+        expect(list.issues).toEqual([]);
+        expect(list.engines[0]).toMatchObject({ id: 'fake', status: 'stopped', urls: { openai: `http://127.0.0.1:${port}/v1` } });
 
         expect((await call('/fake/start', { method: 'POST' })).status).toBe(200);
         const again = await call('/fake/start', { method: 'POST' });
@@ -83,16 +93,80 @@ describe('/ai/engine', () => {
         expect(((await (await call('')).json()) as { engines: { status: string }[] }).engines[0]!.status).toBe('stopped');
     });
 
-    it('answers 404 for an unknown engine, and reloads the file', async () => {
+    it('answers 404 for an unknown engine, and reads the config again on reload', async () => {
         await setup(await freePort());
         const missing = await call('/nope/start', { method: 'POST' });
         expect(missing.status).toBe(404);
         expect(((await missing.json()) as { key: string }).key).toBe('api.engine.notFound');
         expect((await call('/Not%20A%20Slug/log')).status).toBe(400);
 
-        fs.writeFileSync(path.join(t.dir, 'engines.jsonc'), '{ "engines": [], "defaultModel": "nope/x" }');
+        const settings = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(t.configFile, JSON.stringify({ ...settings, ai: { engines: [], defaultModel: 'nope/x' } }));
         const reload = (await (await call('/reload', { method: 'POST' })).json()) as { success: boolean; issues: { path: string; level: string }[] };
-        expect(reload).toEqual({ success: true, issues: [{ path: 'defaultModel', message: 'No engine "nope" in this file', level: 'warning' }] });
+        expect(reload).toEqual({ success: true, issues: [{ path: 'ai.defaultModel', message: 'No engine "nope" in ai.engines', level: 'warning' }] });
         expect(((await (await call('')).json()) as { engines: unknown[] }).engines).toEqual([]);
+    });
+
+    it('reads the engines again at once when the config is saved in the config editor', async () => {
+        const port = await freePort();
+        await setup(port);
+        const view = (await (await send(`${t.url}/system/config`)).json()) as { text: string; version: string };
+        const settings = JSON.parse(view.text) as { ai: { engines: unknown[] } };
+        settings.ai.engines.push({ id: 'added', name: 'Added', kind: 'openai', url: 'http://127.0.0.1:2' });
+        const saved = await send(`${t.url}/system/config`, { method: 'PUT', body: { text: JSON.stringify(settings, null, 4), version: view.version } });
+        expect(saved.status).toBe(200);
+
+        // The save answers first; the engines follow within moments.
+        const deadline = Date.now() + 5000;
+        let ids: string[] = [];
+        while (!ids.includes('added') && Date.now() < deadline) {
+            ids = ((await (await call('')).json()) as { engines: { id: string }[] }).engines.map((engine) => engine.id);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        expect(ids).toEqual(['fake', 'llama', 'added']);
+    });
+
+    it("reads and saves a llama.cpp engine's preset: name and alias apart, a header kept in place", async () => {
+        await setup(await freePort());
+        const empty = (await (await call('/llama/preset')).json()) as { file: string; models: unknown[]; text: string };
+        expect(empty).toMatchObject({ file: path.join(t.dir, 'engines/llama.ini'), models: [] });
+
+        const model = { name: ' Qwen3.6 ', alias: ' fast ', model: '/m/q.gguf', mmproj: '', notes: '', enabled: true, params: [{ key: '', value: 'Context', enabled: true, header: true }] };
+        const body = { global: [{ key: '--ctx-size', value: ' 8192 ', enabled: true }], models: [model] };
+        const saved = await call('/llama/preset', { method: 'PUT', body });
+        expect(saved.status).toBe(200);
+        const result = (await saved.json()) as { text: string; warnings: { path: string }[]; restart: boolean };
+        expect(result.text).toContain('[*]\nctx-size = 8192\n\n[Qwen3.6]\nmodel = /m/q.gguf\nalias = fast\n## Context');
+        expect(result.warnings.map((warning) => warning.path)).toEqual(['models[0].model']);
+        expect(fs.readFileSync(path.join(t.dir, 'engines/llama.ini'), 'utf8')).toBe(result.text);
+        const read = (await (await call('/llama/preset')).json()) as { global: unknown[]; models: { name: string; alias: string }[] };
+        expect(read.global).toEqual([{ key: 'ctx-size', value: '8192', enabled: true }]);
+        expect(read.models.map((item) => [item.name, item.alias])).toEqual([['Qwen3.6', 'fast']]);
+
+        const bad = await call('/llama/preset', { method: 'PUT', body: { global: [], models: [{ ...model, name: 'a]b' }] } });
+        expect(bad.status).toBe(400);
+        const noPreset = await call('/fake/preset');
+        expect(noPreset.status).toBe(409);
+        expect(((await noPreset.json()) as { key: string }).key).toBe('api.engine.noPreset');
+    });
+
+    it('turns a preset model on and off, and refuses an alias clash with the key of the rule', async () => {
+        await setup(await freePort());
+        const model = (name: string, enabled: boolean) => ({ name, alias: 'Qwen', model: '/m/q.gguf', mmproj: '', notes: '', enabled, params: [] });
+        await call('/llama/preset', { method: 'PUT', body: { global: [], models: [model('Qwen-a', true), model('Qwen-b', false)] } });
+
+        const clash = await call('/llama/preset/enabled', { method: 'POST', body: { name: 'Qwen-b', enabled: true } });
+        expect(clash.status).toBe(409);
+        expect(((await clash.json()) as { key: string }).key).toBe('api.engine.presetInvalid');
+
+        expect(await (await call('/llama/preset/enabled', { method: 'POST', body: { name: 'Qwen-a', enabled: false } })).json()).toEqual({ success: true, restart: false });
+        expect(await (await call('/llama/preset/enabled', { method: 'POST', body: { name: 'Qwen-b', enabled: true } })).json()).toEqual({ success: true, restart: false });
+        const models = ((await (await call('')).json()) as { engines: { id: string; models: { id: string; enabled: boolean | null }[] }[] }).engines.find((engine) => engine.id === 'llama')!.models;
+        expect(models.map((item) => [item.id, item.enabled])).toEqual([
+            ['Qwen-a', false],
+            ['Qwen-b', true]
+        ]);
+        expect((await call('/llama/preset/enabled', { method: 'POST', body: { name: 'nope', enabled: true } })).status).toBe(404);
+        expect((await call('/llama/preset/enabled', { method: 'POST', body: { name: 'Qwen-a' } })).status).toBe(400);
     });
 });

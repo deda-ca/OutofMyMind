@@ -52,7 +52,7 @@ const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('the file', () => {
     it('is created, with nothing in it, when there is none', () => {
-        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [] } });
+        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [] } });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
 

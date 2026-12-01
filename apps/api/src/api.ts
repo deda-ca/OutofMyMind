@@ -16,6 +16,10 @@ import {
     type EngineLogView,
     type EngineReloaded,
     type Id,
+    type LlamaModelToggled,
+    type LlamaPresetSaved,
+    type LlamaPresetUpdate,
+    type LlamaPresetView,
     type RestartStarted,
     type MaintenanceView,
     type PasswordChange,
@@ -266,12 +270,22 @@ export default class ApiClient {
         list: (): Promise<EngineListView> => this.fetch<EngineListView>('GET', '/ai/engine'),
         /** Reads the engines file again. Invalid: the issues say why, and the engines stay as they were. */
         reload: (): Promise<EngineReloaded> => this.fetch<EngineReloaded>('POST', '/ai/engine/reload'),
-        /** Starts an engine; it is `starting` until it answers. `409 api.engine.portInUse`, `api.engine.alreadyRunning`, … */
+        /** Starts an engine; it is `starting` until it answers. `409 api.engine.portInUse`, `api.engine.alreadyRunning`, `422 api.engine.missingFiles`, … */
         start: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/start`),
         /** Stops an engine; resolves once it has exited. */
         stop: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/stop`),
         /** The engine's output from `after` on; without it, its end. */
-        log: (id: string, after?: number): Promise<EngineLogView> => this.fetch<EngineLogView>('GET', `/ai/engine/${encodeURIComponent(id)}/log`, undefined, { query: definedOnly({ after }) })
+        log: (id: string, after?: number): Promise<EngineLogView> => this.fetch<EngineLogView>('GET', `/ai/engine/${encodeURIComponent(id)}/log`, undefined, { query: definedOnly({ after }) }),
+        /** A llama.cpp engine's models (its router preset) and the INI they make. `409 api.engine.noPreset` without `"preset": true`. */
+        preset: (id: string): Promise<LlamaPresetView> => this.fetch<LlamaPresetView>('GET', `/ai/engine/${encodeURIComponent(id)}/preset`),
+        /** Turns one model of a llama.cpp preset on or off, by name. `409 api.engine.presetInvalid` when it would clash with another model that is on. */
+        setModelEnabled: (id: string, name: string, enabled: boolean): Promise<LlamaModelToggled> =>
+            this.fetch<LlamaModelToggled>('POST', `/ai/engine/${encodeURIComponent(id)}/preset/enabled`, { name, enabled }),
+        /** Loads one model of a llama.cpp preset when the router starts, or not (its `load-on-startup` setting), by name. */
+        setModelStartup: (id: string, name: string, loadOnStartup: boolean): Promise<LlamaModelToggled> =>
+            this.fetch<LlamaModelToggled>('POST', `/ai/engine/${encodeURIComponent(id)}/preset/startup`, { name, loadOnStartup }),
+        /** Saves a llama.cpp engine's models and writes the INI. A running engine needs a restart to use them (`restart`). */
+        savePreset: (id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> => this.fetch<LlamaPresetSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}/preset`, input)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

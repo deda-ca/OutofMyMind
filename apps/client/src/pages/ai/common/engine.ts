@@ -60,6 +60,18 @@ export function appendLog(shown: string, read: EngineLogView, keep = LOG_KEEP_CH
     return newline < 0 ? cut : cut.slice(newline + 1);
 }
 
+export type LogLevel = 'error' | 'warn' | null;
+
+/** The log split into lines, each with its level: llama.cpp's letter after the timestamp (E, W; I is plain). A line without one takes the previous line's level. */
+export function logLines(text: string): { text: string; level: LogLevel }[] {
+    let level: LogLevel = null;
+    return text.split('\n').map((line, i, all) => {
+        const letter = /^(?:\[\d+\]\s+)?[\d.]+\s+([A-Z])\s/.exec(line)?.[1];
+        if (letter) level = letter === 'E' ? 'error' : letter === 'W' ? 'warn' : null;
+        return { text: i < all.length - 1 ? line + '\n' : line, level };
+    });
+}
+
 /** How long an engine has run, as hours and minutes (days when long), or null when it isn't running. */
 export function runningFor(startedAt: string | null, now: number = Date.now()): { days: number; hours: number; minutes: number } | null {
     if (!startedAt) return null;

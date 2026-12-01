@@ -1,19 +1,20 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import z from 'zod';
+import { PRESET_PATH_KEYS, isModelRelative, type PresetData, type PresetModel, type PresetParam } from '@jarvis/shared';
 
-import { formatPath, readConfigFile } from '../config.ts';
-import { EnginesFileSchema, type EngineApi, type EngineEntry, type EngineFileIssue, type EngineKind, type EngineUrls, type EnginesFile, type ModelTask } from '../types/index.ts';
+import { AiSchema, formatPath, readConfigFile, type AiSettings } from '../config.ts';
+import type { EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
 import type { ProcessSpec } from './process.ts';
 
-// The engines file and the engine kinds (docs/engines.md): plain functions, kept apart from the model so they are easy to test.
+// The engine settings and the engine kinds (docs/engines.md): plain functions, kept apart from the model so they are easy to test.
 
 /** What a kind says about an engine. Jarvis never builds arguments from it. */
 export interface EngineKindInfo {
     /** The dialects it serves, unless the engine's `apis` says otherwise. */
     apis: EngineApi[];
-    /** What its models are for, unless declared or reported: chat engines chat; audio.cpp's models each say. */
+    /** What its models are for, unless the engine reports it: chat engines chat; audio.cpp's models each say. */
     task: ModelTask | null;
     /** What answers 200 once it is up. */
     healthPath: string;
@@ -26,36 +27,36 @@ export const ENGINE_KIND_INFO: Record<EngineKind, EngineKindInfo> = {
     audiocpp: { apis: ['openai'], task: null, healthPath: '/health' }
 };
 
-/** An empty engines file. */
-export const NO_ENGINES: EnginesFile = Object.freeze({ engines: [] }) as EnginesFile;
-
-/** What reading the engines file gives. */
-export interface EnginesFileRead {
-    /** False when there is no file (no engines, no issue). */
-    exists: boolean;
-    /** The engines; null when the file is invalid (its issues say why). */
-    data: EnginesFile | null;
+/** What reading the `ai` section of the config file gives. */
+export interface AiSettingsRead {
+    /** The settings; null when the file or the section is invalid (its issues say why). */
+    data: AiSettings | null;
     issues: EngineFileIssue[];
 }
 
 /**
- * Reads the engines file: JSONC, `${NAME}` replaced from the environment (as in the config file), checked by its
- * schema. Never throws: a file that can't be read or isn't valid gives `data: null` and its issues. A missing file is
- * no engines.
+ * Reads the `ai` section of the config file again, as the engines are when Reload is pressed or the config editor saves:
+ * JSONC, `${NAME}` replaced from the environment, and checked by the section's schema. Never throws: a file that can't be
+ * read or a section that isn't valid gives `data: null` and its issues, and the caller keeps what it had. A file with no
+ * `ai` section is no engines.
  */
-export function readEnginesFile(file: string, env: NodeJS.ProcessEnv = process.env): EnginesFileRead {
-    if (!fs.existsSync(file)) return { exists: false, data: NO_ENGINES, issues: [] };
+export function readAiSettings(file: string, env: NodeJS.ProcessEnv = process.env): AiSettingsRead {
     let settings: Record<string, unknown>;
     try {
         settings = readConfigFile(file, env);
     } catch (error) {
-        return { exists: true, data: null, issues: [{ path: '', message: (error as Error).message, level: 'error' }] };
+        return { data: null, issues: [{ path: '', message: (error as Error).message, level: 'error' }] };
     }
-    const parsed = EnginesFileSchema.safeParse(settings);
+    const parsed = AiSchema.safeParse(settings.ai ?? {});
     if (!parsed.success) {
-        return { exists: true, data: null, issues: parsed.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issueMessage(issue), level: 'error' })) };
+        return { data: null, issues: parsed.error.issues.map((issue) => ({ path: aiPath(issue.path), message: issueMessage(issue), level: 'error' })) };
     }
-    return { exists: true, data: parsed.data, issues: checkEngines(parsed.data) };
+    return { data: parsed.data, issues: checkAi(parsed.data) };
+}
+
+/** A path in the `ai` section, as it is in the config file: `ai.engines[0].url`. */
+function aiPath(path: readonly PropertyKey[]): string {
+    return path.length === 0 ? 'ai' : `ai.${formatPath(path)}`;
 }
 
 /** An issue's message; an unknown key names the keys. */
@@ -63,20 +64,20 @@ function issueMessage(issue: z.core.$ZodIssue): string {
     return issue.code === 'unrecognized_keys' ? `Unknown ${issue.keys.length === 1 ? 'key' : 'keys'}: ${issue.keys.join(', ')}` : issue.message;
 }
 
-/** The warnings in a valid file: references to engines that aren't there, a port in `url` that `args` doesn't mention. */
-export function checkEngines(file: EnginesFile): EngineFileIssue[] {
+/** The warnings in valid settings: references to engines that aren't there, a port in `url` that `args` doesn't mention. */
+export function checkAi(ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines'>): EngineFileIssue[] {
     const issues: EngineFileIssue[] = [];
-    const ids = new Set(file.engines.map((engine) => engine.id));
+    const ids = new Set(ai.engines.map((engine) => engine.id));
     const checkRef = (ref: string | undefined, where: string) => {
-        if (ref !== undefined && !ids.has(splitModelRef(ref).engine)) issues.push({ path: where, message: `No engine "${splitModelRef(ref).engine}" in this file`, level: 'warning' });
+        if (ref !== undefined && !ids.has(splitModelRef(ref).engine)) issues.push({ path: where, message: `No engine "${splitModelRef(ref).engine}" in ai.engines`, level: 'warning' });
     };
-    checkRef(file.defaultModel, 'defaultModel');
-    checkRef(file.voice?.stt, 'voice.stt');
-    checkRef(file.voice?.tts, 'voice.tts');
-    file.engines.forEach((engine, index) => {
+    checkRef(ai.defaultModel, 'ai.defaultModel');
+    checkRef(ai.voice.stt, 'ai.voice.stt');
+    checkRef(ai.voice.tts, 'ai.voice.tts');
+    ai.engines.forEach((engine, index) => {
         const port = new URL(engine.url).port;
         if (engine.command && port && engine.args.length > 0 && !engine.args.some((arg) => arg === port || arg.endsWith(`:${port}`) || arg.endsWith(`=${port}`))) {
-            issues.push({ path: `engines[${index}].url`, message: `Port ${port} isn't in args: check the engine listens there`, level: 'warning' });
+            issues.push({ path: `ai.engines[${index}].url`, message: `Port ${port} isn't in args: check the engine listens there`, level: 'warning' });
         }
     });
     return issues;
@@ -98,19 +99,138 @@ export function engineUrls(base: string, apis: readonly EngineApi[]): EngineUrls
     return { openai: `${base}/v1`, anthropic: apis.includes('anthropic') ? base : null };
 }
 
-/** What to run for a managed engine. The working folder defaults to the command's folder when the command is a path. */
-export function engineSpec(engine: EngineEntry): ProcessSpec {
+/**
+ * What to run for a managed engine. The working folder defaults to the command's folder when the command is a path. An
+ * engine with a preset gets `--models-preset <presetFile>` after its own arguments.
+ */
+export function engineSpec(engine: EngineEntry, presetFile?: string): ProcessSpec {
     const command = engine.command!;
     const cwd = engine.cwd ?? (path.isAbsolute(command) ? path.dirname(command) : undefined);
-    return { command, args: engine.args, cwd, env: engine.env };
+    const args = engine.preset && presetFile ? [...engine.args, '--models-preset', presetFile] : engine.args;
+    return { command, args, cwd, env: engine.env };
 }
 
-/** A hash of what an engine runs, to tell when the file has changed under a running engine. */
-export function specHash(spec: ProcessSpec): string {
+// llama.cpp preset paths (docs/engines.md, Paths). The preset keeps paths as typed; the INI gets them absolute.
+
+/**
+ * The folder a preset's relative paths start from: the engine's `modelDir`, else the folder it runs in (what llama.cpp
+ * itself would resolve them against).
+ */
+export function presetBase(engine: EngineEntry): string {
+    return engine.modelDir ?? engineSpec(engine).cwd ?? process.cwd();
+}
+
+/** A path as typed, made absolute: `~/` is the home folder, and anything else relative starts from `base`. */
+function absolute(value: string, base: string): string {
+    if (value.startsWith('~/')) return path.join(os.homedir(), value.slice(2));
+    return path.resolve(base, value);
+}
+
+/**
+ * A setting's value with its path made absolute, when it is a file setting (`mmproj`, `model-draft`, …). `./` and `../`
+ * start from the model file's folder (`modelFolder`); anything else relative from `base`. Any other setting is unchanged.
+ */
+function resolveParam(param: PresetParam, base: string, modelFolder: string): PresetParam {
+    if (param.header || !PRESET_PATH_KEYS.has(param.key) || param.value === '') return param;
+    return { ...param, value: isModelRelative(param.value) ? path.resolve(modelFolder, param.value) : absolute(param.value, base) };
+}
+
+/**
+ * A preset with every path absolute, as the INI is written: a model's file from `base`, its file settings (`./x`) from
+ * the model file's folder. Shared settings have no model file, so their `./` starts from `base` too.
+ */
+export function resolvePresetPaths<T extends PresetData>(preset: T, base: string): T {
+    return {
+        ...preset,
+        global: preset.global.map((param) => resolveParam(param, base, base)),
+        models: preset.models.map((model) => {
+            const file = model.model === '' ? '' : absolute(model.model, base);
+            return {
+                ...model,
+                model: file,
+                mmproj: model.mmproj === '' ? '' : absolute(model.mmproj, base),
+                params: model.params.map((param) => resolveParam(param, base, path.dirname(file || base)))
+            };
+        })
+    };
+}
+
+/** A file a preset names, where (`models[0].params[3].value`), and whether llama.cpp would read it (its model and its setting are On). */
+export interface PresetFileRef {
+    path: string;
+    /** The model's name; null for a shared setting. */
+    model: string | null;
+    file: string;
+    used: boolean;
+}
+
+/** The files a preset (already resolved) names: each model's .gguf, and every file setting. */
+export function presetFiles(preset: PresetData): PresetFileRef[] {
+    const refs: PresetFileRef[] = [];
+    const params = (list: readonly PresetParam[], where: string, model: string | null, on: boolean) =>
+        list.forEach((param, index) => {
+            if (!param.header && PRESET_PATH_KEYS.has(param.key) && param.value !== '') refs.push({ path: `${where}[${index}].value`, model, file: param.value, used: on && param.enabled });
+        });
+    params(preset.global, 'global', null, true);
+    preset.models.forEach((model, index) => {
+        refs.push({ path: `models[${index}].model`, model: model.name, file: model.model, used: model.enabled });
+        if (model.mmproj) refs.push({ path: `models[${index}].mmproj`, model: model.name, file: model.mmproj, used: model.enabled });
+        params(model.params, `models[${index}].params`, model.name, model.enabled);
+    });
+    return refs;
+}
+
+/** The setting that loads a model when the router starts. */
+export const LOAD_ON_STARTUP = 'load-on-startup';
+
+/** The last setting with this key that is On, if any. */
+function lastOn(params: readonly PresetParam[], key: string): PresetParam | undefined {
+    return params.filter((param) => !param.header && param.enabled && param.key === key).at(-1);
+}
+
+/** Whether a flag's value means on: empty (a bare flag), or anything but false, 0, off or no. */
+function flagOn(value: string): boolean {
+    return !['false', '0', 'off', 'no'].includes(value.trim().toLowerCase());
+}
+
+/** Whether the router loads a model when it starts: its own `load-on-startup` if it has one that is On, else the shared one. */
+export function loadsOnStartup(model: Pick<PresetModel, 'params'>, global: readonly PresetParam[]): boolean {
+    const own = lastOn(model.params, LOAD_ON_STARTUP) ?? lastOn(global, LOAD_ON_STARTUP);
+    return own !== undefined && flagOn(own.value);
+}
+
+/**
+ * A model's settings with `load-on-startup` set: its own row is switched On (as a bare flag) or Off (a comment), or one is
+ * added when it has none. Turning it off when the shared settings turn it on adds `load-on-startup = false`.
+ */
+export function withLoadOnStartup(model: Pick<PresetModel, 'params'>, global: readonly PresetParam[], on: boolean): PresetParam[] {
+    const params = model.params.map((param) => ({ ...param }));
+    const own = params.filter((param) => !param.header && param.key === LOAD_ON_STARTUP);
+    if (on) {
+        for (const param of own) param.enabled = false;
+        const row = own.at(-1);
+        if (row) Object.assign(row, { enabled: true, value: '' });
+        else params.push({ key: LOAD_ON_STARTUP, value: '', enabled: true });
+    } else {
+        for (const param of own) param.enabled = false;
+        if (loadsOnStartup({ params }, global)) {
+            const row = own.at(-1);
+            if (row) Object.assign(row, { enabled: true, value: 'false' });
+            else params.push({ key: LOAD_ON_STARTUP, value: 'false', enabled: true });
+        }
+    }
+    return params;
+}
+
+/**
+ * A hash of what an engine runs, to tell when the config has changed under a running engine. `extra` is what else it
+ * reads at start (a preset's INI, without its comments), so changing that shows too.
+ */
+export function specHash(spec: ProcessSpec, extra = ''): string {
     const env = Object.entries(spec.env ?? {}).sort(([a], [b]) => a.localeCompare(b));
     return crypto
         .createHash('sha256')
-        .update(JSON.stringify([spec.command, spec.args, spec.cwd ?? null, env]))
+        .update(JSON.stringify([spec.command, spec.args, spec.cwd ?? null, env, extra]))
         .digest('hex');
 }
 
@@ -122,6 +242,8 @@ export function authHeaders(apiKey: string | undefined): Record<string, string> 
 /** One model as an engine reports it on `/v1/models`. */
 export interface ReportedModel {
     id: string;
+    /** The other names it answers to (llama.cpp's router lists its aliases). */
+    aliases: string[];
     state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
     task: ModelTask | null;
 }
@@ -140,7 +262,7 @@ function taskOf(value: unknown): ModelTask | null {
 
 /**
  * The models in a `/v1/models` answer: OpenAI's `{ data: [{ id }] }`, with what llama.cpp's router and Basalt add
- * (`status: { value }`), or a plain `loaded` flag or `task`.
+ * (`status: { value }`, and the router's `aliases`), or a plain `loaded` flag or `task`.
  */
 export function parseModels(json: unknown): ReportedModel[] {
     const list = (json as { data?: unknown })?.data ?? (json as { models?: unknown })?.models;
@@ -153,7 +275,8 @@ export function parseModels(json: unknown): ReportedModel[] {
         const status = entry.status as unknown;
         const value = typeof status === 'string' ? status : typeof (status as { value?: unknown })?.value === 'string' ? (status as { value: string }).value : null;
         const state = value !== null && STATES.has(value) ? (value as ReportedModel['state']) : typeof entry.loaded === 'boolean' ? (entry.loaded ? 'loaded' : 'unloaded') : null;
-        models.push({ id, state, task: taskOf(entry.task) });
+        const aliases = Array.isArray(entry.aliases) ? entry.aliases.filter((alias): alias is string => typeof alias === 'string') : [];
+        models.push({ id, aliases, state, task: taskOf(entry.task) });
     }
     return models;
 }

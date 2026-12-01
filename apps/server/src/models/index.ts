@@ -45,6 +45,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Each model logs with its module name (see LOG_MODULES), so the log can be filtered on it.
     const log = (module: LogModule) => rootLogger.child({ module });
     const system = new SystemModel({ logger: log('System'), config, version });
+    // Built first: the config model tells it when the config file is saved.
+    const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -59,9 +61,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         log: new LogModel({ logger: rootLogger, log: config.log }),
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
-        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') }),
+        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config'), onSaved: () => void engine.reload() }),
         // The reply is an echo until the model is connected: swap the responder here.
         conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EchoResponder() }),
-        engine: new EngineModel({ config: config.ai.engines, db, logger: log('Engine') })
+        engine
     };
 }

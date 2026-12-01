@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { JsonDB } from '../../src/db/index.ts';
 import { EngineModel } from '../../src/models/engine.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
+import { readAiSettings } from '../../src/utility/engine.ts';
 import type { EngineView } from '../../src/types/index.ts';
 
 // The engine model against real processes: the fake engine (tests/fixtures/fake-engine.ts), started by a real Node.
@@ -56,14 +57,19 @@ function fake(id: string, port: number, options: string[] = [], fields: Record<s
     return { id, name: `Fake ${id}`, kind: 'llamacpp', url: `http://127.0.0.1:${port}`, command: process.execPath, args: [FAKE, '--port', String(port), ...options], ...fields };
 }
 
+/** The config file, with these engines (and the rest of the `ai` section) in it. */
 function writeEngines(engines: unknown[], extra: Record<string, unknown> = {}): void {
-    fs.writeFileSync(path.join(dir, 'engines.jsonc'), JSON.stringify({ ...extra, engines }));
+    fs.writeFileSync(path.join(dir, 'config.jsonc'), JSON.stringify({ ai: { ...extra, engines } }));
 }
 
-/** An engine model on this test's folder. `stopOnExit` off by default, as in development. */
+/** An engine model on this test's folder, built as the server builds it: from the config file as it is. `stopOnExit` off by default, as in development. */
 function newModel(stopOnExit = false): EngineModel {
+    const file = path.join(dir, 'config.jsonc');
+    // No file: no engines.
+    const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {} }, engines: [] };
     const model = new EngineModel({
-        config: { file: path.join(dir, 'engines.jsonc'), logDir: path.join(dir, 'logs/engines'), stopOnExit },
+        config: { defaultModel: ai.defaultModel, voice: ai.voice, engines: ai.engines, stopOnExit, logDir: path.join(dir, 'logs/engines'), presetDir: path.join(dir, 'engines') },
+        file,
         db,
         logger: createLogger({ console: false }),
         stopGraceMs: 500
@@ -97,31 +103,31 @@ const keyOf = async (promise: Promise<unknown>) => {
 };
 
 describe('EngineModel', () => {
-    it('has no engines without a file', async () => {
+    it('has no engines when the config has none', async () => {
         const model = newModel();
         await model.start();
-        expect(await model.list()).toMatchObject({ exists: false, issues: [], defaultModel: null, engines: [] });
+        expect(await model.list()).toMatchObject({ file: path.join(dir, 'config.jsonc'), issues: [], defaultModel: null, engines: [] });
     });
 
     it('starts an engine, lists its models, and stops it', async () => {
         const port = await freePort();
-        writeEngines([fake('llama', port, ['--models', 'qwen3-8b,gemma', '--loaded', 'qwen3-8b'], { models: [{ id: 'qwen3-8b', name: 'Qwen3 8B' }] })], { defaultModel: 'llama/qwen3-8b' });
+        writeEngines([fake('llama', port, ['--models', 'qwen3-8b,gemma', '--loaded', 'qwen3-8b'])], { defaultModel: 'llama/qwen3-8b' });
         const model = newModel();
         await model.start();
 
-        // Stopped: the models declared in the file.
+        // Stopped: it has told us nothing yet, so no models.
         let view = await engine(model, 'llama');
         expect(view).toMatchObject({ status: 'stopped', managed: true, pid: null, outdated: false, urls: { openai: `http://127.0.0.1:${port}/v1`, anthropic: `http://127.0.0.1:${port}` } });
-        expect(view.models).toEqual([{ ref: 'llama/qwen3-8b', id: 'qwen3-8b', name: 'Qwen3 8B', task: 'chat', state: null, source: 'file' }]);
+        expect(view.models).toEqual([]);
 
         await model.startEngine('llama');
         view = await until(model, 'llama', 'running');
         pids.push(view.pid!);
         expect((await db.ai.engine.findAll())[0]).toMatchObject({ id: 'llama', pid: view.pid });
-        // Running: what the engine reports, named from the file.
+        // Running: what the engine reports.
         expect(view.models).toEqual([
-            { ref: 'llama/qwen3-8b', id: 'qwen3-8b', name: 'Qwen3 8B', task: 'chat', state: 'loaded', source: 'engine' },
-            { ref: 'llama/gemma', id: 'gemma', name: 'gemma', task: 'chat', state: 'unloaded', source: 'engine' }
+            { ref: 'llama/qwen3-8b', id: 'qwen3-8b', name: 'qwen3-8b', aliases: [], task: 'chat', state: 'loaded', source: 'engine', enabled: null, loadOnStartup: null },
+            { ref: 'llama/gemma', id: 'gemma', name: 'gemma', aliases: [], task: 'chat', state: 'unloaded', source: 'engine', enabled: null, loadOnStartup: null }
         ]);
         expect(await keyOf(model.startEngine('llama'))).toBe('api.engine.alreadyRunning');
 
@@ -193,7 +199,7 @@ describe('EngineModel', () => {
         expect(await db.ai.engine.findAll()).toEqual([]);
     });
 
-    it('forgets a recorded engine whose process is gone, and stops one no longer in the file', async () => {
+    it('forgets a recorded engine whose process is gone, and leaves one that is not in the settings running, until it is back in them', async () => {
         const port = await freePort();
         writeEngines([fake('llama', port)]);
         const first = newModel();
@@ -204,11 +210,19 @@ describe('EngineModel', () => {
         await first.stop();
         await db.ai.engine.upsertOne({ id: 'ghost', pid: 999_999, startTime: '1', spec: 'x', startedAt: new Date() });
 
+        // Not in the settings (a file that moved, a typo): the engine keeps running, with its record, and the ghost is forgotten.
         writeEngines([]);
         const second = newModel();
         await second.start();
-        expect(groupAlive(pid!)).toBe(false);
-        expect(await db.ai.engine.findAll()).toEqual([]);
+        expect((await second.list()).engines).toEqual([]);
+        expect(groupAlive(pid!)).toBe(true);
+        expect((await db.ai.engine.findAll()).map((run) => run.id)).toEqual(['llama']);
+
+        // Back in the settings: taken back.
+        writeEngines([fake('llama', port)]);
+        const third = newModel();
+        await third.start();
+        expect((await until(third, 'llama', 'running')).pid).toBe(pid);
     });
 
     it('shows an engine as outdated once the file changes under it, and stops one removed on reload', async () => {
@@ -225,8 +239,8 @@ describe('EngineModel', () => {
         expect(await engine(model, 'llama')).toMatchObject({ status: 'running', outdated: true });
 
         // An invalid file keeps the engines as they were.
-        fs.writeFileSync(path.join(dir, 'engines.jsonc'), '{ "engines": 3 }');
-        expect((await model.reload())[0]).toMatchObject({ path: 'engines', level: 'error' });
+        fs.writeFileSync(path.join(dir, 'config.jsonc'), '{ "ai": { "engines": 3 } }');
+        expect((await model.reload())[0]).toMatchObject({ path: 'ai.engines', level: 'error' });
         expect((await model.list()).engines.map((item) => item.id)).toEqual(['llama']);
 
         writeEngines([]);
@@ -327,5 +341,182 @@ describe('EngineModel', () => {
         expect(await engine(model, 'lab')).toMatchObject({ managed: false, status: 'unreachable', urls: { anthropic: null } });
         expect(await keyOf(model.startEngine('lab'))).toBe('api.engine.unmanaged');
         expect(await keyOf(model.stopEngine('lab'))).toBe('api.engine.unmanaged');
+    });
+
+    it("saves a llama.cpp preset, writes its INI, lists its models, starts with it, and flags a running engine's change", async () => {
+        const port = await freePort();
+        writeEngines([fake('llama', port, ['--models', 'Qwen3.6'], { preset: true }), fake('plain', await freePort())]);
+        const model = newModel();
+        await model.start();
+
+        expect(await model.preset('llama')).toMatchObject({ engine: 'llama', file: path.join(dir, 'engines/llama.ini'), global: [], models: [], updatedAt: null });
+        expect(await keyOf(model.preset('plain'))).toBe('api.engine.noPreset');
+
+        // The name is the model's identity and the INI section; the alias is another name for clients.
+        const qwen = {
+            name: 'Qwen3.6',
+            alias: 'fast',
+            model: FAKE,
+            mmproj: '/no/such/mmproj.gguf',
+            notes: '',
+            enabled: true,
+            params: [
+                { key: '', value: 'Context', enabled: true, header: true },
+                { key: 'ctx-size', value: '8192', enabled: true }
+            ]
+        };
+        const saved = await model.savePreset('llama', { global: [], models: [qwen, { ...qwen, name: 'Off', alias: '', enabled: false }] });
+        expect(saved).toMatchObject({
+            success: true,
+            restart: false,
+            warnings: [
+                { path: 'models[0].mmproj', level: 'warning' },
+                { path: 'models[1].mmproj', level: 'warning' }
+            ]
+        });
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toBe(saved.text);
+        expect(saved.text).toContain('[Qwen3.6]\nmodel = ' + FAKE);
+        expect(saved.text).toContain('alias = fast\n## Context\nctx-size = 8192');
+        expect(saved.text).not.toContain('[Off]');
+        // The header, and its place among the settings, survive the database.
+        expect((await db.ai.preset.findOne('llama'))?.models[0]?.params.find((param) => param.header)).toEqual({ key: '', value: 'Context', enabled: true, header: true });
+        // The projector saved in its own field reads back as the first ordinary setting.
+        const stored = (await db.ai.preset.findOne('llama'))?.models[0];
+        expect(stored?.mmproj).toBe('');
+        expect(stored?.params[0]).toEqual({ key: 'mmproj', value: '/no/such/mmproj.gguf', enabled: true });
+        expect((await db.ai.preset.findOne('llama'))?.models).toHaveLength(2);
+        // Stopped: every model of the preset, with its alias, and whether it is on. The one that is off is listed too, to turn it on.
+        expect((await engine(model, 'llama')).models).toEqual([
+            { ref: 'llama/Qwen3.6', id: 'Qwen3.6', name: 'Qwen3.6', aliases: ['fast'], task: 'chat', state: null, source: 'file', enabled: true, loadOnStartup: false },
+            { ref: 'llama/Off', id: 'Off', name: 'Off', aliases: [], task: 'chat', state: null, source: 'file', enabled: false, loadOnStartup: false }
+        ]);
+
+        // A file of a model that is On is missing: it isn't started, and the error names the file.
+        const refused = await model.startEngine('llama').catch((error: unknown) => error as AppError);
+        expect(refused).toMatchObject({ key: 'api.engine.missingFiles', params: { name: 'Fake llama', files: 'Qwen3.6: /no/such/mmproj.gguf' } });
+        expect(await engine(model, 'llama')).toMatchObject({ status: 'stopped' });
+        // A missing file of a model that is Off doesn't stop it (nor of a setting that is Off: see the helpers' tests).
+        qwen.mmproj = FAKE;
+        await model.savePreset('llama', { global: [], models: [qwen, { ...qwen, name: 'Off', alias: '', mmproj: '/no/such/mmproj.gguf', enabled: false }] });
+
+        await model.startEngine('llama');
+        const view = await until(model, 'llama', 'running');
+        pids.push(view.pid!);
+        expect(fs.readFileSync(path.join(dir, `logs/engines/llama.log`), 'utf8')).toContain(`--models-preset ${path.join(dir, 'engines/llama.ini')}`);
+        expect(view.outdated).toBe(false);
+        // Running: the router's state for the model that is on; none for the one that is off (the router never sees it).
+        expect((await engine(model, 'llama')).models.map((item) => [item.id, item.state, item.source, item.enabled])).toEqual([
+            ['Qwen3.6', null, 'engine', true],
+            ['Off', null, 'file', false]
+        ]);
+
+        // A header and a note are comments: llama.cpp reads the same, so nothing to restart.
+        const commented = await model.savePreset('llama', { global: [], models: [{ ...qwen, notes: 'A note', params: [{ key: '', value: 'Group', enabled: true, header: true }, ...qwen.params] }] });
+        expect(commented.restart).toBe(false);
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toContain('## Group');
+        expect(await engine(model, 'llama')).toMatchObject({ status: 'running', outdated: false });
+        // Switching a setting off does change what it reads.
+        const off = await model.savePreset('llama', { global: [], models: [{ ...qwen, params: qwen.params.map((param) => (param.key === 'ctx-size' ? { ...param, enabled: false } : param)) }] });
+        expect(off.restart).toBe(true);
+        await model.savePreset('llama', { global: [], models: [qwen] });
+        expect(await engine(model, 'llama')).toMatchObject({ outdated: false });
+
+        const changed = await model.savePreset('llama', { global: [{ key: 'jinja', value: '', enabled: true }], models: [qwen] });
+        expect(changed.restart).toBe(true);
+        expect(await engine(model, 'llama')).toMatchObject({ status: 'running', outdated: true });
+
+        // A new model reads the saved preset back.
+        const again = newModel();
+        await again.start();
+        expect((await again.preset('llama')).global).toEqual([{ key: 'jinja', value: '', enabled: true }]);
+    });
+
+    it('writes relative paths absolute: a model file from modelDir, a ./ setting from the model file’s folder', async () => {
+        const models = path.join(dir, 'models');
+        fs.mkdirSync(path.join(models, 'Qwen'), { recursive: true });
+        for (const file of ['Qwen/q.gguf', 'Qwen/mmproj.gguf']) fs.writeFileSync(path.join(models, file), '');
+        writeEngines([fake('llama', await freePort(), [], { preset: true, modelDir: models })]);
+        const model = newModel();
+        await model.start();
+        const qwen = { name: 'Qwen', alias: '', model: 'Qwen/q.gguf', mmproj: '', notes: '', enabled: true, params: [{ key: 'mmproj', value: './mmproj.gguf', enabled: true }] };
+        const saved = await model.savePreset('llama', {
+            global: [],
+            models: [qwen, { ...qwen, name: 'Gone', model: 'Gone/g.gguf', params: [{ key: 'model-draft', value: './d.gguf', enabled: true }] }]
+        });
+        expect(saved.text).toContain(`model = ${path.join(models, 'Qwen/q.gguf')}\nmmproj = ${path.join(models, 'Qwen/mmproj.gguf')}`);
+        expect(saved.warnings.map((warning) => [warning.path, warning.message])).toEqual([
+            ['models[1].model', `No such file: ${path.join(models, 'Gone/g.gguf')}`],
+            ['models[1].params[0].value', `No such file: ${path.join(models, 'Gone/d.gguf')}`]
+        ]);
+        // The preset keeps them as typed, and says where they start from.
+        expect(await model.preset('llama')).toMatchObject({ modelDir: models, models: [{ model: 'Qwen/q.gguf', params: [{ value: './mmproj.gguf' }] }, { model: 'Gone/g.gguf' }] });
+    });
+
+    it('turns a preset model’s load-on-startup on and off by name', async () => {
+        writeEngines([fake('llama', await freePort(), [], { preset: true })]);
+        const model = newModel();
+        await model.start();
+        await model.savePreset('llama', {
+            global: [],
+            models: [{ name: 'Qwen', alias: '', model: FAKE, mmproj: '', notes: '', enabled: true, params: [{ key: 'ctx-size', value: '8192', enabled: true }] }]
+        });
+        const startup = async () => (await engine(model, 'llama')).models.map((item) => item.loadOnStartup);
+
+        expect(await startup()).toEqual([false]);
+        expect(await model.setModelStartup('llama', 'Qwen', true)).toEqual({ success: true, restart: false });
+        expect(await startup()).toEqual([true]);
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toContain('ctx-size = 8192\nload-on-startup = true\n');
+        await model.setModelStartup('llama', 'Qwen', false);
+        expect(await startup()).toEqual([false]);
+        // Off is the same row, commented out.
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toContain('; load-on-startup = true\n');
+        expect(await keyOf(model.setModelStartup('llama', 'nope', true))).toBe('api.engine.modelNotFound');
+    });
+
+    it('turns a preset model on and off by name, with the same alias rules as a save', async () => {
+        writeEngines([fake('llama', await freePort(), [], { preset: true })]);
+        const model = newModel();
+        await model.start();
+        const variant = (name: string, enabled: boolean) => ({ name, alias: 'Qwen', model: FAKE, mmproj: '', notes: '', enabled, params: [] });
+        await model.savePreset('llama', { global: [], models: [variant('Qwen-a', true), variant('Qwen-b', false)] });
+        const enabled = async () => (await model.preset('llama')).models.map((item) => [item.name, item.enabled]);
+
+        // Variants of one model share an alias; only one can be on.
+        expect(await keyOf(model.setModelEnabled('llama', 'Qwen-b', true))).toBe('api.engine.presetInvalid');
+        expect(await enabled()).toEqual([
+            ['Qwen-a', true],
+            ['Qwen-b', false]
+        ]);
+        expect(await model.setModelEnabled('llama', 'Qwen-a', false)).toEqual({ success: true, restart: false });
+        expect(await model.setModelEnabled('llama', 'Qwen-b', true)).toEqual({ success: true, restart: false });
+        expect(await enabled()).toEqual([
+            ['Qwen-a', false],
+            ['Qwen-b', true]
+        ]);
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toContain('[Qwen-b]');
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).not.toContain('[Qwen-a]');
+        expect(await keyOf(model.setModelEnabled('llama', 'nope', true))).toBe('api.engine.modelNotFound');
+    });
+
+    it('reads a preset saved before names and aliases were separate: the old alias is the name', async () => {
+        writeEngines([fake('llama', await freePort(), [], { preset: true })]);
+        await db.ai.preset.replaceOne({
+            engine: 'llama',
+            global: [],
+            updatedAt: new Date(),
+            models: [{ name: 'X', alias: '', model: FAKE, mmproj: '', notes: '', enabled: true, params: [] }]
+        });
+        // The file as an older Jarvis wrote it: no `name`.
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
+        raw.ai.presets[0].models[0] = { alias: 'Legacy', model: FAKE, mmproj: '', notes: '', enabled: true, params: [] };
+        await db.disconnect();
+        fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(raw));
+        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        await db.connect();
+
+        const model = newModel();
+        await model.start();
+        expect((await model.preset('llama')).models.map((item) => [item.name, item.alias])).toEqual([['Legacy', '']]);
+        expect((await model.preset('llama')).text).toContain('[Legacy]');
     });
 });

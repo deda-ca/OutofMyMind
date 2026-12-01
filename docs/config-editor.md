@@ -36,6 +36,10 @@ Ported from JustWash v4's config editor (`docs/config-editor.md` there), with on
 - A `${NAME}` reference isn't resolved, so its value isn't checked here. The restart check does resolve it, with the real `.env` ([Restart → The start check](restart.md#the-start-check)).
 - No side effects: nothing is written, no secret file is created.
 
+## Links into the page
+
+A link can open the page at one setting: `/system/config?focus=<path>`, for example `?focus=ai.engines[1]` (the second engine). The card and sections around it are opened, it is scrolled into view, and it is outlined for about two seconds. AI → Engines uses it for each engine's **Settings** button. A list item is labelled with its `name` when it has one (an engine shows as "llama.cpp", not "Item 2").
+
 ## Saving
 
 `PUT /system/config` with `{ text, version }`:
@@ -47,7 +51,7 @@ Ported from JustWash v4's config editor (`docs/config-editor.md` there), with on
 5. **The write**: the new text goes to `<file>.<pid>.tmp` with the file's own mode, which is then renamed over the file, so the file is never half written.
 6. The answer is `{ version, backup, issues }`: the new version (the page keeps editing from it), the copy's name, and the warnings left. The save is logged (module `Config`) with the copy's name, never the text.
 
-Saving changes nothing in the running server: it read its configuration at start-up. The page then shows "Saved. The new settings apply when the server restarts." with **Restart now**.
+Saving changes nothing in the running server except the AI engines: it read its configuration at start-up, but the `ai` section is read again at once ([Engines](engines.md#the-settings-ai-in-configjsonc)). The page then shows "Saved. The AI engines apply at once; the other settings apply when the server restarts." with **Restart now**.
 
 **To undo a save**, copy a file from the config backup folder over `config.jsonc` (or paste its text into the Source tab and save), then restart. The folder is inside the backups folder, which the scheduled [backup](backup.md) zips leave out, so a zip holds the current `config.jsonc` but not these older copies. The zips of `data-<date>.zip` and the pruning don't touch the `config` folder: only `data-*.zip` files are zips.
 

@@ -7,6 +7,7 @@ import {
     ConversationSchema,
     CryptoKeySchema,
     EngineRunSchema,
+    LlamaPresetStoredSchema,
     SessionSchema,
     UserSchema,
     summarizeConversation,
@@ -16,6 +17,8 @@ import {
     type ConversationSummary,
     type CryptoKey,
     type EngineRun,
+    type LlamaPreset,
+    normalizePreset,
     type Id,
     type Session,
     type User
@@ -38,7 +41,7 @@ const DbDataSchema = z.object({
     /** The sign-ins that haven't expired. Absent in a file from before sessions were kept. */
     sessions: z.array(SessionSchema).default([]),
     /** The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md). */
-    ai: z.object({ engines: z.array(EngineRunSchema) }).default({ engines: [] })
+    ai: z.object({ engines: z.array(EngineRunSchema), presets: z.array(LlamaPresetStoredSchema).default([]) }).default({ engines: [], presets: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -46,7 +49,7 @@ type DbData = z.infer<typeof DbDataSchema>;
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
-    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [] } };
+    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [] } };
 }
 
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
@@ -215,6 +218,20 @@ export class JsonDB {
                 if (!this.current.ai.engines.some((item) => item.id === id)) return false;
                 await this.update((data) => void (data.ai.engines = data.ai.engines.filter((item) => item.id !== id)));
                 return true;
+            }
+        },
+
+        /** llama.cpp router presets: the models set up on AI → Engines, one per engine. */
+        preset: {
+            /** An engine's preset; null when it has none yet. A model saved before names and aliases were separate comes back with its old alias as its name. */
+            findOne: async (engine: string): Promise<LlamaPreset | null> => {
+                const stored = this.current.ai.presets.find((item) => item.engine === engine);
+                return stored ? copy(normalizePreset(stored)) : null;
+            },
+
+            /** Saves an engine's preset, replacing the one it had. */
+            replaceOne: async (preset: LlamaPreset): Promise<void> => {
+                await this.update((data) => void (data.ai.presets = [...data.ai.presets.filter((item) => item.engine !== preset.engine), copy(preset)]));
             }
         }
     };

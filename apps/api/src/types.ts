@@ -410,11 +410,17 @@ export interface EngineModelInfo {
     ref: string;
     id: string;
     name: string;
+    /** The other names the engine answers to (llama.cpp's `alias`); empty for none. */
+    aliases: string[];
     task: ModelTask | null;
     /** What the engine says about it; null when it doesn't. */
     state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
-    /** `engine`: reported by the running engine. `file`: declared in the engines file. */
+    /** `engine`: reported by the running engine. `file`: from the config, or from the preset while the engine isn't running it. */
     source: 'engine' | 'file';
+    /** A llama.cpp preset model: whether it is in the INI (on) or kept out of it (off). Null for any other model. */
+    enabled: boolean | null;
+    /** A llama.cpp preset model: whether the router loads it when it starts (`load-on-startup`). Null for any other model. */
+    loadOnStartup: boolean | null;
 }
 
 /** An engine's base URLs: OpenAI (`…/v1`) and, when it serves it, Anthropic. */
@@ -431,6 +437,8 @@ export interface EngineView {
     /** Jarvis starts and stops it (it has a command). */
     managed: boolean;
     autoStart: boolean;
+    /** llama.cpp: its models are set up on AI → Engines (a preset Jarvis writes). */
+    preset: boolean;
     status: EngineStatus;
     /** Stopped as far as Jarvis knows, but its URL answers: a copy started outside Jarvis. */
     elsewhere: boolean;
@@ -453,10 +461,10 @@ export interface EngineFileIssue {
     level: 'error' | 'warning';
 }
 
-/** `GET /ai/engine`: the engines file, its problems, and every engine. */
+/** `GET /ai/engine`: the config file the engines are in, their problems, and every engine. */
 export interface EngineListView {
+    /** The config file (`ai.engines` in it). */
     file: string;
-    exists: boolean;
     issues: EngineFileIssue[];
     defaultModel: string | null;
     engines: EngineView[];
@@ -475,4 +483,63 @@ export interface EngineLogView {
 export interface EngineReloaded {
     success: true;
     issues: EngineFileIssue[];
+}
+
+/**
+ * One row of a model's settings. A setting: the argument without its dashes (`ctx-size`), its value (empty for a flag),
+ * on or off. A header (`header: true`) separates groups of settings: no argument, its name in `value`.
+ */
+export interface LlamaParam {
+    key: string;
+    value: string;
+    enabled: boolean;
+    header?: boolean;
+}
+
+/** One model of a llama.cpp router preset. */
+export interface LlamaModel {
+    /** Its identity here, the INI section, and the `id` the router reports. Unique (whatever the case). */
+    name: string;
+    /** llama.cpp's `alias` argument: another name a client may ask for. Empty for none; several are comma-separated. */
+    alias: string;
+    /** The .gguf file: absolute, or relative to the engine's `modelDir`. */
+    model: string;
+    /** The multimodal projector file; empty for none. */
+    mmproj: string;
+    notes: string;
+    /** Off: kept, but left out of the INI. */
+    enabled: boolean;
+    params: LlamaParam[];
+}
+
+/** `GET /ai/engine/:id/preset`: a llama.cpp engine's models, and the INI they make. `updatedAt` is an ISO string. */
+export interface LlamaPresetView {
+    engine: string;
+    file: string;
+    /** Where a relative model file starts from: the engine's `modelDir`, else the folder it runs in. */
+    modelDir: string;
+    global: LlamaParam[];
+    models: LlamaModel[];
+    text: string;
+    updatedAt: string | null;
+}
+
+/** Body of `PUT /ai/engine/:id/preset`. */
+export interface LlamaPresetUpdate {
+    global: LlamaParam[];
+    models: LlamaModel[];
+}
+
+/** `POST /ai/engine/:id/preset/enabled` and `…/startup`: whether the running engine needs a restart to apply it. */
+export interface LlamaModelToggled {
+    success: true;
+    restart: boolean;
+}
+
+/** `PUT /ai/engine/:id/preset`: the INI written, missing files (by path: `models[0].params[2].value`), and whether the running engine needs a restart. */
+export interface LlamaPresetSaved {
+    success: true;
+    text: string;
+    warnings: EngineFileIssue[];
+    restart: boolean;
 }
