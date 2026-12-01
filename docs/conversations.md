@@ -199,6 +199,24 @@ All but `durationMs` are optional: an engine that doesn't report usage (Basalt, 
 
 **Context meter.** Beside the model picker, a ring and "12.3k / 262k": the last reply's `inputTokens + outputTokens` over its `contextSize`, which is roughly what the next message starts from. Green, amber past 70%, red past 90%. It shows only when the last reply has both numbers and came from the model now chosen (another model has another size).
 
+### Context breakdown
+
+Click the context meter and a bubble lists what the next reply would read, by part, biggest first, one line each: its name, a coloured bar (its share of the whole), its size and its percent, lined up in columns. `GET /assistant/conversation/:id/context` answers `{ parts: [{ key, bytes }], bytes }`, built by `EngineResponder.context` from the same pieces `reply` sends, so the two can't drift apart:
+
+| Part (`key`)      | What it is                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `instructions`    | The shared instructions (Agents).                                                                           |
+| `agent`           | The agent's own prompt.                                                                                     |
+| `toolNotes`       | The system prompt's lines about the tools offered.                                                          |
+| `skills`          | The skills list, and the skills loaded always, whole.                                                       |
+| `toolDefinitions` | The tools' definitions sent with the request (names, descriptions, parameters), `skill__load` included.     |
+| `messages`        | Your messages' text.                                                                                        |
+| `files`           | The text of your files (`<file>` blocks). An image's data isn't counted.                                    |
+| `replies`         | Jarvis's replies' text. The model's thinking isn't sent back, so isn't counted.                             |
+| `toolCalls`       | The calls' names and arguments, and their results, kept in the replies.                                     |
+
+Sizes are **bytes of text**, not tokens: the engine only counts tokens for the whole request, so the bubble shows its total in tokens (the meter's) and the parts as shares. Parts with nothing in them are left out. It is measured when the bubble opens, so it reflects the agent, tools and skills as they are now.
+
 ### Routes (on the `authed` router)
 
 | Method & path                                               | Body                               | Answer                                                                                                                                                                                                         |
@@ -206,6 +224,7 @@ All but `durationMs` are optional: an engine that doesn't report usage (Basalt, 
 | `GET /assistant/conversation`                               |                                    | `ConversationSummary[]`                                                                                                                                                                                        |
 | `POST /assistant/conversation`                              | `{ text, model?, agent?, speak? }` | `201` [stream](#the-stream): a new conversation with its first message, then the reply                                                                                                                         |
 | `GET /assistant/conversation/:id`                           |                                    | `Conversation` (with messages)                                                                                                                                                                                 |
+| `GET /assistant/conversation/:id/context`                   |                                    | `ContextBreakdown`: [what the next reply reads, by part](#context-breakdown)                                                                                                                                   |
 | `PUT /assistant/conversation/:id`                           | `{ title?, pinned?, model? }`      | `{ success: true }`                                                                                                                                                                                            |
 | `DELETE /assistant/conversation/:id`                        |                                    | `{ success: true }`                                                                                                                                                                                            |
 | `POST /assistant/conversation/:id/message`                  | `{ text, speak? }`                 | `201` [stream](#the-stream): the message, then the reply                                                                                                                                                       |

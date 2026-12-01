@@ -111,19 +111,26 @@ export class Toolset {
      * provider's instructions, then the skills to load, then the skills loaded always, whole. Empty when there is nothing.
      */
     public prompt(): string {
-        const blocks: string[] = [];
+        const { tools, skills } = this.promptParts();
+        return [tools, skills].filter(Boolean).join('\n\n');
+    }
+
+    /** `prompt()` in its two halves: the lines about the tools, and the skills (listed, and loaded always). Either may be empty. */
+    public promptParts(): { tools: string; skills: string } {
+        let tools = '';
         if (this.byName.size > 0) {
             const providers = [...new Set([...this.byName.values()].map((item) => item.provider))];
             const lines = providers.map((provider) => `- ${provider.name}: ${provider.instructions || provider.description}`);
-            blocks.push(['You have tools. Use them when they help, and never say you did something without calling the tool for it.', ...lines].join('\n'));
+            tools = ['You have tools. Use them when they help, and never say you did something without calling the tool for it.', ...lines].join('\n');
         }
+        const blocks: string[] = [];
         const onDemand = this.skills.filter((skill) => !skill.alwaysLoad);
         if (onDemand.length > 0) {
             const lines = onDemand.map((skill) => `- ${skill.icon ? `${skill.icon} ` : ''}${skill.name}${skill.description ? `: ${skill.description}` : ''}`);
             blocks.push([`Skills: before a task one of these covers, load it with ${SKILL_LOAD_TOOL} and follow it.`, ...lines].join('\n'));
         }
         for (const skill of this.skills.filter((item) => item.alwaysLoad)) blocks.push(`Follow this skill when its task comes up.\n\n${this.skillText(skill)}`);
-        return blocks.join('\n\n');
+        return { tools, skills: blocks.join('\n\n') };
     }
 
     /** The tools a skill needs that this reply can't use. */

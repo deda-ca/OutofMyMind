@@ -404,7 +404,21 @@ export default {
             statsTotal: 'Took {time}',
             contextLabel: 'Context used',
             contextShort: '{used} / {size}',
-            contextTitle: 'Context: {used} of {size} tokens used ({percent}%), {left} left'
+            contextTitle: 'Context: {used} of {size} tokens used ({percent}%), {left} left. Click for the breakdown.',
+            contextDialogTitle: 'What fills the context',
+            contextDialogHint: 'What the next reply reads, by part. Each bar is the part’s share of the text sent; the model counts in tokens, so go by the shares.',
+            contextTotal: '{used} of {size} tokens used ({percent}%)',
+            contextEmpty: 'Nothing is sent yet.',
+            contextLoading: 'Measuring…',
+            contextPartInstructions: 'Shared instructions',
+            contextPartAgent: 'Agent prompt',
+            contextPartToolNotes: 'Tool notes',
+            contextPartSkills: 'Skills',
+            contextPartToolDefinitions: 'Tool definitions',
+            contextPartMessages: 'Your messages',
+            contextPartFiles: 'Files',
+            contextPartReplies: 'Jarvis’s replies',
+            contextPartToolCalls: 'Tool calls and results'
         },
         dictation: {
             label: 'Microphone',

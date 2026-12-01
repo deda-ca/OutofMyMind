@@ -47,6 +47,24 @@ export const ReplyStatsSchema = z.object({
 
 export type ReplyStats = z.infer<typeof ReplyStatsSchema>;
 
+/** What a part of the context is (docs/conversations.md, Context breakdown). */
+export const CONTEXT_PART_KEYS = ['instructions', 'agent', 'toolNotes', 'skills', 'toolDefinitions', 'messages', 'files', 'replies', 'toolCalls'] as const;
+
+export type ContextPartKey = (typeof CONTEXT_PART_KEYS)[number];
+
+/** How much of the context one part takes, in bytes of text. */
+export interface ContextPart {
+    key: ContextPartKey;
+    bytes: number;
+}
+
+/** What the next reply would read, by part (`GET /assistant/conversation/:id/context`); parts that are empty are left out. */
+export interface ContextBreakdown {
+    parts: ContextPart[];
+    /** All the parts added up. */
+    bytes: number;
+}
+
 /** One message: text, as written. The client formats it as Markdown when it shows it. */
 export const ConversationMessageSchema = z.object({
     _id: IdSchema,

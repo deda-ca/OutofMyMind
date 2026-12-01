@@ -144,6 +144,22 @@ describe('EngineResponder', () => {
     const jarvis = { agent: { _id: 10, name: 'Jarvis', icon: '🤖' } };
     const chef = { agent: { _id: 11, name: 'Chef', icon: '👨‍🍳' } };
 
+    it('sizes each part of what the next reply reads', async () => {
+        const list: Conversation['messages'] = [
+            { _id: 1, role: 'user', text: 'héllo', createdAt: at },
+            { _id: 2, role: 'assistant', text: 'abcd', createdAt: at, model: 'x/y' }
+        ];
+        const withPrompt = { ...agents(() => 'SHARED\n\nOWN'), resolve: async () => ({ ...(await agents().resolve()), prompt: 'OWN' }) };
+        const context = await new EngineResponder(engines(), withPrompt).context(conversationOf(list));
+        expect(context.parts).toEqual([
+            { key: 'instructions', bytes: 6 },
+            { key: 'agent', bytes: 3 },
+            { key: 'messages', bytes: 6 },
+            { key: 'replies', bytes: 4 }
+        ]);
+        expect(context.bytes).toBe(19);
+    });
+
     it('replies as the default agent, its system message first, then the messages as chat messages', async () => {
         const fake = engines('llama/default');
         expect(await collect(new EngineResponder(fake, agents()), conversationOf(messages))).toEqual([jarvis, { model: 'llama/default' }, { text: 'Hi' }]);

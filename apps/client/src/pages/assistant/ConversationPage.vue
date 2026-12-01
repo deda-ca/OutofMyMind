@@ -696,7 +696,7 @@ function onKeydown(event: KeyboardEvent): void {
                 </button>
                 <ListenButton v-if="showSttPicker" :disabled="listening" />
                 <VoiceButton v-if="showVoiceButton" id-prefix="conversation" />
-                <ContextMeter v-if="context" :use="context" />
+                <ContextMeter v-if="context && state.conversation" :use="context" :conversation-id="state.conversation._id" />
             </div>
         </form>
 

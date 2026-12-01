@@ -4,11 +4,13 @@ import type { ChatPiece } from '../utility/engine.ts';
 import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { REPLY_MAX } from '../types/index.ts';
+import { CONTEXT_PART_KEYS, REPLY_MAX, type ContextPartKey } from '../types/index.ts';
 import type {
     Agent,
     Attachment,
     AttachmentForModel,
+    ContextBreakdown,
+    ContextPart,
     Conversation,
     ConversationCreate,
     ConversationRetry,
@@ -40,6 +42,8 @@ export interface ReplyOptions {
 export interface ConversationResponder {
     /** Aborting `signal` ends the reply: the iteration just stops. A failure throws (an `AppError` passes its key on). */
     reply(conversation: Conversation, signal: AbortSignal, options?: ReplyOptions): AsyncIterable<ReplyPiece>;
+    /** What the next reply would read, by part. Absent: a responder that doesn't read a context (the echo). */
+    context?(conversation: Conversation): Promise<ContextBreakdown>;
 }
 
 /** The stand-in without a model (and in tests): quotes the user's last message back, in Markdown, a word at a time. */
@@ -127,6 +131,49 @@ export class EngineResponder implements ConversationResponder {
         yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, options), all, toolset, signal);
     }
 
+    /**
+     * What the next reply would read, by part, as `reply` builds it: the shared instructions, the agent's prompt, the lines
+     * about its tools and its skills, the tools' definitions, then the conversation (the user's words, their files, the
+     * replies, and the tool calls and results in them). Sizes are bytes of text; an image's data isn't counted.
+     */
+    async context(conversation: Conversation): Promise<ContextBreakdown> {
+        const agent = await this.agents.resolve(conversation.agent);
+        const now = new Date();
+        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now)) : null;
+        const notes = toolset?.promptParts() ?? { tools: '', skills: '' };
+        const own = bytes(this.agents.fill(agent, agent.prompt.trim(), now));
+        const instructions = Math.max(0, bytes(await this.agents.systemPrompt(agent, now)) - own - (own > 0 ? 2 : 0));
+        const sizes: Record<ContextPartKey, number> = {
+            instructions,
+            agent: own,
+            toolNotes: bytes(this.agents.fill(agent, notes.tools, now)),
+            skills: bytes(this.agents.fill(agent, notes.skills, now)),
+            toolDefinitions: toolset && !toolset.empty ? bytes(JSON.stringify(toolset.chatTools())) : 0,
+            messages: 0,
+            files: 0,
+            replies: 0,
+            toolCalls: 0
+        };
+        for (const message of conversation.messages) {
+            if (message.role === 'assistant') {
+                for (const sent of replyHistory(message)) {
+                    if (sent.role === 'tool') sizes.toolCalls += contentBytes(sent.content);
+                    else {
+                        sizes.replies += contentBytes(sent.content);
+                        for (const call of sent.tool_calls ?? []) sizes.toolCalls += bytes(call.function.name) + bytes(call.function.arguments);
+                    }
+                }
+            } else if (message.attachments?.length) {
+                const total = contentBytes(messageContent(message.text, await this.files(message.attachments)));
+                const own = bytes(message.text);
+                sizes.messages += own;
+                sizes.files += Math.max(0, total - own);
+            } else sizes.messages += bytes(message.text);
+        }
+        const parts: ContextPart[] = CONTEXT_PART_KEYS.filter((key) => sizes[key] > 0).map((key) => ({ key, bytes: sizes[key] }));
+        return { parts, bytes: parts.reduce((sum, part) => sum + part.bytes, 0) };
+    }
+
     /** A message's files as the model is given them; a file deleted since (or no files at all here) is only its name. */
     private async files(attachments: Attachment[]): Promise<(AttachmentForModel | Attachment)[]> {
         return Promise.all(
@@ -197,6 +244,18 @@ export function messageContent(text: string, files: (AttachmentForModel | Attach
     }
     const joined = text ? `${blocks.join('\n\n')}\n\n${text}` : blocks.join('\n\n');
     return images.length ? [{ type: 'text', text: joined }, ...images] : joined;
+}
+
+/** The bytes of a text. */
+function bytes(text: string): number {
+    return Buffer.byteLength(text);
+}
+
+/** The bytes of a message's text (its text parts; an image's data isn't counted). */
+function contentBytes(content: ChatMessage['content']): number {
+    if (!content) return 0;
+    if (typeof content === 'string') return bytes(content);
+    return content.reduce((sum, part) => sum + (part.type === 'text' ? bytes(part.text) : 0), 0);
 }
 
 /** A spoken sentence's audio, as the reply's stream carries it: 16-bit little-endian PCM, base64. */
@@ -371,6 +430,12 @@ export class ConversationModel {
         const conversation = await this.db.assistant.conversation.findOne(id);
         if (!conversation) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
         return conversation;
+    }
+
+    /** What the next reply would read, by part, in bytes (docs/conversations.md, Context breakdown). */
+    public async context(id: Id): Promise<ContextBreakdown> {
+        const conversation = await this.get(id);
+        return (await this.responder.context?.(conversation)) ?? { parts: [], bytes: 0 };
     }
 
     /** A new conversation with its first message (and its agent and model, if chosen), then the reply. */

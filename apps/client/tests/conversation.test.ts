@@ -59,6 +59,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     return {
         list: vi.fn(async () => []),
         get: vi.fn(async (id: number) => conversation(id, [])),
+        context: vi.fn(async () => ({ parts: [], bytes: 0 })),
         create: vi.fn(async ({ text }, handlers) => replied(handlers, message(51, 'user', text), 50, ['echo ', text], { message: message(52, 'assistant', `echo ${text}`) })),
         update: vi.fn(async () => ({ success: true as const })),
         delete: vi.fn(async () => ({ success: true as const })),

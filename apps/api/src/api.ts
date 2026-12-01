@@ -11,6 +11,7 @@ import {
     type ConfigSaved,
     type ConfigView,
     type Attachment,
+    type ContextBreakdown,
     type Conversation,
     type ConversationCreate,
     type ConversationMessage,
@@ -285,6 +286,8 @@ export default class ApiClient {
     conversation = {
         /** The summaries: pinned first, then the most recent. */
         list: (): Promise<ConversationSummary[]> => this.fetch<ConversationSummary[]>('GET', '/assistant/conversation'),
+        /** What the next reply would read, by part: instructions, tools, skills, messages… `404 api.conversation.notFound`. */
+        context: (id: Id): Promise<ContextBreakdown> => this.fetch<ContextBreakdown>('GET', `/assistant/conversation/${id}/context`),
         /** The conversation and its messages. `404 api.conversation.notFound` when it doesn't exist. */
         get: (id: Id): Promise<Conversation> => this.fetch<Conversation>('GET', `/assistant/conversation/${id}`),
         /**

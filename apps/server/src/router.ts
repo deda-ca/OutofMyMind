@@ -121,6 +121,7 @@ export class Routes {
         authed.get('/assistant/conversation', this.conversation.list);
         authed.post('/assistant/conversation', this.conversation.create);
         authed.get('/assistant/conversation/:id', this.conversation.get);
+        authed.get('/assistant/conversation/:id/context', this.conversation.context);
         authed.put('/assistant/conversation/:id', this.conversation.update);
         authed.delete('/assistant/conversation/:id', this.conversation.delete);
         authed.post('/assistant/conversation/:id/message', this.conversation.send);
@@ -434,6 +435,11 @@ export class Routes {
         /** GET /assistant/conversation/:id: the conversation and its messages. */
         get: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.conversation.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** GET /assistant/conversation/:id/context: what the next reply would read, by part, in bytes. */
+        context: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.conversation.context(IdParamSchema.parse(request.params.id)));
         },
 
         /** PUT /assistant/conversation/:id: `{ title?, pinned?, model?, agent? }`. Another agent clears the model, unless one comes with it. */

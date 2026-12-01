@@ -453,6 +453,22 @@ export interface ReplyStats {
     thinkingMs?: number;
 }
 
+/** A part of the context (docs/conversations.md, Context breakdown). */
+export type ContextPartKey = 'instructions' | 'agent' | 'toolNotes' | 'skills' | 'toolDefinitions' | 'messages' | 'files' | 'replies' | 'toolCalls';
+
+/** How much of the context one part takes, in bytes of text. */
+export interface ContextPart {
+    key: ContextPartKey;
+    bytes: number;
+}
+
+/** What the next reply would read, by part (`GET /assistant/conversation/:id/context`); empty parts are left out. */
+export interface ContextBreakdown {
+    parts: ContextPart[];
+    /** All the parts added up. */
+    bytes: number;
+}
+
 /**
  * How the model reads a file: `text` (text and code, as it is), `image` (sent as an image: a vision model reads it),
  * `pdf` (its text), `other` (kept; only its name, type and size are given).
