@@ -2,7 +2,7 @@
 import { loadTheme } from './common/monitor.ts';
 import { t } from '../../i18n/index.ts';
 
-// One thin bar per CPU core, as tall as the core is busy (docs/monitor.md). Shared by the System card and the menu's mini monitor.
+// One thin bar per CPU core, as tall as the core is busy (docs/monitor.md). Used by the menu's mini monitor.
 
 defineProps<{ perCore: readonly number[]; coreCount: number; /** Thinner bars with no gaps to speak of, so any number of cores fits a narrow space without a scroll bar. */ compact?: boolean }>();
 </script>

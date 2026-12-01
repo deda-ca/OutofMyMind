@@ -1,17 +1,5 @@
-// The machine cards on the Maintenance page (docs/monitor.md): the figures, as text. Plain functions, so they are tested
+// The mini monitor in the side menu (docs/monitor.md): the figures, as text. Plain functions, so they are tested
 // without a browser.
-
-/** A memory size from megabytes: `812 MB`, `15.6 GB`. */
-export function formatMb(mb: number): string {
-    if (!Number.isFinite(mb) || mb < 0) return '—';
-    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(0)} MB`;
-}
-
-/** A throughput from megabytes per second, or a dash when there is none yet. */
-export function formatRate(mbs: number | null): string {
-    if (mbs === null || !Number.isFinite(mbs)) return '—';
-    return mbs >= 1024 ? `${(mbs / 1024).toFixed(1)} GB/s` : `${mbs.toFixed(mbs >= 10 ? 0 : 1)} MB/s`;
-}
 
 /** Used as a whole percent of the total, 0 to 100; 0 when there is no total. */
 export function percentOf(used: number, total: number): number {

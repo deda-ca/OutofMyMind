@@ -213,17 +213,12 @@ export default {
             storageNote: 'The parts are inside the data folder total, unless they are set to live elsewhere.'
         },
         monitor: {
-            title: 'System monitor',
             system: 'System',
-            collecting: 'Reading the machine…',
             cpu: 'CPU',
             cores: 'Usage of each of the {count} cores',
             core: 'Core {core}: {percent}%',
             ram: 'RAM',
             disk: 'Disk',
-            diskRead: 'Disk read',
-            diskWrite: 'Disk write',
-            noGpu: 'No graphics card found. NVIDIA cards need nvidia-smi on the server; AMD cards need the amdgpu driver.',
             vendorNvidia: 'NVIDIA',
             vendorAmd: 'AMD',
             memory: 'Memory',

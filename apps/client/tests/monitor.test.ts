@@ -1,21 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatMb, formatPcie, formatRate, loadTheme, percentOf } from '../src/pages/system/common/monitor.ts';
-
-test('formatMb', () => {
-    expect(formatMb(812)).toBe('812 MB');
-    expect(formatMb(1024)).toBe('1.0 GB');
-    expect(formatMb(16303)).toBe('15.9 GB');
-    expect(formatMb(-1)).toBe('—');
-    expect(formatMb(Number.NaN)).toBe('—');
-});
-
-test('formatRate', () => {
-    expect(formatRate(null)).toBe('—');
-    expect(formatRate(0)).toBe('0.0 MB/s');
-    expect(formatRate(3.46)).toBe('3.5 MB/s');
-    expect(formatRate(120.4)).toBe('120 MB/s');
-    expect(formatRate(2048)).toBe('2.0 GB/s');
-});
+import { formatPcie, loadTheme, percentOf } from '../src/pages/system/common/monitor.ts';
 
 describe('percentOf', () => {
     test('rounds, and stays within 0 to 100', () => {

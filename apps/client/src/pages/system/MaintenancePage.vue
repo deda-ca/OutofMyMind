@@ -7,8 +7,6 @@ import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import RestartStatus from './RestartStatus.vue';
-import MonitorCard from './MonitorCard.vue';
-import { useMonitor } from './common/use-monitor.ts';
 import { useRestart } from './common/restart.ts';
 import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts, type BackupState } from './common/maintenance.ts';
 
@@ -93,8 +91,6 @@ async function backUpNow() {
 }
 
 onMounted(load);
-
-const { view: machine, error: machineError } = useMonitor();
 </script>
 
 <template>
@@ -239,10 +235,7 @@ const { view: machine, error: machineError } = useMonitor();
             </section>
         </div>
     </template>
-    <!-- The machine, live (docs/monitor.md), beside the storage. -->
-    <div v-if="machineError && !machine" class="alert theme-danger mt-3" role="alert">{{ machineError }}</div>
     <div class="grid grid-cols-1 lg:grid-cols-2 mt-3">
-        <MonitorCard :view="machine" />
         <!-- Storage -->
         <section v-if="view" class="card" aria-labelledby="maintenance-storage">
             <div class="card-header">

@@ -1,6 +1,6 @@
 # Machine monitor
 
-One card on Admin → Maintenance, **System monitor**, shows the machine now: a small card for every NVIDIA and AMD graphics card (memory, utilization, then temperature, power and PCIe link spread across one line), and below them a small **System** card (CPU overall and per core, RAM, the data folder's disk with read and write speed). Ported from the llama.cpp config GUI, with AMD added.
+The machine now, as a small monitor at the bottom of the open side menu (below). Ported from the llama.cpp config GUI, with AMD added. The large version, a **System monitor** card on Admin → Maintenance, was removed in favour of the mini one; it is kept in the git tag `monitor-full-view` (`git show monitor-full-view`; its files were `MonitorCard.vue`, `SystemCard.vue` and `MeterBar.vue`).
 
 ## The mini monitor in the menu
 
@@ -8,7 +8,7 @@ The open side menu ends with a small version of the same figures, above the vers
 
 ## Route
 
-`GET /system/monitor` (signed in) returns `{ system, gpus }` (`MonitorView`, `api.monitor.get()`). `gpus` is empty when the host has no card or driver the server can read. The page asks every 2 seconds (`use-monitor.ts`), pauses while the tab is hidden, and never has two reads in flight.
+`GET /system/monitor` (signed in) returns `{ system, gpus }` (`MonitorView`, `api.monitor.get()`). `gpus` is empty when the host has no card or driver the server can read. The mini monitor asks every 2 seconds (`use-monitor.ts`), pauses while the tab is hidden, and never has two reads in flight.
 
 `MonitorModel` keeps only its last reading and reuses it for 900 ms, so several open pages cost one read and the CPU figure is always the change over a real interval. The first reading is taken at start-up, so the first request already has something to compare with.
 
@@ -28,4 +28,4 @@ A figure a card doesn't report is `null` and its row is left out. Cards are `nvi
 
 ## Files
 
-`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `MonitorCard.vue` (the card and the graphics cards in it), `SystemCard.vue` (the small system card inside it), `CoreStrip.vue` (the per-core bars), `MiniMonitor.vue` and `MiniMeter.vue` (the menu's version), `MeterBar.vue`, `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling). The cards take their data as props, so they can be reused smaller elsewhere.
+`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `MiniMonitor.vue` and `MiniMeter.vue` (the menu's monitor), `CoreStrip.vue` (the per-core bars), `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling).
