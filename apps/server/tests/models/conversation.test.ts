@@ -212,6 +212,14 @@ describe('ConversationModel', () => {
         for (let i = 0; i < roles.length; i += 2) expect(roles[i + 1]).toBe(roles[i]!.replace('user:', 'assistant:'));
     });
 
+    it('keeps the dictations a message was spoken in, once each, and none on a typed one', async () => {
+        const conversations = model();
+        const { _id } = await conversations.create({ text: 'Spoken', dictations: [7, 9, 7] }, recorder().events, signal());
+        await conversations.send(_id, { text: 'Typed' }, recorder().events, signal());
+        const users = (await conversations.get(_id)).messages.filter((message) => message.role === 'user');
+        expect(users.map((message) => message.dictations)).toEqual([[7, 9], undefined]);
+    });
+
     it('keeps the message when the reply fails before a word, and retries it', async () => {
         const responder = new ScriptedResponder();
         responder.pieces = [{ model: 'fake/model' }];

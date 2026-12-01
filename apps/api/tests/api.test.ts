@@ -483,6 +483,33 @@ describe('engine', () => {
     });
 });
 
+describe('dictation', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('opens the socket with the token in the protocol list, and gets a recording', async () => {
+        const opened: { url: string; protocols: string[] }[] = [];
+        vi.stubGlobal(
+            'WebSocket',
+            class {
+                binaryType = 'blob';
+                constructor(url: URL, protocols: string[]) {
+                    opened.push({ url: String(url), protocols });
+                }
+            }
+        );
+        const seen = withToken(() => new Response(new Uint8Array([82, 73, 70, 70])));
+        const api = client();
+        const socket = await api.dictation.open();
+        expect(socket.binaryType).toBe('arraybuffer');
+        expect(opened).toHaveLength(1);
+        expect(opened[0]!.url).toBe('ws://localhost/api/v1/assistant/dictation');
+        expect(opened[0]!.protocols[0]).toBe('jarvis');
+        expect(opened[0]!.protocols[1]).toMatch(/^bearer\.[\w-]+\.[\w-]+\.[\w-]*$/);
+        expect(new Uint8Array(await api.dictation.audio(42))).toEqual(new Uint8Array([82, 73, 70, 70]));
+        expect(seen.at(-1)).toMatchObject({ method: 'GET', url: `${BASE}/assistant/dictation/42/audio` });
+    });
+});
+
 describe('voice', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
 

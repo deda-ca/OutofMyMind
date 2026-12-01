@@ -380,6 +380,8 @@ const DATA_PATHS = {
     voices: 'voices',
     /** The files given to Jarvis in conversations: a folder each (docs/attachments.md). */
     attachments: 'attachments',
+    /** What the user said to the microphone: a WAV per dictation (docs/dictation.md). */
+    dictations: 'dictations',
     /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
     engineFiles: 'engines'
 } as const;
@@ -552,6 +554,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         voiceDir: path.join(dataDir, DATA_PATHS.voices),
         /** The files given in conversations: a folder per file (docs/attachments.md). */
         attachmentDir: path.join(dataDir, DATA_PATHS.attachments),
+        /** The recordings of what was dictated: a WAV each (docs/dictation.md). */
+        dictationDir: path.join(dataDir, DATA_PATHS.dictations),
         auth: Object.freeze({
             keyEncryptionFile,
             keyEncryptionSecret: secret,

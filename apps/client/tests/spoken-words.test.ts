@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { sentenceOf, sentenceWords, wordsText, wrapWords } from '../src/components/spoken-words.ts';
+import { plainSpokenWords, sentenceOf, sentenceWords, wordsText, wrapWords } from '../src/components/spoken-words.ts';
 
 function wrapped(html: string) {
     const root = document.createElement('div');
@@ -61,5 +61,14 @@ describe('wrapWords', () => {
         const { spoken } = wrapped('<p>One two. Three four five. Six.</p>');
         expect([0, 1, 2, 4, 5].map((word) => sentenceOf(spoken, word))).toEqual([0, 0, 1, 1, 2]);
         expect(sentenceWords(spoken, 1)).toEqual([2, 5]);
+    });
+});
+
+describe('plainSpokenWords', () => {
+    it('cuts a plain text as the same text on screen is cut: sentences, and a line break starts one', () => {
+        const spoken = plainSpokenWords('Hi there! Is it 3.5 kg?  Yes, e.g. this one.\n\nSecond line\r\nThird');
+        expect(spoken.starts.map((_, index) => wordsText(spoken, ...sentenceWords(spoken, index)))).toEqual(['Hi there!', 'Is it 3.5 kg?', 'Yes, e.g. this one.', 'Second line', 'Third']);
+        expect(spoken.spaced.slice(0, 3)).toEqual([false, true, true]);
+        expect(plainSpokenWords('  \n ')).toEqual({ words: [], spaced: [], starts: [] });
     });
 });

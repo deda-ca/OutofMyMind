@@ -11,8 +11,9 @@ import { modelGroups, speedChoices, speedLabel } from '../assistant/common/conve
 import { VOICE_AUDIO_MAX, VOICE_NAME, fileToBase64, megabytes } from './common/voice.ts';
 
 /**
- * AI → Voices (docs/voices.md): the model that speaks and the voice it speaks with, the voice library (each voice's
- * recording, a sentence said with it, Use, Delete), and a form to add one: a WAV and what it says.
+ * AI → Voices (docs/voices.md): the model that speaks and the voice it speaks with, the model that listens (dictation,
+ * docs/dictation.md), the voice library (each voice's recording, a sentence said with it, Use, Delete), and a form to add
+ * one: a WAV and what it says.
  */
 const view = ref<VoiceListView | null>(null);
 const engines = ref<EngineListView | null>(null);
@@ -22,6 +23,8 @@ const busy = ref<string | null>(null);
 
 const ttsGroups = computed(() => (engines.value ? modelGroups(engines.value, 'tts') : []));
 const listed = computed(() => ttsGroups.value.some((group) => group.models.some((model) => model.ref === view.value?.model)));
+const sttGroups = computed(() => (engines.value ? modelGroups(engines.value, 'stt') : []));
+const sttListed = computed(() => sttGroups.value.some((group) => group.models.some((model) => model.ref === view.value?.stt)));
 
 async function load(): Promise<void> {
     try {
@@ -46,6 +49,11 @@ async function choose(change: VoiceChoiceUpdate): Promise<void> {
 function chooseModel(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
     void choose({ model: value === '' ? null : value });
+}
+
+function chooseStt(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    void choose({ stt: value === '' ? null : value });
 }
 
 function chooseSpeed(event: Event): void {
@@ -200,6 +208,25 @@ async function add(): Promise<void> {
                         </option>
                     </select>
                     <div class="form-text text-xs">{{ t('ai.voice.speedHint') }}</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card mb-3" aria-labelledby="voice-listening">
+            <div class="card-header">
+                <h2 id="voice-listening" class="text-md fw-semibold mb-0">{{ t('ai.voice.listening') }}</h2>
+            </div>
+            <div class="card-body grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                    <label class="form-label text-sm" for="voice-stt">{{ t('ai.voice.stt') }}</label>
+                    <select id="voice-stt" class="form-control" :value="view.stt ?? ''" @change="chooseStt">
+                        <option value="">{{ view.sttDefault ? t('ai.voice.modelDefault', { name: view.sttDefault }) : t('ai.voice.sttNoDefault') }}</option>
+                        <option v-if="view.stt && !sttListed" :value="view.stt">{{ view.stt }}</option>
+                        <optgroup v-for="group in sttGroups" :key="group.engine" :label="group.name">
+                            <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
+                        </optgroup>
+                    </select>
+                    <div class="form-text text-xs">{{ t('ai.voice.sttHint') }}</div>
                 </div>
             </div>
         </section>

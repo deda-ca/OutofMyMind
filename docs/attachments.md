@@ -79,7 +79,7 @@ All on the `authed` router.
 
 ## Client
 
-- **The message box** is two lines high, and grows with its text. Files can be **dropped** on it (it shows "Drop files…" while they are dragged over), **pasted** into it (a screenshot, a copied file), or chosen with the **paperclip**. Each shows as a chip with its kind's icon, name and size, and × to take it off. A file too large, or past ten, is not taken, and a line above the box says why.
+- **The message box** is two lines high, and grows with its text. Files can be **dropped** on it (it shows "Drop files…" while they are dragged over), **pasted** into it (a screenshot, a copied file), or chosen with the **paperclip** (inside the box, on the left; the [microphone](dictation.md) is on the right). Each shows as a chip with its kind's icon, name and size, and × to take it off. A file too large, or past ten, is not taken, and a line above the box says why.
 - **The transcript** shows a message's images as thumbnails, and its other files as chips, above its text. A thumbnail is fetched when it first scrolls into view (the file route needs the access token, so it is shown from an object URL, `common/attachment-images.ts`), and clicking it opens the image full size in a new tab. Clicking a chip's name saves the file.
 - Code: `common/draft-files.ts` (the files on the box: upload, remove, hand over to Send), `AttachmentChip.vue`, and `send(text, { attachments })` in `common/conversation.ts`.
 

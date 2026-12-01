@@ -19,6 +19,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Engines and models](engines.md) (proposal): starting local AI engines (Basalt, llama.cpp, audio.cpp) from a JSON file, picking one of their models to reply word by word in a conversation, voice both ways through audio.cpp, and the gateway that routes `/<engine>/…` to them.
 - [Read aloud](read-aloud.md): the sentence and word being read highlighted as Jarvis speaks, and a double click to read from a word: one component, used by Conversations and the Read aloud screen.
 - [Read aloud (Applications)](reading.md): Applications → Read aloud: paste a text, have it read with play, pause, previous and next sentence, the voice button and a text size, going on in a floating player on other pages; the texts are kept, one file each, and reopen where reading stopped.
+- [Dictation](dictation.md): the microphone in the message box: speech typed at the cursor as you say it, streamed through Jarvis to audio.cpp's or llama.cpp's live transcription, and every dictation kept as a recording.
 - [Voices](voices.md): AI → Voices: the voice library in the data folder, sent with every sentence so llama.cpp and audio.cpp both clone it; the speech model chosen; and saying a reply again with ▶.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.

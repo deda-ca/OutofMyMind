@@ -134,7 +134,15 @@ export const VoiceSettingsSchema = z
         ttsOptions: z
             .record(z.string(), z.unknown())
             .default({})
-            .meta({ kind: 'json', description: 'Added as is to every speech request: language, an instruction, a voice preset, a reference voice.', example: { language: 'en' } })
+            .meta({ kind: 'json', description: 'Added as is to every speech request: language, an instruction, a voice preset, a reference voice.', example: { language: 'en' } }),
+        sttOptions: z
+            .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+            .default({})
+            .meta({
+                kind: 'json',
+                description: 'Added to every live transcription on audio.cpp (as query parameters): language, and a prompt with names and words to expect.',
+                example: { language: 'English' }
+            })
     })
     .strict();
 
@@ -195,6 +203,11 @@ export interface EngineModelInfo {
     enabled: boolean | null;
     /** A llama.cpp preset model: whether the router loads it when it starts (`load-on-startup`). Null for any other model. */
     loadOnStartup: boolean | null;
+    /**
+     * Whether it can be dictated to (docs/dictation.md): audio.cpp's speech-to-text model in `streaming` mode, a llama.cpp
+     * model with audio input (it may still turn out not to stream), or another engine's `stt` model.
+     */
+    listens: boolean;
 }
 
 /** The base URLs a client uses: OpenAI (`…/v1`) and, when the engine serves it, Anthropic. */

@@ -84,6 +84,24 @@ export interface PcmAudio {
     pcm: Buffer;
 }
 
+/** The 44-byte header of a 16-bit PCM WAV holding `bytes` bytes of samples. */
+export function wavHeader(bytes: number, rate: number, channels = 1): Buffer {
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0, 'ascii');
+    header.writeUInt32LE(36 + bytes, 4);
+    header.write('WAVEfmt ', 8, 'ascii');
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(channels, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * channels * 2, 28);
+    header.writeUInt16LE(channels * 2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36, 'ascii');
+    header.writeUInt32LE(bytes, 40);
+    return header;
+}
+
 /** The 16-bit PCM in a WAV file. Throws when it isn't one (another format, or another sample size). */
 export function parseWav(wav: Buffer): PcmAudio {
     if (wav.length < 12 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Not a WAV file.');

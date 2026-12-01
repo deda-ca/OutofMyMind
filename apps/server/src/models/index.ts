@@ -15,6 +15,7 @@ import { AgentModel } from './agent.ts';
 import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
 import { AttachmentModel } from './attachment.ts';
+import { DictationModel } from './dictation.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -30,6 +31,7 @@ export * from './agent.ts';
 export * from './voice.ts';
 export * from './reading.ts';
 export * from './attachment.ts';
+export * from './dictation.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -58,6 +60,8 @@ export interface Model {
     reading: ReadingModel;
     /** The files given to Jarvis in conversations (docs/attachments.md). */
     attachment: AttachmentModel;
+    /** The microphone in the message box: speech typed as it is said, and kept as recordings (docs/dictation.md). */
+    dictation: DictationModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -101,6 +105,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         engine,
         voice,
         reading: new ReadingModel({ logger: log('Reading'), db }),
-        attachment
+        attachment,
+        // Streams to the speech-to-text model chosen on the voice model, on its engine.
+        dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice })
     };
 }

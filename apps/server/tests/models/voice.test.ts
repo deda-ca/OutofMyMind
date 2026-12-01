@@ -45,7 +45,7 @@ function wav(frames: number, rate = 24000, channels = 1): Buffer {
 class FakeEngines implements VoiceEngines {
     said: { text: string; model: string | null | undefined; voice: VoiceSample | null | undefined }[] = [];
     voice() {
-        return { tts: 'audio/Qwen3-TTS' };
+        return { tts: 'audio/Qwen3-TTS', stt: 'audio/Qwen3-ASR' };
     }
     async speak(text: string, _signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null }): Promise<PcmAudio> {
         this.said.push({ text, model: options.model, voice: options.voice });
@@ -77,7 +77,7 @@ describe('VoiceModel', () => {
         expect(fs.readFileSync(path.join(voiceDir(), 'Jarvis', 'transcript.txt'), 'utf8')).toBe('Shall I order a tarp?\n');
         expect(fs.readFileSync(path.join(voiceDir(), 'Jarvis', 'reference.wav')).equals(wav(48000))).toBe(true);
         const view = await voices.list();
-        expect(view).toMatchObject({ dir: voiceDir(), model: null, defaultModel: 'audio/Qwen3-TTS', voice: null, speed: 1 });
+        expect(view).toMatchObject({ dir: voiceDir(), model: null, defaultModel: 'audio/Qwen3-TTS', voice: null, speed: 1, stt: null, sttDefault: 'audio/Qwen3-ASR' });
         expect(view.voices).toEqual([{ name: 'Jarvis', transcript: 'Shall I order a tarp?', bytes: 44 + 96000, seconds: 2, rate: 24000, channels: 1 }]);
     });
 
@@ -116,7 +116,7 @@ describe('VoiceModel', () => {
         await voices.add({ name: 'zoe', transcript: 'I am Zoe.', audio: wav(10).toString('base64') });
         await voices.speak('Before.', new AbortController().signal);
         await voices.choose({ model: 'llama/Qwen3-TTS', voice: 'Zoe' });
-        expect(await db.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1 });
+        expect(await db.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1, stt: null });
         await voices.speak('After.', new AbortController().signal);
         expect(engines.said.map(({ text, model, voice }) => [text, model, voice?.name ?? null, voice?.transcript ?? null])).toEqual([
             ['Before.', null, null, null],
@@ -125,7 +125,7 @@ describe('VoiceModel', () => {
         expect(engines.said[1]!.voice!.wav.equals(wav(10))).toBe(true);
         // One change leaves the other as it was; null goes back to the default.
         await voices.choose({ model: null });
-        expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1 });
+        expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1, stt: null });
         expect(await keyOf(voices.choose({ voice: 'nobody' }))).toBe('api.voice.notFound');
     });
 
@@ -182,7 +182,7 @@ describe('VoiceModel', () => {
         expect((await voices.audio('zoe')).equals(wav(10))).toBe(true);
         await voices.delete('zoe');
         expect(fs.existsSync(path.join(voiceDir(), 'zoe'))).toBe(false);
-        expect(await db.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: null, speed: 1 });
+        expect(await db.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: null, speed: 1, stt: null });
         expect(await keyOf(voices.delete('zoe'))).toBe('api.voice.notFound');
         expect(await keyOf(voices.audio('zoe'))).toBe('api.voice.notFound');
     });

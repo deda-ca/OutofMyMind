@@ -322,6 +322,6 @@ Roughly in order, each one added on top of this structure:
 - **A system prompt** (who Jarvis is), and the model's **thinking** (`reasoning_content`) as a collapsible block.
 - **Automatic titles** from the first exchange.
 - **Agents and voice** per conversation (v1's pickers).
-- **Voice**: ✅ replies spoken, with ▶ to say one again and a voice and speech model picker ([Voices](voices.md)); then the microphone, transcription into the box or straight to Jarvis, wake word, speaker badges.
+- **Voice**: ✅ replies spoken, with ▶ to say one again and a voice and speech model picker ([Voices](voices.md)); ✅ the microphone, typing what you say into the box as you say it ([Dictation](dictation.md)); then talking straight to Jarvis, a wake word, speaker badges.
 - ✅ **Files** (drop, paste, attach), sent to the model with the message ([Files in conversations](attachments.md)). Next: **tool calls** shown in a reply (v1's `ToolCallLine`), the document viewer.
 - **Live updates** across devices and tabs, **search**, **export** as Markdown.

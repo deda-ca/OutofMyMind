@@ -1,5 +1,8 @@
+import type http from 'node:http';
+import type { Duplex } from 'node:stream';
 import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import { Router, type Request, type Response, type NextFunction } from 'express';
+import { WebSocketServer } from 'ws';
 
 import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
@@ -31,7 +34,10 @@ import {
     ReadingCreateSchema,
     ReadingUpdateSchema,
     AttachmentUploadQuerySchema,
-    LogStreamQuerySchema
+    LogStreamQuerySchema,
+    DICTATION_FRAME_MAX,
+    DICTATION_PROTOCOL,
+    DICTATION_TOKEN_PREFIX
 } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
@@ -43,6 +49,8 @@ const LOG_STREAM_KEEPALIVE_MS = 15_000;
 const LOG_STREAM_BACKLOG = 1024 * 1024;
 /** A comment on a reply stream while the model is quiet (loading, reading a long prompt), so nothing between closes it. */
 const REPLY_KEEPALIVE_MS = 15_000;
+/** The dictation WebSocket's path (docs/dictation.md). */
+const DICTATION_PATH = '/api/v1/assistant/dictation';
 /** The headers of a Server-Sent Events answer. */
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' };
 
@@ -53,6 +61,13 @@ export class Routes {
     private readonly model: Model;
 
     // The configuration is `settings` here: `config` is the config editor's handlers.
+
+    /** Takes the dictation WebSockets (docs/dictation.md) from `upgrade`: only with the `jarvis` protocol, at most a frame of audio a message. */
+    private readonly sockets = new WebSocketServer({
+        noServer: true,
+        maxPayload: DICTATION_FRAME_MAX,
+        handleProtocols: (protocols) => (protocols.has(DICTATION_PROTOCOL) ? DICTATION_PROTOCOL : false)
+    });
 
     /** Creates a new router. */
     constructor(params: { logger: Logger; config: Config; model: Model }) {
@@ -133,6 +148,8 @@ export class Routes {
         authed.put('/ai/engine/:id/audio', this.engine.saveAudioPreset);
         authed.post('/ai/engine/:id/audio/import', this.engine.importAudio);
         // The voices (docs/voices.md).
+        // Dictation (docs/dictation.md): the socket itself is `upgrade`, below; this gives a recording back.
+        authed.get('/assistant/dictation/:id/audio', this.dictation.audio);
         authed.get('/ai/voice', this.voice.list);
         authed.post('/ai/voice', this.voice.add);
         authed.put('/ai/voice/choice', this.voice.choose);
@@ -163,6 +180,31 @@ export class Routes {
     authenticate = async (request: Request, _response: Response, next: NextFunction): Promise<void> => {
         request.ctx = await this.model.auth.authenticate(request.headers.authorization);
         next();
+    };
+
+    /**
+     * The HTTP server's `upgrade` event: the dictation WebSocket (`GET /api/v1/assistant/dictation`, docs/dictation.md). A
+     * browser can't set `Authorization` on a WebSocket, so the access token comes in the protocol list (`bearer.<jwt>`) and
+     * is checked as a bearer token is; refused, it is a `401` and no socket. Any other path is a `404`.
+     */
+    upgrade = (request: http.IncomingMessage, socket: Duplex, head: Buffer): void => {
+        const refuse = (status: 401 | 404) => {
+            socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Not Found'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+        };
+        socket.on('error', () => socket.destroy());
+        const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/\/+$/, '').toLowerCase();
+        if (path !== DICTATION_PATH) return refuse(404);
+        const offered = String(request.headers['sec-websocket-protocol'] ?? '')
+            .split(',')
+            .map((item) => item.trim());
+        const token = offered.find((item) => item.startsWith(DICTATION_TOKEN_PREFIX))?.slice(DICTATION_TOKEN_PREFIX.length);
+        void this.model.auth.authenticate(token ? `Bearer ${token}` : undefined).then(
+            () => this.sockets.handleUpgrade(request, socket, head, (ws) => this.model.dictation.run(ws)),
+            (error: unknown) => {
+                this.logger.debug({ err: error }, 'A dictation socket was refused.');
+                refuse(401);
+            }
+        );
     };
 
     /** The auth routes' handlers (docs/auth.md). */
@@ -438,6 +480,15 @@ export class Routes {
     };
 
     /** The voices' handlers (docs/voices.md). */
+    /** Dictation's handlers (docs/dictation.md); the socket itself is `upgrade`. */
+    private readonly dictation = {
+        /** GET /assistant/dictation/:id/audio: a recording, as a WAV. */
+        audio: async (request: Request, response: Response): Promise<void> => {
+            const wav = await this.model.dictation.audio(IdParamSchema.parse(request.params.id));
+            response.type('audio/wav').send(wav);
+        }
+    };
+
     private readonly voice = {
         /** GET /ai/voice: the library, and the speech model and voice chosen. */
         list: async (_request: Request, response: Response): Promise<void> => {

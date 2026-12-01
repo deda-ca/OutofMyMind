@@ -1,6 +1,6 @@
 # Engines and models
 
-> **Status: being built.** Steps 1 to 3 of the [order of work](#order-of-work) are built (engines: file, processes, routes, screen; streamed replies in Conversations, with each reply's stats; Jarvis speaking them), and so are [llama.cpp's models](#llamacpp-models-the-router-preset) and [audio.cpp's models](#audiocpp-models-the-config-file). Step 4 (you speak) is next. It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
+> **Status: being built.** Steps 1 to 4 of the [order of work](#order-of-work) are built (engines: file, processes, routes, screen; streamed replies in Conversations, with each reply's stats; Jarvis speaking them; you speaking, live, through [Dictation](dictation.md)), and so are [llama.cpp's models](#llamacpp-models-the-router-preset) and [audio.cpp's models](#audiocpp-models-the-config-file). It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
 
 Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are defined in **one hand-edited JSON file**. There is no editor at first.
 
@@ -9,7 +9,7 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 - **Start and stop engines** from Jarvis: one child process each, with its own command, arguments, environment and port. Show the status and the console output.
 - **List every model from every engine** in one catalog. Each model is named by its engine and its own id, so the same model on two engines appears twice and you can choose between them.
 - **Talk to a model** from Conversations: the echo becomes the selected model's reply, written word by word as it arrives.
-- **Voice both ways:** your speech becomes the message (speech-to-text), and the reply is read aloud as it is written (text-to-speech). Both run on audio.cpp with the Qwen audio models.
+- **Voice both ways:** your speech is typed into the message as you say it (live speech-to-text, [Dictation](dictation.md)), and the reply is read aloud as it is written (text-to-speech). Both run on audio.cpp or llama.cpp, with the model chosen in a picker.
 - **Let other projects use the engines through one entry point**, the [gateway](#the-gateway-one-entry-point-by-path): `http://<jarvis>:6081/basalt/v1` for OpenAI clients and `http://<jarvis>:6081/basalt` for Anthropic clients. Each engine's own URL works too.
 - **Keep it simple.** Configuration is JSON, and there are no parameter editors or generated config files yet.
 
@@ -22,7 +22,7 @@ The first release is [steps 1 to 5 of the order of work](#order-of-work), and no
 1. **Engines and their config:** the `ai` section of `config.jsonc`, start and stop (by hand or `autoStart`), status, logs, Reload.
 2. ✅ **Jarvis responds, word by word:** pick an `engine/model` in a conversation, and its reply is streamed into the transcript as it is written. Under each reply: the model, the tokens it wrote, tokens per second and how long it took; by the message box, how full the model's context is.
 3. ✅ **Jarvis speaks:** the reply is read aloud while it streams, one sentence at a time, through audio.cpp's text-to-speech.
-4. **You speak:** hold the microphone button, talk, let go. audio.cpp's speech-to-text turns it into your message.
+4. ✅ **You speak:** press the microphone, talk, and the words are typed at the cursor as you say them; Enter sends. See [Dictation](dictation.md).
 5. **One entry point:** the gateway, routing `/<engine>/…` to each engine, with `ai.gateway.host` as the local-network switch.
 
 Engine kinds in the MVP: `basalt`, `llamacpp`, `audiocpp` and the generic `openai`. Everything under [Later](#later) and [Token counts](#token-counts-later) waits for a later release.
@@ -235,7 +235,7 @@ Read from `~/Programs/AI/audio.cpp` (`app/server/api.md`, `model_specs/qwen3_*.j
 - **Your models.** The old GUI's file (`~/Programs/AI/ui/.config/audio-audio-cpp.json`) has `Qwen3-ASR` (family `qwen3_asr`, 1.7B, `mode: "streaming"`) and `Qwen3-TTS` (family `qwen3_tts`, 1.7B base): [import them](#audiocpp-models-the-config-file) from it. Both Qwen3 families support `offline` and `streaming` modes. Qwen3-TTS does `tts`, `clone` (a 3-second reference voice) and `design` (a voice described in words), in 10 languages including English.
 - **Its `task`.** The config's per-model `task` is a single string; your `"task": ["tts","clon","vdes"]` array is silently ignored and the model runs as `tts` (the old GUI's `docs/audio.md` §1.6). The models dialog has one `task` box, and reads a list as its first item (with a warning).
 - **Speech-to-text:** `POST /v1/audio/transcriptions` (multipart `file`, `model`), OpenAI-compatible. With `stream=true` and a `mode: "streaming"` model it answers in SSE: `transcript.text.delta` events, then `transcript.text.done`. Qwen3-ASR wants mono 16 kHz; the client records it that way (see [Voice](#voice)).
-- **Live speech-to-text:** `POST /v1/audio/transcriptions/live` takes raw PCM as a chunked request body while it answers, for text that appears while you are still talking. A **browser can't send that** (fetch can't stream a request body over HTTP/1.1), so it needs Jarvis in the middle: browser → WebSocket → Jarvis → chunked request → audio.cpp. That is [Later](#later); the MVP sends the recording when you let go of the button.
+- **Live speech-to-text:** `POST /v1/audio/transcriptions/live` takes raw PCM as a chunked request body while it answers, for text that appears while you are still talking. A **browser can't send that** (fetch can't stream a request body over HTTP/1.1), so Jarvis is in the middle: browser → WebSocket → Jarvis → chunked request → audio.cpp ([Dictation](dictation.md)).
 - **Text-to-speech:** `POST /v1/audio/speech` (`model`, `input`, plus model options such as `language`, `instruction`, `voice_ref`, a voice preset). By default it returns a WAV. With a `mode: "streaming"` model and `"response_format": "pcm", "stream_format": "sse"`, it streams `speech.audio.delta` events (base64 PCM) and `speech.audio.done`, so playback starts before the sentence is finished.
 - **Models.** `GET /v1/models` lists the configured ids, each with its `task` (`asr`, `tts`), `mode`, `family` and `loaded` (checked on the running server). Jarvis reads `asr` as speech-to-text and `tts` as text-to-speech; an engine that reports no task is taken as chat (or, for an `openai` engine, whatever its kind says).
 - **Health.** `GET /health` → `{ status: "ok", models, version, … }`. With `lazy_load`, models load on first use, so the first sentence spoken after a start is slower.
@@ -460,12 +460,11 @@ sequenceDiagram
     participant J as Jarvis
     participant A as audio.cpp
     participant L as Chat engine
-    B->>B: hold mic: record 16 kHz mono
-    B->>J: POST /assistant/voice/transcribe (WAV)
-    J->>A: POST /v1/audio/transcriptions
-    A-->>J: text
-    J-->>B: { text }
-    B->>J: POST …/message { text, voice: true, speak: true }
+    B->>J: WebSocket: PCM as you speak
+    J->>A: live transcription
+    A-->>J: words as they are recognised
+    J-->>B: text, typed at the cursor
+    B->>J: POST …/message { text, dictations, speak: true }
     J->>L: chat, stream
     L-->>J: deltas
     J-->>B: event: delta …
@@ -477,11 +476,7 @@ sequenceDiagram
 
 ### You speak (speech-to-text)
 
-- **Push to talk.** Hold the microphone button (or a key) to record, let go to send. No wake word and no voice detection in the MVP.
-- **Recording in the browser.** `getUserMedia` and an `AudioWorklet` capture the microphone, down-sample to **16 kHz mono 16-bit**, and wrap it as a WAV. That is what Qwen3-ASR wants, so the server never converts audio (no ffmpeg). The microphone needs a secure page, which Jarvis already is (HTTPS).
-- **`POST /api/v1/assistant/voice/transcribe`** (domain `voice`, on the `authed` router): the WAV as the body (`audio/wav`, up to 25 MB, about 13 minutes), returns `{ text }`. It calls `engine.transcribe`.
-- **The text goes into the message box** and is sent at once, marked `voice: true`. (An option later: show it first, to edit before sending.) Empty text (silence) sends nothing and says "Didn't catch that."
-- The audio isn't kept. Only the text is saved, as the message.
+Live, not recorded then sent: the audio streams from the browser through Jarvis to a model that writes while it listens (audio.cpp's `/v1/audio/transcriptions/live`, or llama.cpp's `/v1/realtime`), and the words appear at the cursor as you speak. Every dictation is kept as a recording. See [Dictation](dictation.md).
 
 ### Jarvis speaks (text-to-speech)
 
@@ -497,7 +492,7 @@ sequenceDiagram
 
 ### Not in the MVP
 
-Live transcription while you speak (WebSocket → `/v1/audio/transcriptions/live`), a wake word, voice activity detection (talk without holding a button), interrupting Jarvis by speaking over it, and speaking through other devices. See [Later](#later).
+A wake word, voice activity detection (talk without pressing a button), interrupting Jarvis by speaking over it, telling speakers apart, and speaking through other devices. See [Later](#later).
 
 ## Client: AI → Engines
 
@@ -532,9 +527,9 @@ Each step is complete and tested before the next, from the server to the API to 
 1. ✅ **Engines: file, processes, routes, screen.** The `ai` settings schema and reader, `ManagedProcess`, `EngineModel` (start, stop, log, reload, `autoStart`, `stopAll` at shutdown), the routes, `api.engine.*`, and the Engines screen, with Basalt, llama.cpp and audio.cpp entries. Tests: the schema and its issues, process start and stop against a fake engine (a small Node script that serves `/health`, `/v1/models`, a streamed `/v1/chat/completions`, and the audio routes), the routes.
 2. ✅ **Streamed replies.** `chat()` streaming, the streaming responder, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation` with `delta` handlers; and each reply's stats (tokens, speed, time) and the context meter. Tests: deltas arrive in order, the reply is saved at the end with its stats, Stop and a client that goes away save a partial reply and cancel the engine's request, each error key.
 3. ✅ **Jarvis speaks.** `speak()`, the sentence cutter and the text clean-up (`utility/speech.ts`, pure and tested), `audio` events in the stream, the speaker toggle, Web Audio playback. Tests: sentence cutting on tricky text, sentences spoken one after another and in order, a speech failure that leaves the text going, Stop ends the speech.
-4. **You speak.** The `AudioWorklet` recorder and WAV encoder, `POST /assistant/voice/transcribe`, `transcribe()`, the microphone button. Tests: the WAV header and down-sampling, the route against the fake engine, empty transcripts.
+4. ✅ **You speak, live.** The `AudioWorklet` down-sampler, the dictation WebSocket and its recordings, `EngineModel.listen` with a connector for audio.cpp's live endpoint and one for llama.cpp's realtime WebSocket, the speech-to-text picker, the microphone in the message box. See [Dictation](dictation.md).
 5. **Gateway.** The `ai.gateway` settings, the second listener, the pass-through (keys, headers, streaming, cancel on disconnect, error shapes), and the gateway URLs on the Engines screen. Tests against the fake engine: a streamed answer arrives as sent, a client that disconnects ends the engine's request, the key is replaced, and a stopped or unknown engine gets the right error shape.
-6. **Live voice.** WebSocket from the browser to Jarvis, piped to `/v1/audio/transcriptions/live` for text while you talk; then voice activity detection, a wake word, and interrupting Jarvis by speaking.
+6. **More voice.** Voice activity detection, a wake word, interrupting Jarvis by speaking, telling speakers apart: on the dictation's audio stream.
 7. **Kind extras.** Load/Unload for llama.cpp and Basalt, start on demand. (Tokens per second for Jarvis's own replies came with step 2: llama.cpp's `timings`, else output tokens over the time spent writing.)
 8. **Token counts.** See [Token counts](#token-counts-later).
 

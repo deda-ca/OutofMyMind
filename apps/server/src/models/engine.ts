@@ -38,6 +38,7 @@ import {
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
+import { audiocppLive, realtimeLive, type LiveHandlers, type LiveTranscription } from '../utility/transcription.ts';
 import type {
     AudioImported,
     AudioPreset,
@@ -59,7 +60,7 @@ import type {
     LlamaPresetView,
     VoiceSample
 } from '../types/index.ts';
-import { AudioPresetUpdateSchema, LlamaPresetUpdateSchema } from '../types/index.ts';
+import { AudioPresetUpdateSchema, DICTATION_SAMPLE_RATE, LlamaPresetUpdateSchema } from '../types/index.ts';
 
 /** How often the engines are checked: a starting one's health, a running one's process. */
 const TICK_MS = 1000;
@@ -462,6 +463,20 @@ export class EngineModel {
         }
     }
 
+    /**
+     * A live transcription with a model (`<engine>/<model>`, docs/dictation.md): the audio goes to it as it comes, and its
+     * words come back to `handlers`. How depends on the engine's kind: audio.cpp's live endpoint, or OpenAI's Realtime API
+     * (llama.cpp and the others). `ai.voice.sttOptions` go to audio.cpp. Throws `api.engine.notFound`, `starting` or
+     * `notRunning`; a failure after it opens rejects `done`. Also gives the engine's name, for the messages.
+     */
+    public listen(ref: string, handlers: LiveHandlers): { transcription: LiveTranscription; engineName: string } {
+        const { engine, model } = this.ready(ref);
+        const target = { url: engine.url, apiKey: engine.apiKey, model, rate: DICTATION_SAMPLE_RATE };
+        const transcription = engine.kind === 'audiocpp' ? audiocppLive({ ...target, options: this.ai.voice.sttOptions }, handlers) : realtimeLive(target, handlers);
+        this.logger.debug({ engine: engine.id, model }, 'Live transcription opened.');
+        return { transcription, engineName: engine.name };
+    }
+
     /** The engine and model id of a reference, when the engine can answer: throws `notFound`, `starting` or `notRunning` otherwise. */
     private ready(ref: string): { engine: EngineEntry; model: string } {
         const { engine: id, model } = splitModelRef(ref);
@@ -708,7 +723,8 @@ export class EngineModel {
                     state: live?.state ?? null,
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
-                    loadOnStartup: null
+                    loadOnStartup: null,
+                    listens: live?.listens ?? (audioTask(model.task) === 'stt' && model.mode === 'streaming')
                 };
             });
             for (const live of runtime.models ?? []) {
@@ -722,7 +738,8 @@ export class EngineModel {
                     state: live.state,
                     source: 'engine',
                     enabled: null,
-                    loadOnStartup: null
+                    loadOnStartup: null,
+                    listens: live.listens
                 });
             }
             return list;
@@ -744,7 +761,8 @@ export class EngineModel {
                     state: live?.state ?? null,
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
-                    loadOnStartup: loadsOnStartup(model, global)
+                    loadOnStartup: loadsOnStartup(model, global),
+                    listens: live?.listens ?? false
                 };
             });
             for (const live of runtime.models ?? []) {
@@ -758,7 +776,8 @@ export class EngineModel {
                     state: live.state,
                     source: 'engine',
                     enabled: null,
-                    loadOnStartup: null
+                    loadOnStartup: null,
+                    listens: live.listens
                 });
             }
             return list;
@@ -774,7 +793,8 @@ export class EngineModel {
                 state: model.state,
                 source: 'engine' as const,
                 enabled: null,
-                loadOnStartup: null
+                loadOnStartup: null,
+                listens: model.listens
             }));
         }
         return [];

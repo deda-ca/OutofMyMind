@@ -141,6 +141,7 @@ export class Server {
         await this.model.voice.start();
         this.model.reading.start();
         await this.model.attachment.start();
+        await this.model.dictation.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -151,6 +152,9 @@ export class Server {
             // Plain HTTP behind a TLS-terminating proxy.
             this.httpServer = http.createServer(this.express);
         }
+
+        // The dictation WebSocket (docs/dictation.md) arrives as an upgrade, not a request.
+        this.httpServer.on('upgrade', this.routes.upgrade);
 
         // Start the server.
         await new Promise<boolean>((resolve, reject) => {
@@ -172,6 +176,8 @@ export class Server {
     async destroy() {
         // Live log streams never end on their own: end them, or closing the HTTP server waits on them.
         this.logger.endStreams();
+        // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
+        await this.model.dictation.stop();
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).

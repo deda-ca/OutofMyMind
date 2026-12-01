@@ -57,7 +57,7 @@ describe('the file', () => {
             user: null,
             keys: [],
             sessions: [],
-            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } },
+            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
             assistant: { agents: [], sharedPrompt: null }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
@@ -203,27 +203,27 @@ describe('auth.session', () => {
 });
 
 describe('ai.voiceChoice', () => {
-    it('reads a choice saved before the speed existed as speed 1', async () => {
-        await db.ai.voiceChoice.set({ model: null, voice: 'zoe', speed: 1 });
+    it('reads a choice saved before the speed and stt existed as speed 1 and no stt', async () => {
+        await db.ai.voiceChoice.set({ model: null, voice: 'zoe', speed: 1, stt: null });
         await db.disconnect();
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
         data.ai.voiceChoice = { model: null, voice: 'zoe' };
         fs.writeFileSync(file, JSON.stringify(data));
         const reopened = await open();
-        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1 });
+        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1, stt: null });
         await reopened.disconnect();
         db = await open();
     });
 
     it('starts empty, is set, survives a reopen, and is not written when unchanged', async () => {
-        expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: null, speed: 1 });
-        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: null, speed: 1, stt: null });
+        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
         const before = fs.statSync(file).mtimeMs;
         await new Promise((resolve) => setTimeout(resolve, 20));
-        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
         expect(fs.statSync(file).mtimeMs).toBe(before);
         const reopened = await open();
-        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
         await reopened.disconnect();
     });
 });

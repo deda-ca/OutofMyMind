@@ -77,14 +77,18 @@ export interface ModelGroup {
     models: ModelChoice[];
 }
 
-/** The models of every engine that do `task` (chat, or speaking: `tts`), by engine, for a picker. Engines that list none are left out. */
+/**
+ * The models of every engine that do `task` (chat, speaking: `tts`, or listening: `stt`, the models that can be dictated
+ * to), by engine, for a picker. Engines that list none are left out.
+ */
 export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): ModelGroup[] {
+    const does = (model: EngineListView['engines'][number]['models'][number]) => (task === 'stt' ? model.listens : model.task === task);
     return view.engines
         .map((engine) => ({
             engine: engine.id,
             name: engine.name,
             status: engine.status,
-            models: engine.models.filter((model) => model.task === task && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state }))
+            models: engine.models.filter((model) => does(model) && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state }))
         }))
         .filter((group) => group.models.length > 0);
 }
@@ -101,6 +105,8 @@ export interface SendOptions {
     onCreated?(id: Id): void;
     /** The files sent with it, already kept on the server (docs/attachments.md). */
     attachments?: Attachment[];
+    /** The dictations it was spoken in (docs/dictation.md), by id: it is marked as spoken. */
+    dictations?: Id[];
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -361,6 +367,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     async function send(text: string, options: SendOptions = {}): Promise<SendResult> {
         const trimmed = text.trim();
         const attachments = options.attachments ?? [];
+        const dictations = options.dictations ?? [];
         if ((!trimmed && !attachments.length) || state.sending) return { sent: false };
         const token = openToken;
         const mine = ++replyToken;
@@ -371,7 +378,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             text: trimmed,
             createdAt: new Date().toISOString(),
             pending: true,
-            ...(attachments.length ? { attachments } : {})
+            ...(attachments.length ? { attachments } : {}),
+            ...(dictations.length ? { dictations } : {})
         };
         state.sending = true;
         state.streaming = '';
@@ -409,7 +417,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const model = state.newModel;
             const agent = state.newAgent;
             const speak = speaking() ? { speak: true } : {};
-            const files = attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {};
+            const files = {
+                ...(attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {}),
+                ...(dictations.length ? { dictations } : {})
+            };
             const end = conversation
                 ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)
                 : await api.create({ text: trimmed, ...files, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...speak }, handlers);

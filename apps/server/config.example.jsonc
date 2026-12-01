@@ -139,7 +139,10 @@
             // The text-to-speech model: engine/model.
             // "tts": "audio/Qwen3-TTS"
             // Added as is to every speech request: language, an instruction, a voice preset, a reference voice.
-            "ttsOptions": {}
+            "ttsOptions": {},
+            // Added to every live transcription on audio.cpp (as query parameters): language, and a prompt with names
+            // and words to expect.
+            "sttOptions": {}
         },
         // The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.
         "engines": [

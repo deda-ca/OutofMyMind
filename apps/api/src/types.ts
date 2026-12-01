@@ -485,6 +485,8 @@ export interface ConversationMessage {
     stats?: ReplyStats;
     /** The user's: the files sent with it, as they were then. */
     attachments?: Attachment[];
+    /** The user's, when it was spoken: its recordings, by id (`api.dictation.audio(id)`). */
+    dictations?: Id[];
 }
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
@@ -516,14 +518,32 @@ export interface ConversationSummary {
 }
 
 /**
- * Body of `POST /assistant/conversation/:id/message`: the message, the files with it (added first, by id), and whether
- * to speak the reply. The text may be empty when there are files.
+ * Body of `POST /assistant/conversation/:id/message`: the message, the files with it (added first, by id), the
+ * dictations it was spoken in (by id: it is marked as spoken), and whether to speak the reply. The text may be empty when
+ * there are files.
  */
 export interface ConversationMessageCreate {
     text: string;
     attachments?: Id[];
+    dictations?: Id[];
     speak?: boolean;
 }
+
+/** A message on the dictation socket, from the server (docs/dictation.md). */
+export type DictationMessage =
+    /** Listening: the recording's id, and the model (`engine/model`). */
+    | { type: 'ready'; id: Id; model: string }
+    /** Words recognised for good: append them. */
+    | { type: 'text'; text: string }
+    /** The words after those, not settled yet: they replace the last partial (empty clears it). */
+    | { type: 'partial'; text: string }
+    /** It failed: an i18n key and its params. The socket closes. */
+    | { type: 'error'; key: string; params: Record<string, string | number> }
+    /** All the text is sent. The socket closes. */
+    | { type: 'done' };
+
+/** The dictation socket's audio: 16 kHz mono 16-bit little-endian PCM. */
+export const DICTATION_SAMPLE_RATE = 16_000;
 
 /** A spoken sentence of a reply: 16-bit little-endian PCM, base64. */
 export interface ReplyAudio {
@@ -597,6 +617,8 @@ export interface EngineModelInfo {
     enabled: boolean | null;
     /** A llama.cpp preset model: whether the router loads it when it starts (`load-on-startup`). Null for any other model. */
     loadOnStartup: boolean | null;
+    /** Whether it can be dictated to (docs/dictation.md): a speech-to-text model that streams, or a llama.cpp model with audio input. */
+    listens: boolean;
 }
 
 /** An engine's base URLs: OpenAI (`…/v1`) and, when it serves it, Anthropic. */
@@ -815,6 +837,10 @@ export interface VoiceListView {
     voice: string | null;
     /** How fast Jarvis speaks: 1 as the model speaks, 1.2 a fifth faster (0.5 to 2). */
     speed: number;
+    /** The speech-to-text model chosen to listen with (docs/dictation.md); null: the default. */
+    stt: string | null;
+    /** The default speech-to-text model (`ai.voice.stt`); null when none is set. */
+    sttDefault: string | null;
 }
 
 /** Body of `POST /ai/voice`: the name, what the recording says, and the recording (a 16-bit PCM WAV, base64, up to 5 MB). */
@@ -829,6 +855,8 @@ export interface VoiceChoiceUpdate {
     model?: string | null;
     voice?: string | null;
     speed?: number;
+    /** The speech-to-text model to listen with; null: the default. */
+    stt?: string | null;
 }
 
 /** `POST /ai/voice/speak`: the words said, as 16-bit little-endian PCM, base64. */

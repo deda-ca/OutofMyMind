@@ -384,6 +384,25 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/attachment/${id}`)
     };
 
+    /** Dictation (docs/dictation.md): the microphone's socket, and the recordings. */
+    dictation = {
+        /**
+         * Opens a dictation socket. Send it 16 kHz mono 16-bit PCM (binary) and `{ "type": "stop" }` at the end; it answers
+         * with `DictationMessage`s. A browser can't set `Authorization` on a WebSocket, so the access token goes in the
+         * protocol list. A refused token closes it before it opens (as a 401, which a browser doesn't show).
+         */
+        open: async (): Promise<WebSocket> => {
+            const token = await this.getAccessToken();
+            const url = new URL(`${this.options.baseUrl}/assistant/dictation`, globalThis.location?.href);
+            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            const socket = new WebSocket(url, ['jarvis', `bearer.${token}`]);
+            socket.binaryType = 'arraybuffer';
+            return socket;
+        },
+        /** A dictation's recording, as a WAV. `404 api.dictation.notFound`. */
+        audio: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/assistant/dictation/${id}/audio`, undefined, { binary: true })
+    };
+
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading = {
         /** The summaries, the most recently changed first. */

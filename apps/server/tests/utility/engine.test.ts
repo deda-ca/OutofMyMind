@@ -42,7 +42,7 @@ const writeAi = (ai: unknown) => write(JSON.stringify({ port: 6080, ai }));
 describe('readAiSettings', () => {
     it('reads a config file with no ai section as no engines', () => {
         write('{ "port": 6080 }');
-        expect(readAiSettings(file)).toMatchObject({ issues: [], data: { engines: [], voice: { ttsOptions: {} } } });
+        expect(readAiSettings(file)).toMatchObject({ issues: [], data: { engines: [], voice: { ttsOptions: {}, sttOptions: {} } } });
     });
 
     it('reads JSONC, fills the defaults and replaces ${NAME}', () => {
@@ -144,7 +144,7 @@ describe('the engine helpers', () => {
     it("doesn't warn about a port given with = or host:port", () => {
         const ai = {
             defaultModel: undefined,
-            voice: { ttsOptions: {} },
+            voice: { ttsOptions: {}, sttOptions: {} },
             engines: [
                 engine({ id: 'a', url: 'http://127.0.0.1:8080', command: '/a', args: ['--port=8080'] }),
                 engine({ id: 'b', url: 'http://127.0.0.1:8081', command: '/b', args: ['--listen', '127.0.0.1:8081'] })
@@ -179,12 +179,12 @@ describe('parseModels', () => {
                 ]
             })
         ).toEqual([
-            { id: 'qwen3-8b', aliases: ['fast', 'q'], state: 'loaded', task: null },
-            { id: 'gemma', aliases: [], state: 'unloaded', task: null },
-            { id: 'plain', aliases: [], state: null, task: null },
-            { id: 'asr', aliases: [], state: 'loaded', task: 'stt' },
-            { id: 'tts', aliases: [], state: 'loading', task: 'tts' },
-            { id: 'no-id', aliases: [], state: null, task: null }
+            { id: 'qwen3-8b', aliases: ['fast', 'q'], state: 'loaded', task: null, listens: false },
+            { id: 'gemma', aliases: [], state: 'unloaded', task: null, listens: false },
+            { id: 'plain', aliases: [], state: null, task: null, listens: false },
+            { id: 'asr', aliases: [], state: 'loaded', task: 'stt', listens: true },
+            { id: 'tts', aliases: [], state: 'loading', task: 'tts', listens: false },
+            { id: 'no-id', aliases: [], state: null, task: null, listens: false }
         ]);
     });
 
@@ -201,6 +201,28 @@ describe('parseModels', () => {
             ['Qwen3-TTS', 'tts'],
             ['omni', null],
             ['qwen', null]
+        ]);
+    });
+
+    it('marks the models that can be dictated to: a speech-to-text model not offline, or one with audio input (not a voice)', () => {
+        expect(
+            parseModels({
+                data: [
+                    { id: 'r2t2', task: 'asr', mode: 'streaming' },
+                    { id: 'qwen-asr', task: 'asr', mode: 'offline' },
+                    { id: 'other-stt', task: 'transcription' },
+                    { id: 'voxtral-realtime', architecture: { input_modalities: ['text', 'audio'], output_modalities: ['text'] } },
+                    { id: 'Qwen3-TTS', architecture: { input_modalities: ['text', 'audio'], output_modalities: ['audio'] } },
+                    { id: 'vision', architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } }
+                ]
+            }).map((model) => [model.id, model.listens])
+        ).toEqual([
+            ['r2t2', true],
+            ['qwen-asr', false],
+            ['other-stt', true],
+            ['voxtral-realtime', true],
+            ['Qwen3-TTS', false],
+            ['vision', false]
         ]);
     });
 

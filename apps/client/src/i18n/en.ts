@@ -62,6 +62,13 @@ export default {
             tooLarge: 'The recording is too large: it can be up to {size} MB. A clip of 5 to 20 seconds is plenty.',
             badAudio: 'That recording can’t be used: {reason} Save it as a 16-bit PCM WAV.'
         },
+        dictation: {
+            noModel: 'There is no speech-to-text model to listen with: choose one by the voice button, or set ai.voice.stt.',
+            failed: 'Listening stopped: {name} said “{reason}”',
+            badAudio: 'Listening stopped: the microphone’s audio arrived damaged.',
+            stopped: 'Listening stopped: the server is shutting down.',
+            notFound: 'That recording no longer exists.'
+        },
         config: {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
             changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
@@ -369,6 +376,7 @@ export default {
             modelLabel: 'Model',
             modelTitle: 'The model that replies in this conversation',
             modelNone: 'Choose a model',
+            draftTitle: 'Your message',
             modelUnlisted: '{name} (not running)',
             modelLoaded: '{name} (loaded)',
             modelEngineStatus: '{name} ({status})',
@@ -383,6 +391,23 @@ export default {
             contextLabel: 'Context used',
             contextShort: '{used} / {size}',
             contextTitle: 'Context: {used} of {size} tokens used ({percent}%), {left} left'
+        },
+        dictation: {
+            label: 'Microphone',
+            startTitle: 'Speak: what you say is typed at the cursor as you say it (press again, or Esc, to stop; Enter sends)',
+            stopTitle: 'Stop listening (Esc); Enter sends what is written',
+            listening: 'Listening… what you say is typed here, and you can type too. Enter sends.',
+            proofread: 'Hear your message read back, to proofread it before you send it',
+            proofreadStop: 'Stop reading it back',
+            proofreadListening: 'Stop listening first to hear it read back',
+            micDenied: 'The microphone wasn’t allowed: allow it for this site in the browser, then try again.',
+            noMic: 'No microphone was found.',
+            micFailed: 'The microphone couldn’t be opened: {reason}',
+            connectFailed: 'Couldn’t start listening: Jarvis didn’t answer. Check the connection, or sign in again.',
+            lost: 'Listening stopped: the connection to Jarvis was lost.',
+            spoken: 'Spoken',
+            play: 'Play what you said',
+            stopPlaying: 'Stop playing'
         },
         attachment: {
             attach: 'Add files',
@@ -485,11 +510,22 @@ export default {
             ttsLabel: 'Speech model',
             ttsTitle: 'The model that speaks: which engine does the talking',
             ttsDefault: 'Default: {name}',
+            sttLabel: 'Listens with',
+            sttTitle: 'The model the microphone streams to: it types what you say as you say it',
+            sttDefault: 'Default: {name}',
+            sttNone: 'None chosen',
             engineStatus: '{name} ({status})'
         },
+        listenButton: {
+            heading: 'Listens with',
+            title: 'Listens with: {name} (click to change)',
+            none: 'no model chosen',
+            empty: 'No model that can listen is running. Start one on AI → Engines.',
+            library: 'Voices and models'
+        },
         voiceButton: {
-            title: 'Voice, speed and speech model',
-            label: 'Voice, speed and speech model: {summary}',
+            title: 'Voice, speed, and the models that speak and listen',
+            label: 'Voice, speed, and the models that speak and listen: {summary}',
             library: 'The voice library'
         },
         voice: {
@@ -505,6 +541,11 @@ export default {
             speed: 'Speed',
             speedHint: 'How fast Jarvis speaks. Jarvis stretches the sound itself, keeping the pitch, so it works with any model.',
             speedNormal: '{speed} (as the model speaks)',
+            listening: 'Listening with',
+            stt: 'Speech-to-text model',
+            sttHint:
+                'What the microphone in Conversations streams to; it types what you say as you say it. Only models that can listen live are listed: audio.cpp’s in streaming mode, and llama.cpp’s with audio input (some of which don’t stream, which shows when you try).',
+            sttNoDefault: 'Default: none (set ai.voice.stt)',
             library: 'Library',
             folder: 'Folder',
             folderHint: 'You can also copy a voice in: a folder named for it, with reference.wav and transcript.txt.',

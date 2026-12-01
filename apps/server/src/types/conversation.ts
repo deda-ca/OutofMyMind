@@ -15,6 +15,8 @@ export const REPLY_MAX = 200_000;
 export const TITLE_MAX = 120;
 /** The longest preview in the list (the first message, cut), in characters. */
 export const PREVIEW_MAX = 120;
+/** The most recordings one message lists: the microphone started again and again for it (docs/dictation.md). */
+export const MESSAGE_DICTATIONS_MAX = 50;
 
 /** Who wrote a message: the user, or Jarvis. The names the model API uses. */
 export const ConversationRoleSchema = z.enum(['user', 'assistant']);
@@ -57,7 +59,9 @@ export const ConversationMessageSchema = z.object({
     /** A reply: its timing and token counts. */
     stats: ReplyStatsSchema.optional(),
     /** The user's: the files sent with it (docs/attachments.md), as they were then. */
-    attachments: z.array(AttachmentSchema).max(MESSAGE_ATTACHMENTS_MAX).optional()
+    attachments: z.array(AttachmentSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
+    /** The user's, when it was spoken: the recordings of its dictations (docs/dictation.md), by id. */
+    dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -122,12 +126,14 @@ export function summarizeConversation(conversation: Conversation): ConversationS
 // Request bodies.
 
 /**
- * Sending to a conversation: the message, the files that go with it (uploaded first, by id), and whether to speak the
- * reply. The text may be empty when there are files (the model checks: `api.conversation.emptyMessage`).
+ * Sending to a conversation: the message, the files that go with it (uploaded first, by id), the dictations it was
+ * spoken in, and whether to speak the reply. The text may be empty when there are files (the model checks: `api.conversation.emptyMessage`).
  */
 export const ConversationMessageCreateSchema = z.object({
     text: z.string().trim().max(MESSAGE_MAX),
     attachments: z.array(IdSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
+    /** The dictations it was spoken in, by id: it is marked as spoken, and their recordings linked. */
+    dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional(),
     speak: z.boolean().optional()
 });
 

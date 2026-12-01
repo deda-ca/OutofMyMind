@@ -52,16 +52,16 @@ const DbDataSchema = z.object({
     sessions: z.array(SessionSchema).default([]),
     /**
      * The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md), their
-     * presets, and the speech model and voice chosen to speak with (docs/voices.md).
+     * presets, and the speech model and voice chosen to speak with (docs/voices.md) and the model to listen with (docs/dictation.md).
      */
     ai: z
         .object({
             engines: z.array(EngineRunSchema),
             presets: z.array(LlamaPresetStoredSchema).default([]),
             audioPresets: z.array(AudioPresetSchema).default([]),
-            voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1 })
+            voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1, stt: null })
         })
-        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } }),
+        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } }),
     /** The assistant's agents and the instructions they share (docs/agents.md). `sharedPrompt` is null until first set. */
     assistant: z.object({ agents: z.array(AgentSchema), sharedPrompt: z.string().nullable() }).default({ agents: [], sharedPrompt: null })
 });
@@ -76,7 +76,7 @@ function emptyDb(): DbData {
         user: null,
         keys: [],
         sessions: [],
-        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } },
+        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
         assistant: { agents: [], sharedPrompt: null }
     };
 }
@@ -283,13 +283,13 @@ export class JsonDB {
             }
         },
 
-        /** The speech model, voice and speed chosen to speak with (docs/voices.md); nulls and 1 until chosen. */
+        /** The speech model, voice and speed chosen to speak with (docs/voices.md), and the model to listen with; nulls and 1 until chosen. */
         voiceChoice: {
             get: async (): Promise<VoiceChoice> => copy(this.current.ai.voiceChoice),
             set: async (choice: VoiceChoice): Promise<void> => {
                 const now = this.current.ai.voiceChoice;
-                if (now.model === choice.model && now.voice === choice.voice && now.speed === choice.speed) return;
-                await this.update((data) => void (data.ai.voiceChoice = { model: choice.model, voice: choice.voice, speed: choice.speed }));
+                if (now.model === choice.model && now.voice === choice.voice && now.speed === choice.speed && now.stt === choice.stt) return;
+                await this.update((data) => void (data.ai.voiceChoice = { model: choice.model, voice: choice.voice, speed: choice.speed, stt: choice.stt }));
             }
         }
     };

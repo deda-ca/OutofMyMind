@@ -80,7 +80,7 @@ const keyOf = async (response: Response) => ((await response.json()) as { key: s
 describe('voice routes', () => {
     it('adds a voice, lists it, serves its recording, and deletes it', async () => {
         await setup();
-        expect(await (await call('')).json()).toEqual({ dir: path.join(t.dir, 'voices'), voices: [], model: null, defaultModel: 'fake/tts', voice: null, speed: 1 });
+        expect(await (await call('')).json()).toEqual({ dir: path.join(t.dir, 'voices'), voices: [], model: null, defaultModel: 'fake/tts', voice: null, speed: 1, stt: null, sttDefault: null });
 
         // A recording of 4 MB, as base64: past the default body limit.
         const big = wav(2 * 1024 * 1024);

@@ -17,7 +17,8 @@ import { messageKey, type ConversationStore, type ShownMessage } from './common/
  * speed and how long it took, and a play button that says it aloud (when there is a voice). A reply being said has its
  * sentence and word highlighted (docs/read-aloud.md); a double click on a word of a reply reads it from there. It stays
  * at the bottom while the person is there; scrolled up, a "Latest" button brings them back. Below the last message: the
- * reply as it is written ("thinking" before its first word), or why there is none, with Retry.
+ * reply as it is written ("thinking" before its first word), or why there is none, with Retry. A message that was spoken
+ * (docs/dictation.md) says so, with a button that plays what was said.
  */
 const props = defineProps<{
     store: ConversationStore;
@@ -28,8 +29,10 @@ const props = defineProps<{
     canSpeak: boolean;
     /** The images messages carry, fetched once for their thumbnails. */
     images: ImageCache;
+    /** The spoken message whose recordings are playing, if any. */
+    hearing?: Id | null;
 }>();
-const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: []; saveFile: [attachment: Attachment] }>();
+const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: []; saveFile: [attachment: Attachment]; hear: [message: ShownMessage] }>();
 
 /** The reply being said: its play button is a stop button. */
 const readingKey = computed(() => props.reader.key.value);
@@ -122,6 +125,21 @@ function statsTitle(message: ShownMessage): string {
                             </li>
                         </ul>
                         <MarkdownText v-if="message.text" :text="message.text" />
+                        <div v-if="message.dictations?.length" class="d-flex align-items-center justify-content-end gap-1 text-xs fg-2">
+                            <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}
+                            <button
+                                v-if="!message.pending"
+                                type="button"
+                                class="btn-text btn-icon btn-sm"
+                                :class="{ 'fg-primary': hearing === message._id }"
+                                :title="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                :aria-label="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                :aria-pressed="hearing === message._id"
+                                @click="emit('hear', message)"
+                            >
+                                <i class="fa-solid" :class="hearing === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                            </button>
+                        </div>
                     </div>
                 </div>
                 <div v-else class="mb-3">

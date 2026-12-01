@@ -34,19 +34,21 @@ export type VoiceCreate = z.infer<typeof VoiceCreateSchema>;
 export const VoiceSpeedSchema = z.number().min(SPEED_MIN).max(SPEED_MAX);
 
 /**
- * The speech model, voice and speed chosen to speak with, as stored. Null: the default (`ai.voice.tts`; no voice from the
- * library). `speed` is absent in a file from before it existed, so it defaults to 1.
+ * The speech model, voice and speed chosen to speak with, and the speech-to-text model to listen with (docs/dictation.md),
+ * as stored. Null: the default (`ai.voice.tts`, `ai.voice.stt`; no voice from the library). `speed` and `stt` are absent in
+ * a file from before they existed, so they default to 1 and null.
  */
 export const VoiceChoiceSchema = z.object({
     model: ModelRefSchema.nullable(),
     voice: VoiceNameSchema.nullable(),
-    speed: VoiceSpeedSchema.default(1)
+    speed: VoiceSpeedSchema.default(1),
+    stt: ModelRefSchema.nullable().default(null)
 });
 
 export type VoiceChoice = z.infer<typeof VoiceChoiceSchema>;
 
-/** `PUT /ai/voice/choice`: any of them; null goes back to the default. (Not `.partial()`: it would apply `speed`'s default.) */
-export const VoiceChoiceUpdateSchema = z.object({ model: ModelRefSchema.nullable(), voice: VoiceNameSchema.nullable(), speed: VoiceSpeedSchema }).partial();
+/** `PUT /ai/voice/choice`: any of them; null goes back to the default. (Not `.partial()`: it would apply the defaults.) */
+export const VoiceChoiceUpdateSchema = z.object({ model: ModelRefSchema.nullable(), voice: VoiceNameSchema.nullable(), speed: VoiceSpeedSchema, stt: ModelRefSchema.nullable() }).partial();
 
 export type VoiceChoiceUpdate = z.infer<typeof VoiceChoiceUpdateSchema>;
 
@@ -85,6 +87,10 @@ export interface VoiceListView {
     voice: string | null;
     /** How fast it speaks: 1 as the model speaks. */
     speed: number;
+    /** The speech-to-text model chosen to listen with (docs/dictation.md); null: the default. */
+    stt: string | null;
+    /** The default speech-to-text model (`ai.voice.stt`); null when none is set. */
+    sttDefault: string | null;
 }
 
 /** `POST /ai/voice/speak`: the words, as 16-bit little-endian PCM, base64. */

@@ -51,6 +51,14 @@ Then restart the engine, and pick `llama/Qwen3-TTS` as the speech model. The mmp
 
 How fast Jarvis speaks (`ai.voiceChoice.speed`, 0.5 to 2, default 1) is chosen beside the voice. **Qwen3-TTS has no speed of its own on either engine**: llama.cpp's `speed` field only reaches the models that have one (Kokoro, tiny-voca, ZONOS3) and refuses it for others, and audio.cpp refuses any speed but 1 for a model whose spec doesn't declare one. So Jarvis changes the speed itself, after the engine answers: `changeTempo` (`utility/speech.ts`) time-stretches the PCM with WSOLA (30 ms windows, each moved by up to 12 ms to where it best continues the last), which keeps the pitch, so a faster voice doesn't sound higher. It takes about 20 ms for a 4-second sentence. It works the same with every engine and model; a model with its own speed can still be given one in `ai.voice.ttsOptions`.
 
+## What listens: the choice
+
+The **speech-to-text model** that [dictation](dictation.md) streams to is chosen the same way, beside the voice: `ai.voiceChoice.stt` in `db.json`, null for the default (`ai.voice.stt` in the configuration). `PUT /ai/voice/choice { stt }` sets it, `GET /ai/voice` gives it (`stt`, and the default as `sttDefault`), and the voice button's bubble and AI → Voices have a **Listens with** picker; Conversations has a small microphone-and-caret button for it by the speaker button (`pages/ai/ListenButton.vue`).
+
+- The picker lists the models that can listen live, from every engine, by engine: an engine's model has `listens: true` when it is audio.cpp's `asr` model in `streaming` mode, or a llama.cpp model with audio input (which may still turn out not to stream: [Dictation → The engines](dictation.md#the-engines-one-connector-per-kind)). Any other engine's model listens when it reports the `stt` task.
+- Adding a model is adding it to its engine (AI → Engines → Models); it shows in the picker once the engine reports it. Nothing in Jarvis names a model.
+- `ai.voice.sttOptions` (configuration) are added to every audio.cpp live request as is: `language` (`English`), `prompt` (names and words to expect).
+
 ## Saying a reply again
 
 Each reply's stats line has a **▶** button: Jarvis says that reply again, with the voice and model chosen now. `POST /assistant/conversation/:id/message/:messageId/speak` streams it like a reply ([Conversations → The stream](conversations.md#the-stream)): an `audio` event per sentence, then `done` (`{ message: null }`), or `error` when speaking fails. The text goes through the same cutter and clean-up as a reply being written, and the sentences are spoken one at a time, so the first is heard after one sentence's wait.

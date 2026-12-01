@@ -5,8 +5,9 @@ import { t } from '../../../i18n/index.ts';
 import { modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
 import { STATUS_LABELS } from './engine.ts';
 
-// What speaks, for a screen that reads aloud (docs/voices.md): the voice, the speed and the speech model chosen. The
-// choice is one for the whole app (`PUT /ai/voice/choice`), so Conversations and Read aloud speak alike.
+// What speaks, for a screen that reads aloud (docs/voices.md): the voice, the speed and the speech model chosen; and what
+// listens, the speech-to-text model dictation streams to (docs/dictation.md). The choice is one for the whole app
+// (`PUT /ai/voice/choice`), so Conversations and Read aloud speak alike.
 
 /** What the voice pickers show (`VoicePickers.vue`): this store's state, or the Conversations store's. */
 export interface VoicePickerState {
@@ -18,12 +19,17 @@ export interface VoicePickerState {
     ttsChoice: string | null;
     ttsDefault: string | null;
     ttsModels: ModelGroup[];
+    /** The speech-to-text model chosen; null: the default (`sttDefault`). */
+    sttChoice: string | null;
+    sttDefault: string | null;
+    /** The models that can be dictated to. */
+    sttModels: ModelGroup[];
 }
 
 /** The calls it makes: `api.voice.list` and `choose`, and `api.engine.list` for the speech models. */
 export type VoiceSettingsApi = { voice: Pick<ApiClient['voice'], 'list' | 'choose'>; engine: Pick<ApiClient['engine'], 'list'> };
 
-/** How many speech models there are, across engines. */
+/** How many models a picker's groups hold, across engines. */
 export function ttsCount(groups: ModelGroup[]): number {
     return groups.reduce((count, group) => count + group.models.length, 0);
 }
@@ -44,6 +50,9 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
         ttsChoice: null as string | null,
         ttsDefault: null as string | null,
         ttsModels: [] as ModelGroup[],
+        sttChoice: null as string | null,
+        sttDefault: null as string | null,
+        sttModels: [] as ModelGroup[],
         /** Loaded at least once. */
         loaded: false,
         error: ''
@@ -52,6 +61,11 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
     /** The model that speaks: the one chosen, else the default; null: none, so nothing can be read. */
     function speaker(): string | null {
         return state.ttsChoice ?? state.ttsDefault;
+    }
+
+    /** The model that listens: the one chosen, else the default; null: none, so there is no microphone. */
+    function listener(): string | null {
+        return state.sttChoice ?? state.sttDefault;
     }
 
     async function load(): Promise<void> {
@@ -63,6 +77,9 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
             state.ttsChoice = view.model;
             state.ttsDefault = view.defaultModel;
             state.ttsModels = modelGroups(engines, 'tts');
+            state.sttChoice = view.stt;
+            state.sttDefault = view.sttDefault;
+            state.sttModels = modelGroups(engines, 'stt');
             state.error = '';
         } catch (error) {
             state.error = errorMessage(error);
@@ -72,11 +89,11 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
     }
 
     /** Sets `key` to `value` at once, and keeps it if the server takes it. */
-    async function choose<K extends 'voice' | 'speed' | 'ttsChoice'>(key: K, value: (typeof state)[K]): Promise<void> {
+    async function choose<K extends 'voice' | 'speed' | 'ttsChoice' | 'sttChoice'>(key: K, value: (typeof state)[K]): Promise<void> {
         const before = state[key];
         state[key] = value;
         try {
-            await api.voice.choose(key === 'ttsChoice' ? { model: value as string | null } : { [key]: value });
+            await api.voice.choose(key === 'ttsChoice' ? { model: value as string | null } : key === 'sttChoice' ? { stt: value as string | null } : { [key]: value });
             state.error = '';
         } catch (error) {
             state[key] = before;
@@ -87,9 +104,11 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
     return {
         state,
         speaker,
+        listener,
         load,
         chooseVoice: (name: string | null) => choose('voice', name),
         chooseSpeed: (speed: number) => choose('speed', speed),
-        chooseTts: (ref: string | null) => choose('ttsChoice', ref)
+        chooseTts: (ref: string | null) => choose('ttsChoice', ref),
+        chooseStt: (ref: string | null) => choose('sttChoice', ref)
     };
 }

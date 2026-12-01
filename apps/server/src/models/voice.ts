@@ -16,8 +16,8 @@ const TRY_TIMEOUT_MS = 60_000;
 
 /** What the voice model needs from the engines. */
 export interface VoiceEngines {
-    /** The default speech model (`ai.voice.tts`). */
-    voice(): { tts: string | null };
+    /** The default speech model (`ai.voice.tts`) and speech-to-text model (`ai.voice.stt`). */
+    voice(): { tts: string | null; stt: string | null };
     speak(text: string, signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null }): Promise<PcmAudio>;
 }
 
@@ -69,7 +69,8 @@ export class VoiceModel {
             const info = await this.info(name);
             if (info) voices.push(info);
         }
-        return { dir: this.dir, voices, model: choice.model, defaultModel: this.engines.voice().tts, voice: choice.voice, speed: choice.speed };
+        const defaults = this.engines.voice();
+        return { dir: this.dir, voices, model: choice.model, defaultModel: defaults.tts, voice: choice.voice, speed: choice.speed, stt: choice.stt, sttDefault: defaults.stt };
     }
 
     /** Adds a voice: its recording (a 16-bit PCM WAV, base64) and transcript. `409 nameTaken`, `413 tooLarge`, `422 badAudio`. */
@@ -113,12 +114,16 @@ export class VoiceModel {
         return (await this.sample(await this.require(name))).wav;
     }
 
-    /** Chooses the speech model, the voice (null: back to the default) or the speed. A voice must be in the library: `404 notFound`. */
+    /**
+     * Chooses the speech model, the voice (null: back to the default), the speed, or the speech-to-text model. A voice must
+     * be in the library: `404 notFound`.
+     */
     public async choose(update: VoiceChoiceUpdate): Promise<void> {
         const choice = await this.db.ai.voiceChoice.get();
         const next: VoiceChoice = { ...choice };
         if (update.model !== undefined) next.model = update.model;
         if (update.speed !== undefined) next.speed = update.speed;
+        if (update.stt !== undefined) next.stt = update.stt;
         if (update.voice !== undefined) next.voice = update.voice === null ? null : await this.require(update.voice);
         await this.db.ai.voiceChoice.set(next);
     }
@@ -127,6 +132,11 @@ export class VoiceModel {
      * A sentence said with the chosen model and voice, at the chosen speed: what a spoken reply calls for each sentence.
      * The speed is Jarvis's own time-stretch (`changeTempo`), so it works with any model, whether or not it has a speed.
      */
+    /** The speech-to-text model to listen with (docs/dictation.md): the one chosen, else `ai.voice.stt`; null when there is none. */
+    public async listener(): Promise<string | null> {
+        return (await this.db.ai.voiceChoice.get()).stt ?? this.engines.voice().stt;
+    }
+
     public async speak(text: string, signal: AbortSignal): Promise<PcmAudio> {
         const choice = await this.db.ai.voiceChoice.get();
         const voice = choice.voice === null ? null : await this.sample(await this.require(choice.voice));

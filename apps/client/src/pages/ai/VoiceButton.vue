@@ -49,7 +49,7 @@ function opened(): void {
         </button>
         <div class="menu voice-menu p-3">
             <div class="voice-grid">
-                <VoicePickers :settings="state" :id-prefix="props.idPrefix" @voice="voice.chooseVoice" @speed="voice.chooseSpeed" @tts="voice.chooseTts" />
+                <VoicePickers :settings="state" :id-prefix="props.idPrefix" @voice="voice.chooseVoice" @speed="voice.chooseSpeed" @tts="voice.chooseTts" @stt="voice.chooseStt" />
             </div>
             <p v-if="state.error" class="text-xs fg-warning mt-2 mb-0" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.error }}</p>
             <hr class="menu-divider" />

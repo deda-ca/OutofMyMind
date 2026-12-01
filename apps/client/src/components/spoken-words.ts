@@ -97,6 +97,26 @@ export function wrapWords(root: HTMLElement): { spoken: SpokenWords; spans: Word
     return { spoken, spans };
 }
 
+/**
+ * A plain text's words and sentences, cut as `wrapWords` cuts the same text on screen (a line break starts a sentence):
+ * for a text that is no page to be read from, such as what is in the message box, read back before it is sent.
+ */
+export function plainSpokenWords(text: string): SpokenWords {
+    const spoken: SpokenWords = { words: [], spaced: [], starts: [] };
+    const lineStarts = new Set<number>();
+    for (const line of text.split(/\r?\n/)) {
+        const found = line.split(/\s+/).filter(Boolean);
+        if (found.length === 0) continue;
+        lineStarts.add(spoken.words.length);
+        found.forEach((word, index) => {
+            spoken.words.push(word);
+            spoken.spaced.push(index > 0);
+        });
+    }
+    spoken.starts = cutSentences(spoken, lineStarts);
+    return spoken;
+}
+
 function span(root: HTMLElement, attribute: string, text: string): HTMLElement {
     const element = root.ownerDocument.createElement('span');
     element.setAttribute(attribute, '');

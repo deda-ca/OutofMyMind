@@ -487,7 +487,8 @@ export class ConversationModel {
         if (!input.text && !ids.length) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.emptyMessage');
         if (ids.length && !this.attachments) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
         const attachments = ids.length && this.attachments ? await this.attachments.getMany(ids) : [];
-        return { _id: generateId(), role: 'user', text: input.text, createdAt: new Date(), ...(attachments.length ? { attachments } : {}) };
+        const dictations = [...new Set(input.dictations ?? [])];
+        return { _id: generateId(), role: 'user', text: input.text, createdAt: new Date(), ...(attachments.length ? { attachments } : {}), ...(dictations.length ? { dictations } : {}) };
     }
 
     /** Runs `task` after the send or retry under way on this conversation, so replies stay in order. */

@@ -40,7 +40,9 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     await server.model.agent.start();
     await server.model.engine.start();
     await server.model.voice.start();
+    await server.model.dictation.start();
     const listener = http.createServer(server.express);
+    listener.on('upgrade', server.routes.upgrade);
     await new Promise<void>((resolve) => listener.listen(0, resolve));
     const { port } = listener.address() as { port: number };
 
@@ -52,6 +54,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         configFile: file,
         password: fs.readFileSync(path.join(dir, '.admin-password'), 'utf8').split('\n')[1]!,
         close: async () => {
+            await server.model.dictation.stop();
             await new Promise((resolve) => listener.close(resolve));
             server.model.auth.stop();
             // The test env stops the engines (ai.stopOnExit is on outside development).

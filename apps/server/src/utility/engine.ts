@@ -307,6 +307,11 @@ export interface ReportedModel {
     aliases: string[];
     state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
     task: ModelTask | null;
+    /**
+     * Whether it may be dictated to (docs/dictation.md): a speech-to-text model that isn't in `offline` mode (audio.cpp says
+     * which), or a model with audio input (llama.cpp's `architecture.input_modalities`).
+     */
+    listens: boolean;
 }
 
 const STATES = new Set(['loaded', 'loading', 'unloaded', 'failed']);
@@ -337,9 +342,18 @@ export function parseModels(json: unknown): ReportedModel[] {
         const value = typeof status === 'string' ? status : typeof (status as { value?: unknown })?.value === 'string' ? (status as { value: string }).value : null;
         const state = value !== null && STATES.has(value) ? (value as ReportedModel['state']) : typeof entry.loaded === 'boolean' ? (entry.loaded ? 'loaded' : 'unloaded') : null;
         const aliases = Array.isArray(entry.aliases) ? entry.aliases.filter((alias): alias is string => typeof alias === 'string') : [];
-        models.push({ id, aliases, state, task: taskOf(entry.task) ?? modalityTask(entry.architecture) });
+        const task = taskOf(entry.task) ?? modalityTask(entry.architecture);
+        // A voice may take audio in too (a reference to clone): it still doesn't listen.
+        const listens = task !== 'tts' && ((task === 'stt' && entry.mode !== 'offline') || hearsAudio(entry.architecture));
+        models.push({ id, aliases, state, task, listens });
     }
     return models;
+}
+
+/** llama.cpp's `architecture.input_modalities`: whether the model takes audio in. */
+function hearsAudio(architecture: unknown): boolean {
+    const input = (architecture as { input_modalities?: unknown })?.input_modalities;
+    return Array.isArray(input) && input.includes('audio');
 }
 
 /** llama.cpp's `architecture.output_modalities`: a model that only writes audio is a voice (`tts`). Null otherwise. */
