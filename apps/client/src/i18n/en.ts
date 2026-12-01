@@ -434,6 +434,8 @@ export default {
             play: 'Say it',
             playTitle: 'Say this reply aloud',
             playStop: 'Stop saying this reply',
+            copy: 'Copy this reply as Markdown',
+            copied: 'Copied',
             writing: 'Jarvis is writing…',
             hint: 'Enter sends, Shift+Enter adds a line. Drop files on the box to add them.',
             agentLabel: 'Agent',

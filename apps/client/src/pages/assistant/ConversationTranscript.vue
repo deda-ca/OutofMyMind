@@ -89,6 +89,22 @@ watch(
     (loading) => !loading && void toBottom()
 );
 
+/** The reply whose Markdown was just copied: its button shows a check for a moment. */
+const copiedId = ref<Id | null>(null);
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Copies a reply as written (its Markdown), not as shown. */
+async function copyReply(message: ShownMessage): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(message.text);
+    } catch {
+        return; // No clipboard (an insecure page, or denied).
+    }
+    copiedId.value = message._id;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copiedId.value = null), 1500);
+}
+
 function time(iso: string): string {
     return dividerLabel(iso);
 }
@@ -180,6 +196,17 @@ function statsTitle(message: ShownMessage): string {
                         >
                             <i class="fa-solid" :class="readingKey === messageKey(message._id) ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
                         </button>
+                        <button
+                            v-if="message.text"
+                            type="button"
+                            class="btn-text btn-icon btn-sm copy-button"
+                            :class="{ 'fg-success': copiedId === message._id }"
+                            :title="copiedId === message._id ? t('assistant.conversation.copied') : t('assistant.conversation.copy')"
+                            :aria-label="t('assistant.conversation.copy')"
+                            @click="copyReply(message)"
+                        >
+                            <i class="fa-regular" :class="copiedId === message._id ? 'fa-check' : 'fa-copy'" aria-hidden="true"></i>
+                        </button>
                         <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
                         <span v-if="message.agent"
                             ><span v-if="message.agent.icon" class="me-1" aria-hidden="true">{{ message.agent.icon }}</span
@@ -239,7 +266,8 @@ function statsTitle(message: ShownMessage): string {
     opacity: 0.6;
 }
 
-.play-button {
+.play-button,
+.copy-button {
     margin: -0.25rem 0;
 }
 
