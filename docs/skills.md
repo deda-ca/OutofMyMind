@@ -6,7 +6,7 @@ A **skill** tells the model **how** to do something: the rules to follow, the te
 
 A skill is **not** a tool, and doesn't run anything. [Tools](tools.md) are what the model can do (write a file); a skill is the know-how for using them on one task (how the shopping list is written). A skill can use the Files tool and still need its rules to know how to format the list.
 
-Skills live under **Assistant → Skills**. An agent has the skills it lists ([Agents](agents.md#tools-and-skills)).
+Skills live under **AI → Skills**. An agent has the skills it lists ([Agents](agents.md#tools-and-skills)).
 
 ## What a skill is
 
@@ -99,7 +99,7 @@ export const SkillSchema = z.object({
 
 ## Client
 
-**Assistant → Skills** (`/assistant/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea), the templates (name and text each, **Add template**), the tools (checkboxes by provider, with each one's effect), and **Always load**. **Delete** is in the dialog.
+**AI → Skills** (`/ai/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea), the templates (name and text each, **Add template**), the tools (checkboxes by provider, with each one's effect), and **Always load**. **Delete** is in the dialog.
 
 All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 

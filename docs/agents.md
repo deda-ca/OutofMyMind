@@ -4,7 +4,7 @@
 
 An **agent** is a named set of instructions Jarvis replies with: who it is in this conversation, and how it answers. A conversation uses one agent, the way it uses one model. **Jarvis** is the built-in agent, used unless another is picked. You might add a **Chef** that answers about recipes, or a **Coder** that writes code and defaults to a larger model.
 
-Agents live under **Assistant → Agents**, the menu item after Conversations.
+Agents live under **AI → Agents**.
 
 ## What an agent is, now and later
 
@@ -120,7 +120,7 @@ The conversation's `PUT /assistant/conversation/:id` and `POST /assistant/conver
 
 ## Client
 
-**Assistant → Agents** (`/assistant/agent`, `pages/assistant/AgentPage.vue`):
+**AI → Agents** (`/ai/agent`, `pages/assistant/AgentPage.vue`):
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

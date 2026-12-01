@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import type { Attachment, Id } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
 import AttachmentChip from './AttachmentChip.vue';
@@ -78,6 +78,13 @@ watch(
 watch(
     () => state.value.conversation?._id,
     () => void toBottom()
+);
+// Coming back to the page: the conversation is already open (so nothing above changes), but the new scroller starts at the top.
+onMounted(() => void toBottom());
+// The messages arrive after the conversation is chosen: start at the bottom once they are in.
+watch(
+    () => state.value.loading,
+    (loading) => !loading && void toBottom()
 );
 
 function time(iso: string): string {

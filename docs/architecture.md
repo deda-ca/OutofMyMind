@@ -60,7 +60,7 @@ One **domain** name (singular, camelCase in code, kebab-case in URLs) runs throu
 | Error keys           | `api.skill.notFound`, `api.skill.nameTaken`                                 |
 | API client           | `api.skill.list()`, `.get(id)`, `.create(input)`, `.update(id, input)`, `.delete(id)` |
 | Database queries     | `db.assistant.skill.findAll()`                                              |
-| Client route         | `assistant-skill` (path `/assistant/skill`), from `pages/sections.ts`       |
+| Client route         | `ai-skill` (path `/ai/skill`), from `pages/sections.ts`       |
 | Client page          | `pages/assistant/SkillPage.vue`                                             |
 | Menu / card text     | `menu.item.skill`, `menu.card.skill`; the page's own text `assistant.skill.*` |
 

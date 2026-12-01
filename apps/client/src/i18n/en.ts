@@ -112,7 +112,7 @@ export default {
         link: { menu: 'Menu', home: 'Home', account: 'Account', signIn: 'Sign in', signOut: 'Sign out' }
     },
     menu: {
-        area: { assistant: 'Assistant', app: 'Applications', ai: 'AI', system: 'System' },
+        area: { assistant: 'Assistant', ai: 'AI', system: 'System' },
         item: {
             conversation: 'Conversations',
             agent: 'Agents',

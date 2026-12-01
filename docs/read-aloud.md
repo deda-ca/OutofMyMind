@@ -49,7 +49,7 @@ reader.readFrom(
     {
         key: 'reading:3',
         title: 'Chapter 3', // shown in the floating player
-        route: { name: 'app-reading', params: { id: 3 } }, // where the player goes back to; it hides there
+        route: { name: 'assistant-reading', params: { id: 3 } }, // where the player goes back to; it hides there
         progress: (sentence, now) => save(sentence, now), // the sentence moved; `now`: paused or stopped there
         end: () => save(0, true), // read to its end
         error: (error) => show(error) // a sentence couldn't be said: reading stopped

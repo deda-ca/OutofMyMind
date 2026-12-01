@@ -36,13 +36,13 @@ function section(area: string, header: TranslationKey, items: Omit<AppSectionIte
 export const SECTIONS: AppSection[] = [
     section('assistant', 'menu.area.assistant', [
         { domain: 'conversation', label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
-        { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
-        { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },
-        { domain: 'tool', label: 'menu.item.tool', icon: ICONS.tool, description: 'menu.card.tool' },
+        { domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' },
         { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
     ]),
-    section('app', 'menu.area.app', [{ domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' }]),
     section('ai', 'menu.area.ai', [
+        { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
+        { domain: 'tool', label: 'menu.item.tool', icon: ICONS.tool, description: 'menu.card.tool' },
+        { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },
         { domain: 'engine', label: 'menu.item.engine', icon: ICONS.engine, description: 'menu.card.engine' },
         { domain: 'voice', label: 'menu.item.voice', icon: ICONS.voice, description: 'menu.card.voice' }
     ]),

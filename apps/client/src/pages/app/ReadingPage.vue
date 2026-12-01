@@ -30,15 +30,15 @@ import { READING_TEXT_MAX, createReadingStore, readingKey, readingLabel, reading
 
 /**
  * Applications → Read aloud (docs/reading.md): a text pasted in, read aloud sentence by sentence with the sentence and the
- * word being said highlighted, and the texts kept in the right-hand panel. `/app/reading` is a new text, saved with its
- * first keystrokes; `/app/reading/:id` opens one, where reading stopped.
+ * word being said highlighted, and the texts kept in the right-hand panel. `/assistant/reading` is a new text, saved with its
+ * first keystrokes; `/assistant/reading/:id` opens one, where reading stopped.
  *
  * It reads with the app's reader (`speech.ts`), so leaving the page doesn't stop it: the floating player takes over,
  * and coming back to the text shows it being read again.
  */
 const route = useRoute();
 const router = useRouter();
-const store = createReadingStore(api.reading, { created: (id) => void router.replace({ name: 'app-reading', params: { id } }) }, sentences);
+const store = createReadingStore(api.reading, { created: (id) => void router.replace({ name: 'assistant-reading', params: { id } }) }, sentences);
 const state = store.state;
 const { reader, voice } = useSpeech();
 const speechError = computed(() => (failed.value && failed.value.id === state.reading?._id ? failed.value.message : ''));
@@ -71,7 +71,7 @@ function source(): ReadSource {
     return {
         key: readingKey(id),
         title: title.value,
-        route: { name: 'app-reading', params: { id } },
+        route: { name: 'assistant-reading', params: { id } },
         progress: at,
         end: () => at(0, true),
         error: (error) => (failed.value = { id, message: errorMessage(error) })
@@ -283,7 +283,7 @@ async function openLast(): Promise<void> {
         // No storage: the newest.
     }
     const id = state.list.find((entry) => entry._id === last)?._id ?? state.list[0]!._id;
-    void router.replace({ name: 'app-reading', params: { id } });
+    void router.replace({ name: 'assistant-reading', params: { id } });
 }
 
 onMounted(() => {
@@ -299,13 +299,13 @@ const title = computed(() => {
 
 function openReading(id: Id): void {
     closeNarrowPanel();
-    if (id !== routeId.value) void router.push({ name: 'app-reading', params: { id } });
+    if (id !== routeId.value) void router.push({ name: 'assistant-reading', params: { id } });
 }
 
 function newReading(): void {
     closeNarrowPanel();
     if (routeId.value === null && !state.reading) return void startEditing();
-    void router.push({ name: 'app-reading' });
+    void router.push({ name: 'assistant-reading' });
 }
 
 async function rename(): Promise<void> {
@@ -318,7 +318,7 @@ async function rename(): Promise<void> {
 /** The open text was deleted from the list. */
 function onRemoved(): void {
     stopReading();
-    void router.replace({ name: 'app-reading' });
+    void router.replace({ name: 'assistant-reading' });
 }
 
 async function remove(): Promise<void> {
@@ -326,7 +326,7 @@ async function remove(): Promise<void> {
     if (!open || !window.confirm(t('app.reading.deleteConfirm', { name: title.value }))) return;
     if (await store.remove(open._id)) {
         stopReading();
-        void router.replace({ name: 'app-reading' });
+        void router.replace({ name: 'assistant-reading' });
     }
 }
 </script>

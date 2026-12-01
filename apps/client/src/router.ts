@@ -12,14 +12,14 @@ import { SECTIONS } from './pages/sections.ts';
 
 /**
  * The built pages, by route name (a `SECTIONS` item's `name`, `<area>-<domain>`). A screen without an entry here shows
- * the placeholder. Load a page lazily: `'assistant-skill': () => import('./pages/assistant/SkillPage.vue')`.
+ * the placeholder. Load a page lazily: `'ai-skill': () => import('./pages/assistant/SkillPage.vue')`.
  */
 const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'assistant-conversation': () => import('./pages/assistant/ConversationPage.vue'),
-    'assistant-agent': () => import('./pages/assistant/AgentPage.vue'),
-    'assistant-skill': () => import('./pages/assistant/SkillPage.vue'),
-    'assistant-tool': () => import('./pages/assistant/ToolPage.vue'),
-    'app-reading': () => import('./pages/app/ReadingPage.vue'),
+    'ai-agent': () => import('./pages/assistant/AgentPage.vue'),
+    'ai-skill': () => import('./pages/assistant/SkillPage.vue'),
+    'ai-tool': () => import('./pages/assistant/ToolPage.vue'),
+    'assistant-reading': () => import('./pages/app/ReadingPage.vue'),
     'ai-engine': () => import('./pages/ai/EnginePage.vue'),
     'ai-voice': () => import('./pages/ai/VoicePage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
@@ -31,7 +31,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
 /** Params after a screen's path, by route name: a conversation's or a text's id (none: a new one). */
 const PARAMS: Record<string, string> = {
     'assistant-conversation': '/:id(\\d+)?',
-    'app-reading': '/:id(\\d+)?'
+    'assistant-reading': '/:id(\\d+)?'
 };
 
 declare module 'vue-router' {

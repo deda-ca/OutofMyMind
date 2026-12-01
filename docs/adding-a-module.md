@@ -266,7 +266,7 @@ skill = {
 
 **`apps/client`**: the page, its menu entry, its text.
 
-1. **Menu entry.** `src/pages/sections.ts` already lists the screens by area; add or edit the item in its area's section (`domain: 'skill'`, label, icon, card description). Its route name (`assistant-skill`) and path (`/assistant/skill`) are built from the area and domain. The side menu, the Overview cards and the route all come from this list. Add the icon to `src/icons.ts` and the two texts (`menu.item.skill`, `menu.card.skill`) to `en.ts`.
+1. **Menu entry.** `src/pages/sections.ts` already lists the screens by area; add or edit the item in its area's section (`domain: 'skill'`, label, icon, card description). Its route name (`ai-skill`) and path (`/ai/skill`) are built from the area and domain. The side menu, the Overview cards and the route all come from this list. Add the icon to `src/icons.ts` and the two texts (`menu.item.skill`, `menu.card.skill`) to `en.ts`.
 2. **The page.** `src/pages/assistant/SkillPage.vue`:
 
     ```vue
@@ -302,7 +302,7 @@ skill = {
     </template>
     ```
 
-3. **The route.** In `src/router.ts`, add the page to `PAGES`: `'assistant-skill': () => import('./pages/assistant/SkillPage.vue')`. Until it has an entry, the screen shows the placeholder.
+3. **The route.** In `src/router.ts`, add the page to `PAGES`: `'ai-skill': () => import('./pages/assistant/SkillPage.vue')`. Until it has an entry, the screen shows the placeholder.
 4. **A panel**, if the screen has a list or details beside the page: `<SidePanel :title="…">` in the page's template. See [Client → The right-hand panel](client.md#the-right-hand-panel).
 
 Every user-visible string, including placeholders and error sentences, comes from `t()`. Use Bootstrap 6 classes: see [Client](client.md#bootstrap-6).

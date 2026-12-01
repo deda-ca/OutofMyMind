@@ -1,6 +1,6 @@
-# Read aloud (Applications)
+# Read aloud
 
-**Applications → Read aloud** (`/app/reading`) reads a pasted text out loud, sentence by sentence, with the sentence and the word being said highlighted ([Read aloud](read-aloud.md) is the part that does the reading). The texts are kept, so it is also a history: the right-hand panel lists them, **New** starts another, and each one opens where reading stopped. It is v1's Read aloud tab rebuilt as a screen.
+**Assistant → Read aloud** (`/assistant/reading`) reads a pasted text out loud, sentence by sentence, with the sentence and the word being said highlighted ([Read aloud](read-aloud.md) is the part that does the reading). The texts are kept, so it is also a history: the right-hand panel lists them, **New** starts another, and each one opens where reading stopped. It is v1's Read aloud tab rebuilt as a screen.
 
 ## On screen
 
