@@ -1,4 +1,4 @@
-import type { ToolEffects, ToolListView, ToolProviderView, ToolView } from '@jarvis/api';
+import type { ToolEffect, ToolEffects, ToolListView, ToolProviderView, ToolView } from '@jarvis/api';
 import type { TranslationKey } from '../../../i18n/index.ts';
 
 // What the screens need to know about tools (docs/tools.md): whether one is offered, the shortcuts of the agent dialog,
@@ -17,6 +17,9 @@ export const EFFECT_HINT: Record<keyof ToolEffects, TranslationKey> = {
     destructive: 'assistant.tool.hintDestructive',
     external: 'assistant.tool.hintExternal'
 };
+
+/** The pill colour of each effect (the Tools screen and the tool picker); external is `theme-info`. */
+export const EFFECT_THEME: Record<ToolEffect, string> = { read: 'theme-secondary', write: 'theme-warning', destructive: 'theme-danger' };
 
 /** Whether a tool's effect is on (and, when it is external, external too). */
 export function effectAllowed(tool: Pick<ToolView, 'effect' | 'external'>, effects: ToolEffects): boolean {
@@ -38,7 +41,7 @@ export function findTool(view: ToolListView | null, name: string): { provider: T
     return allTools(view).find((item) => item.tool.name === name) ?? null;
 }
 
-/** The agent dialog's shortcuts: every tool that only reads, or every tool. */
+/** The picker's shortcuts: every tool that only reads, or every tool. */
 export function shortcutTools(view: ToolListView | null, which: 'read' | 'all'): string[] {
     return allTools(view)
         .filter(({ tool }) => which === 'all' || tool.effect === 'read')
@@ -56,4 +59,14 @@ export function goneTools(view: ToolListView | null, names: readonly string[]): 
     if (!view) return [];
     const known = new Set(allTools(view).map(({ tool }) => tool.name));
     return names.filter((name) => !known.has(name));
+}
+
+/** How a tool list reads in the picker: none, every tool there is now, or some of them ("only these"). */
+export type ToolsMode = 'none' | 'all' | 'only';
+
+export function toolsMode(view: ToolListView | null, names: readonly string[]): ToolsMode {
+    if (names.length === 0) return 'none';
+    const chosen = new Set(names);
+    const every = allTools(view);
+    return every.length > 0 && every.every(({ tool }) => chosen.has(tool.name)) ? 'all' : 'only';
 }

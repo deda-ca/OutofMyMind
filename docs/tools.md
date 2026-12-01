@@ -15,25 +15,25 @@ Tools are one of three layers, each with its own screen under **Assistant**:
 A tool is offered to the model only when all of these hold:
 
 ```
-the tool is on  AND  its effect is on  AND  (it isn't external  OR  external is on)  AND  the agent has it
+the tool's provider is on  AND  the tool is on  AND  its effect is on  AND  (it isn't external  OR  external is on)  AND  the agent has it
 ```
 
 A skill never adds a tool: it gets the tools its agent has, and no more ([Skills → Tools](skills.md#tools)).
 
 ## Where it is
 
-| Piece                                            | Where                                                                                              |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| The `ToolProvider` interface, `defineTool`       | `apps/server/src/tools/tool.ts`                                                                    |
-| The built-in tools                               | `apps/server/src/tools/files.ts`, `calculator.ts`, `clock.ts`; listed in `tools/index.ts`          |
-| A plugin (an MCP server)                         | `apps/server/src/tools/mcp.ts` (`McpProvider`), over `utility/mcp.ts` (`McpClient`)                |
-| The plugins folder                               | `apps/server/src/tools/plugins.ts` (`findPlugins`)                                                 |
-| The tools of one reply                           | `apps/server/src/tools/toolset.ts` (`Toolset`)                                                     |
-| The loop, and the history built back             | `apps/server/src/models/tool-loop.ts` (`runToolLoop`, `replyHistory`)                              |
-| Leaked markup                                    | `apps/server/src/utility/tool-markup.ts`                                                           |
-| On/off, effects, Reload, the toolset of an agent | `apps/server/src/models/tool.ts` (`ToolModel`)                                                     |
-| Tool calls from the engine                       | `EngineModel.chat` with `{ tools, toolChoice }`, yielding `{ toolCalls }`                          |
-| The screens                                      | `apps/client/src/pages/assistant/ToolPage.vue`, `ToolCallList.vue`, the tools in `AgentDialog.vue` |
+| Piece                                            | Where                                                                                                                             |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| The `ToolProvider` interface, `defineTool`       | `apps/server/src/tools/tool.ts`                                                                                                   |
+| The built-in tools                               | `apps/server/src/tools/files.ts`, `calculator.ts`, `clock.ts`; listed in `tools/index.ts`                                         |
+| A plugin (an MCP server)                         | `apps/server/src/tools/mcp.ts` (`McpProvider`), over `utility/mcp.ts` (`McpClient`)                                               |
+| The plugins folder                               | `apps/server/src/tools/plugins.ts` (`findPlugins`)                                                                                |
+| The tools of one reply                           | `apps/server/src/tools/toolset.ts` (`Toolset`)                                                                                    |
+| The loop, and the history built back             | `apps/server/src/models/tool-loop.ts` (`runToolLoop`, `replyHistory`)                                                             |
+| Leaked markup                                    | `apps/server/src/utility/tool-markup.ts`                                                                                          |
+| On/off, effects, Reload, the toolset of an agent | `apps/server/src/models/tool.ts` (`ToolModel`)                                                                                    |
+| Tool calls from the engine                       | `EngineModel.chat` with `{ tools, toolChoice }`, yielding `{ toolCalls }`                                                         |
+| The screens                                      | `apps/client/src/pages/assistant/ToolPage.vue`, `ToolCallList.vue`, `ToolPicker.vue` (in `AgentDialog.vue` and `SkillDialog.vue`) |
 
 ## Concepts
 
@@ -101,9 +101,19 @@ External is separate from the other three because it says something different: f
 ```
 
 - **The effects** at the top: four switches.
-- **A card per provider**: icon, name, Built in or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), **All on** / **All off**.
+- **A card per provider**: icon, name, Built in or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), and an **On/Off switch for the whole provider** (off: the card is greyed and none of its tools is offered, whatever their own switches say; they keep them). **All on** / **All off** sit in the card, and set every tool's own switch.
 - **A row per tool**: its name and description, its effect (a plugin tool's can be changed, ✎), **who has it**: the agents that list it and the skills that need it, as icons with their names on hover, and **On/Off**. A tool that is on but whose effect is off is shown as blocked.
 - **Reload** finds the plugins again and restarts the ones that changed or failed; **Settings** opens the config editor at `tools.mcp`.
+
+## The tool picker
+
+An agent ([Agents](agents.md#tools-and-skills)) and a skill ([Skills](skills.md#tools)) both choose tools with one component, `apps/client/src/pages/assistant/ToolPicker.vue` (its logic is in `common/tools.ts`). It starts closed, as three buttons:
+
+- **All tools**: every tool there is now. A tool added later isn't in it until it is picked, since an agent has exactly the tools it lists.
+- **No tools**.
+- **Only these**: opens a tree by provider, every provider closed to start with (a caret opens it, and its checkbox picks its tools without opening it; "2/5" counts the picked), a checkbox per tool, lined up under the provider's icon, with a three-state checkbox on each provider's header (ticked: all its tools, a dash: some, empty: none; clicking it picks all or none), in a rounded box that scrolls; each tool with its [effect](#effects) as a pill (grey read, amber write, red destructive, blue external), a note when it is off or its effect is off, and its description. Under the list: **Select read-only**, **Select all**, **Select none**.
+
+The mode isn't stored: the stored list is only the tools' names. It reads as All when it holds every tool now, None when empty, else Only these. A name no provider has any more stays in the list, shown as gone, until unticked.
 
 ## Built-in tools
 
@@ -113,7 +123,7 @@ External is separate from the other three because it says something different: f
 | 🕰️ Clock      | `now` (optional `timeZone`), `days_between` (read)                                 | The date is in the system prompt already; the time there is the message's. This gives the exact time, other time zones, and date arithmetic, which small models get wrong.                                               |
 | 🧮 Calculator | `calculate` (`expression`, read)                                                   | A parser of its own (no `eval`): `+ - * / % ^`, brackets, `sqrt`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `pi`, `e`. Small models get arithmetic wrong.                                                           |
 | 🔔 Notify     | `send` (write, external); `list` (read); `acknowledge`, `cancel` (write)           | A notification to the owner on Telegram, repeated until they press ✓ Got it when asked; see [Notifications](notifications.md#the-tools). At most 20 sends an hour from conversations.                                    |
-| ⏰ Schedule   | `set`, `change` (write); `list` (read); `cancel` (destructive)                    | Timers, alarms, reminders and tasks; the model passes what was said and the tool works out the time. See [Schedules](schedules.md#the-tools). |
+| ⏰ Schedule   | `set`, `change` (write); `list` (read); `cancel` (destructive)                     | Timers, alarms, reminders and tasks; the model passes what was said and the tool works out the time. See [Schedules](schedules.md#the-tools).                                                                            |
 
 Files replaces the first version's Notes: same folder rules, any text file rather than only Markdown, and `delete`. On the first start, an existing `notes/` folder is renamed to `files/`.
 
@@ -269,17 +279,19 @@ interface ToolState {
     external?: boolean;
 }
 toolStates: ToolState[];
+toolProvidersOff: string[]; // ids of providers turned off as a whole; none at first. Their tools keep their own switches
 toolEffects: { read: boolean; write: boolean; destructive: boolean; external: boolean }; // all true at first
 ```
 
 ## Routes (area `assistant`, domain `tool`, on the `authed` router)
 
-| Route                                | Body                                                               | Answer                                                                                                              |
-| ------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/assistant/tool`         |                                                                    | `{ providers: ToolProviderView[], effects, issues }`                                                                |
-| `PUT /api/v1/assistant/tool/effects` | any of `{ read, write, destructive, external }`                    | `{ success }`                                                                                                       |
-| `PUT /api/v1/assistant/tool/:name`   | any of `{ enabled, effect, external }`; `null` resets the last two | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
-| `POST /api/v1/assistant/tool/reload` |                                                                    | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
+| Route                                     | Body                                                               | Answer                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/tool`              |                                                                    | `{ providers: ToolProviderView[], effects, issues }`                                                                |
+| `PUT /api/v1/assistant/tool/effects`      | any of `{ read, write, destructive, external }`                    | `{ success }`                                                                                                       |
+| `PUT /api/v1/assistant/tool/provider/:id` | `{ enabled }`                                                      | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                         |
+| `PUT /api/v1/assistant/tool/:name`        | any of `{ enabled, effect, external }`; `null` resets the last two | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
+| `POST /api/v1/assistant/tool/reload`      |                                                                    | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
 
 ```ts
 interface ToolProviderView {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type Skill, type ToolListView, type ToolView } from '@jarvis/api';
 import { createSkillStore, skillBody, skillDraft, type SkillScreenApi } from '../src/pages/assistant/common/skill.ts';
-import { effectAllowed, findTool, goneTools, isOffered, missingTools, shortcutTools } from '../src/pages/assistant/common/tools.ts';
+import { effectAllowed, findTool, goneTools, isOffered, missingTools, shortcutTools, toolsMode } from '../src/pages/assistant/common/tools.ts';
 
 const skill = (id: number, extra: Partial<Skill> = {}): Skill => ({
     _id: id,
@@ -35,6 +35,7 @@ const view: ToolListView = {
             from: null,
             status: 'ready',
             error: null,
+            enabled: true,
             tools: [tool('files__read'), tool('files__write', { effect: 'write' }), tool('files__delete', { effect: 'destructive' })]
         },
         {
@@ -46,6 +47,7 @@ const view: ToolListView = {
             from: 'plugins/weather',
             status: 'ready',
             error: null,
+            enabled: true,
             tools: [tool('weather__forecast', { external: true, enabled: false })]
         }
     ]
@@ -127,6 +129,11 @@ describe('tools', () => {
     it('gives the shortcuts, the tools a skill lacks, and the ones that are gone', () => {
         expect(shortcutTools(view, 'read')).toEqual(['files__read', 'weather__forecast']);
         expect(shortcutTools(view, 'all')).toEqual(['files__read', 'files__write', 'files__delete', 'weather__forecast']);
+        expect(toolsMode(view, [])).toBe('none');
+        expect(toolsMode(view, shortcutTools(view, 'all'))).toBe('all');
+        expect(toolsMode(view, [...shortcutTools(view, 'all'), 'mail__send'])).toBe('all');
+        expect(toolsMode(view, ['files__read'])).toBe('only');
+        expect(toolsMode(null, ['files__read'])).toBe('only');
         expect(missingTools(['files__read', 'files__write'], ['files__read'])).toEqual(['files__write']);
         expect(goneTools(view, ['files__read', 'mail__send'])).toEqual(['mail__send']);
         expect(goneTools(null, ['mail__send'])).toEqual([]);

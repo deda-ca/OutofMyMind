@@ -99,7 +99,7 @@ export const SkillSchema = z.object({
 
 ## Client
 
-**AI → Skills** (`/ai/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea), the templates (name and text each, **Add template**), the tools (checkboxes by provider, with each one's effect), and **Always load**. **Delete** is in the dialog.
+**AI → Skills** (`/ai/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea), the templates (name and text each, **Add template**), the tools ([the tool picker](tools.md#the-tool-picker)), and **Always load**. **Delete** is in the dialog.
 
 All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 

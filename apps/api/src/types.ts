@@ -651,6 +651,8 @@ export interface ToolProviderView {
     status: ProviderStatus;
     /** Why it failed, in the plugin's words. */
     error: string | null;
+    /** On as a whole: off, none of its tools is offered, whatever their own switches say. */
+    enabled: boolean;
     tools: ToolView[];
 }
 

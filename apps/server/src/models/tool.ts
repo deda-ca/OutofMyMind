@@ -95,7 +95,9 @@ export class ToolModel {
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
-        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir, ...(ctx.notify ? { notify: ctx.notify } : {}), ...(ctx.schedule ? { schedule: ctx.schedule } : {}), ...(ctx.todo ? { todo: ctx.todo } : {}) });
+        this.builtIn =
+            ctx.builtIn ??
+            builtInProviders({ filesDir: ctx.filesDir, ...(ctx.notify ? { notify: ctx.notify } : {}), ...(ctx.schedule ? { schedule: ctx.schedule } : {}), ...(ctx.todo ? { todo: ctx.todo } : {}) });
         this.mcpEntries = ctx.mcp;
     }
 
@@ -120,8 +122,9 @@ export class ToolModel {
     /** Every provider with its tools, as they are now; the effects' switches; and the problems with the plugins. */
     public async list(): Promise<ToolListView> {
         const states = await this.states();
+        const off = new Set(await this.db.assistant.toolProvider.findOff());
         return {
-            providers: this.all().map((provider) => this.view(provider, states)),
+            providers: this.all().map((provider) => this.view(provider, states, !off.has(provider.id))),
             effects: await this.db.assistant.toolEffects.get(),
             issues: this.issues()
         };
@@ -143,6 +146,13 @@ export class ToolModel {
         else if (change.external !== undefined) state.external = change.external;
         await this.db.assistant.toolState.set(state);
         this.logger.info({ tool: name, ...change }, 'Tool changed.');
+    }
+
+    /** Turns a whole provider on or off; its tools keep their own switches. Throws `api.tool.providerNotFound`. */
+    public async setProvider(id: string, enabled: boolean): Promise<void> {
+        if (!this.all().some((provider) => provider.id === id)) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
+        await this.db.assistant.toolProvider.setOff(id, !enabled);
+        this.logger.info({ provider: id, enabled }, 'Tool provider changed.');
     }
 
     /** Turns effects on or off for every agent. */
@@ -183,18 +193,21 @@ export class ToolModel {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
         const effects = await this.db.assistant.toolEffects.get();
+        const off = new Set(await this.db.assistant.toolProvider.findOff());
         const providers = this.all();
-        const tools = providers.flatMap((provider) =>
-            provider
-                .tools()
-                .filter((tool) => {
-                    const name = toolName(provider.id, tool.name);
-                    const state = states.get(name);
-                    if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
-                    return listed.has(name) && this.allowed(provider, tool, state, effects);
-                })
-                .map((tool) => ({ provider, tool }))
-        );
+        const tools = providers
+            .filter((provider) => !off.has(provider.id))
+            .flatMap((provider) =>
+                provider
+                    .tools()
+                    .filter((tool) => {
+                        const name = toolName(provider.id, tool.name);
+                        const state = states.get(name);
+                        if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
+                        return listed.has(name) && this.allowed(provider, tool, state, effects);
+                    })
+                    .map((tool) => ({ provider, tool }))
+            );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
         return new Toolset({ tools, skills, providers, fill, conversationId });
@@ -276,7 +289,7 @@ export class ToolModel {
         await Promise.all(toStart.map((plugin) => plugin.start()));
     }
 
-    private view(provider: ToolProvider, states: Map<string, ToolState>): ToolProviderView {
+    private view(provider: ToolProvider, states: Map<string, ToolState>, enabled: boolean): ToolProviderView {
         const { status, error } = provider.status();
         return {
             id: provider.id,
@@ -287,6 +300,7 @@ export class ToolModel {
             from: provider.from,
             status,
             error,
+            enabled,
             tools: provider.tools().map((tool) => {
                 const name = toolName(provider.id, tool.name);
                 const state = states.get(name);

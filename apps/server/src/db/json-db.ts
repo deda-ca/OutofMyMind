@@ -88,6 +88,8 @@ const DbDataSchema = z.object({
             skills: z.array(SkillSchema).default([]),
             toolStates: z.array(ToolStateSchema).default([]),
             toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS }),
+            /** The ids of the providers turned off as a whole (docs/tools.md, Data). */
+            toolProvidersOff: z.array(z.string()).default([]),
             /** The notifications sent to the owner, the most recent (docs/notifications.md). */
             notifications: z.array(NotificationSchema).default([]),
             /** The timers, alarms, reminders and tasks (docs/schedules.md). */
@@ -96,7 +98,18 @@ const DbDataSchema = z.object({
             todoLists: z.array(TodoListSchema).default([]),
             todos: z.array(TodoSchema).default([])
         })
-        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [], todoLists: [], todos: [] })
+        .default({
+            agents: [],
+            sharedPrompt: null,
+            skills: [],
+            toolStates: [],
+            toolEffects: { ...DEFAULT_TOOL_EFFECTS },
+            toolProvidersOff: [],
+            notifications: [],
+            schedules: [],
+            todoLists: [],
+            todos: []
+        })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -110,7 +123,18 @@ function emptyDb(): DbData {
         keys: [],
         sessions: [],
         ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [], todoLists: [], todos: [] }
+        assistant: {
+            agents: [],
+            sharedPrompt: null,
+            skills: [],
+            toolStates: [],
+            toolEffects: { ...DEFAULT_TOOL_EFFECTS },
+            toolProvidersOff: [],
+            notifications: [],
+            schedules: [],
+            todoLists: [],
+            todos: []
+        }
     };
 }
 
@@ -434,6 +458,16 @@ export class JsonDB {
                 const now = this.current.assistant.toolEffects;
                 if (now.read === effects.read && now.write === effects.write && now.destructive === effects.destructive && now.external === effects.external) return;
                 await this.update((data) => void (data.assistant.toolEffects = { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external }));
+            }
+        },
+
+        /** The providers turned off as a whole (docs/tools.md, Data): the ids; a provider not in it is on. */
+        toolProvider: {
+            findOff: async (): Promise<string[]> => [...this.current.assistant.toolProvidersOff],
+            setOff: async (id: string, off: boolean): Promise<void> => {
+                const now = this.current.assistant.toolProvidersOff;
+                if (now.includes(id) === off) return;
+                await this.update((data) => void (data.assistant.toolProvidersOff = off ? [...now, id] : now.filter((item) => item !== id)));
             }
         },
 

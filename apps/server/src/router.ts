@@ -23,7 +23,9 @@ import {
     TodoListUpdateSchema,
     TodoUpdateSchema,
     ToolEffectsUpdateSchema,
+    ProviderIdSchema,
     ToolNameSchema,
+    ToolProviderUpdateSchema,
     ToolUpdateSchema,
     ConfigSaveSchema,
     ConfigValidateSchema,
@@ -153,6 +155,7 @@ export class Routes {
         // Tools (docs/tools.md). Effects and reload first, so they aren't taken for a tool's name.
         authed.get('/assistant/tool', this.tool.list);
         authed.put('/assistant/tool/effects', this.tool.setEffects);
+        authed.put('/assistant/tool/provider/:id', this.tool.setProvider);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
         // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
@@ -419,6 +422,12 @@ export class Routes {
         /** PUT /assistant/tool/effects: any of `{ read, write, destructive, external }`. */
         setEffects: async (request: Request, response: Response): Promise<void> => {
             await this.model.tool.setEffects(ToolEffectsUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** PUT /assistant/tool/provider/:id: `{ enabled }`, a whole provider on or off. `404 api.tool.providerNotFound`. */
+        setProvider: async (request: Request, response: Response): Promise<void> => {
+            await this.model.tool.setProvider(ProviderIdSchema.parse(request.params.id), ToolProviderUpdateSchema.parse(request.body).enabled);
             response.json({ success: true });
         },
 

@@ -3,7 +3,7 @@ import { computed, ref, useTemplateRef } from 'vue';
 import { SKILL_TEMPLATES_MAX, SKILL_TEXT_MAX, type Skill, type ToolListView } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
 import { skillDraft, type SkillDraft, type SkillStore } from './common/skill.ts';
-import { EFFECT_LABEL, goneTools } from './common/tools.ts';
+import ToolPicker from './ToolPicker.vue';
 
 /**
  * Adds or edits a skill (docs/skills.md, Client): its icon, name, when to use it, its instructions and templates, the
@@ -18,16 +18,11 @@ const draft = ref<SkillDraft>(skillDraft());
 const baseline = ref('');
 const error = ref('');
 const busy = ref(false);
+/** Counts the times the dialog opens, so the tool picker starts afresh from each record's list. */
+const openCount = ref(0);
 
 const changed = computed(() => JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => draft.value.name.trim() !== '' && changed.value && !busy.value);
-/** The tools it lists that no provider has any more: still shown, so saving doesn't drop them unseen. */
-const gone = computed(() => goneTools(props.tools, draft.value.tools));
-
-function toggleTool(name: string, on: boolean): void {
-    const list = draft.value.tools.filter((item) => item !== name);
-    draft.value.tools = on ? [...list, name] : list;
-}
 
 function addTemplate(): void {
     if (draft.value.templates.length < SKILL_TEMPLATES_MAX) draft.value.templates.push({ name: '', content: '' });
@@ -36,6 +31,7 @@ function addTemplate(): void {
 /** Opens the dialog on a skill, or on a new one. */
 function open(skill: Skill | null): void {
     editing.value = skill;
+    openCount.value++;
     draft.value = skillDraft(skill);
     baseline.value = JSON.stringify(draft.value);
     error.value = '';
@@ -140,30 +136,7 @@ defineExpose({ open });
 
             <fieldset>
                 <legend class="form-label text-sm">{{ t('assistant.skill.tools') }}</legend>
-                <div v-for="provider in tools?.providers ?? []" :key="provider.id" class="mb-2">
-                    <div class="text-xs fg-2 mb-1">
-                        <span v-if="provider.icon" aria-hidden="true">{{ provider.icon }} </span>{{ provider.name }}
-                    </div>
-                    <ul class="list-unstyled d-flex flex-wrap gap-3 mb-0">
-                        <li v-for="tool in provider.tools" :key="tool.name">
-                            <label class="d-flex align-items-center gap-2" :title="tool.description">
-                                <input type="checkbox" class="check" :checked="draft.tools.includes(tool.name)" @change="toggleTool(tool.name, ($event.target as HTMLInputElement).checked)" />
-                                <span class="font-monospace text-sm">{{ tool.tool }}</span>
-                                <span class="text-xs fg-2">{{ t(EFFECT_LABEL[tool.effect]) }}</span>
-                            </label>
-                        </li>
-                    </ul>
-                </div>
-                <ul v-if="gone.length" class="list-unstyled d-flex flex-wrap gap-3 mb-1">
-                    <li v-for="name in gone" :key="name">
-                        <label class="d-flex align-items-center gap-2 fg-2">
-                            <input type="checkbox" class="check" checked @change="toggleTool(name, false)" /><span class="font-monospace text-sm">{{ name }}</span> ({{
-                                t('assistant.skill.toolGone')
-                            }})
-                        </label>
-                    </li>
-                </ul>
-                <div class="form-text text-xs">{{ draft.tools.length === 0 ? t('assistant.skill.toolsNone') : t('assistant.skill.toolsHint') }}</div>
+                <ToolPicker :key="openCount" v-model="draft.tools" :tools="tools" :hint-none="t('assistant.skill.toolsNone')" :hint-some="t('assistant.skill.toolsHint')" />
             </fieldset>
 
             <div>

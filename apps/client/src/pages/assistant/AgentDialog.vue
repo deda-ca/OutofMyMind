@@ -5,7 +5,8 @@ import { t } from '../../i18n/index.ts';
 import { agentDraft, type AgentDraft, type AgentStore } from './common/agent.ts';
 import type { ModelGroup } from './common/conversation.ts';
 import { modelName } from './common/conversation-format.ts';
-import { EFFECT_LABEL, effectAllowed, goneTools, missingTools, shortcutTools } from './common/tools.ts';
+import { missingTools } from './common/tools.ts';
+import ToolPicker from './ToolPicker.vue';
 import { EFFORTS, effortKey } from './common/tuning.ts';
 import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '@jarvis/api';
 
@@ -22,6 +23,8 @@ const draft = ref<AgentDraft>(agentDraft());
 const baseline = ref('');
 const error = ref('');
 const busy = ref(false);
+/** Counts the times the dialog opens, so the tool picker starts afresh from each record's list. */
+const openCount = ref(0);
 
 const changed = computed(() => JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => draft.value.name.trim() !== '' && changed.value && !busy.value);
@@ -29,29 +32,9 @@ const canDelete = computed(() => editing.value !== null && !editing.value.builtI
 /** The agent's model, when no engine lists it now: still offered, so it isn't lost. */
 const unlisted = computed(() => draft.value.model !== '' && !props.models.some((group) => group.models.some((model) => model.ref === draft.value.model)));
 
-/** The tools the agent lists that no provider has any more: still shown, so saving doesn't drop them unseen. */
-const gone = computed(() => goneTools(props.tools, draft.value.tools));
-
-function toggleTool(name: string, on: boolean): void {
-    const list = draft.value.tools.filter((item) => item !== name);
-    draft.value.tools = on ? [...list, name] : list;
-}
-
-/** The shortcuts: every read tool, every tool, or none (tools that are gone are kept until unticked). */
-function setTools(which: 'read' | 'all' | 'none'): void {
-    draft.value.tools = [...(which === 'none' ? [] : shortcutTools(props.tools, which)), ...gone.value];
-}
-
 function toggleSkill(id: Id, on: boolean): void {
     const list = draft.value.skills.filter((item) => item !== id);
     draft.value.skills = on ? [...list, id] : list;
-}
-
-/** Why a tool won't be offered even when the agent has it, or ''. */
-function toolNote(tool: { enabled: boolean; effect: 'read' | 'write' | 'destructive'; external: boolean }): string {
-    if (!tool.enabled) return t('assistant.agent.toolOff');
-    if (props.tools && !effectAllowed(tool, props.tools.effects)) return t('assistant.agent.toolBlocked');
-    return '';
 }
 
 /** The tools a skill needs that this agent doesn't have, as a warning, or ''. */
@@ -63,6 +46,7 @@ function skillWarning(skill: Skill): string {
 /** Opens the dialog on an agent, or on a new one. */
 function open(agent: Agent | null): void {
     editing.value = agent;
+    openCount.value++;
     draft.value = agentDraft(agent);
     baseline.value = JSON.stringify(draft.value);
     error.value = '';
@@ -156,36 +140,7 @@ defineExpose({ open });
             </div>
             <fieldset>
                 <legend class="form-label text-sm">{{ t('assistant.agent.tools') }}</legend>
-                <div class="d-flex flex-wrap gap-2 mb-2">
-                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setTools('read')">{{ t('assistant.agent.toolsAllRead') }}</button>
-                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setTools('all')">{{ t('assistant.agent.toolsAll') }}</button>
-                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setTools('none')">{{ t('assistant.agent.toolsNone') }}</button>
-                </div>
-                <div v-for="provider in tools?.providers ?? []" :key="provider.id" class="mb-2">
-                    <div class="text-xs fg-2 mb-1">
-                        <span v-if="provider.icon" aria-hidden="true">{{ provider.icon }} </span>{{ provider.name }}
-                    </div>
-                    <ul class="list-unstyled d-flex flex-wrap gap-3 mb-0">
-                        <li v-for="tool in provider.tools" :key="tool.name">
-                            <label class="d-flex align-items-center gap-2" :class="{ 'fg-2': toolNote(tool) }" :title="tool.description">
-                                <input type="checkbox" class="check" :checked="draft.tools.includes(tool.name)" @change="toggleTool(tool.name, ($event.target as HTMLInputElement).checked)" />
-                                <span class="font-monospace text-sm">{{ tool.tool }}</span>
-                                <span class="text-xs fg-2"
-                                    >{{ t(EFFECT_LABEL[tool.effect]) }}<template v-if="tool.external">, {{ t(EFFECT_LABEL.external) }}</template></span
-                                >
-                                <span v-if="toolNote(tool)" class="text-xs">({{ toolNote(tool) }})</span>
-                            </label>
-                        </li>
-                    </ul>
-                </div>
-                <ul v-if="gone.length" class="list-unstyled d-flex flex-wrap gap-3 mb-1">
-                    <li v-for="name in gone" :key="name">
-                        <label class="d-flex align-items-center gap-2 fg-2">
-                            <input type="checkbox" class="check" checked @change="toggleTool(name, false)" />{{ t('assistant.agent.toolGone', { name }) }}
-                        </label>
-                    </li>
-                </ul>
-                <div class="form-text text-xs">{{ draft.tools.length === 0 ? t('assistant.agent.toolsEmpty') : t('assistant.agent.toolsHint') }}</div>
+                <ToolPicker :key="openCount" v-model="draft.tools" :tools="tools" :hint-none="t('assistant.agent.toolsEmpty')" :hint-some="t('assistant.agent.toolsHint')" />
             </fieldset>
             <fieldset>
                 <legend class="form-label text-sm">{{ t('assistant.agent.skills') }}</legend>

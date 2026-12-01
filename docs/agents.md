@@ -69,7 +69,7 @@ An agent has **exactly the tools it lists** (`tools`); there is no "every tool",
 
 An agent's **skills** (`skills`) get only the agent's tools: a skill never adds one. A skill that needs a tool the agent doesn't have is still offered, and the model is told which tools it can't use ([Skills → Tools](skills.md#tools)).
 
-The Agents dialog has both: the tools grouped by provider, with each one's effect and the shortcuts **All read tools**, **All tools** and **None**; and the skills, each with a warning when it needs a tool the agent lacks.
+The Agents dialog has both: the tools, chosen with [the tool picker](tools.md#the-tool-picker) (All tools, No tools, or Only these, by provider with each one's effect); and the skills, each with a warning when it needs a tool the agent lacks.
 
 ## Data
 

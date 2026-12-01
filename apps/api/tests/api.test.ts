@@ -465,11 +465,13 @@ describe('tool', () => {
         await api.tool.list();
         await api.tool.update('weather__forecast', { enabled: true, effect: null });
         await api.tool.setEffects({ external: false });
+        await api.tool.setProvider('files', false);
         await api.tool.reload();
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/tool`, undefined],
             ['PUT', `${BASE}/assistant/tool/weather__forecast`, JSON.stringify({ enabled: true, effect: null })],
             ['PUT', `${BASE}/assistant/tool/effects`, JSON.stringify({ external: false })],
+            ['PUT', `${BASE}/assistant/tool/provider/files`, JSON.stringify({ enabled: false })],
             ['POST', `${BASE}/assistant/tool/reload`, undefined]
         ]);
     });

@@ -2,11 +2,11 @@
 import { computed } from 'vue';
 import type { Todo } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
-import { PRIORITY_ICON, PRIORITY_LABEL, dueText, stepsText } from './common/todo.ts';
+import { PRIORITY_ICON, PRIORITY_LABEL, dueText } from './common/todo.ts';
 
 /**
  * One to-do on the To-do screen (docs/todos.md): its box, its title (a click selects it, for the bubble: docs/bubble.md,
- * Selecting), and what it carries: where it is (in the master), its due day, priority, steps and notes. The pencil opens
+ * Selecting), and what it carries: where it is (in the master), its due day, priority and notes, and its steps listed under it. The pencil opens
  * it (as a double click does); the pencil and the pin show on hover or when selected, and the pin always when pinned.
  */
 const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean; selected?: boolean }>();
@@ -14,7 +14,6 @@ const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: bo
 const emit = defineEmits<{ done: [done: boolean]; pin: [pinned: boolean]; select: []; open: [] }>();
 
 const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today) : null));
-const steps = computed(() => stepsText(props.todo));
 </script>
 
 <template>
@@ -27,24 +26,31 @@ const steps = computed(() => stepsText(props.todo));
             :aria-label="todo.done ? t('assistant.todo.markOpen', { name: todo.title }) : t('assistant.todo.markDone', { name: todo.title })"
             @change="emit('done', ($event.target as HTMLInputElement).checked)"
         />
-        <button type="button" class="todo-open text-start flex-grow-1 min-w-0" :aria-pressed="selected ?? false" @click="emit('select')" @dblclick="emit('open')">
-            <span class="todo-title">
-                <i v-if="PRIORITY_ICON[todo.priority] && !todo.done" :class="PRIORITY_ICON[todo.priority]" class="me-1" :title="t(PRIORITY_LABEL[todo.priority])" aria-hidden="true"></i
-                ><span class="visually-hidden">{{ t(PRIORITY_LABEL[todo.priority]) }}: </span>{{ todo.title }}
-            </span>
-            <span v-if="where || due || steps || todo.notes || todo.master !== 'auto'" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
-                <span v-if="where" class="todo-where">{{ where }}</span>
-                <span v-if="due && !todo.done" class="badge" :class="due.overdue ? 'theme-danger' : due.soon ? 'theme-warning' : 'theme-secondary'">
-                    <i class="fa-regular fa-calendar me-1" aria-hidden="true"></i>{{ due.text }}
+        <div class="flex-grow-1 min-w-0">
+            <button type="button" class="todo-open text-start w-100" :aria-pressed="selected ?? false" @click="emit('select')" @dblclick="emit('open')">
+                <span class="todo-title">
+                    <i v-if="PRIORITY_ICON[todo.priority] && !todo.done" :class="PRIORITY_ICON[todo.priority]" class="me-1" :title="t(PRIORITY_LABEL[todo.priority])" aria-hidden="true"></i
+                    ><span class="visually-hidden">{{ t(PRIORITY_LABEL[todo.priority]) }}: </span>{{ todo.title }}
                 </span>
-                <span v-if="steps" :title="t('assistant.todo.stepsTitle')"><i class="fa-solid fa-list-ol me-1" aria-hidden="true"></i>{{ steps }}</span>
-                <span v-if="todo.notes" :title="t('assistant.todo.notesTitle')"
-                    ><i class="fa-regular fa-note-sticky" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.todo.notesTitle') }}</span></span
-                >
-                <span v-if="todo.master === 'hide'"><i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('assistant.todo.offMaster') }}</span>
-                <span v-else-if="todo.master === 'show'"><i class="fa-solid fa-star me-1" aria-hidden="true"></i>{{ t('assistant.todo.onMaster') }}</span>
-            </span>
-        </button>
+                <span v-if="where || due || todo.notes || todo.master !== 'auto'" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
+                    <span v-if="where" class="todo-where">{{ where }}</span>
+                    <span v-if="due && !todo.done" class="badge" :class="due.overdue ? 'theme-danger' : due.soon ? 'theme-warning' : 'theme-secondary'">
+                        <i class="fa-regular fa-calendar me-1" aria-hidden="true"></i>{{ due.text }}
+                    </span>
+                    <span v-if="todo.notes" :title="t('assistant.todo.notesTitle')"
+                        ><i class="fa-regular fa-note-sticky" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.todo.notesTitle') }}</span></span
+                    >
+                    <span v-if="todo.master === 'hide'"><i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('assistant.todo.offMaster') }}</span>
+                    <span v-else-if="todo.master === 'show'"><i class="fa-solid fa-star me-1" aria-hidden="true"></i>{{ t('assistant.todo.onMaster') }}</span>
+                </span>
+            </button>
+            <ul v-if="todo.steps.length" class="todo-steps text-sm fg-2" :aria-label="t('assistant.todoDialog.steps')">
+                <li v-for="(step, index) in todo.steps" :key="index" class="todo-step" :class="{ 'is-step-done': step.done }">
+                    <i :class="step.done ? 'fa-regular fa-square-check' : 'fa-regular fa-square'" class="me-2" aria-hidden="true"></i
+                    ><span v-if="step.done" class="visually-hidden">{{ t('assistant.todo.stepIsDone') }}: </span>{{ step.title }}
+                </li>
+            </ul>
+        </div>
         <button type="button" class="btn-text btn-icon btn-sm todo-edit" :title="t('assistant.todo.edit')" :aria-label="t('assistant.todo.editTodo', { name: todo.title })" @click="emit('open')">
             <i class="fa-solid fa-pen" aria-hidden="true"></i>
         </button>
@@ -68,7 +74,7 @@ const steps = computed(() => stepsText(props.todo));
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem 0.75rem 0.5rem 1.5rem;
     border: 0;
 }
 
@@ -87,6 +93,22 @@ const steps = computed(() => stepsText(props.todo));
 
 .todo-title {
     overflow-wrap: anywhere;
+}
+
+/* The steps: under the title, indented past it and a size smaller, so they read as part of the to-do. */
+.todo-steps {
+    list-style: none;
+    margin: 0.25rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.todo-step {
+    overflow-wrap: anywhere;
+}
+
+.is-step-done,
+.is-done .todo-step {
+    text-decoration: line-through;
 }
 
 .is-done .todo-title {

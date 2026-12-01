@@ -184,6 +184,8 @@ export interface ToolProviderView {
     status: ProviderStatus;
     /** Why it failed (a plugin that exited or didn't start), in its own words. */
     error: string | null;
+    /** Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. */
+    enabled: boolean;
     tools: ToolView[];
 }
 
@@ -205,6 +207,9 @@ export interface ToolListView {
 export const ToolUpdateSchema = z.object({ enabled: z.boolean().optional(), effect: ToolEffectSchema.nullable().optional(), external: z.boolean().nullable().optional() });
 
 export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
+
+/** `PUT /assistant/tool/provider/:id`. */
+export const ToolProviderUpdateSchema = z.object({ enabled: z.boolean() });
 
 /** `PUT /assistant/tool/effects`. */
 export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();

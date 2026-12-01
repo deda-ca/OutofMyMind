@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { TOOL_EFFECTS, type Agent, type Skill, type ToolEffect, type ToolEffects, type ToolListView, type ToolProviderView, type ToolView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import { EFFECT_HINT, EFFECT_LABEL, effectAllowed } from './common/tools.ts';
+import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common/tools.ts';
 
 /**
  * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in or a plugin)
@@ -26,8 +26,41 @@ const state = reactive({
     reloaded: false
 });
 
-const EFFECT_THEME: Record<ToolEffect, string> = { read: 'theme-secondary', write: 'theme-warning', destructive: 'theme-danger' };
 const SWITCHES: (keyof ToolEffects)[] = [...TOOL_EFFECTS, 'external'];
+
+const STORAGE = 'jarvis.assistant.tool.collapsed';
+
+/** The providers shown closed, remembered in this browser. */
+function readCollapsed(): Set<string> {
+    try {
+        const value: unknown = JSON.parse(localStorage.getItem(STORAGE) ?? '[]');
+        return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+        return new Set();
+    }
+}
+
+const collapsed = ref(readCollapsed());
+
+function persist(): void {
+    try {
+        localStorage.setItem(STORAGE, JSON.stringify([...collapsed.value]));
+    } catch {
+        // Not remembered; the page still works.
+    }
+}
+
+const isCollapsed = (id: string) => collapsed.value.has(id);
+
+function toggle(id: string): void {
+    if (!collapsed.value.delete(id)) collapsed.value.add(id);
+    persist();
+}
+
+function setAllOpen(open: boolean): void {
+    collapsed.value = new Set(open ? [] : (state.view?.providers ?? []).map((provider) => provider.id));
+    persist();
+}
 
 async function load(): Promise<void> {
     state.loading = true;
@@ -62,6 +95,7 @@ async function change(action: () => Promise<unknown>): Promise<void> {
 }
 
 const setEnabled = (tool: ToolView, enabled: boolean) => change(() => api.tool.update(tool.name, { enabled }));
+const setProvider = (provider: ToolProviderView, enabled: boolean) => change(() => api.tool.setProvider(provider.id, enabled));
 const setAll = (provider: ToolProviderView, enabled: boolean) =>
     change(() => Promise.all(provider.tools.filter((tool) => tool.enabled !== enabled).map((tool) => api.tool.update(tool.name, { enabled }))));
 const setEffect = (name: keyof ToolEffects, on: boolean) => change(() => api.tool.setEffects({ [name]: on }));
@@ -80,6 +114,12 @@ async function reload(): Promise<void> {
     } finally {
         state.reloading = false;
     }
+}
+
+/** How many tools have the effect and how many of those are on, for the pill: "2/5". */
+function effectCount(name: keyof ToolEffects): string {
+    const tools = (state.view?.providers ?? []).flatMap((provider) => provider.tools).filter((tool) => (name === 'external' ? tool.external : tool.effect === name));
+    return `${tools.filter((tool) => tool.enabled).length}/${tools.length}`;
 }
 
 function changed(tool: ToolView): boolean {
@@ -124,28 +164,49 @@ function skillsNeeding(tool: ToolView): Skill[] {
 
     <template v-if="state.view">
         <section class="card mb-3" aria-labelledby="tool-effects">
-            <div class="card-body d-flex flex-wrap align-items-center gap-3">
+            <div class="card-body d-flex flex-column align-items-start gap-2">
                 <h2 id="tool-effects" class="h6 mb-0">{{ t('assistant.tool.effects') }}</h2>
-                <div v-for="name in SWITCHES" :key="name" class="d-flex align-items-center gap-2" :title="t(EFFECT_HINT[name])">
-                    <span class="switch">
-                        <input
-                            :id="`effect-${name}`"
-                            type="checkbox"
-                            role="switch"
-                            :checked="state.view.effects[name]"
-                            :disabled="state.busy"
-                            @change="setEffect(name, ($event.target as HTMLInputElement).checked)"
-                        />
-                    </span>
-                    <label :for="`effect-${name}`">{{ t(EFFECT_LABEL[name]) }}</label>
+                <div class="d-flex flex-wrap align-items-center justify-content-start gap-4">
+                    <div v-for="name in SWITCHES" :key="name" class="d-flex flex-nowrap align-items-center gap-2" :title="t(EFFECT_HINT[name])">
+                        <span class="switch">
+                            <input
+                                :id="`effect-${name}`"
+                                type="checkbox"
+                                role="switch"
+                                :checked="state.view.effects[name]"
+                                :disabled="state.busy"
+                                @change="setEffect(name, ($event.target as HTMLInputElement).checked)"
+                            />
+                        </span>
+                        <label :for="`effect-${name}`" class="badge" :class="name === 'external' ? 'theme-info' : EFFECT_THEME[name]">{{ t(EFFECT_LABEL[name]) }} {{ effectCount(name) }}</label>
+                    </div>
                 </div>
                 <span class="form-text text-xs w-100 mt-0">{{ t('assistant.tool.effectsHint') }}</span>
             </div>
         </section>
 
+        <div class="d-flex gap-2 mb-2">
+            <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAllOpen(true)">
+                <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('assistant.tool.expandAll') }}
+            </button>
+            <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAllOpen(false)">
+                <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('assistant.tool.collapseAll') }}
+            </button>
+        </div>
         <div class="d-grid gap-3">
-            <section v-for="provider in state.view.providers" :key="provider.id" class="card" :aria-labelledby="`provider-${provider.id}`">
+            <section v-for="provider in state.view.providers" :key="provider.id" class="card" :class="{ 'provider-off': !provider.enabled }" :aria-labelledby="`provider-${provider.id}`">
                 <div class="card-header flex-row align-items-center gap-2 flex-wrap">
+                    <button
+                        type="button"
+                        class="p-0 border-0 bg-transparent fg-2 text-decoration-none"
+                        :aria-expanded="!isCollapsed(provider.id)"
+                        :aria-controls="`provider-body-${provider.id}`"
+                        :title="isCollapsed(provider.id) ? t('assistant.tool.expand') : t('assistant.tool.collapse')"
+                        :aria-label="isCollapsed(provider.id) ? t('assistant.tool.expand') : t('assistant.tool.collapse')"
+                        @click="toggle(provider.id)"
+                    >
+                        <i class="fa-solid fa-fw" :class="isCollapsed(provider.id) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>
+                    </button>
                     <span class="provider-icon" aria-hidden="true">{{ provider.icon || '•' }}</span>
                     <h2 :id="`provider-${provider.id}`" class="h6 mb-0">{{ provider.name }}</h2>
                     <span class="badge theme-secondary">{{ provider.source === 'builtin' ? t('assistant.tool.builtin') : t('assistant.tool.plugin') }}</span>
@@ -154,14 +215,32 @@ function skillsNeeding(tool: ToolView): Skill[] {
                         ><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('assistant.tool.starting') }}</span
                     >
                     <span v-else-if="provider.status === 'failed'" class="badge theme-danger">{{ t('assistant.tool.notRunning') }}</span>
+                    <span class="badge" :class="provider.enabled ? 'theme-success' : 'theme-secondary'">{{ provider.enabled ? t('assistant.tool.on') : t('assistant.tool.off') }}</span>
                     <span class="me-auto"></span>
-                    <template v-if="provider.tools.length > 1">
-                        <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="state.busy" @click="setAll(provider, true)">{{ t('assistant.tool.allOn') }}</button>
-                        <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="state.busy" @click="setAll(provider, false)">{{ t('assistant.tool.allOff') }}</button>
-                    </template>
+                    <div class="d-flex align-items-center gap-2" :title="provider.enabled ? t('assistant.tool.providerOnHint') : t('assistant.tool.providerOffHint')">
+                        <span class="switch">
+                            <input
+                                :id="`provider-switch-${provider.id}`"
+                                type="checkbox"
+                                role="switch"
+                                :checked="provider.enabled"
+                                :disabled="state.busy"
+                                :aria-label="t('assistant.tool.providerSwitch', { name: provider.name })"
+                                @change="setProvider(provider, ($event.target as HTMLInputElement).checked)"
+                            />
+                        </span>
+                    </div>
                 </div>
-                <div class="card-body">
-                    <p class="mb-2 text-sm">{{ provider.description }}</p>
+                <div v-show="!isCollapsed(provider.id)" :id="`provider-body-${provider.id}`" class="card-body">
+                    <div class="d-flex align-items-start gap-2 mb-2">
+                        <p class="mb-0 text-sm me-auto">{{ provider.description }}</p>
+                        <template v-if="provider.tools.length > 1">
+                            <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="state.busy" @click="setAll(provider, true)">{{ t('assistant.tool.allOn') }}</button>
+                            <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="state.busy" @click="setAll(provider, false)">
+                                {{ t('assistant.tool.allOff') }}
+                            </button>
+                        </template>
+                    </div>
                     <div v-if="provider.error" class="alert theme-danger text-sm font-monospace text-break mb-2" role="alert">{{ provider.error }}</div>
                     <p v-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
                     <ul v-else class="list-group list-group-flush">
@@ -250,6 +329,12 @@ function skillsNeeding(tool: ToolView): Skill[] {
 <style scoped>
 .provider-icon {
     font-size: 1.25rem;
+}
+
+.provider-off .provider-icon,
+.provider-off h2,
+.provider-off .card-body {
+    opacity: 0.6;
 }
 
 .tool-off .flex-grow-1 {

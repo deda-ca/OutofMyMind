@@ -388,6 +388,8 @@ export default class ApiClient {
         update: (name: string, input: ToolUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/${encodeURIComponent(name)}`, input),
         /** Turns effects on or off for every agent. */
         setEffects: (effects: Partial<ToolEffects>): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/tool/effects', effects),
+        /** Turns a whole provider on or off; its tools keep their own switches. `404 api.tool.providerNotFound`. */
+        setProvider: (id: string, enabled: boolean): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}`, { enabled }),
         /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
         reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
     };
