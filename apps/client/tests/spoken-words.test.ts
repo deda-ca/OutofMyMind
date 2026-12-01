@@ -37,9 +37,19 @@ describe('wrapWords', () => {
         ]);
     });
 
-    it('leaves out code blocks and tables, which are not read', () => {
-        const { spoken } = wrapped('<p>Run it:</p><pre><code>npm test</code></pre><table><tr><td>cell</td></tr></table><p>Done.</p>');
+    it('leaves out code blocks, which are not read', () => {
+        const { spoken } = wrapped('<p>Run it:</p><pre><code>npm test</code></pre><p>Done.</p>');
         expect(spoken.words).toEqual(['Run', 'it:', 'Done.']);
+    });
+
+    it('reads a table row as a line, its cells with a comma between, as the server says it', () => {
+        const html =
+            '<p>Prices:</p><table><thead><tr><th>Item</th><th>Cost</th></tr></thead>' +
+            '<tbody><tr><td><strong>Big</strong> apple</td><td>3 dollars</td></tr><tr><td>Pear.</td><td></td><td>2</td></tr></tbody></table><p>Done.</p>';
+        expect(sentences(html)).toEqual(['Prices:', 'Item, Cost', 'Big apple, 3 dollars', 'Pear.', '2', 'Done.']);
+        const { root } = wrapped(html);
+        // Each cell's words are in spans, to highlight.
+        expect(root.querySelectorAll('td [data-word], th [data-word]')).toHaveLength(8);
     });
 
     it('cuts a long sentence with no end at a comma', () => {

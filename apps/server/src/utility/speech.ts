@@ -2,12 +2,13 @@
 // WAV audio.cpp answers with, read as PCM. Pure functions and one small class, so they are easy to test. Where sentences
 // end and what is said of each (`sentenceEnds`, `speakable`) are in `@jarvis/shared`: the client reads aloud by the same rules.
 
-import { LONG_SENTENCE, sentenceEnds, speakable } from '@jarvis/shared';
+import { LONG_SENTENCE, cellJoin, sentenceEnds, speakable } from '@jarvis/shared';
 
 /**
  * Cuts a reply into sentences to speak as it streams in. `push` takes each piece of text and returns the sentences it
  * finished; `flush` returns the rest at the end. A line end always ends a sentence (list items, headings). Code blocks
- * and table rows are not spoken. Each sentence comes back cleaned (`speakable`); empty ones are left out.
+ * are not spoken; a table row is said as a line of its cells with a comma between (`tableRow`), and the line under the
+ * header not at all. Each sentence comes back cleaned (`speakable`); empty ones are left out.
  */
 export class SentenceCutter {
     /** The line being written. */
@@ -34,15 +35,15 @@ export class SentenceCutter {
         return rest;
     }
 
-    /** A whole line: every sentence in it, unless it is code or a table. */
+    /** A whole line: every sentence in it, unless it is code; a table row's cells joined with commas (`tableRow`). */
     private completeLine(line: string): string[] {
         const trimmed = line.trim();
         if (trimmed.startsWith('```')) {
             this.inCode = !this.inCode;
             return [];
         }
-        if (this.inCode || trimmed.startsWith('|')) return [];
-        return this.cut(line, true);
+        if (this.inCode) return [];
+        return this.cut(trimmed.startsWith('|') ? tableRow(trimmed) : line, true);
     }
 
     /** The sentences already finished in the line being written, taken off its front. Not while it may be code or a table. */
@@ -75,6 +76,22 @@ export class SentenceCutter {
         if (all) pieces.push(text.slice(from));
         return pieces.map(speakable).filter(Boolean);
     }
+}
+
+/**
+ * A Markdown table row (`| a | b |`) as a line to say: its cells cleaned (`speakable`), empty ones left out, with
+ * a comma between (`cellJoin`), as the client reads a row on screen. Empty for the line under the header (`|---|:-:|`).
+ * A `\|` in a cell is a bar, not a cell's end.
+ */
+export function tableRow(line: string): string {
+    const cells = line
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/(?<!\\)\|$/, '')
+        .split(/(?<!\\)\|/)
+        .map((cell) => speakable(cell.replace(/\\\|/g, '|')))
+        .filter(Boolean);
+    return cells.reduce((row, cell, index) => (index === 0 ? cell : row + cellJoin(row) + cell), '');
 }
 
 /** Audio as 16-bit PCM: its sample rate, channel count and samples (little-endian). */

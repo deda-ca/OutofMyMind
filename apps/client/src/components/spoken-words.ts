@@ -1,8 +1,8 @@
-import { LONG_SENTENCE, sentenceEnds } from '@jarvis/shared';
+import { LONG_SENTENCE, cellJoin, sentenceEnds } from '@jarvis/shared';
 
 // A text on screen as it is read aloud (docs/read-aloud.md): its words, each in a span to highlight, cut into sentences
-// by the rules the server speaks by (`sentenceEnds`, in `@jarvis/shared`). Code blocks and tables are not read, as the
-// server doesn't speak them.
+// by the rules the server speaks by (`sentenceEnds`, in `@jarvis/shared`). Code blocks are not read, as the server
+// doesn't speak them; a table row is a line, its cells said with a comma between, as the server says a row.
 
 /** The words of a text, in order, and where its sentences start. Plain data: the reader works on indexes only. */
 export interface SpokenWords {
@@ -12,6 +12,8 @@ export interface SpokenWords {
     spaced: boolean[];
     /** The index of each sentence's first word, in order (the first is 0). Empty when there are no words. */
     starts: number[];
+    /** Whether each word starts a table cell after another in its row: said after a comma (`cellJoin`). Absent: none does. */
+    cells?: boolean[];
 }
 
 /** The spans on screen: each word's, and the space after each word (null when none follows), to highlight. */
@@ -20,10 +22,12 @@ export interface WordSpans {
     spaces: (HTMLElement | null)[];
 }
 
-/** Each of these starts a sentence; a line break does too, as a line end does for the server. */
-const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,td,th';
+/** Each of these starts a sentence; a line break does too, as a line end does for the server. A table row is one line. */
+const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,tr';
+/** A table cell: the words of a row's next cell follow a comma. */
+const CELL = 'td,th';
 /** Not read. */
-const SKIP = 'pre,table,script,style';
+const SKIP = 'pre,script,style';
 /** A sentence never runs past this (the speech route takes 500 characters). */
 const HARD_LIMIT = 450;
 
@@ -36,7 +40,7 @@ export function wrapWords(root: HTMLElement): { spoken: SpokenWords; spans: Word
     root.normalize();
 
     // The text to read, and where lines break: each text node with its block, in order.
-    const pieces: { node: Text; block: Element | null; broken: boolean }[] = [];
+    const pieces: { node: Text; block: Element | null; cell: Element | null; broken: boolean }[] = [];
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
         acceptNode: (node) => (node instanceof Element && node.matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
     });
@@ -48,25 +52,30 @@ export function wrapWords(root: HTMLElement): { spoken: SpokenWords; spans: Word
             continue;
         }
         if (!node.nodeValue?.trim()) continue;
-        pieces.push({ node: node as Text, block: node.parentElement?.closest(BLOCK) ?? null, broken });
+        const parent = node.parentElement;
+        pieces.push({ node: node as Text, block: parent?.closest(BLOCK) ?? null, cell: parent?.closest(CELL) ?? null, broken });
         broken = false;
     }
 
-    const spoken: SpokenWords = { words: [], spaced: [], starts: [] };
+    const spoken: SpokenWords = { words: [], spaced: [], starts: [], cells: [] };
     const spans: WordSpans = { words: [], spaces: [] };
     /** Where a new sentence must start (a new block or a line break), by word index. */
     const lineStarts = new Set<number>();
     let block: Element | null | undefined;
+    let cell: Element | null = null;
     let pendingSpace = false;
     for (const piece of pieces) {
         /** This piece starts a line, and has no word yet: white space before its first word belongs to no sentence. */
         let lineStart = false;
+        /** This piece starts a cell after another in its row: its first word follows a comma. */
+        let cellStart = false;
         if (piece.block !== block || piece.broken) {
             lineStarts.add(spoken.words.length);
             block = piece.block;
             pendingSpace = false;
             lineStart = true;
-        }
+        } else if (piece.cell && piece.cell !== cell) cellStart = true;
+        cell = piece.cell;
         const fragment = root.ownerDocument.createDocumentFragment();
         for (const token of piece.node.nodeValue!.split(/(\s+)/)) {
             if (!token) continue;
@@ -83,13 +92,15 @@ export function wrapWords(root: HTMLElement): { spoken: SpokenWords; spans: Word
             }
             const word = span(root, 'data-word', token);
             word.dataset.word = String(spoken.words.length);
-            spoken.spaced.push(pendingSpace);
+            spoken.spaced.push(pendingSpace || cellStart);
+            spoken.cells!.push(cellStart);
             spoken.words.push(token);
             spans.words.push(word);
             spans.spaces.push(null);
             fragment.append(word);
             pendingSpace = false;
             lineStart = false;
+            cellStart = false;
         }
         piece.node.replaceWith(fragment);
     }
@@ -124,16 +135,22 @@ function span(root: HTMLElement, attribute: string, text: string): HTMLElement {
     return element;
 }
 
-/** The text of words `from` to `to` (not included), spaced as on screen. */
+/** The text of words `from` to `to` (not included), spaced as on screen; table cells with a comma between. */
 export function wordsText(spoken: SpokenWords, from: number, to: number): string {
     let text = '';
-    for (let index = from; index < to; index++) text += (index > from && spoken.spaced[index] ? ' ' : '') + spoken.words[index];
+    for (let index = from; index < to; index++) text += (index > from ? gap(spoken, index, text) : '') + spoken.words[index];
     return text;
+}
+
+/** What comes before word `index` after `text`: a comma at a table cell, else a space if there is one on screen. */
+function gap(spoken: SpokenWords, index: number, text: string): string {
+    return spoken.cells?.[index] ? cellJoin(text) : spoken.spaced[index] ? ' ' : '';
 }
 
 /**
  * Where each sentence starts: at each line start, and after each sentence end in a line. A sentence with no end that runs
- * past `LONG_SENTENCE` is cut after a word ending in a comma (or `;`, `:`, a dash), and past `HARD_LIMIT` anywhere.
+ * past `LONG_SENTENCE` is cut after a word ending in a comma (or `;`, `:`, a dash, or a table cell), and past `HARD_LIMIT`
+ * anywhere.
  */
 function cutSentences(spoken: SpokenWords, lineStarts: Set<number>): number[] {
     const starts: number[] = [];
@@ -144,14 +161,15 @@ function cutSentences(spoken: SpokenWords, lineStarts: Set<number>): number[] {
         if (from >= to) continue;
         // Each word's end, in the line's text.
         const ends = new Set(sentenceEnds(`${wordsText(spoken, from, to)} `));
-        /** Where the current word ends, and the sentence starts, in the line's text. */
-        let at = 0;
+        /** The line's text to the current word's end, and where the sentence starts in it. */
+        let text = '';
         let sentenceAt = 0;
         starts.push(from);
         for (let index = from; index + 1 < to; index++) {
-            at += (index > from && spoken.spaced[index] ? 1 : 0) + spoken.words[index]!.length;
+            text += (index > from ? gap(spoken, index, text) : '') + spoken.words[index]!;
+            const at = text.length;
             const length = at - sentenceAt;
-            if (ends.has(at) || (length > LONG_SENTENCE && /[,;:—–]$/.test(spoken.words[index]!)) || length > HARD_LIMIT) {
+            if (ends.has(at) || (length > LONG_SENTENCE && (/[,;:—–]$/.test(spoken.words[index]!) || spoken.cells?.[index + 1])) || length > HARD_LIMIT) {
                 starts.push(index + 1);
                 sentenceAt = at;
             }

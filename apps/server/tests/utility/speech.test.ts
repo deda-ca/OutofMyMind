@@ -36,8 +36,20 @@ describe('SentenceCutter', () => {
         expect(sentences('# Shopping\n', '- milk\n- eggs\n\n', 'That is all')).toEqual(['Shopping', 'milk', 'eggs', 'That is all']);
     });
 
-    it('skips code blocks and tables, even when their marks arrive in pieces', () => {
-        expect(sentences('Here it is:\n`', '``js\nconst a = 1. b = 2;\n``', '`\n| a | b |\n|---|---|\n| 1 | 2 |\nDone.')).toEqual(['Here it is:', 'Done.']);
+    it('skips code blocks, even when their marks arrive in pieces', () => {
+        expect(sentences('Here it is:\n`', '``js\nconst a = 1. b = 2;\n``', '`\nDone.')).toEqual(['Here it is:', 'Done.']);
+    });
+
+    it('says each table row as a line, its cells with a comma between, and not the line under the header', () => {
+        expect(sentences('Prices:\n| Item | Cost |\n|:---|---:|\n| **Big** ap', 'ple | 3 dollars |\n| Pear. |  | 2 |\n| a \\| b | c |\nDone.')).toEqual([
+            'Prices:',
+            'Item, Cost',
+            'Big apple, 3 dollars',
+            'Pear.',
+            '2',
+            'a | b, c',
+            'Done.'
+        ]);
     });
 
     it('cuts a long line with no end at a comma', () => {

@@ -31,6 +31,14 @@ export function sentenceEnds(text: string): number[] {
 }
 
 /**
+ * What goes between two cells of a table row read as one sentence, after a cell ending with `previous`: a comma, so
+ * the voice pauses, unless the cell already ends with punctuation.
+ */
+export function cellJoin(previous: string): string {
+    return /[.,;:!?…]["'”’)\]]*$/.test(previous) ? ' ' : ', ';
+}
+
+/**
  * A sentence as it should be heard: no Markdown marks (headings, list bullets, quotes, emphasis, code ticks), links and
  * images as their text, no bare URLs, HTML tags or emoji. Empty when nothing is left to say.
  */
