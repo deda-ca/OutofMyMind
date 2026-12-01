@@ -26,3 +26,4 @@ export const LOG_MODULES = ['Server', 'Routes', 'System', 'Auth', 'DB', 'Backup'
 export type LogModule = (typeof LOG_MODULES)[number];
 export * from './src/preset.ts';
 export * from './src/audio-preset.ts';
+export * from './src/speech-text.ts';

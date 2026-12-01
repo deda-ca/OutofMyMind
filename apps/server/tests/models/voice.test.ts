@@ -144,6 +144,21 @@ describe('VoiceModel', () => {
         ]);
     });
 
+    it('stops trying when the caller goes', async () => {
+        const engines = new FakeEngines();
+        let seen: AbortSignal | undefined;
+        engines.speak = async (text, signal) => {
+            seen = signal;
+            return { rate: 24000, channels: 1, pcm: Buffer.from(text) };
+        };
+        const { voices } = await model(engines);
+        const caller = new AbortController();
+        await voices.try({ text: 'Read.' }, caller.signal);
+        expect(seen!.aborted).toBe(false);
+        caller.abort();
+        expect(seen!.aborted).toBe(true);
+    });
+
     it('speaks at the chosen speed, by stretching what the engine said', async () => {
         const engines = new FakeEngines();
         // A second of sound, whatever the text.

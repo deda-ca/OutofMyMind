@@ -354,6 +354,8 @@ export interface FetchOptions {
     query?: Record<string, string | number | boolean>;
     /** The answer is a file: resolved as an ArrayBuffer instead of JSON. */
     binary?: boolean;
+    /** Aborting it cancels the call, which then throws the abort's reason. */
+    signal?: AbortSignal;
 }
 
 /**

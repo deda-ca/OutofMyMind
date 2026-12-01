@@ -55,6 +55,7 @@ How fast Jarvis speaks (`ai.voiceChoice.speed`, 0.5 to 2, default 1) is chosen b
 
 Each reply's stats line has a **▶** button: Jarvis says that reply again, with the voice and model chosen now. `POST /assistant/conversation/:id/message/:messageId/speak` streams it like a reply ([Conversations → The stream](conversations.md#the-stream)): an `audio` event per sentence, then `done` (`{ message: null }`), or `error` when speaking fails. The text goes through the same cutter and clean-up as a reply being written, and the sentences are spoken one at a time, so the first is heard after one sentence's wait.
 
+- The sentence and word being said are highlighted, and a double click on a word reads the reply from there ([Read aloud](read-aloud.md)).
 - While it plays, its button is **■**, which stops it; so do the main Stop button, another ▶, sending a message, turning the speaker off and opening another conversation. Stopping closes the stream, which cancels the engine's request.
 - The buttons show when there is a speech model.
 
@@ -65,7 +66,7 @@ Each reply's stats line has a **▶** button: Jarvis says that reply again, with
 | `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed }`                                                    |
 | `POST /ai/voice`            | `{ name, transcript, audio }` (WAV, base64)  | `201 { success: true }`. `409 nameTaken`, `413 tooLarge`, `422 badAudio`                                |
 | `PUT /ai/voice/choice`      | `{ model?, voice?, speed? }` (null: default) | `{ success: true }`. `404 notFound` for a voice not in the library                                      |
-| `POST /ai/voice/speak`      | `{ text, voice? }`                           | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model |
+| `POST /ai/voice/speak`      | `{ text, voice? }`                           | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model and speed. **Try**, and each sentence [read aloud](read-aloud.md) from a word. The client closing the connection cancels it |
 | `GET /ai/voice/:name/audio` |                                              | the recording (`audio/wav`)                                                                             |
 | `DELETE /ai/voice/:name`    |                                              | `{ success: true }`                                                                                     |
 

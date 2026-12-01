@@ -507,4 +507,19 @@ describe('voice', () => {
             ['DELETE', `${BASE}/ai/voice/Zoe%20Bright`, undefined]
         ]);
     });
+
+    it('cancels saying words when its signal aborts, with the abort itself, not a network error', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+                if (String(input).endsWith('/auth/refresh')) return json({ success: true, jwt: jwt(10 * 60_000) });
+                return new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
+            })
+        );
+        const controller = new AbortController();
+        const said = client().voice.speak('Read this.', undefined, controller.signal);
+        await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+        controller.abort();
+        await expect(said).rejects.toMatchObject({ name: 'AbortError' });
+    });
 });

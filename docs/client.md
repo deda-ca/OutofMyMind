@@ -37,6 +37,7 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | `api/index.ts`, `api/errors.ts`       | The shared `ApiClient`, and `errorMessage(error)` (an API error as a translated sentence).        |
 | `i18n/`                               | The catalogs and `t()`. See below.                                                                |
 | `markdown.ts`, `components/MarkdownText.vue` | Markdown to safe HTML, and the component that shows it. |
+| `components/ReadAloudText.vue`, `read-aloud.ts`, `spoken-words.ts`, `speech-player.ts` | Text read aloud with its sentence and word highlighted, and the player. See [Read aloud](read-aloud.md). |
 | `theme.ts`, `icons.ts`, `version.ts`  | Light/dark theme; the icon of each screen; `appVersion` and `appBuild` injected by Vite.          |
 | `tests/`                              | Vitest tests for the logic in plain `.ts` files.                                                  |
 

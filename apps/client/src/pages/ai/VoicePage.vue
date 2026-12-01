@@ -6,7 +6,7 @@ import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import { SpeechPlayer } from '../assistant/common/speech-player.ts';
+import { SpeechPlayer } from '../../components/speech-player.ts';
 import { modelGroups, speedChoices, speedLabel } from '../assistant/common/conversation.ts';
 import { VOICE_AUDIO_MAX, VOICE_NAME, fileToBase64, megabytes } from './common/voice.ts';
 
@@ -97,7 +97,7 @@ async function tryVoice(name: string): Promise<void> {
     busy.value = `try:${name}`;
     try {
         const spoken = await api.voice.speak(t('ai.voice.trySentence'), name);
-        player.play({ seq: 0, text: '', ...spoken });
+        player.play(spoken);
         error.value = '';
     } catch (caught) {
         error.value = errorMessage(caught);

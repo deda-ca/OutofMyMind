@@ -93,9 +93,11 @@ export interface SendOptions {
     onCreated?(id: Id): void;
 }
 
-/** What the page does with a spoken reply's audio: play it. */
+/** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
 export interface ConversationHooks {
     audio?(audio: ReplyAudio): void;
+    /** A reply written here was saved: it is now in the messages, as `message`. */
+    replied?(message: ConversationMessage): void;
 }
 
 export type ConversationStore = ReturnType<typeof createConversationStore>;
@@ -391,7 +393,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
 
     /** Shows how a reply ended, when its conversation is still on screen. */
     function ended(end: ReplyEnd): void {
-        if (end.message) state.messages = [...state.messages, end.message];
+        if (end.message) {
+            state.messages = [...state.messages, end.message];
+            hooks.replied?.(end.message);
+        }
         if (end.error) state.replyError = errorMessage(end.error);
     }
 

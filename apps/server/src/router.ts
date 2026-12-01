@@ -375,9 +375,14 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /ai/voice/speak: `{ text, voice? }`. The words said, as `{ rate, channels, pcm }`. */
+        /** POST /ai/voice/speak: `{ text, voice? }`. The words said, as `{ rate, channels, pcm }`. The client closing the connection stops it. */
         speak: async (request: Request, response: Response): Promise<void> => {
-            response.json(await this.model.voice.try(VoiceSpeakSchema.parse(request.body)));
+            const input = VoiceSpeakSchema.parse(request.body);
+            const controller = new AbortController();
+            response.on('close', () => {
+                if (!response.writableEnded) controller.abort();
+            });
+            response.json(await this.model.voice.try(input, controller.signal));
         },
 
         /** GET /ai/voice/:name/audio: the recording, as a WAV. */

@@ -11,7 +11,9 @@ import { t } from '../../i18n/index.ts';
 import ConversationList from './ConversationList.vue';
 import ConversationTranscript from './ConversationTranscript.vue';
 import ContextMeter from './ContextMeter.vue';
-import { SpeechPlayer } from './common/speech-player.ts';
+import { ReadAloud, type ReadKey } from '../../components/read-aloud.ts';
+import { SpeechPlayer } from '../../components/speech-player.ts';
+import { errorMessage } from '../../api/errors.ts';
 import { STATUS_LABELS } from '../ai/common/engine.ts';
 import { createConversationStore, speedChoices, speedLabel, type ModelGroup } from './common/conversation.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
@@ -23,11 +25,18 @@ import { contextUse, conversationLabel, modelName } from './common/conversation-
  */
 const route = useRoute();
 const router = useRouter();
-// Spoken replies play here, sentence by sentence, as they arrive.
-const player = new SpeechPlayer();
-const playing = player.playing;
-onUnmounted(() => player.close());
-const store = createConversationStore(api.conversation, api.engine, api.agent, { audio: (audio) => player.play(audio) }, api.voice);
+// Spoken replies play here, sentence by sentence, as they arrive, with the sentence and word being said highlighted
+// (docs/read-aloud.md). The reply being written is "live" to the reader until it is saved with its id.
+const LIVE: ReadKey = 'live';
+const reader = new ReadAloud({
+    player: new SpeechPlayer(),
+    speak: (text, signal) => api.voice.speak(text, undefined, signal),
+    onError: (error) => (state.speechError = errorMessage(error))
+});
+onUnmounted(() => reader.close());
+/** Something is being read, or about to be: Stop shows. */
+const reading = computed(() => reader.key.value !== null);
+const store = createConversationStore(api.conversation, api.engine, api.agent, { audio: (audio) => reader.feed(audio), replied: (message) => reader.rekey(LIVE, message._id) }, api.voice);
 const state = store.state;
 
 // The speaker button: replies are spoken, or not. Remembered in this browser.
@@ -40,8 +49,7 @@ try {
 
 function toggleSpeak(): void {
     state.speak = !state.speak;
-    if (!state.speak) stopReplay();
-    if (!state.speak) player.stop();
+    if (!state.speak) stopReading();
     try {
         localStorage.setItem(SPEAK_KEY, state.speak ? 'on' : 'off');
     } catch {
@@ -51,33 +59,46 @@ function toggleSpeak(): void {
 
 /** Stop: the reply being written, and what is being said. */
 function stopAll(): void {
-    stopReplay();
-    player.stop();
+    stopReading();
     if (state.sending) void store.stop();
 }
 
-// A reply said again (its play button). It counts as being said until its sound ends, after the last of it arrived.
-const replayingId = ref<Id | null>(null);
-
+/** A reply said again (its play button), or stopped when it is the one being said. A click: sound may start. */
 async function play(id: Id): Promise<void> {
-    if (replayingId.value === id) return stopReplay();
-    // A click: the moment the browser lets sound start. Whatever was being said stops.
-    player.stop();
-    player.unlock();
-    replayingId.value = id;
-    await store.replay(id);
-    if (replayingId.value === id && !playing.value) replayingId.value = null;
-}
-
-function stopReplay(): void {
+    if (reader.key.value === id) return stopReading();
     store.stopReplay();
-    player.stop();
-    replayingId.value = null;
+    const feed = reader.follow(id);
+    await store.replay(id);
+    feed.end();
 }
 
-watch(playing, (now) => {
-    if (!now && state.replaying === null) replayingId.value = null;
-});
+/** A double click on a word of a reply: read it from there. A reply still being written goes on, unspoken. */
+function readFrom(key: ReadKey, word: number): void {
+    store.stopReplay();
+    state.speechError = '';
+    void reader.readFrom(key, word);
+}
+
+/** Retry: the reply asked for again, spoken as it comes, like a sent message's. */
+async function retry(): Promise<void> {
+    const feed = startReply();
+    await store.retry();
+    feed?.end();
+}
+
+/** A reply is asked for (a click or a key): it is followed if it will be spoken; anything being said stops. */
+function startReply(): { end(): void } | null {
+    store.stopReplay();
+    if (state.speak && state.voiceTts) return reader.follow(LIVE);
+    reader.stop();
+    return null;
+}
+
+/** Nothing is said any more: the reply being said again, and the sound. */
+function stopReading(): void {
+    store.stopReplay();
+    reader.stop();
+}
 
 // The speech pickers: the voice, and the model that speaks (which engine does the talking).
 const ttsListed = computed(() => state.ttsModels.some((group) => group.models.some((model) => model.ref === state.ttsChoice)));
@@ -101,8 +122,7 @@ const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' &
 watch(
     routeId,
     (id) => {
-        player.stop();
-        replayingId.value = null;
+        stopReading();
         void store.open(id);
     },
     { immediate: true }
@@ -185,12 +205,11 @@ async function send(): Promise<void> {
     if (!text.trim() || state.sending) return;
     draft.value = '';
     // Send is a click or a key: the moment the browser allows sound to start. A reply still being said stops.
-    player.stop();
-    replayingId.value = null;
-    if (state.speak && state.voiceTts) player.unlock();
+    const feed = startReply();
     await nextTick(fit);
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
     const result = await store.send(text, { onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
+    feed?.end();
     // Not saved: the text goes back in the box, so nothing is lost.
     if (!result.sent && !draft.value) draft.value = text;
     await nextTick(fit);
@@ -218,7 +237,7 @@ function onKeydown(event: KeyboardEvent): void {
             </template>
         </PageHeader>
 
-        <ConversationTranscript :store="store" :replaying-id="replayingId" @play="play" />
+        <ConversationTranscript :store="store" :reader="reader" :live-key="LIVE" @play="play" @read="readFrom" @retry="retry" />
 
         <form class="pt-2 border-top" @submit.prevent="send">
             <div v-if="state.error" class="alert theme-danger py-2 mb-2" role="alert">{{ state.error }}</div>
@@ -236,7 +255,7 @@ function onKeydown(event: KeyboardEvent): void {
                     @keydown="onKeydown"
                 ></textarea>
                 <button
-                    v-if="state.sending || playing"
+                    v-if="state.sending || reading"
                     type="button"
                     class="btn-outline theme-danger"
                     :disabled="state.sending && (!state.conversation || state.stopping)"

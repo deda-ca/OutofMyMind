@@ -133,12 +133,18 @@ export class VoiceModel {
         return changeTempo(await this.engines.speak(text, signal, { model: choice.model, voice }), choice.speed);
     }
 
-    /** A few words said with a voice (absent: the chosen one; null: none from the library), the chosen model and speed, to try it. */
-    public async try(input: VoiceSpeak): Promise<VoiceSpoken> {
+    /**
+     * A few words said with a voice (absent: the chosen one; null: none from the library), the chosen model and speed: to
+     * try a voice, or a sentence read aloud (docs/read-aloud.md). Aborting `signal` (the client went) stops it.
+     */
+    public async try(input: VoiceSpeak, signal?: AbortSignal): Promise<VoiceSpoken> {
         const choice = await this.db.ai.voiceChoice.get();
         const name = input.voice === undefined ? choice.voice : input.voice;
         const voice = name === null ? null : await this.sample(await this.require(name));
-        const audio = changeTempo(await this.engines.speak(input.text, AbortSignal.timeout(TRY_TIMEOUT_MS), { model: choice.model, voice }), choice.speed);
+        const audio = changeTempo(
+            await this.engines.speak(input.text, signal ? AbortSignal.any([signal, AbortSignal.timeout(TRY_TIMEOUT_MS)]) : AbortSignal.timeout(TRY_TIMEOUT_MS), { model: choice.model, voice }),
+            choice.speed
+        );
         return { rate: audio.rate, channels: audio.channels, pcm: audio.pcm.toString('base64') };
     }
 

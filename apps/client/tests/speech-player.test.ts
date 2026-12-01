@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pcmChannels } from '../src/pages/assistant/common/speech-player.ts';
+import { pcmChannels } from '../src/components/speech-player.ts';
 
 /** Base64 of 16-bit little-endian samples. */
 function base64(samples: number[]): string {

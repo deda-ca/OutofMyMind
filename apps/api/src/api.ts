@@ -352,8 +352,12 @@ export default class ApiClient {
         add: (input: VoiceCreate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/ai/voice', input),
         /** Chooses the speech model, the voice (null goes back to the default) or the speed (0.5 to 2). `404 api.voice.notFound`. */
         choose: (input: VoiceChoiceUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/ai/voice/choice', input),
-        /** A few words said with a voice (absent: the chosen one; null: none from the library) and the chosen model. */
-        speak: (text: string, voice?: string | null): Promise<VoiceSpoken> => this.fetch<VoiceSpoken>('POST', '/ai/voice/speak', voice === undefined ? { text } : { text, voice }),
+        /**
+         * A few words said with a voice (absent: the chosen one; null: none from the library), the chosen model and speed: to
+         * try a voice, or a sentence read aloud. Aborting `signal` cancels it (it throws the abort's reason, not an ApiError).
+         */
+        speak: (text: string, voice?: string | null, signal?: AbortSignal): Promise<VoiceSpoken> =>
+            this.fetch<VoiceSpoken>('POST', '/ai/voice/speak', voice === undefined ? { text } : { text, voice }, signal ? { signal } : {}),
         /** A voice's recording, as a WAV. */
         audio: (name: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/voice/${encodeURIComponent(name)}/audio`, undefined, { binary: true }),
         delete: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/voice/${encodeURIComponent(name)}`)
@@ -466,8 +470,9 @@ export default class ApiClient {
 
         let response: Response;
         try {
-            response = await fetch(url, { method, credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined });
-        } catch {
+            response = await fetch(url, { method, credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined, signal: options.signal });
+        } catch (error) {
+            if (options.signal?.aborted) throw error;
             throw new ApiError(0, 'api.error.network');
         }
 
