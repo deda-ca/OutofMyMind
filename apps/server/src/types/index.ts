@@ -14,3 +14,5 @@ export * from './voice.ts';
 export * from './reading.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
+export * from './tool.ts';
+export * from './skill.ts';

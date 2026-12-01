@@ -363,6 +363,29 @@ describe('conversation', () => {
         expect(end).toEqual({ message: reply, error: null });
     });
 
+    it('reads the tool calls of a reply as they start and end', async () => {
+        const running = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'files',
+            tool: 'list',
+            args: '{}',
+            result: '',
+            isError: false,
+            durationMs: 0,
+            status: 'running',
+            providerName: 'Files',
+            providerIcon: '📁'
+        };
+        const done = { ...running, status: 'done', result: 'There are no notes yet.', durationMs: 2 };
+        withToken(() => stream(event('tool', { call: running }) + event('tool', { call: done }) + event('delta', { text: 'None.' }) + event('done', { message: reply })));
+        const calls: unknown[] = [];
+        const end = await client().conversation.send(9, { text: 'Notes?' }, { tool: (call) => calls.push(call) });
+        expect(calls).toEqual([running, done]);
+        expect(end.message).toEqual(reply);
+    });
+
     it('reads the audio of a spoken reply, and a speech failure', async () => {
         const audio = { seq: 0, rate: 24000, channels: 1, pcm: 'AAA=', text: 'Hello there.' };
         const seen = withToken(() =>
@@ -416,6 +439,44 @@ describe('conversation', () => {
         withToken(() => json({ statusCode: 404, key: 'api.conversation.notFound' }, 404));
         await expect(client().conversation.send(9, { text: 'Hi' })).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
         await expect(client().conversation.get(9)).rejects.toMatchObject({ statusCode: 404, key: 'api.conversation.notFound' });
+    });
+});
+
+describe('tool', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.tool.list();
+        await api.tool.update('weather__forecast', { enabled: true, effect: null });
+        await api.tool.setEffects({ external: false });
+        await api.tool.reload();
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/tool`, undefined],
+            ['PUT', `${BASE}/assistant/tool/weather__forecast`, JSON.stringify({ enabled: true, effect: null })],
+            ['PUT', `${BASE}/assistant/tool/effects`, JSON.stringify({ external: false })],
+            ['POST', `${BASE}/assistant/tool/reload`, undefined]
+        ]);
+    });
+});
+
+describe('skill', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken(() => json({ success: true, _id: 7 }));
+        const api = client();
+        await api.skill.list();
+        await api.skill.create({ name: 'Shopping list', tools: ['files__read'] });
+        await api.skill.update(7, { alwaysLoad: true });
+        await api.skill.delete(7);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/skill`, undefined],
+            ['POST', `${BASE}/assistant/skill`, JSON.stringify({ name: 'Shopping list', tools: ['files__read'] })],
+            ['PUT', `${BASE}/assistant/skill/7`, JSON.stringify({ alwaysLoad: true })],
+            ['DELETE', `${BASE}/assistant/skill/7`, undefined]
+        ]);
     });
 });
 

@@ -10,20 +10,21 @@ Agents live under **Assistant → Agents**, the menu item after Conversations.
 
 This first version keeps only what a reply needs today:
 
-| Field         | Now | Meaning                                                                                                 |
-| ------------- | --- | ------------------------------------------------------------------------------------------------------- |
-| `name`        | ✅  | Shown in the picker, the list, and under its replies. Unique.                                           |
-| `icon`        | ✅  | An emoji (one or two characters): shown with its name. Text only, so nothing is loaded from elsewhere.  |
-| `description` | ✅  | One line, shown in the list and the picker's tooltip.                                                   |
-| `prompt`      | ✅  | Its instructions: added to the system prompt after the [shared instructions](#the-system-prompt).       |
+| Field         | Now | Meaning                                                                                                  |
+| ------------- | --- | -------------------------------------------------------------------------------------------------------- |
+| `name`        | ✅  | Shown in the picker, the list, and under its replies. Unique.                                            |
+| `icon`        | ✅  | An emoji (one or two characters): shown with its name. Text only, so nothing is loaded from elsewhere.   |
+| `description` | ✅  | One line, shown in the list and the picker's tooltip.                                                    |
+| `prompt`      | ✅  | Its instructions: added to the system prompt after the [shared instructions](#the-system-prompt).        |
 | `model`       | ✅  | Optional (`<engine>/<model>`): the model it replies with. Empty: `ai.defaultModel`.                      |
-| `voice`       |     | Later, with [Jarvis speaks](engines.md#order-of-work): its text-to-speech model and voice.              |
-| `skills`      |     | Later, with tool calling: which skills (tools) it may use. See [Agents and skills](#agents-and-skills). |
-| `temperature` |     | Later, if needed: sampling settings. The engine's own settings apply until then.                        |
+| `voice`       |     | Later, with [Jarvis speaks](engines.md#order-of-work): its text-to-speech model and voice.               |
+| `tools`       | ✅  | The tools it has (full names, `files__write`): exactly these. See [Tools and skills](#tools-and-skills). |
+| `skills`      | ✅  | The skills it has (by id). See [Tools and skills](#tools-and-skills).                                    |
+| `temperature` |     | Later, if needed: sampling settings. The engine's own settings apply until then.                         |
 
 The fields marked "later" are added when the feature they belong to is built, as optional fields, so agents saved before still load.
 
-**Compared with v1.** v1 kept each agent in a Markdown file (`agents/<id>.md` with frontmatter) and the shared text in `SYSTEM.md`, read again whenever a file changed. That made agents editable in a text editor, but meant parsing frontmatter, watching files and handling half-written edits. Here agents are ordinary records in `db.json`, edited on the Agents screen, like every other piece of v2 data. Kept from v1: the shared text, the built-in Jarvis agent that can't be deleted, the icon, the optional model. Left out for now: tools, voice and temperature (added later, above), HTML comments in the text, and a separate speech model.
+**Compared with v1.** v1 kept each agent in a Markdown file (`agents/<id>.md` with frontmatter) and the shared text in `SYSTEM.md`, read again whenever a file changed. That made agents editable in a text editor, but meant parsing frontmatter, watching files and handling half-written edits. Here agents are ordinary records in `db.json`, edited on the Agents screen, like every other piece of v2 data. Kept from v1: the shared text, the built-in Jarvis agent that can't be deleted, the icon, the optional model. Left out for now: voice and temperature (added later, above), HTML comments in the text, and a separate speech model.
 
 ## The system prompt
 
@@ -34,12 +35,12 @@ Every reply starts with one **system message**, built from two parts:
 
 Both may use placeholders, filled in when the reply is asked for:
 
-| Placeholder | Becomes                                                    |
-| ----------- | ---------------------------------------------------------- |
-| `{{user}}`  | Your first name (`auth.user.firstName` in `config.jsonc`). |
-| `{{agent}}` | The agent's name.                                          |
+| Placeholder | Becomes                                                      |
+| ----------- | ------------------------------------------------------------ |
+| `{{user}}`  | Your first name (`auth.user.firstName` in `config.jsonc`).   |
+| `{{agent}}` | The agent's name.                                            |
 | `{{date}}`  | Today's date, with the weekday (`Monday, 30 November 2026`). |
-| `{{time}}`  | The time the message was sent (`14:30`).                   |
+| `{{time}}`  | The time the message was sent (`14:30`).                     |
 
 An unknown `{{…}}` is left as written. Either part may be empty; both empty sends no system message.
 
@@ -55,14 +56,19 @@ The system message is never stored with the conversation: it is built for each r
 - **Each reply records its agent** (`agent` on the assistant message, as it records `model`), and the line under a reply shows the agent's icon and name before the model.
 - **A deleted agent:** conversations that used it reply with the default agent from then on. Their old replies still show the name they were written under.
 
-## Agents and skills
+## Tools and skills
 
-These are two sides of one thing, built at different times:
+Three layers, each with its own screen ([Tools](tools.md), [Skills](skills.md)):
 
-- A **skill** is something Jarvis can **do**: a tool the server runs when the model asks for it (add to a list, check the weather, read a file). Skills come with tool calling, which isn't built yet; the **Skills** screen is a placeholder for them.
-- An **agent** says **who** replies and **which skills** it may use. When skills exist, each agent gets a `skills` list (or "all"), and the skills it can use are offered to the model with its prompt.
+- A **tool** is something Jarvis can **do**: a function the server runs when the model asks (write a file, work out a sum, check the weather). Each has an [effect](tools.md#effects), and can be switched off for every agent.
+- A **skill** says **how** to do a task: instructions, templates, and the tools it needs.
+- An **agent** says **who** replies, and **which tools and skills** it has.
 
-So agents can be built now and are useful on their own: different instructions and models. Skills plug into them later without changing what is already there.
+An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new plugin gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)).
+
+An agent's **skills** (`skills`) get only the agent's tools: a skill never adds one. A skill that needs a tool the agent doesn't have is still offered, and the model is told which tools it can't use ([Skills → Tools](skills.md#tools)).
+
+The Agents dialog has both: the tools grouped by provider, with each one's effect and the shortcuts **All read tools**, **All tools** and **None**; and the skills, each with a warning when it needs a tool the agent lacks.
 
 ## Data
 
@@ -101,14 +107,14 @@ export const AgentSchema = z.object({
 
 **Routes** (area `assistant`, domain `agent`, on the `authed` router):
 
-| Method & path                          | Body                                           | Answer                          |
-| -------------------------------------- | ---------------------------------------------- | ------------------------------- |
-| `GET /assistant/agent`                 |                                                | `{ sharedPrompt, agents: Agent[] }` (Jarvis first, then by name) |
-| `POST /assistant/agent`                | `{ name, icon?, description?, prompt?, model? }` | `201 { success, _id }`          |
-| `PUT /assistant/agent/:id`             | any of the above                               | `{ success }`                   |
-| `DELETE /assistant/agent/:id`          |                                                | `{ success }`                   |
-| `POST /assistant/agent/:id/default`    |                                                | `{ success }`                   |
-| `PUT /assistant/agent/shared-prompt`   | `{ text }`                                     | `{ success }`                   |
+| Method & path                        | Body                                             | Answer                                                           |
+| ------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------- |
+| `GET /assistant/agent`               |                                                  | `{ sharedPrompt, agents: Agent[] }` (Jarvis first, then by name) |
+| `POST /assistant/agent`              | `{ name, icon?, description?, prompt?, model? }` | `201 { success, _id }`                                           |
+| `PUT /assistant/agent/:id`           | any of the above                                 | `{ success }`                                                    |
+| `DELETE /assistant/agent/:id`        |                                                  | `{ success }`                                                    |
+| `POST /assistant/agent/:id/default`  |                                                  | `{ success }`                                                    |
+| `PUT /assistant/agent/shared-prompt` | `{ text }`                                       | `{ success }`                                                    |
 
 The conversation's `PUT /assistant/conversation/:id` and `POST /assistant/conversation` accept `agent` beside `model`.
 
@@ -151,7 +157,6 @@ In the order of [Adding a module](adding-a-module.md), each step tested before t
 ## Later
 
 - **Voice per agent**: its text-to-speech voice, with [Jarvis speaks](engines.md#order-of-work).
-- **Skills per agent**: with tool calling; see [Agents and skills](#agents-and-skills).
 - **Sampling settings** (temperature and the like), if the engines' own settings aren't enough.
 - **A preview of the full system prompt** for an agent, with the placeholders filled in, on the Agents screen.
 - **Agent per device or wake word** (a kitchen speaker that starts with Chef), with the Devices screen.

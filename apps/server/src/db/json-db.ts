@@ -11,6 +11,10 @@ import {
     LlamaPresetStoredSchema,
     ReadingSchema,
     SessionSchema,
+    SkillSchema,
+    ToolEffectsSchema,
+    ToolStateSchema,
+    DEFAULT_TOOL_EFFECTS,
     UserSchema,
     VoiceChoiceSchema,
     summarizeConversation,
@@ -29,6 +33,9 @@ import {
     type Reading,
     type ReadingSummary,
     type Session,
+    type Skill,
+    type ToolEffects,
+    type ToolState,
     type User,
     type VoiceChoice
 } from '../types/index.ts';
@@ -62,8 +69,19 @@ const DbDataSchema = z.object({
             voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1, stt: null })
         })
         .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } }),
-    /** The assistant's agents and the instructions they share (docs/agents.md). `sharedPrompt` is null until first set. */
-    assistant: z.object({ agents: z.array(AgentSchema), sharedPrompt: z.string().nullable() }).default({ agents: [], sharedPrompt: null })
+    /**
+     * The assistant's agents and the instructions they share (docs/agents.md; `sharedPrompt` is null until first set), its
+     * skills (docs/skills.md), and what was changed about the tools and the effects' switches (docs/tools.md).
+     */
+    assistant: z
+        .object({
+            agents: z.array(AgentSchema),
+            sharedPrompt: z.string().nullable(),
+            skills: z.array(SkillSchema).default([]),
+            toolStates: z.array(ToolStateSchema).default([]),
+            toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS })
+        })
+        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS } })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -77,7 +95,7 @@ function emptyDb(): DbData {
         keys: [],
         sessions: [],
         ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-        assistant: { agents: [], sharedPrompt: null }
+        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS } }
     };
 }
 
@@ -338,7 +356,67 @@ export class JsonDB {
             }
         },
 
+        /** The skills (docs/skills.md). */
+        skill: {
+            /** Every skill, in no order. */
+            findAll: async (): Promise<Skill[]> => copy(this.current.assistant.skills),
+
+            findOne: async (id: Id): Promise<Skill | null> => copy(this.current.assistant.skills.find((skill) => skill._id === id) ?? null),
+
+            insertOne: async (skill: Skill): Promise<Id> => {
+                if (this.current.assistant.skills.some((item) => item._id === skill._id)) throw new Error(`There is a skill ${skill._id} already.`);
+                await this.update((data) => void data.assistant.skills.push(copy(skill)));
+                return skill._id;
+            },
+
+            /** Changes a skill's fields. `false` when there is no such skill. */
+            update: async (id: Id, change: Partial<Omit<Skill, '_id'>>): Promise<boolean> => {
+                if (!this.current.assistant.skills.some((skill) => skill._id === id)) return false;
+                await this.update(
+                    (data) =>
+                        void Object.assign(
+                            data.assistant.skills.find((item) => item._id === id)!,
+                            copy(change)
+                        )
+                );
+                return true;
+            },
+
+            /** Deletes a skill, and takes it off every agent that has it. `false` when there is no such skill. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.skills.some((skill) => skill._id === id)) return false;
+                await this.update((data) => {
+                    data.assistant.skills = data.assistant.skills.filter((skill) => skill._id !== id);
+                    for (const agent of data.assistant.agents) agent.skills = agent.skills.filter((item) => item !== id);
+                });
+                return true;
+            }
+        },
+
+        /** What was changed about each tool (docs/tools.md, Data). A tool with no record has its defaults. */
+        toolState: {
+            findAll: async (): Promise<ToolState[]> => copy(this.current.assistant.toolStates),
+            /** Keeps a tool's state, replacing the one before; one that changes nothing any more is removed. */
+            set: async (state: ToolState): Promise<void> => {
+                const before = this.current.assistant.toolStates.find((item) => item.name === state.name);
+                if (JSON.stringify(before ?? { name: state.name }) === JSON.stringify(state)) return;
+                const keep = Object.keys(state).length > 1;
+                await this.update((data) => void (data.assistant.toolStates = [...data.assistant.toolStates.filter((item) => item.name !== state.name), ...(keep ? [copy(state)] : [])]));
+            }
+        },
+
+        /** The effects' switches (docs/tools.md, Effects). */
+        toolEffects: {
+            get: async (): Promise<ToolEffects> => copy(this.current.assistant.toolEffects),
+            set: async (effects: ToolEffects): Promise<void> => {
+                const now = this.current.assistant.toolEffects;
+                if (now.read === effects.read && now.write === effects.write && now.destructive === effects.destructive && now.external === effects.external) return;
+                await this.update((data) => void (data.assistant.toolEffects = { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external }));
+            }
+        },
+
         /** The instructions every agent shares; null until first set. */
+
         sharedPrompt: {
             get: async (): Promise<string | null> => this.current.assistant.sharedPrompt,
             set: async (text: string): Promise<void> => {

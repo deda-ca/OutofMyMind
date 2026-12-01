@@ -135,6 +135,8 @@ export class Server {
         this.model.config.start();
         // Seeds the built-in agent (Jarvis) and the shared instructions in a new database.
         await this.model.agent.start();
+        // Finds the plugins and starts them, without waiting for them.
+        this.model.tool.start();
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
         await this.model.engine.start();
@@ -189,6 +191,7 @@ export class Server {
         this.model.voice.stop();
         await this.model.engine.stop();
         this.model.conversation.stop();
+        await this.model.tool.stop();
         this.model.agent.stop();
         this.model.config.stop();
         this.model.monitor.stop();

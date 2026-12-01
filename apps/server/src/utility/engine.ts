@@ -391,8 +391,45 @@ export interface ChatStats {
     contextSize?: number;
 }
 
-/** One piece of a streamed reply: some text, or (once, at the end) what the engine said about it. */
-export type ChatPiece = { text: string } | { stats: ChatStats };
+/** A tool call of the model's (OpenAI's `tool_calls`): its arguments are JSON text, as the model wrote them. */
+export interface ChatToolCall {
+    id: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+}
+
+/**
+ * One piece of a streamed reply: some text; the tool calls the model made (once, at the end, when it made any; `cutOff`
+ * when the reply hit its length limit, so the last call may be unfinished); or (once, at the end) what the engine said
+ * about it.
+ */
+export type ChatPiece = { text: string } | { toolCalls: ChatToolCall[]; cutOff: boolean } | { stats: ChatStats };
+
+/** The pieces of tool calls in one chunk of an OpenAI chat stream (`choices[0].delta.tool_calls`), by index. */
+export function parseToolCallDeltas(json: unknown): { index: number | undefined; id?: string; name?: string; arguments?: string }[] {
+    const calls = (json as { choices?: { delta?: { tool_calls?: unknown } }[] })?.choices?.[0]?.delta?.tool_calls;
+    if (!Array.isArray(calls)) return [];
+    return calls.map((call) => {
+        const item = call as { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+        return {
+            index: typeof item.index === 'number' ? item.index : undefined,
+            ...(typeof item.id === 'string' && item.id ? { id: item.id } : {}),
+            ...(typeof item.function?.name === 'string' ? { name: item.function.name } : {}),
+            ...(typeof item.function?.arguments === 'string' ? { arguments: item.function.arguments } : {})
+        };
+    });
+}
+
+/** Adds one chunk's tool-call pieces to the calls so far: the id and name come first, then the arguments bit by bit. */
+export function addToolCallDeltas(calls: ChatToolCall[], json: unknown): void {
+    for (const piece of parseToolCallDeltas(json)) {
+        const index = piece.index ?? calls.length;
+        const call = (calls[index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+        if (piece.id) call.id = piece.id;
+        if (piece.name) call.function.name += piece.name;
+        if (piece.arguments) call.function.arguments += piece.arguments;
+    }
+}
 
 /**
  * The `data:` payloads of a Server-Sent Events body, as they arrive. Comments and other fields are skipped; an event with

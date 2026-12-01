@@ -3,6 +3,7 @@ import { IdSchema, IsoDate, type Id } from './common.ts';
 import { ModelRefSchema } from './engine.ts';
 import { ReplyAgentSchema } from './agent.ts';
 import { AttachmentSchema, MESSAGE_ATTACHMENTS_MAX } from './attachment.ts';
+import { TOOL_CALLS_MAX, ToolCallRecordSchema } from './tool.ts';
 
 // A conversation with Jarvis (docs/conversations.md). Each is kept in its own file, `<data>/conversations/<id>.json`,
 // through these schemas: dates are `Date`s in memory and ISO strings in the file.
@@ -58,6 +59,8 @@ export const ConversationMessageSchema = z.object({
     stopped: z.boolean().optional(),
     /** A reply: its timing and token counts. */
     stats: ReplyStatsSchema.optional(),
+    /** A reply: the tools it called, in order (docs/tools.md, What is saved). */
+    tools: z.array(ToolCallRecordSchema).max(TOOL_CALLS_MAX).optional(),
     /** The user's: the files sent with it (docs/attachments.md), as they were then. */
     attachments: z.array(AttachmentSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
     /** The user's, when it was spoken: the recordings of its dictations (docs/dictation.md), by id. */

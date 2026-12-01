@@ -4,6 +4,7 @@ import type { Attachment, Id } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
 import AttachmentChip from './AttachmentChip.vue';
 import AttachmentImage from './AttachmentImage.vue';
+import ToolCallList from './ToolCallList.vue';
 import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
@@ -67,7 +68,7 @@ async function toBottom(): Promise<void> {
 
 // A new message, "thinking", or more of the reply: follow it when at the bottom. Another conversation: start at its bottom.
 watch(
-    () => [state.value.messages.length, state.value.sending, state.value.streaming, state.value.replyError, props.store.unanswered()],
+    () => [state.value.messages.length, state.value.sending, state.value.streaming, state.value.streamingTools.length, state.value.replyError, props.store.unanswered()],
     () => following.value && void toBottom()
 );
 watch(
@@ -144,6 +145,7 @@ function statsTitle(message: ShownMessage): string {
                 </div>
                 <div v-else class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
+                    <ToolCallList v-if="message.tools?.length" :calls="message.tools" />
                     <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
                     <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
                         <button
@@ -172,6 +174,7 @@ function statsTitle(message: ShownMessage): string {
             </template>
 
             <template v-if="state.sending">
+                <ToolCallList v-if="state.streamingTools.length" :calls="state.streamingTools" />
                 <div v-if="state.streaming" class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                     <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />

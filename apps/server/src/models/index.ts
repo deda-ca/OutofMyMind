@@ -17,6 +17,8 @@ import { ReadingModel } from './reading.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
 import { GatewayModel } from './gateway.ts';
+import { SkillModel } from './skill.ts';
+import { ToolModel } from './tool.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -34,6 +36,9 @@ export * from './reading.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './gateway.ts';
+export * from './skill.ts';
+export * from './tool.ts';
+export * from './tool-loop.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -66,6 +71,10 @@ export interface Model {
     dictation: DictationModel;
     /** One entry point to the engines for other programs, by path, on its own port (docs/engines.md, The gateway). */
     gateway: GatewayModel;
+    /** What Jarvis can do while it replies: the built-in tools and the plugins, their effects, and the tools a reply may call (docs/tools.md). */
+    tool: ToolModel;
+    /** How to do a task: instructions, templates and the tools it needs, given to agents (docs/skills.md). */
+    skill: SkillModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -75,7 +84,19 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const system = new SystemModel({ logger: log('System'), config, version });
     // Built first: the config model tells it when the config file is saved.
     const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
-    const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName });
+    const skill = new SkillModel({ logger: log('Skill'), db });
+    // The tools replies may call: built in, and the plugins (the plugins folder and the config file).
+    const tool = new ToolModel({
+        logger: log('Tool'),
+        db,
+        filesDir: config.filesDir,
+        notesDir: config.notesDir,
+        pluginsDir: config.pluginsDir,
+        mcp: config.tools.mcp,
+        file: config.file,
+        skills: () => skill.all()
+    });
+    const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName, builtInTools: () => tool.builtInToolNames() });
     // Every sentence is spoken through it, with the chosen model and voice.
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
@@ -95,12 +116,21 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
-        config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config'), onSaved: () => void engine.reload() }),
+        // A save applies the engines and the plugins at once; the rest of the file at the next start.
+        config: new ConfigModel({
+            file: config.file,
+            dir: config.backup.configDir,
+            logger: log('Config'),
+            onSaved: () => {
+                void engine.reload();
+                void tool.reload();
+            }
+        }),
         // Replies come from the conversation's agent and model (or the defaults), on its engine.
         conversation: new ConversationModel({
             logger: log('Conversation'),
             db,
-            responder: new EngineResponder(engine, agent, attachment),
+            responder: new EngineResponder(engine, agent, attachment, tool),
             checkAgent: (id) => agent.get(id),
             speaker: voice,
             attachments: attachment
@@ -112,6 +142,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         attachment,
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
-        gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') })
+        gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
+        tool,
+        skill
     };
 }

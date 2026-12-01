@@ -1,0 +1,283 @@
+import { formatPath, readConfigFile } from '../config.ts';
+import type { JsonDB } from '../db/index.ts';
+import { AppError, StatusCode, type Logger } from '../utility/index.ts';
+import { McpProvider, Toolset, builtInProviders, findPlugins, moveNotesFolder, toolName, type ToolProvider, type Tool, type FoundPlugin } from '../tools/index.ts';
+import {
+    ToolsSchema,
+    type Id,
+    type McpEntry,
+    type Skill,
+    type ToolEffects,
+    type ToolIssue,
+    type ToolListView,
+    type ToolNature,
+    type ToolProviderView,
+    type ToolState,
+    type ToolUpdate
+} from '../types/index.ts';
+
+/** What the tool model receives. */
+export interface ToolContext {
+    logger: Logger;
+    db: JsonDB;
+    /** The Files tools' folder. */
+    filesDir: string;
+    /** The first version's Notes folder: renamed to `filesDir` at the first start (docs/tools.md, Built-in tools). */
+    notesDir?: string;
+    /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
+    pluginsDir: string;
+    /** The plugins in the config file, as it said at start. */
+    mcp: readonly McpEntry[];
+    /** The config file, read again on Reload and when the config editor saves it; null when the configuration was built in code. */
+    file: string | null;
+    /** Where `${NAME}` in the config file and in `plugin.json`, and the plugins' base environment, come from. */
+    env?: NodeJS.ProcessEnv;
+    /** The skills, by id: an agent's are put in its toolset (docs/skills.md). */
+    skills: () => Promise<Skill[]>;
+    /** Providers of its own instead of the built-in ones (tests). */
+    builtIn?: ToolProvider[];
+}
+
+/** An agent, as far as its toolset goes. */
+export interface ToolsetAgent {
+    tools?: readonly string[];
+    skills?: readonly Id[];
+}
+
+/**
+ * Tools (docs/tools.md): the built-in providers and the plugins (the plugins folder, and `tools.mcp` in the config file),
+ * what was changed about each tool, the effects' switches, and the tools a reply may call. Plugins start with Jarvis
+ * (without holding up its start) and stop with it.
+ */
+export class ToolModel {
+    private readonly logger: Logger;
+    private readonly db: JsonDB;
+    private readonly file: string | null;
+    private readonly env: NodeJS.ProcessEnv;
+    private readonly filesDir: string;
+    private readonly notesDir: string | null;
+    private readonly pluginsDir: string;
+    private readonly skills: () => Promise<Skill[]>;
+    private readonly builtIn: ToolProvider[];
+    /** The config file's plugins as it says now. */
+    private mcpEntries: readonly McpEntry[];
+    private plugins: McpProvider[] = [];
+    private configIssues: ToolIssue[] = [];
+    private folderIssues: ToolIssue[] = [];
+    /** The plugins being started, from `start()` or a reload. */
+    private launching: Promise<void> = Promise.resolve();
+
+    constructor(ctx: ToolContext) {
+        this.logger = ctx.logger;
+        this.db = ctx.db;
+        this.file = ctx.file;
+        this.env = ctx.env ?? process.env;
+        this.filesDir = ctx.filesDir;
+        this.notesDir = ctx.notesDir ?? null;
+        this.pluginsDir = ctx.pluginsDir;
+        this.skills = ctx.skills;
+        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir });
+        this.mcpEntries = ctx.mcp;
+    }
+
+    /** Finds the plugins and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
+    public start(): void {
+        this.launching = (async () => {
+            if (this.notesDir && (await moveNotesFolder(this.notesDir, this.filesDir))) this.logger.info({ from: this.notesDir, to: this.filesDir }, 'The notes folder is now the files folder.');
+            await this.apply(this.mcpEntries);
+        })();
+        this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');
+    }
+
+    /** Resolves once the plugins being started have started or failed. */
+    public ready(): Promise<void> {
+        return this.launching;
+    }
+
+    public async stop(): Promise<void> {
+        await Promise.all(this.plugins.map((plugin) => plugin.stop()));
+    }
+
+    /** Every provider with its tools, as they are now; the effects' switches; and the problems with the plugins. */
+    public async list(): Promise<ToolListView> {
+        const states = await this.states();
+        return {
+            providers: this.all().map((provider) => this.view(provider, states)),
+            effects: await this.db.assistant.toolEffects.get(),
+            issues: this.issues()
+        };
+    }
+
+    /**
+     * Changes a tool: on or off, and a plugin tool's effect or external (`null`: back to what it declares). Throws
+     * `api.tool.notFound`, and `api.tool.builtInEffect` for a built-in tool's effect.
+     */
+    public async update(name: string, change: ToolUpdate): Promise<void> {
+        const found = this.find(name);
+        if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
+        if (found.provider.source === 'builtin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
+        const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
+        if (change.enabled !== undefined) state.enabled = change.enabled;
+        if (change.effect === null) delete state.effect;
+        else if (change.effect !== undefined) state.effect = change.effect;
+        if (change.external === null) delete state.external;
+        else if (change.external !== undefined) state.external = change.external;
+        await this.db.assistant.toolState.set(state);
+        this.logger.info({ tool: name, ...change }, 'Tool changed.');
+    }
+
+    /** Turns effects on or off for every agent. */
+    public async setEffects(change: Partial<ToolEffects>): Promise<void> {
+        const effects = { ...(await this.db.assistant.toolEffects.get()), ...change };
+        await this.db.assistant.toolEffects.set(effects);
+        this.logger.info({ effects }, 'Tool effects changed.');
+    }
+
+    /**
+     * Finds the plugins again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
+     * plugins folder. A plugin removed or changed is stopped, a new or changed one started, and one that failed is
+     * started again. A config file that isn't valid: its issues are returned and its plugins stay as they were. Waits for
+     * the plugins it starts.
+     */
+    public async reload(): Promise<ToolIssue[]> {
+        let entries = this.mcpEntries;
+        if (this.file) {
+            const read = this.readConfig(this.file);
+            if (read) entries = read;
+        }
+        this.launching = this.apply(entries);
+        await this.launching;
+        this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
+        return this.issues();
+    }
+
+    /** Every built-in tool's full name: what the built-in agent starts with (docs/agents.md, Tools and skills). */
+    public builtInToolNames(): string[] {
+        return this.builtIn.flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
+    }
+
+    /**
+     * The tools a reply as this agent may call (docs/tools.md): the ones it lists that are on, with their effect on; and
+     * its skills (docs/skills.md). `fill` fills placeholders in a skill's text.
+     */
+    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string): Promise<Toolset> {
+        const listed = new Set(agent.tools ?? []);
+        const states = await this.states();
+        const effects = await this.db.assistant.toolEffects.get();
+        const providers = this.all();
+        const tools = providers.flatMap((provider) =>
+            provider
+                .tools()
+                .filter((tool) => {
+                    const name = toolName(provider.id, tool.name);
+                    return listed.has(name) && this.allowed(provider, tool, states.get(name), effects);
+                })
+                .map((tool) => ({ provider, tool }))
+        );
+        const wanted = new Set(agent.skills ?? []);
+        const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
+        return new Toolset({ tools, skills, providers, fill });
+    }
+
+    private all(): ToolProvider[] {
+        return [...this.builtIn, ...this.plugins];
+    }
+
+    private issues(): ToolIssue[] {
+        return [...this.configIssues, ...this.folderIssues].map((issue) => ({ ...issue }));
+    }
+
+    private find(name: string): { provider: ToolProvider; tool: Tool } | null {
+        for (const provider of this.all()) for (const tool of provider.tools()) if (toolName(provider.id, tool.name) === name) return { provider, tool };
+        return null;
+    }
+
+    private async states(): Promise<Map<string, ToolState>> {
+        return new Map((await this.db.assistant.toolState.findAll()).map((state) => [state.name, state]));
+    }
+
+    /** What a tool does: as it declares it, or as you changed it (a plugin's only). */
+    private nature(provider: ToolProvider, tool: Tool, state: ToolState | undefined): ToolNature {
+        if (provider.source === 'builtin' || !state) return { effect: tool.effect, external: tool.external };
+        return { effect: state.effect ?? tool.effect, external: state.external ?? tool.external };
+    }
+
+    /** Whether a tool is on (default: built in yes, plugin no) and its effect is on. */
+    private allowed(provider: ToolProvider, tool: Tool, state: ToolState | undefined, effects: ToolEffects): boolean {
+        const enabled = state?.enabled ?? provider.source === 'builtin';
+        const { effect, external } = this.nature(provider, tool, state);
+        return enabled && effects[effect] && (!external || effects.external);
+    }
+
+    /** The config file's plugins, or null when the file can't be read or isn't valid (the issues say why). */
+    private readConfig(file: string): readonly McpEntry[] | null {
+        let section: unknown;
+        try {
+            section = readConfigFile(file, this.env).tools ?? {};
+        } catch (error) {
+            this.configIssues = [{ path: '', message: (error as Error).message, level: 'error' }];
+            return null;
+        }
+        const parsed = ToolsSchema.safeParse(section);
+        if (!parsed.success) {
+            this.configIssues = parsed.error.issues.map((issue) => ({ path: issue.path.length ? `tools.${formatPath(issue.path)}` : 'tools', message: issue.message, level: 'error' }));
+            this.logger.warn({ issues: this.configIssues }, 'The tools settings are not valid; their plugins stay as they were.');
+            return null;
+        }
+        this.configIssues = [];
+        return parsed.data.mcp;
+    }
+
+    /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
+    private async apply(entries: readonly McpEntry[]): Promise<void> {
+        this.mcpEntries = entries;
+        const found = findPlugins(this.pluginsDir, new Set(entries.map((entry) => entry.id)), this.env);
+        this.folderIssues = found.issues;
+        if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some plugins in the plugins folder were left out.');
+        const wanted: FoundPlugin[] = [...entries.map((entry) => ({ entry, from: 'config.jsonc' })), ...found.plugins];
+        const before = new Map(this.plugins.map((plugin) => [plugin.id, plugin]));
+        const next: McpProvider[] = [];
+        const toStart: McpProvider[] = [];
+        for (const { entry, from } of wanted) {
+            const old = before.get(entry.id);
+            if (old && old.from === from && JSON.stringify(old.entry) === JSON.stringify(entry)) {
+                next.push(old);
+                before.delete(entry.id);
+                if (old.status().status !== 'ready') toStart.push(old);
+            } else {
+                const plugin = new McpProvider(entry, from, this.logger, this.env);
+                next.push(plugin);
+                toStart.push(plugin);
+            }
+        }
+        await Promise.all([...before.values()].map((plugin) => plugin.stop()));
+        this.plugins = next;
+        await Promise.all(toStart.map((plugin) => plugin.start()));
+    }
+
+    private view(provider: ToolProvider, states: Map<string, ToolState>): ToolProviderView {
+        const { status, error } = provider.status();
+        return {
+            id: provider.id,
+            name: provider.name,
+            icon: provider.icon,
+            description: provider.description,
+            source: provider.source,
+            from: provider.from,
+            status,
+            error,
+            tools: provider.tools().map((tool) => {
+                const name = toolName(provider.id, tool.name);
+                const state = states.get(name);
+                return {
+                    name,
+                    tool: tool.name,
+                    description: tool.description,
+                    ...this.nature(provider, tool, state),
+                    declared: { effect: tool.effect, external: tool.external },
+                    enabled: state?.enabled ?? provider.source === 'builtin'
+                };
+            })
+        };
+    }
+}

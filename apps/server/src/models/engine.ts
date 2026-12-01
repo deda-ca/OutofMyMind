@@ -18,6 +18,8 @@ import {
     sseData,
     type ChatPiece,
     type ChatStats,
+    type ChatToolCall,
+    addToolCallDeltas,
     audioTask,
     authHeaders,
     checkAi,
@@ -37,6 +39,7 @@ import {
     type ReportedModel
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
+import type { ChatTool } from '../tools/toolset.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
 import { audiocppLive, realtimeLive, type LiveHandlers, type LiveTranscription } from '../utility/transcription.ts';
 import type {
@@ -81,10 +84,22 @@ const CHAT_IDLE_MS = 10 * 60_000;
 /** A part of a message with images in it (OpenAI's content parts): text, or an image as a data URL. */
 export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
-/** A message as a chat model reads it (OpenAI's chat completions): text, or parts when it carries images. */
+/**
+ * A message as a chat model reads it (OpenAI's chat completions): text, or parts when it carries images. An assistant's
+ * may carry the tools it called (`tool_calls`, its content then null when it said nothing), and a `tool` message is a
+ * call's result (docs/tools.md).
+ */
 export interface ChatMessage {
-    role: 'system' | 'user' | 'assistant';
-    content: string | ChatContentPart[];
+    role: 'system' | 'user' | 'assistant' | 'tool';
+    content: string | ChatContentPart[] | null;
+    tool_calls?: ChatToolCall[];
+    tool_call_id?: string;
+}
+
+/** What a chat request may add: the tools the model may call, and whether it may call them now (`none`: words only). */
+export interface ChatOptions {
+    tools?: ChatTool[];
+    toolChoice?: 'auto' | 'none';
 }
 
 /** What the engine model receives. */
@@ -347,9 +362,10 @@ export class EngineModel {
      * A reply from a model (`<engine>/<model>`), streamed: `POST <url>/v1/chat/completions` with `stream: true`, yielding
      * the text as it arrives, then (once) what the engine says about the reply, with the model's context size. Aborting
      * `signal` cancels the engine's request and ends the stream quietly. Throws `api.engine.notFound`, `notRunning`,
-     * `starting`, `unreachable`, `noAnswer` (nothing for `CHAT_IDLE_MS`) or `replyFailed`.
+     * `starting`, `unreachable`, `noAnswer` (nothing for `CHAT_IDLE_MS`) or `replyFailed`. With `options.tools`, the
+     * model may call them: the calls come once, after the text, as `{ toolCalls }` (docs/tools.md, The loop).
      */
-    public async *chat(ref: string, messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<ChatPiece> {
+    public async *chat(ref: string, messages: ChatMessage[], signal: AbortSignal, options: ChatOptions = {}): AsyncGenerator<ChatPiece> {
         const { engine, model } = this.ready(ref);
         const id = engine.id;
 
@@ -369,7 +385,13 @@ export class EngineModel {
                 response = await fetch(`${engine.url}/v1/chat/completions`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(engine.apiKey) },
-                    body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
+                    body: JSON.stringify({
+                        model,
+                        messages,
+                        stream: true,
+                        stream_options: { include_usage: true },
+                        ...(options.tools?.length ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto' } : {})
+                    }),
                     signal: both
                 });
             } catch (error) {
@@ -385,6 +407,8 @@ export class EngineModel {
             }
 
             let stats: ChatStats = {};
+            const calls: ChatToolCall[] = [];
+            let cutOff = false;
             // The reply ended as a reply ends (`[DONE]`, or a `finish_reason`); a stream that just stops was cut off: the
             // model's process died (out of memory, a crash) or the connection broke.
             let finished = false;
@@ -403,7 +427,11 @@ export class EngineModel {
                     }
                     const error = (json as { error?: unknown }).error;
                     if (error) throw failed(engineErrorText(JSON.stringify(json)));
-                    if ((json as { choices?: { finish_reason?: unknown }[] }).choices?.[0]?.finish_reason) finished = true;
+                    const finish = (json as { choices?: { finish_reason?: unknown }[] }).choices?.[0]?.finish_reason;
+                    if (finish) finished = true;
+                    // "length": the reply hit its limit, so a call in it may be unfinished.
+                    if (finish === 'length') cutOff = true;
+                    addToolCallDeltas(calls, json);
                     const chunk = parseChatChunk(json);
                     if (chunk.text) yield { text: chunk.text };
                     if (chunk.stats) stats = { ...stats, ...chunk.stats };
@@ -419,6 +447,8 @@ export class EngineModel {
                 this.logger.warn({ engine: id, model }, 'The reply stream ended before the reply did: the engine may have crashed.');
                 throw new AppError(StatusCode.BadGateway, 'api.engine.replyCut', { params: { name: engine.name } });
             }
+            const made = calls.filter((call) => call && call.function.name).map((call, index) => ({ ...call, id: call.id || `call_${index}` }));
+            if (made.length) yield { toolCalls: made, cutOff };
             const contextSize = await this.contextSize(engine, model);
             yield { stats: contextSize === null ? stats : { ...stats, contextSize } };
         } finally {

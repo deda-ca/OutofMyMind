@@ -115,14 +115,15 @@ describe('EngineResponder', () => {
 
     /** Fake agents: Jarvis (the default, no model) and Chef (with a model and a prompt). */
     const agents = (systemFor: (agent: Agent) => string = (agent) => `system for ${agent.name}`) => {
-        const base = { icon: '', description: '', prompt: '', builtIn: false, isDefault: false, createdAt: at, updatedAt: at };
+        const base = { icon: '', description: '', prompt: '', skills: [], builtIn: false, isDefault: false, createdAt: at, updatedAt: at };
         const list: Agent[] = [
             { ...base, _id: 10, name: 'Jarvis', icon: '🤖', builtIn: true, isDefault: true },
             { ...base, _id: 11, name: 'Chef', icon: '👨‍🍳', model: 'llama/chef-model' }
         ];
         return {
             resolve: async (id?: number) => list.find((agent) => agent._id === id) ?? list[0]!,
-            systemPrompt: async (agent: Agent) => systemFor(agent)
+            systemPrompt: async (agent: Agent) => systemFor(agent),
+            fill: (_agent: Agent, text: string) => text
         };
     };
     const jarvis = { agent: { _id: 10, name: 'Jarvis', icon: '🤖' } };

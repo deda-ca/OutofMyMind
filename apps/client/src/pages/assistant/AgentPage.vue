@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
-import type { Agent } from '@jarvis/api';
+import type { Agent, Skill, ToolListView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
@@ -19,21 +19,38 @@ const store = createAgentStore(api.agent);
 const state = store.state;
 const dialog = useTemplateRef<InstanceType<typeof AgentDialog>>('dialog');
 
-// The chat models, for the dialog's model list.
+// The chat models, for the dialog's model list; and the tools and skills, for its choices.
 const models = ref<ModelGroup[]>([]);
 const defaultModel = ref<string | null>(null);
+const tools = ref<ToolListView | null>(null);
+const skills = ref<Skill[]>([]);
 
 onMounted(async () => {
     await store.load();
     shared.value = state.sharedPrompt;
     try {
-        const view = await api.engine.list();
+        const [view, toolView, skillList] = await Promise.all([api.engine.list(), api.tool.list(), api.skill.list()]);
         models.value = modelGroups(view);
         defaultModel.value = view.defaultModel;
+        tools.value = toolView;
+        skills.value = skillList.skills;
     } catch (error) {
         state.error = errorMessage(error);
     }
 });
+
+/** An agent's tools, as a count. */
+function toolsLabel(agent: Agent): string {
+    const count = agent.tools?.length ?? 0;
+    if (count === 0) return t('assistant.agent.toolsEmpty');
+    return count === 1 ? t('assistant.agent.oneTool') : t('assistant.agent.toolsCount', { count });
+}
+
+/** An agent's skills, in a word or two. */
+function skillsLabel(agent: Agent): string {
+    const names = agent.skills.map((id) => skills.value.find((skill) => skill._id === id)?.name).filter((name) => name !== undefined);
+    return names.length <= 3 ? names.join(', ') : t('assistant.agent.skillsCount', { count: names.length });
+}
 
 // The shared instructions: edited here, saved with their own button.
 const shared = ref('');
@@ -86,6 +103,10 @@ function edit(agent: Agent | null): void {
                     <span v-if="agent.isDefault" class="badge theme-primary">{{ t('assistant.agent.default') }}</span>
                     <span v-if="agent.builtIn" class="badge theme-secondary">{{ t('assistant.agent.builtIn') }}</span>
                     <span v-if="agent.model" class="text-xs fg-2" :title="agent.model"><i class="fa-solid fa-microchip me-1" aria-hidden="true"></i>{{ modelName(agent.model) }}</span>
+                    <span class="text-xs fg-2" :title="t('assistant.agent.tools')"><i :class="ICONS.tool" class="me-1" aria-hidden="true"></i>{{ toolsLabel(agent) }}</span>
+                    <span v-if="skillsLabel(agent)" class="text-xs fg-2" :title="t('assistant.agent.skills')"
+                        ><i :class="ICONS.skill" class="me-1" aria-hidden="true"></i>{{ skillsLabel(agent) }}</span
+                    >
                 </div>
                 <div v-if="agent.description" class="text-sm fg-2 text-truncate">{{ agent.description }}</div>
             </div>
@@ -96,7 +117,7 @@ function edit(agent: Agent | null): void {
         </li>
     </ul>
 
-    <AgentDialog ref="dialog" :store="store" :models="models" :default-model="defaultModel" />
+    <AgentDialog ref="dialog" :store="store" :models="models" :default-model="defaultModel" :tools="tools" :skills="skills" />
 </template>
 
 <style scoped>

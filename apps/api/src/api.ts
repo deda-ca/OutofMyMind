@@ -36,6 +36,14 @@ import {
     type ReplyAudio,
     type ReplyEnd,
     type ReplyHandlers,
+    type SkillCreate,
+    type SkillListView,
+    type SkillUpdate,
+    type ToolCallView,
+    type ToolEffects,
+    type ToolListView,
+    type ToolReloaded,
+    type ToolUpdate,
     type SuccessResponse,
     type UserProfile,
     type ApiConfig,
@@ -307,7 +315,7 @@ export default class ApiClient {
     agent = {
         /** The shared instructions and every agent, the built-in one first. */
         list: (): Promise<AgentListView> => this.fetch<AgentListView>('GET', '/assistant/agent'),
-        /** Adds an agent. `409 api.agent.nameTaken` when another has its name. */
+        /** Adds an agent. `409 api.agent.nameTaken` when another has its name; `400 api.agent.skillNotFound` for a skill that isn't there. */
         create: (input: AgentCreate): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/agent', input),
         /** Changes an agent; `model: null` clears its model. */
         update: (id: Id, input: AgentUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/agent/${id}`, input),
@@ -317,6 +325,30 @@ export default class ApiClient {
         setDefault: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/agent/${id}/default`),
         /** Saves the instructions every agent shares. */
         setSharedPrompt: (text: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/agent/shared-prompt', { text })
+    };
+
+    /** What Jarvis can do while it replies: the built-in tools and the plugins, and the effects (docs/tools.md). */
+    tool = {
+        /** Every provider with its tools (effect, on or off), the effects' switches, and the plugins' problems. */
+        list: (): Promise<ToolListView> => this.fetch<ToolListView>('GET', '/assistant/tool'),
+        /** Changes a tool: on or off; a plugin tool's effect or external (`null` puts it back). `404 api.tool.notFound`, `400 api.tool.builtInEffect`. */
+        update: (name: string, input: ToolUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/${encodeURIComponent(name)}`, input),
+        /** Turns effects on or off for every agent. */
+        setEffects: (effects: Partial<ToolEffects>): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/tool/effects', effects),
+        /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
+        reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
+    };
+
+    /** How to do a task: instructions, templates and the tools it needs (docs/skills.md). */
+    skill = {
+        /** Every skill, by name. */
+        list: (): Promise<SkillListView> => this.fetch<SkillListView>('GET', '/assistant/skill'),
+        /** Adds a skill. `409 api.skill.nameTaken` when another has its name. */
+        create: (input: SkillCreate): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/skill', input),
+        /** Changes a skill. `404 api.skill.notFound`, `409 api.skill.nameTaken`. */
+        update: (id: Id, input: SkillUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/skill/${id}`, input),
+        /** Deletes a skill, and takes it off the agents that have it. */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/skill/${id}`)
     };
 
     /** The AI engines (docs/engines.md). */
@@ -487,6 +519,7 @@ export default class ApiClient {
                 const json = JSON.parse(data) as Record<string, unknown>;
                 if (name === 'message') handlers.saved?.(json.message as ConversationMessage, json.conversationId as Id);
                 else if (name === 'delta') handlers.delta?.(json.text as string);
+                else if (name === 'tool') handlers.tool?.(json.call as ToolCallView);
                 else if (name === 'audio') handlers.audio?.(json as unknown as ReplyAudio);
                 else if (name === 'audio-error') {
                     const error = json as Partial<ApiErrorBody>;

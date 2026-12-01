@@ -1,0 +1,82 @@
+<script setup lang="ts">
+import type { ToolCallRecord, ToolCallView } from '@jarvis/api';
+import { t } from '../../i18n/index.ts';
+import { shortDuration } from './common/conversation-format.ts';
+
+/**
+ * A reply's tool calls (docs/tools.md, The stream): a line each, in order, with the provider's icon and name, the tool, how it
+ * ended and how long it took; opened, its arguments and what the model was given back. A call still running shows a
+ * spinner.
+ */
+defineProps<{ calls: (ToolCallRecord | ToolCallView)[] }>();
+
+function running(call: ToolCallRecord | ToolCallView): boolean {
+    return 'status' in call && call.status === 'running';
+}
+
+/** The arguments, laid out when they are JSON. */
+function prettyArgs(args: string): string {
+    try {
+        const value: unknown = JSON.parse(args);
+        return value && typeof value === 'object' && Object.keys(value).length === 0 ? '' : JSON.stringify(value, null, 2);
+    } catch {
+        return args;
+    }
+}
+</script>
+
+<template>
+    <ul class="list-unstyled d-grid gap-1 mb-2" :aria-label="t('assistant.tool.listLabel')">
+        <li v-for="call in calls" :key="`${call.round}-${call.id}`">
+            <details class="tool-call rounded-2 bg-1 text-sm">
+                <summary class="d-flex align-items-center gap-2 px-2 py-1">
+                    <span v-if="call.providerIcon" aria-hidden="true">{{ call.providerIcon }}</span>
+                    <span class="fw-semibold">{{ call.providerName }}</span>
+                    <span class="fg-2 font-monospace text-xs">{{ call.tool }}</span>
+                    <span v-if="running(call)" class="spinner-border spinner-sm fg-2" role="status" :aria-label="t('assistant.tool.running')"></span>
+                    <i v-else-if="call.isError" class="fa-solid fa-circle-xmark fg-danger" :title="t('assistant.tool.failed')" :aria-label="t('assistant.tool.failed')"></i>
+                    <i v-else class="fa-solid fa-circle-check fg-success" :title="t('assistant.tool.done')" :aria-label="t('assistant.tool.done')"></i>
+                    <span v-if="!running(call)" class="fg-2 text-xs ms-auto">{{ shortDuration(call.durationMs) }}</span>
+                </summary>
+                <div class="px-2 pb-2 d-grid gap-1">
+                    <template v-if="prettyArgs(call.args)">
+                        <div class="text-xs fg-2">{{ t('assistant.tool.args') }}</div>
+                        <pre class="tool-text font-monospace text-xs mb-0">{{ prettyArgs(call.args) }}</pre>
+                    </template>
+                    <template v-if="!running(call)">
+                        <div class="text-xs fg-2">{{ call.isError ? t('assistant.tool.error') : t('assistant.tool.result') }}</div>
+                        <pre class="tool-text font-monospace text-xs mb-0" :class="{ 'fg-danger': call.isError }">{{ call.result }}</pre>
+                    </template>
+                </div>
+            </details>
+        </li>
+    </ul>
+</template>
+
+<style scoped>
+.tool-call summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.tool-call summary::-webkit-details-marker {
+    display: none;
+}
+
+.tool-call summary::before {
+    content: '▸';
+    color: var(--bs-fg-2, currentColor);
+}
+
+.tool-call[open] summary::before {
+    content: '▾';
+}
+
+/* Long results scroll inside the call, and wrap. */
+.tool-text {
+    max-height: 16rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+</style>

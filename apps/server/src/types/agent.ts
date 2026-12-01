@@ -1,11 +1,14 @@
 import z from 'zod';
 import { IdSchema, IsoDate } from './common.ts';
 import { ModelRefSchema } from './engine.ts';
+import { TOOL_LIST_MAX, ToolNameSchema } from './tool.ts';
 
 // Agents (docs/agents.md): named instructions a conversation replies with. Kept in db.json.
 
 /** The longest agent prompt, and the longest shared instructions, in characters. */
 export const AGENT_PROMPT_MAX = 20_000;
+/** The most skills an agent has. */
+export const AGENT_SKILLS_MAX = 100;
 
 /** An agent: who replies, and how. */
 export const AgentSchema = z.object({
@@ -18,6 +21,13 @@ export const AgentSchema = z.object({
     prompt: z.string().max(AGENT_PROMPT_MAX),
     /** The model it replies with; absent: `ai.defaultModel`. */
     model: ModelRefSchema.optional(),
+    /**
+     * The tools it has (docs/tools.md, Agents): exactly these, while each is on and its effect is on. Absent until first
+     * set: none (the built-in agent's is filled with every built-in tool when the server starts).
+     */
+    tools: z.array(ToolNameSchema).max(TOOL_LIST_MAX).optional(),
+    /** The skills it has (docs/skills.md), by id. They get only its tools. */
+    skills: z.array(IdSchema).max(AGENT_SKILLS_MAX).default([]),
     /** The built-in agent (Jarvis): can be edited, not deleted. Exactly one. */
     builtIn: z.boolean(),
     /** The agent new conversations start with. Exactly one. */
@@ -40,7 +50,9 @@ export const AgentCreateSchema = z.object({
     icon: AgentSchema.shape.icon.optional(),
     description: AgentSchema.shape.description.optional(),
     prompt: AgentSchema.shape.prompt.optional(),
-    model: ModelRefSchema.optional()
+    model: ModelRefSchema.optional(),
+    tools: z.array(ToolNameSchema).max(TOOL_LIST_MAX).optional(),
+    skills: z.array(IdSchema).max(AGENT_SKILLS_MAX).optional()
 });
 
 export type AgentCreate = z.infer<typeof AgentCreateSchema>;

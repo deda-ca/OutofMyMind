@@ -12,6 +12,11 @@ import {
     AgentCreateSchema,
     AgentUpdateSchema,
     SharedPromptSchema,
+    SkillCreateSchema,
+    SkillUpdateSchema,
+    ToolEffectsUpdateSchema,
+    ToolNameSchema,
+    ToolUpdateSchema,
     ConfigSaveSchema,
     ConfigValidateSchema,
     ConversationCreateSchema,
@@ -134,6 +139,16 @@ export class Routes {
         authed.put('/assistant/agent/:id', this.agent.update);
         authed.delete('/assistant/agent/:id', this.agent.delete);
         authed.post('/assistant/agent/:id/default', this.agent.setDefault);
+        // Tools (docs/tools.md). Effects and reload first, so they aren't taken for a tool's name.
+        authed.get('/assistant/tool', this.tool.list);
+        authed.put('/assistant/tool/effects', this.tool.setEffects);
+        authed.post('/assistant/tool/reload', this.tool.reload);
+        authed.put('/assistant/tool/:name', this.tool.update);
+        // Skills (docs/skills.md).
+        authed.get('/assistant/skill', this.skill.list);
+        authed.post('/assistant/skill', this.skill.create);
+        authed.put('/assistant/skill/:id', this.skill.update);
+        authed.delete('/assistant/skill/:id', this.skill.delete);
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
@@ -321,7 +336,7 @@ export class Routes {
             response.json(await this.model.agent.list());
         },
 
-        /** POST /assistant/agent: `{ name, icon?, description?, prompt?, model? }`. */
+        /** POST /assistant/agent: `{ name, icon?, description?, prompt?, model?, tools?, skills? }`. */
         create: async (request: Request, response: Response): Promise<void> => {
             const _id = await this.model.agent.create(AgentCreateSchema.parse(request.body));
             response.status(StatusCode.Created).json({ success: true, _id });
@@ -348,6 +363,57 @@ export class Routes {
         /** PUT /assistant/agent/shared-prompt: `{ text }`, the instructions every agent shares. */
         setSharedPrompt: async (request: Request, response: Response): Promise<void> => {
             await this.model.agent.setSharedPrompt(SharedPromptSchema.parse(request.body).text);
+            response.json({ success: true });
+        }
+    };
+
+    /** The tools' handlers (docs/tools.md). */
+    private readonly tool = {
+        /** GET /assistant/tool: every provider with its tools (effect, on or off), the effects' switches, and the plugins' problems. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.tool.list());
+        },
+
+        /** PUT /assistant/tool/:name: any of `{ enabled, effect, external }`; `null` puts a plugin tool's effect or external back. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.tool.update(ToolNameSchema.parse(request.params.name), ToolUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** PUT /assistant/tool/effects: any of `{ read, write, destructive, external }`. */
+        setEffects: async (request: Request, response: Response): Promise<void> => {
+            await this.model.tool.setEffects(ToolEffectsUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/tool/reload: finds the plugins again (the plugins folder and `tools.mcp`); starts the ones that changed or failed. */
+        reload: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ success: true, issues: await this.model.tool.reload() });
+        }
+    };
+
+    /** The skills' handlers (docs/skills.md). */
+    private readonly skill = {
+        /** GET /assistant/skill: every skill, by name. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.skill.list());
+        },
+
+        /** POST /assistant/skill: `{ name, icon?, description?, instructions?, templates?, tools?, alwaysLoad? }`. */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const _id = await this.model.skill.create(SkillCreateSchema.parse(request.body));
+            response.status(StatusCode.Created).json({ success: true, _id });
+        },
+
+        /** PUT /assistant/skill/:id: any of the create fields. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.skill.update(IdParamSchema.parse(request.params.id), SkillUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/skill/:id: also takes it off the agents that have it. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.skill.delete(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
         }
     };
@@ -641,7 +707,7 @@ export class Routes {
      * A reply as Server-Sent Events (docs/conversations.md, The stream): `message` once the user's message is saved
      * (`{ conversationId, message }`), a `delta` per piece of text (`{ text }`), then `done` (`{ message }`, the saved
      * reply, null when stopped before a word) or `error` (the error's client body, with `message` when part of the reply
-     * was saved). A spoken reply also carries an `audio` event per sentence (`{ seq, rate, channels, pcm, text }`, base64
+     * was saved). A reply with tools carries a `tool` event as each call starts and ends (`{ call }`, docs/tools.md). A spoken reply also carries an `audio` event per sentence (`{ seq, rate, channels, pcm, text }`, base64
      * 16-bit PCM), and `audio-error` once if speaking fails; `done` comes after the last audio. The stream opens with the first event: a failure before it (a bad id, no conversation) is a JSON error
      * as usual. The client closing the connection stops the reply.
      */
@@ -662,6 +728,7 @@ export class Routes {
             const events: ReplyEvents = {
                 saved: (message, conversationId) => send('message', { conversationId, message }),
                 delta: (text) => send('delta', { text }),
+                tool: (call) => send('tool', { call }),
                 audio: (audio) => send('audio', audio),
                 audioError: (error) => send('audio-error', error.toClientResponse())
             };

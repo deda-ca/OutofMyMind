@@ -198,6 +198,7 @@ Sending, creating and retrying answer with **Server-Sent Events** (`text/event-s
 ```
 event: message   data: { conversationId, message }   // the user's message, saved (not on a retry); a new conversation's id
 event: delta     data: { text }                       // as many as the model writes
+event: tool      data: { call }                       // a tool call starting (`status: 'running'`) and ending (`'done'`): docs/tools.md
 event: audio     data: { seq, rate, channels, pcm, text }   // with `speak: true`: a sentence's sound (base64 16-bit PCM)
 event: audio-error data: { statusCode, key, params? } // speaking failed (once); the text goes on
 event: done      data: { message }                    // the reply, saved; null when stopped before a word; after the last audio

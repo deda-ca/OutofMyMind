@@ -180,6 +180,29 @@ describe('conversation store', () => {
         expect(store.state.streaming).toBe('');
     });
 
+    it('shows the tools the reply calls as they start and end, until the reply is saved', async () => {
+        let handlers!: ReplyHandlers;
+        let finish!: (end: ReplyEnd) => void;
+        const api = fakeApi({
+            send: vi.fn((_id: number, _input, given?: ReplyHandlers) => {
+                handlers = given!;
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const sending = store.send('Add milk');
+        const call = { id: 'c1', round: 1, at: 0, provider: 'files', tool: 'append', args: '{}', result: '', isError: false, durationMs: 0, providerName: 'Files', providerIcon: '📁' };
+        handlers.tool!({ ...call, status: 'running' });
+        expect(store.state.streamingTools).toEqual([{ ...call, status: 'running' }]);
+        handlers.tool!({ ...call, status: 'done', result: 'Added.', durationMs: 3 });
+        // The same call, ended: replaced, not added.
+        expect(store.state.streamingTools).toEqual([{ ...call, status: 'done', result: 'Added.', durationMs: 3 }]);
+        finish({ message: message(62, 'assistant', 'Done.'), error: null });
+        await sending;
+        expect(store.state.streamingTools).toEqual([]);
+    });
+
     it('sends the files with the message, which may have no text', async () => {
         const file = { _id: 8, name: 'notes.md', type: 'text/markdown', size: 6, kind: 'text' as const, createdAt: at(0) };
         const shown: unknown[] = [];
@@ -327,7 +350,7 @@ describe('conversation store', () => {
     });
 
     it('replies as the agent chosen, with its model unless one is picked; choosing an agent clears the model', async () => {
-        const base = { icon: '', description: '', prompt: '', builtIn: false, isDefault: false, createdAt: at(0), updatedAt: at(0) };
+        const base = { icon: '', description: '', prompt: '', skills: [], builtIn: false, isDefault: false, createdAt: at(0), updatedAt: at(0) };
         const agents: Agent[] = [
             { ...base, _id: 1, name: 'Jarvis', builtIn: true, isDefault: true },
             { ...base, _id: 2, name: 'Chef', model: 'llama/chef' }

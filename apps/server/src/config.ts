@@ -10,6 +10,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
+import { ToolsSchema } from './types/tool.ts';
 
 /** The host name used when `domain` isn't set. */
 const DEFAULT_DOMAIN = 'localhost';
@@ -302,7 +303,10 @@ export const ConfigFileSchema = z
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
-        ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' })
+        ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
+        tools: ToolsSchema.prefault({}).meta({
+            description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
+        })
     })
     .strict();
 
@@ -418,6 +422,12 @@ const DATA_PATHS = {
     attachments: 'attachments',
     /** What the user said to the microphone: a WAV per dictation (docs/dictation.md). */
     dictations: 'dictations',
+    /** The Files tools' files (docs/tools.md, Built-in tools). */
+    files: 'files',
+    /** The first version's notes: renamed to `files` at the first start. */
+    notes: 'notes',
+    /** The plugins: an MCP server per folder (docs/tools.md, The plugins folder). */
+    plugins: 'plugins',
     /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
     engineFiles: 'engines'
 } as const;
@@ -592,6 +602,12 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         attachmentDir: path.join(dataDir, DATA_PATHS.attachments),
         /** The recordings of what was dictated: a WAV each (docs/dictation.md). */
         dictationDir: path.join(dataDir, DATA_PATHS.dictations),
+        /** The Files tools' folder (docs/tools.md). */
+        filesDir: path.join(dataDir, DATA_PATHS.files),
+        /** The first version's Notes folder, renamed to `filesDir` at the first start. */
+        notesDir: path.join(dataDir, DATA_PATHS.notes),
+        /** The plugins folder (docs/tools.md, The plugins folder). */
+        pluginsDir: path.join(dataDir, DATA_PATHS.plugins),
         auth: Object.freeze({
             keyEncryptionFile,
             keyEncryptionSecret: secret,
@@ -631,6 +647,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
+        /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
+        tools: Object.freeze({ mcp: e.tools.mcp }),
         ai: Object.freeze({
             stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
             defaultModel: e.ai.defaultModel,

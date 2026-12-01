@@ -1,7 +1,24 @@
 export { default, default as ApiClient, Events } from './src/api.ts';
-export { ApiMethod, ApiError, ATTACHMENT_MAX_BYTES, DICTATION_SAMPLE_RATE, MESSAGE_ATTACHMENTS_MAX } from './src/types.ts';
+export { ApiMethod, ApiError, ATTACHMENT_MAX_BYTES, DICTATION_SAMPLE_RATE, MESSAGE_ATTACHMENTS_MAX, SKILL_TEMPLATES_MAX, SKILL_TEXT_MAX, TOOL_EFFECTS } from './src/types.ts';
 export type {
     AccessToken,
+    ProviderSource,
+    ProviderStatus,
+    Skill,
+    SkillCreate,
+    SkillListView,
+    SkillTemplate,
+    SkillUpdate,
+    ToolCallRecord,
+    ToolCallView,
+    ToolEffect,
+    ToolEffects,
+    ToolIssue,
+    ToolListView,
+    ToolProviderView,
+    ToolReloaded,
+    ToolUpdate,
+    ToolView,
     Agent,
     AgentCreate,
     AgentListView,

@@ -392,6 +392,10 @@ export interface Agent {
     prompt: string;
     /** The model it replies with; absent: the default model. */
     model?: string;
+    /** The tools it has (full names, `files__write`): exactly these, while each is on and its effect is on (docs/tools.md). Absent: none. */
+    tools?: string[];
+    /** The skills it has, by id (docs/skills.md). They get only its tools. */
+    skills: Id[];
     /** The built-in agent (Jarvis): can be edited, not deleted. */
     builtIn: boolean;
     /** The agent new conversations start with. */
@@ -413,6 +417,10 @@ export interface AgentCreate {
     description?: string;
     prompt?: string;
     model?: string;
+    /** Its tools, by full name. Absent: none. */
+    tools?: string[];
+    /** Its skills, by id. `400 api.agent.skillNotFound` for one that isn't there. */
+    skills?: Id[];
 }
 
 /** Body of `PUT /assistant/agent/:id`: any of the fields; `model: null` clears its model. */
@@ -487,7 +495,161 @@ export interface ConversationMessage {
     attachments?: Attachment[];
     /** The user's, when it was spoken: its recordings, by id (`api.dictation.audio(id)`). */
     dictations?: Id[];
+    /** A reply: the tools it called, in order (docs/tools.md). */
+    tools?: ToolCallRecord[];
 }
+
+/** One tool call of a reply (docs/tools.md, What is saved). */
+export interface ToolCallRecord {
+    id: string;
+    /** 1, 2, …: the request to the model that made it. */
+    round: number;
+    /** Where in the reply's text it was made, in characters. */
+    at: number;
+    /** The provider's id (`skill` for `skill__load`); '' when the model named a tool that doesn't exist. */
+    provider: string;
+    tool: string;
+    /** The arguments, as the model wrote them (JSON text). */
+    args: string;
+    /** What the model was given back. */
+    result: string;
+    isError: boolean;
+    durationMs: number;
+    /** The provider's name and icon as they were then. */
+    providerName: string;
+    providerIcon: string;
+}
+
+/** A tool call as the reply's stream sends it: when it starts (`running`, no result yet), then when it ends. */
+export interface ToolCallView extends ToolCallRecord {
+    status: 'running' | 'done';
+}
+
+/** What a tool does to data (docs/tools.md, Effects). Whether it leaves the machine is `external`, apart. */
+export type ToolEffect = 'read' | 'write' | 'destructive';
+
+/** The effects, in order. */
+export const TOOL_EFFECTS: readonly ToolEffect[] = ['read', 'write', 'destructive'];
+
+/** The effects' switches: off, no tool with that effect is offered to any agent. */
+export interface ToolEffects {
+    read: boolean;
+    write: boolean;
+    destructive: boolean;
+    external: boolean;
+}
+
+/** Where a provider comes from. */
+export type ProviderSource = 'builtin' | 'plugin';
+
+/** Whether a provider can be used now. A built-in one is always ready. */
+export type ProviderStatus = 'ready' | 'starting' | 'failed';
+
+/** One tool (`GET /assistant/tool`). */
+export interface ToolView {
+    /** Its full name: `files__write`. */
+    name: string;
+    /** Its name within its provider: `write`. */
+    tool: string;
+    description: string;
+    effect: ToolEffect;
+    external: boolean;
+    /** What the tool itself says, before a change of yours. */
+    declared: { effect: ToolEffect; external: boolean };
+    enabled: boolean;
+}
+
+/** A group of tools: built in, or a plugin (`GET /assistant/tool`). */
+export interface ToolProviderView {
+    id: string;
+    name: string;
+    /** An emoji. */
+    icon: string;
+    description: string;
+    source: ProviderSource;
+    /** A plugin's: its folder (`plugins/weather`), or `config.jsonc`. */
+    from: string | null;
+    status: ProviderStatus;
+    /** Why it failed, in the plugin's words. */
+    error: string | null;
+    tools: ToolView[];
+}
+
+/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */
+export interface ToolIssue {
+    path: string;
+    message: string;
+    level: 'error' | 'warning';
+}
+
+/** `GET /assistant/tool`. */
+export interface ToolListView {
+    providers: ToolProviderView[];
+    effects: ToolEffects;
+    issues: ToolIssue[];
+}
+
+/** Body of `PUT /assistant/tool/:name`: `null` puts a plugin tool's effect or external back to what it declares. */
+export interface ToolUpdate {
+    enabled?: boolean;
+    effect?: ToolEffect | null;
+    external?: boolean | null;
+}
+
+/** `POST /assistant/tool/reload`. */
+export interface ToolReloaded {
+    success: true;
+    issues: ToolIssue[];
+}
+
+/** A named text to fill in, given to the model with a skill's instructions. */
+export interface SkillTemplate {
+    name: string;
+    content: string;
+}
+
+/** A skill: how to do a task (docs/skills.md). Dates are ISO strings. */
+export interface Skill {
+    _id: Id;
+    name: string;
+    /** An emoji; '' for none. */
+    icon: string;
+    /** What it is for: the model reads it to decide when to load the skill. */
+    description: string;
+    /** The rules, in Markdown. */
+    instructions: string;
+    templates: SkillTemplate[];
+    /** The tools it needs, by full name. It gets only those its agent has. */
+    tools: string[];
+    /** Its whole text in the system prompt from the start, rather than loaded when needed. */
+    alwaysLoad: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** `GET /assistant/skill`: every skill, by name. */
+export interface SkillListView {
+    skills: Skill[];
+}
+
+/** Body of `POST /assistant/skill`. */
+export interface SkillCreate {
+    name: string;
+    icon?: string;
+    description?: string;
+    instructions?: string;
+    templates?: SkillTemplate[];
+    tools?: string[];
+    alwaysLoad?: boolean;
+}
+
+/** Body of `PUT /assistant/skill/:id`: any of the fields. */
+export type SkillUpdate = Partial<SkillCreate>;
+
+/** The longest instructions, and the longest template, in characters. */
+export const SKILL_TEXT_MAX = 20_000;
+/** The most templates a skill has. */
+export const SKILL_TEMPLATES_MAX = 10;
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
 export interface Conversation {
@@ -576,6 +738,8 @@ export interface ReplyHandlers {
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta?(text: string): void;
+    /** A tool call started, or ended (docs/skills.md). */
+    tool?(call: ToolCallView): void;
     /** A sentence spoken, when the reply is spoken. */
     audio?(audio: ReplyAudio): void;
     /** Speaking failed (once); the text goes on. */

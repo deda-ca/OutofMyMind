@@ -1,0 +1,242 @@
+import z from 'zod';
+import { parseDuration } from '../utility/duration.ts';
+
+// Tools and tool calling (docs/tools.md): what Jarvis can do while it replies. Built-in tools are classes in
+// `src/tools/`; plugins are MCP servers, from the plugins folder or the config file (`tools.mcp`). What you changed about
+// each tool (on or off, a plugin tool's effect) and the effects' switches are kept in db.json.
+
+/** A provider's id: a slug. It starts its tools' names (`files__write`), so no `_` and no `/`. */
+export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "weather"');
+
+/** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock'];
+/** The provider of `skill__load` (docs/skills.md): not a real provider, and no plugin can take it. */
+export const SKILL_PROVIDER_ID = 'skill';
+/** Ids a plugin can't take. */
+export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, SKILL_PROVIDER_ID];
+
+/** How a tool is named for the model: `<provider>__<tool>`. */
+export const TOOL_NAME_SEPARATOR = '__';
+
+/** A tool's full name, as agents and skills list it: `files__write`. Within OpenAI's `^[a-zA-Z0-9_-]{1,64}$`. */
+export const ToolNameSchema = z
+    .string()
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9-]{0,29}__[A-Za-z0-9_-]+$/, 'Expected a tool name: <provider>__<tool>, e.g. "files__write"');
+
+/** What a tool does to data (docs/tools.md, Effects). Whether it leaves the machine is `external`, apart. */
+export const ToolEffectSchema = z.enum(['read', 'write', 'destructive']);
+
+export type ToolEffect = z.infer<typeof ToolEffectSchema>;
+
+/** The effects, in order. */
+export const TOOL_EFFECTS: readonly ToolEffect[] = ToolEffectSchema.options;
+
+/** How many rounds a reply may take: requests to the model, the last one without tools. */
+export const TOOL_ROUNDS_MAX = 8;
+/** The longest tool result the model is given, in characters: past it, cut with a note. */
+export const TOOL_RESULT_MAX = 8000;
+/** The longest arguments kept for a call, in characters. */
+export const TOOL_ARGS_MAX = 64_000;
+/** The most calls one reply keeps. */
+export const TOOL_CALLS_MAX = 100;
+/** The most tools an agent or a skill lists. */
+export const TOOL_LIST_MAX = 200;
+
+/** A duration as text (`'60s'`), in milliseconds. */
+const Duration = z
+    .string()
+    .trim()
+    .refine((value) => {
+        try {
+            return parseDuration(value) > 0;
+        } catch {
+            return false;
+        }
+    }, 'Expected a duration above zero, e.g. "30s" or "2min"')
+    .transform((value) => parseDuration(value));
+
+/** How a plugin is run and shown: a `tools.mcp` entry without its id, or a plugin folder's `plugin.json`. */
+const pluginFields = {
+    name: z.string().trim().min(1).max(60).meta({ kind: 'text', description: 'The name shown for it.', example: 'Weather' }),
+    icon: z.string().trim().max(16).default('').meta({ kind: 'text', description: 'An emoji shown with its name.', example: '🌦️' }),
+    description: z.string().trim().max(300).default('').meta({ kind: 'text', description: 'What it does, for the Tools screen. Default: the name the server gives itself.' }),
+    command: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1000)
+        .meta({ kind: 'text', description: 'The program that runs the MCP server (a path, or a name on PATH). It speaks MCP on its stdin and stdout.', example: 'node' }),
+    args: z
+        .array(z.string().max(4000))
+        .max(100)
+        .default([])
+        .meta({ kind: 'json', description: 'Its arguments as a JSON list, passed exactly as written (no shell). ${NAME} is replaced from .env.', example: ['/opt/plugins/weather/server.ts'] }),
+    cwd: z.string().trim().min(1).max(1000).optional().meta({ kind: 'text', description: "The folder it runs in. Default: the command's folder when it is a path.", example: '/opt/plugins/weather' }),
+    env: z
+        .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Expected an environment variable name'), z.string().max(10_000))
+        .default({})
+        .meta({
+            kind: 'json',
+            description: 'Its environment, as a JSON object: added to a small base (PATH, HOME, LANG), not all of Jarvis’s, so it only gets the secrets given here.',
+            example: { WEATHER_HOME: 'Ottawa, Ontario, Canada' }
+        }),
+    timeout: Duration.default(parseDuration('60s')).meta({ kind: 'duration', default: '60s', description: 'How long one call may take before it fails.' })
+};
+
+/** One plugin in `tools.mcp`: an MCP server run over stdio, its tools a provider's. */
+export const McpEntrySchema = z
+    .object({
+        id: ProviderIdSchema.meta({
+            kind: 'text',
+            description: 'A slug that names it: its tools are offered as <id>__<tool>. Not a built-in provider’s (files, calculator, clock) nor "skill".',
+            example: 'weather'
+        }),
+        ...pluginFields
+    })
+    .strict();
+
+export type McpEntry = z.infer<typeof McpEntrySchema>;
+
+/**
+ * A plugin folder's `plugin.json` (docs/tools.md, The plugins folder): as a `tools.mcp` entry, without the id (the
+ * folder's name), and all of it optional: the name defaults to the folder's, the command to running its server file.
+ */
+export const PluginFileSchema = z.object({ ...pluginFields, name: pluginFields.name.optional(), command: pluginFields.command.optional() }).strict();
+
+export type PluginFile = z.infer<typeof PluginFileSchema>;
+
+/** The `tools` section of the config file: plugins kept elsewhere than the plugins folder. Applied when the file is saved (and on Reload). */
+export const ToolsSchema = z
+    .object({
+        mcp: z
+            .array(McpEntrySchema)
+            .max(50)
+            .default([])
+            .meta({ description: 'MCP servers (stdio) whose tools Jarvis may use, a plugin each, besides the plugins folder. v1’s plugins work as they are.' })
+    })
+    .strict()
+    .superRefine((tools, context) => {
+        const seen = new Set<string>();
+        tools.mcp.forEach((entry, index) => {
+            if (RESERVED_PROVIDER_IDS.includes(entry.id)) context.addIssue({ code: 'custom', path: ['mcp', index, 'id'], message: `"${entry.id}" is a built-in provider` });
+            else if (seen.has(entry.id)) context.addIssue({ code: 'custom', path: ['mcp', index, 'id'], message: `Another plugin is "${entry.id}" already` });
+            seen.add(entry.id);
+        });
+    });
+
+export type ToolsSettings = z.infer<typeof ToolsSchema>;
+
+/** Where a provider comes from. */
+export type ProviderSource = 'builtin' | 'plugin';
+
+/** Whether a provider can be used now: built-in ones are always ready; a plugin is starting, ready, or failed. */
+export type ProviderStatus = 'ready' | 'starting' | 'failed';
+
+/**
+ * What was changed about a tool, as db.json keeps it. A tool with no record has its defaults: on when built in, off when
+ * a plugin; its effect as it declares it.
+ */
+export const ToolStateSchema = z.object({
+    name: ToolNameSchema,
+    enabled: z.boolean().optional(),
+    /** A plugin tool's effect, changed from its hint. */
+    effect: ToolEffectSchema.optional(),
+    external: z.boolean().optional()
+});
+
+export type ToolState = z.infer<typeof ToolStateSchema>;
+
+/** The effects' switches (docs/tools.md, Effects): off, no tool with that effect is offered. */
+export const ToolEffectsSchema = z.object({ read: z.boolean(), write: z.boolean(), destructive: z.boolean(), external: z.boolean() });
+
+export type ToolEffects = z.infer<typeof ToolEffectsSchema>;
+
+export const DEFAULT_TOOL_EFFECTS: ToolEffects = { read: true, write: true, destructive: true, external: true };
+
+/** What a tool does: its effect, and whether it leaves the machine. */
+export interface ToolNature {
+    effect: ToolEffect;
+    external: boolean;
+}
+
+/** One tool, as the Tools screen shows it. */
+export interface ToolView extends ToolNature {
+    /** Its full name: `files__write`. */
+    name: string;
+    /** Its name within its provider: `write`. */
+    tool: string;
+    description: string;
+    /** What the tool itself says, before a change of yours. */
+    declared: ToolNature;
+    enabled: boolean;
+}
+
+/** One provider, as the Tools screen sees it. */
+export interface ToolProviderView {
+    id: string;
+    name: string;
+    icon: string;
+    description: string;
+    source: ProviderSource;
+    /** A plugin's: its folder (`plugins/weather`), or `config.jsonc`. */
+    from: string | null;
+    status: ProviderStatus;
+    /** Why it failed (a plugin that exited or didn't start), in its own words. */
+    error: string | null;
+    tools: ToolView[];
+}
+
+/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */
+export interface ToolIssue {
+    path: string;
+    message: string;
+    level: 'error' | 'warning';
+}
+
+/** `GET /assistant/tool`. */
+export interface ToolListView {
+    providers: ToolProviderView[];
+    effects: ToolEffects;
+    issues: ToolIssue[];
+}
+
+/** `PUT /assistant/tool/:name`: `null` puts a plugin tool's effect or external back to what it declares. */
+export const ToolUpdateSchema = z.object({ enabled: z.boolean().optional(), effect: ToolEffectSchema.nullable().optional(), external: z.boolean().nullable().optional() });
+
+export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
+
+/** `PUT /assistant/tool/effects`. */
+export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();
+
+/**
+ * One tool call of a reply, as it is saved on the reply (docs/tools.md, What is saved): what was called, with what, and
+ * what the model was given back. `round` and `at` place it, so the history sent to the model can be built again.
+ */
+export const ToolCallRecordSchema = z.object({
+    /** The model's call id. */
+    id: z.string().max(200),
+    /** 1, 2, …: the request to the model that made it. Calls of one round share it. */
+    round: z.int().min(1).max(100),
+    /** Where in the reply's text the round's calls were made, in characters. */
+    at: z.int().nonnegative(),
+    /** The provider's id; '' when the model named a tool that doesn't exist. */
+    provider: z.string().max(60),
+    tool: z.string().max(200),
+    /** The arguments as the model wrote them (JSON text; `{}` when they weren't valid). */
+    args: z.string().max(TOOL_ARGS_MAX),
+    /** What the model was given back. */
+    result: z.string().max(TOOL_RESULT_MAX + 200),
+    isError: z.boolean(),
+    durationMs: z.number().nonnegative(),
+    /** The provider's name and icon as they were then, to show the call after it is renamed or removed. */
+    providerName: z.string().max(200),
+    providerIcon: z.string().max(16)
+});
+
+export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
+
+/** A call as the reply's stream sends it: `running` when it starts (no result yet), then `done`. */
+export interface ToolCallView extends ToolCallRecord {
+    status: 'running' | 'done';
+}

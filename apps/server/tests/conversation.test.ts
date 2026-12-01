@@ -155,7 +155,8 @@ describe('/assistant/conversation', () => {
                 body: body === undefined ? undefined : JSON.stringify(body)
             });
         await agentCall('/shared-prompt', 'PUT', { text: 'You help {{user}}.' });
-        const chef = ((await (await agentCall('', 'POST', { name: 'Chef', icon: '👨‍🍳', prompt: 'You are {{agent}}.' })).json()) as { _id: number })._id;
+        // No skills: the system message is only the instructions (the skills' lines are tested with the tool loop).
+        const chef = ((await (await agentCall('', 'POST', { name: 'Chef', icon: '👨‍🍳', prompt: 'You are {{agent}}.', skills: [] })).json()) as { _id: number })._id;
 
         const created = await events(await call('', { method: 'POST', body: { text: 'Hello', agent: chef } }));
         const reply = created.at(-1)!.data.message as { text: string; agent: unknown; model: string };

@@ -19,6 +19,8 @@
 // input's length. It prints `speech <voice>: <input>`.
 //   --need-voice          refuses a request with no `voice`, as Qwen3-TTS Base does
 //   --speech-delay <ms>   the wait before answering
+// --tool-call <name> <json>: when it is offered tools, it calls this one first (saying "Let me check."); given the result,
+// it replies "The tool said: <result>".
 // `/echo…` (any method) answers with what it was sent: `{ method, url, headers, body }`.
 // It prints `chat <model>: <n> messages` for each chat request, and `chat cancelled` when one is cut off.
 import http from 'node:http';
@@ -60,8 +62,8 @@ const contextSize = Number(option('ctx', '8192'));
 async function chat(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     let raw = '';
     for await (const chunk of request) raw += String(chunk);
-    const body = JSON.parse(raw) as { model: string; messages: { role: string; content: unknown }[]; stream?: boolean };
-    console.log(`chat ${body.model}: ${body.messages.length} messages`);
+    const body = JSON.parse(raw) as { model: string; messages: { role: string; content: unknown }[]; stream?: boolean; tools?: { function: { name: string } }[]; tool_choice?: string };
+    console.log(`chat ${body.model}: ${body.messages.length} messages${body.tools ? `, ${body.tools.length} tools (${body.tool_choice})` : ''}`);
     if (body.model === 'missing') {
         response.writeHead(404, { 'Content-Type': 'application/json' });
         return void response.end(JSON.stringify({ error: { code: 404, message: 'model not found', type: 'not_found_error' } }));
@@ -74,13 +76,31 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
         }
     });
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const text = flag('reply-system')
-        ? String(body.messages.find((message) => message.role === 'system')?.content ?? '(no system message)')
-        : flag('reply-last')
-          ? JSON.stringify(body.messages.at(-1)?.content)
-          : reply;
-    const words = text.split(/(?<= )/);
     const event = (data: unknown) => response.write(`data: ${JSON.stringify(data)}\n\n`);
+    // --tool-call <name> <json>: with tools offered, and no result yet, it calls the tool (the arguments in two pieces).
+    const toolCall = option('tool-call');
+    const toolArgs = args[args.indexOf('--tool-call') + 2] ?? '{}';
+    const lastRole = body.messages.at(-1)?.role;
+    if (toolCall && body.tools?.length && body.tool_choice !== 'none' && lastRole !== 'tool') {
+        const half = Math.floor(toolArgs.length / 2);
+        event({ choices: [{ index: 0, delta: { content: 'Let me check.' }, finish_reason: null }] });
+        event({
+            choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: toolCall, arguments: toolArgs.slice(0, half) } }] }, finish_reason: null }]
+        });
+        event({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: toolArgs.slice(half) } }] }, finish_reason: null }] });
+        event({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+        event({ choices: [], usage: { prompt_tokens: 30, completion_tokens: 12, total_tokens: 42 } });
+        return void response.end('data: [DONE]\n\n');
+    }
+    const text =
+        lastRole === 'tool' && toolCall
+            ? `The tool said: ${String(body.messages.at(-1)?.content)}`
+            : flag('reply-system')
+              ? String(body.messages.find((message) => message.role === 'system')?.content ?? '(no system message)')
+              : flag('reply-last')
+                ? JSON.stringify(body.messages.at(-1)?.content)
+                : reply;
+    const words = text.split(/(?<= )/);
     for (const word of words) {
         if (chatDelay) await new Promise((resolve) => setTimeout(resolve, chatDelay));
         if (cancelled) return;

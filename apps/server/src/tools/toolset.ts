@@ -1,0 +1,208 @@
+import { SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill } from '../types/index.ts';
+import type { Tool, ToolProvider } from './tool.ts';
+
+/** A tool as the model is offered it (OpenAI's chat completions `tools`). */
+export interface ChatTool {
+    type: 'function';
+    function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+/** What a call's record keeps of its provider. */
+export interface ProviderInfo {
+    id: string;
+    name: string;
+    icon: string;
+}
+
+/** A call's outcome, as the loop records it. */
+export interface ToolRun {
+    provider: ProviderInfo | null;
+    tool: string;
+    result: string;
+    isError: boolean;
+}
+
+/** A tool offered in a reply, with its provider. */
+export interface OfferedTool {
+    provider: ToolProvider;
+    tool: Tool;
+}
+
+/** `skill__load`'s provider, as the transcript shows its calls. */
+export const SKILL_PROVIDER: ProviderInfo = { id: SKILL_PROVIDER_ID, name: 'Skills', icon: '📘' };
+/** The tool the model reads a skill with (docs/skills.md, How the model gets a skill). */
+export const SKILL_LOAD_TOOL = `${SKILL_PROVIDER_ID}${TOOL_NAME_SEPARATOR}load`;
+
+/** A tool's full name: `<provider>__<tool>`. */
+export function toolName(provider: string, tool: string): string {
+    return `${provider}${TOOL_NAME_SEPARATOR}${tool}`;
+}
+
+/** A tool name of the model's, split: the provider's id and the tool's name. */
+export function splitToolName(name: string): { provider: string; tool: string } {
+    const at = name.indexOf(TOOL_NAME_SEPARATOR);
+    return at < 0 ? { provider: '', tool: name } : { provider: name.slice(0, at), tool: name.slice(at + TOOL_NAME_SEPARATOR.length) };
+}
+
+/** What a `Toolset` is made of. */
+export interface ToolsetParts {
+    /** The tools this reply may call: its agent's, as they are allowed now. */
+    tools: OfferedTool[];
+    /** The agent's skills. */
+    skills?: Skill[];
+    /** Every provider there is, to tell an unknown tool from one this agent may not use. */
+    providers?: ToolProvider[];
+    /** Fills placeholders (`{{user}}`) in a skill's text, as the system prompt's are. */
+    fill?: (text: string) => string;
+}
+
+/**
+ * The tools one reply may call (docs/tools.md, The loop) and the skills it has (docs/skills.md), as they are when the
+ * reply starts. `run` never throws: an unknown tool, one this agent can't use, arguments that aren't a JSON object, and a
+ * tool that fails are results the model is given, so it can explain or try again. Results are cut to `TOOL_RESULT_MAX`.
+ */
+export class Toolset {
+    readonly skills: Skill[];
+    private readonly byName = new Map<string, OfferedTool>();
+    private readonly providers: ToolProvider[];
+    private readonly fill: (text: string) => string;
+
+    constructor(parts: ToolsetParts) {
+        this.skills = parts.skills ?? [];
+        this.providers = parts.providers ?? [...new Set(parts.tools.map((item) => item.provider))];
+        this.fill = parts.fill ?? ((text) => text);
+        for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
+    }
+
+    /** Whether there is anything to offer. */
+    get empty(): boolean {
+        return this.byName.size === 0 && !this.loadsSkills;
+    }
+
+    /** The full names of the tools offered (without `skill__load`). */
+    get names(): string[] {
+        return [...this.byName.keys()];
+    }
+
+    /** The tools, as the model is offered them: the agent's, then `skill__load` when it has skills to load. */
+    public chatTools(): ChatTool[] {
+        const tools: ChatTool[] = [...this.byName.entries()].map(([name, { tool }]) => ({ type: 'function', function: { name, description: tool.description, parameters: tool.parameters } }));
+        if (this.loadsSkills)
+            tools.push({
+                type: 'function',
+                function: {
+                    name: SKILL_LOAD_TOOL,
+                    description: 'Reads one of your skills: its instructions, templates, and the tools you can’t use for it. Load a skill before a task it covers, then follow it.',
+                    parameters: { type: 'object', properties: { name: { type: 'string', description: 'The skill’s name, as listed.' } }, required: ['name'] }
+                }
+            });
+        return tools;
+    }
+
+    /** The provider a tool name belongs to, if it is a provider's. */
+    public providerOf(name: string): ProviderInfo | null {
+        if (name === SKILL_LOAD_TOOL) return SKILL_PROVIDER;
+        const provider = this.byName.get(name)?.provider ?? this.providers.find((item) => item.id === splitToolName(name).provider);
+        return provider ? { id: provider.id, name: provider.name, icon: provider.icon } : null;
+    }
+
+    /**
+     * The system prompt's block about the tools and skills (docs/tools.md, Agents; docs/skills.md): one line, each offered
+     * provider's instructions, then the skills to load, then the skills loaded always, whole. Empty when there is nothing.
+     */
+    public prompt(): string {
+        const blocks: string[] = [];
+        if (this.byName.size > 0) {
+            const providers = [...new Set([...this.byName.values()].map((item) => item.provider))];
+            const lines = providers.map((provider) => `- ${provider.name}: ${provider.instructions || provider.description}`);
+            blocks.push(['You have tools. Use them when they help, and never say you did something without calling the tool for it.', ...lines].join('\n'));
+        }
+        const onDemand = this.skills.filter((skill) => !skill.alwaysLoad);
+        if (onDemand.length > 0) {
+            const lines = onDemand.map((skill) => `- ${skill.icon ? `${skill.icon} ` : ''}${skill.name}${skill.description ? `: ${skill.description}` : ''}`);
+            blocks.push([`Skills: before a task one of these covers, load it with ${SKILL_LOAD_TOOL} and follow it.`, ...lines].join('\n'));
+        }
+        for (const skill of this.skills.filter((item) => item.alwaysLoad)) blocks.push(`Follow this skill when its task comes up.\n\n${this.skillText(skill)}`);
+        return blocks.join('\n\n');
+    }
+
+    /** The tools a skill needs that this reply can't use. */
+    public missingFor(skill: Skill): string[] {
+        return skill.tools.filter((name) => !this.byName.has(name));
+    }
+
+    /** Runs a call of the model's: `name` as it wrote it, `args` its JSON text. */
+    public async run(name: string, args: string, signal: AbortSignal): Promise<ToolRun> {
+        const provider = this.providerOf(name);
+        const { tool } = splitToolName(name);
+        const found = this.byName.get(name);
+        if (!found && !(name === SKILL_LOAD_TOOL && this.loadsSkills)) {
+            const known = provider && provider.id !== SKILL_PROVIDER_ID && this.providers.some((item) => item.id === provider.id && item.tools().some((offered) => offered.name === tool));
+            const names = this.chatTools().map((item) => item.function.name);
+            return {
+                provider,
+                tool,
+                result: known ? `${name} can't be used in this conversation.` : `There is no tool "${name}". The tools are: ${names.join(', ') || 'none'}.`,
+                isError: true
+            };
+        }
+        let parsed: unknown;
+        try {
+            parsed = args.trim() === '' ? {} : JSON.parse(args);
+        } catch {
+            return { provider, tool, result: `The arguments were not valid JSON, so nothing was done: ${args.slice(0, 200)}`, isError: true };
+        }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { provider, tool, result: 'The arguments must be a JSON object. Nothing was done.', isError: true };
+        if (!found) return { provider, tool, ...this.loadSkill(parsed as Record<string, unknown>) };
+        try {
+            const outcome = await found.tool.run(parsed as Record<string, unknown>, { signal });
+            return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
+        } catch (error) {
+            if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };
+            return { provider, tool, result: `The tool failed: ${(error as Error).message}`, isError: true };
+        }
+    }
+
+    /** Whether `skill__load` is offered: there is a skill that isn't in the prompt already. */
+    private get loadsSkills(): boolean {
+        return this.skills.some((skill) => !skill.alwaysLoad);
+    }
+
+    /** `skill__load`: a skill by its name (without case, and without its icon if the model kept it). */
+    private loadSkill(args: Record<string, unknown>): { result: string; isError: boolean } {
+        const wanted = typeof args.name === 'string' ? args.name.trim().toLowerCase() : '';
+        const skill = this.skills.find((item) => item.name.toLowerCase() === wanted || `${item.icon} ${item.name}`.trim().toLowerCase() === wanted);
+        if (!skill) return { result: `There is no skill "${String(args.name ?? '')}". The skills are: ${this.skills.map((item) => item.name).join(', ')}.`, isError: true };
+        return { result: cut(this.skillText(skill)), isError: false };
+    }
+
+    /** A skill as the model reads it: its instructions, its templates, and the tools it can't use here. */
+    private skillText(skill: Skill): string {
+        const parts = [`# ${skill.icon ? `${skill.icon} ` : ''}${skill.name}`];
+        if (skill.instructions.trim()) parts.push(skill.instructions.trim());
+        for (const template of skill.templates) {
+            const fence = '`'.repeat(Math.max(3, longestRun(template.content, '`') + 1));
+            parts.push(`Template "${template.name}":\n${fence}\n${template.content.replace(/\n$/, '')}\n${fence}`);
+        }
+        const missing = this.missingFor(skill);
+        if (missing.length > 0) parts.push(`You can't use these tools here: ${missing.join(', ')}. If the task needs them, tell {{user}} it can't be done in this conversation.`);
+        return this.fill(parts.join('\n\n'));
+    }
+}
+
+/** A result cut to what the model is given, saying so. */
+function cut(text: string): string {
+    if (text.length <= TOOL_RESULT_MAX) return text;
+    return `${text.slice(0, TOOL_RESULT_MAX)}\n[Cut: only the first ${TOOL_RESULT_MAX} of ${text.length} characters are shown.]`;
+}
+
+/** The longest run of a character in a text. */
+function longestRun(text: string, char: string): number {
+    let longest = 0;
+    let run = 0;
+    for (const at of text) {
+        run = at === char ? run + 1 : 0;
+        longest = Math.max(longest, run);
+    }
+    return longest;
+}

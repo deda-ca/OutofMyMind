@@ -8,24 +8,35 @@ import { errorMessage } from '../../../api/errors.ts';
 /** The calls this screen makes: `api.agent`. */
 export type AgentScreenApi = ApiClient['agent'];
 
-/** What the agent dialog edits. `model` '' is "the default model". */
+/** What the agent dialog edits. `model` '' is "the default model"; `tools` are exactly its tools (docs/tools.md, Agents). */
 export interface AgentDraft {
     name: string;
     icon: string;
     description: string;
     prompt: string;
     model: string;
+    tools: string[];
+    skills: Id[];
 }
 
 /** The draft for an agent (or a new one). */
 export function agentDraft(agent?: Agent | null): AgentDraft {
-    return { name: agent?.name ?? '', icon: agent?.icon ?? '', description: agent?.description ?? '', prompt: agent?.prompt ?? '', model: agent?.model ?? '' };
+    return {
+        name: agent?.name ?? '',
+        icon: agent?.icon ?? '',
+        description: agent?.description ?? '',
+        prompt: agent?.prompt ?? '',
+        model: agent?.model ?? '',
+        tools: [...(agent?.tools ?? [])],
+        skills: [...(agent?.skills ?? [])]
+    };
 }
 
 /** What a draft sends for a new agent: trimmed, without a model when it uses the default one. */
 export function createBody(draft: AgentDraft): AgentCreate {
-    const body = { name: draft.name.trim(), icon: draft.icon.trim(), description: draft.description.trim(), prompt: draft.prompt };
-    return draft.model ? { ...body, model: draft.model } : body;
+    const body: AgentCreate = { name: draft.name.trim(), icon: draft.icon.trim(), description: draft.description.trim(), prompt: draft.prompt, tools: [...draft.tools], skills: [...draft.skills] };
+    if (draft.model) body.model = draft.model;
+    return body;
 }
 
 /** What a draft sends for an edit: as for a new one, with `model: null` to clear it. */

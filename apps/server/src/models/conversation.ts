@@ -1,6 +1,8 @@
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
+import type { Toolset } from '../tools/index.ts';
+import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
 import { REPLY_MAX } from '../types/index.ts';
 import type {
@@ -16,12 +18,17 @@ import type {
     ConversationUpdate,
     Id,
     ReplyAgent,
-    ReplyStats
+    ReplyStats,
+    ToolCallRecord,
+    ToolCallView
 } from '../types/index.ts';
-import type { ChatContentPart, ChatMessage } from './engine.ts';
+import type { ChatContentPart, ChatMessage, ChatOptions } from './engine.ts';
 
-/** One piece of a reply, as a responder yields it: the agent and model writing it (first), some text, or what the engine said about it. */
-export type ReplyPiece = { agent: ReplyAgent } | { model: string } | ChatPiece;
+/**
+ * One piece of a reply, as a responder yields it: the agent and model writing it (first), some text, a tool call as it
+ * starts and ends (docs/tools.md), or what the engine said about it.
+ */
+export type ReplyPiece = { agent: ReplyAgent } | { model: string } | LoopPiece;
 
 /** Writes the assistant's reply to a conversation, whose last message is the user's, a piece at a time. */
 export interface ConversationResponder {
@@ -47,13 +54,19 @@ export class EchoResponder implements ConversationResponder {
 /** What the engine responder needs from the engines. */
 export interface ChatEngines {
     defaultModel(): string | undefined;
-    chat(ref: string, messages: ChatMessage[], signal: AbortSignal): AsyncIterable<ChatPiece>;
+    chat(ref: string, messages: ChatMessage[], signal: AbortSignal, options?: ChatOptions): AsyncIterable<ChatPiece>;
 }
 
 /** What the engine responder needs from the agents. */
 export interface ReplyAgents {
     resolve(id?: Id): Promise<Agent>;
-    systemPrompt(agent: Agent): Promise<string>;
+    systemPrompt(agent: Agent, now?: Date, extra?: string): Promise<string>;
+    fill(agent: Agent, text: string, now?: Date): string;
+}
+
+/** What the engine responder needs from the tools: the tools and skills a reply as an agent has (docs/tools.md, docs/skills.md). */
+export interface ReplyTools {
+    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string): Promise<Toolset>;
 }
 
 /** What the engine responder needs from the files: one as the model is given it (throws `api.attachment.notFound`). */
@@ -70,11 +83,13 @@ export class EngineResponder implements ConversationResponder {
     private readonly engines: ChatEngines;
     private readonly agents: ReplyAgents;
     private readonly attachments: ReplyAttachments | null;
+    private readonly tools: ReplyTools | null;
 
-    constructor(engines: ChatEngines, agents: ReplyAgents, attachments?: ReplyAttachments) {
+    constructor(engines: ChatEngines, agents: ReplyAgents, attachments?: ReplyAttachments, tools?: ReplyTools) {
         this.engines = engines;
         this.agents = agents;
         this.attachments = attachments ?? null;
+        this.tools = tools ?? null;
     }
 
     async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece> {
@@ -83,15 +98,24 @@ export class EngineResponder implements ConversationResponder {
         const ref = conversation.model ?? agent.model ?? this.engines.defaultModel();
         if (!ref) throw new AppError(StatusCode.Conflict, 'api.conversation.noModel');
         yield { model: ref };
-        const system = await this.agents.systemPrompt(agent);
-        // A reply stopped before its first word was never saved; one with text, stopped or not, is part of the conversation.
-        // A message of the user's may be only files.
+        // The tools and skills its agent has, and the lines about them in the system prompt (docs/tools.md, docs/skills.md).
+        const now = new Date();
+        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now)) : null;
+        const system = await this.agents.systemPrompt(agent, now, toolset?.prompt() ?? '');
+        // A reply stopped before its first word was never saved; one with text or tool calls, stopped or not, is part of
+        // the conversation, with its calls (so the model sees what it really did). A message of the user's may be only files.
         const messages: ChatMessage[] = [];
         for (const message of conversation.messages) {
-            if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
+            if (message.role === 'assistant') messages.push(...replyHistory(message));
+            else if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
             else if (message.text !== '') messages.push({ role: message.role, content: message.text });
         }
-        yield* this.engines.chat(ref, system ? [{ role: 'system', content: system }, ...messages] : messages, signal);
+        const all = system ? [{ role: 'system' as const, content: system }, ...messages] : messages;
+        if (!toolset || toolset.empty) {
+            for await (const piece of this.engines.chat(ref, all, signal)) if (!('toolCalls' in piece)) yield piece;
+            return;
+        }
+        yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, options), all, toolset, signal);
     }
 
     /** A message's files as the model is given them; a file deleted since (or no files at all here) is only its name. */
@@ -157,6 +181,8 @@ export interface ReplyEvents {
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta(text: string): void;
+    /** A tool call started (`status: 'running'`) or ended (`'done'`), docs/tools.md. */
+    tool?(call: ToolCallView): void;
     /** A sentence spoken, when the reply is spoken. */
     audio?(audio: ReplyAudio): void;
     /** Speaking failed: the text goes on, unspoken. Once per reply. */
@@ -422,9 +448,17 @@ export class ConversationModel {
         let reported: Partial<ReplyStats> = {};
         let error: AppError | undefined;
         let cut = false;
+        const tools: ToolCallRecord[] = [];
 
         try {
             for await (const piece of this.responder.reply(await this.get(id), stop)) {
+                if ('toolCall' in piece) {
+                    // A call that ended is part of the reply even when the reply was stopped as it ended.
+                    const { status, ...record } = piece.toolCall;
+                    if (status === 'done') tools.push(record);
+                    events.tool?.(piece.toolCall);
+                    continue;
+                }
                 if (stop.aborted) break;
                 if ('agent' in piece) agent = piece.agent;
                 else if ('model' in piece) model = piece.model;
@@ -451,7 +485,7 @@ export class ConversationModel {
             this.logger.error({ conversationId: id, model, err: caught }, 'The reply failed; the message is kept.');
         }
 
-        if (text === '') {
+        if (text === '' && tools.length === 0) {
             // Nothing written: nothing saved. Stopped by the user, that's all; otherwise the model gave nothing.
             if (!error && !stop.aborted) error = new AppError(StatusCode.BadGateway, 'api.conversation.emptyReply');
             return error ? { error } : {};
@@ -473,11 +507,12 @@ export class ConversationModel {
             ...(model ? { model } : {}),
             ...(agent ? { agent } : {}),
             ...(stop.aborted || error || cut ? { stopped: true } : {}),
-            stats
+            stats,
+            ...(tools.length ? { tools } : {})
         };
         // Deleted while it was being written: nothing to save it to.
         if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) return error ? { error } : {};
-        this.logger.info({ conversationId: id, model, stopped: message.stopped ?? false, ...stats }, 'Reply saved.');
+        this.logger.info({ conversationId: id, model, stopped: message.stopped ?? false, tools: tools.length, ...stats }, 'Reply saved.');
         return error ? { message, error } : { message };
     }
 

@@ -13,7 +13,8 @@ import type {
     ModelTask,
     ReplyAudio,
     ReplyEnd,
-    ReplyHandlers
+    ReplyHandlers,
+    ToolCallView
 } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { sortSummaries } from './conversation-format.ts';
@@ -135,6 +136,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         sending: false,
         /** The reply so far, while it is written. */
         streaming: '',
+        /** The tools the reply being written has called so far, each as it started or ended (docs/skills.md). */
+        streamingTools: [] as ToolCallView[],
         /** Stop was pressed: waiting for the reply to end. */
         stopping: false,
         /** Opening or sending failed: shown above the message box. */
@@ -345,10 +348,16 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     }
 
     /** What a reply's pieces do on screen while `token` is still the open conversation: the text, and its audio to the page. */
-    function streamInto(token: number): Pick<ReplyHandlers, 'delta' | 'audio' | 'audioError'> {
+    function streamInto(token: number): Pick<ReplyHandlers, 'delta' | 'tool' | 'audio' | 'audioError'> {
         return {
             delta: (text) => {
                 if (token === openToken) state.streaming += text;
+            },
+            tool: (call) => {
+                if (token !== openToken) return;
+                const at = state.streamingTools.findIndex((shown) => shown.id === call.id && shown.round === call.round);
+                if (at >= 0) state.streamingTools.splice(at, 1, call);
+                else state.streamingTools.push(call);
             },
             audio: (audio) => {
                 if (token === openToken) hooks.audio?.(audio);
@@ -383,6 +392,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         };
         state.sending = true;
         state.streaming = '';
+        state.streamingTools = [];
         state.error = '';
         state.replyError = '';
         state.speechError = '';
@@ -445,6 +455,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.sending = false;
         state.stopping = false;
         state.streaming = '';
+        state.streamingTools = [];
     }
 
     /** The last message is the user's, with no reply (and none is on its way). */
@@ -461,6 +472,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         const mine = ++replyToken;
         state.sending = true;
         state.streaming = '';
+        state.streamingTools = [];
         state.replyError = '';
         state.speechError = '';
         try {

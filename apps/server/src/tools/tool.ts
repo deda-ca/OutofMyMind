@@ -1,0 +1,120 @@
+import z from 'zod';
+
+import type { ProviderSource, ProviderStatus, ToolEffect } from '../types/index.ts';
+
+// What a tool is (docs/tools.md, Concepts): one function the model may call, with what it does to data. Tools come in
+// groups, a provider each: built-in providers implement `ToolProvider` here; a plugin (an MCP server) is wrapped in one
+// (`McpProvider`). The rest of Jarvis sees only `ToolProvider`.
+
+/** What a tool gave back: text for the model, and whether it is a failure (the model is told, and may try again). */
+export interface ToolOutcome {
+    text: string;
+    isError?: boolean;
+}
+
+/** What a tool's run gets besides its arguments. */
+export interface ToolContext {
+    /** Aborted when the reply is stopped: a long tool should stop too. */
+    signal: AbortSignal;
+}
+
+/** One tool, as the model is offered it. */
+export interface Tool {
+    /** Its name within the provider (`write`); the model sees `<provider>__<name>`. */
+    name: string;
+    /** For the model: what it does and when to use it. */
+    description: string;
+    /** Its arguments' JSON schema (an object). */
+    parameters: Record<string, unknown>;
+    /** What it does to data, as it declares it (docs/tools.md, Effects). */
+    effect: ToolEffect;
+    /** Whether it leaves this machine. */
+    external: boolean;
+    /** Runs it. `args` is what the model sent, parsed from JSON but not yet checked. A thrown error is a failed result. */
+    run(args: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome>;
+}
+
+/** A group of tools: an id, how it is shown, what it tells the model, and its tools. */
+export interface ToolProvider {
+    readonly id: string;
+    readonly name: string;
+    readonly icon: string;
+    readonly description: string;
+    readonly source: ProviderSource;
+    /** A plugin's: where it came from (`plugins/weather`, `config.jsonc`). */
+    readonly from: string | null;
+    /** For the model, added to the system prompt when any of its tools is offered. One or two lines. `{{user}}` works. */
+    readonly instructions: string;
+    /** Whether it can be used now, and why not. A built-in provider is always ready. */
+    status(): { status: ProviderStatus; error: string | null };
+    /** Its tools now (a plugin's are known once it has started). */
+    tools(): Tool[];
+    /** Called when the server starts and stops (a plugin's process). */
+    start?(): Promise<void>;
+    stop?(): Promise<void>;
+}
+
+/** A failure a tool reports to the model in its own words: thrown by a built-in tool's `run`, it becomes the result. */
+export class ToolFailure extends Error {}
+
+/**
+ * A built-in tool from a zod schema for its arguments: the schema becomes the JSON schema the model sees, and checks what
+ * the model sends before `run` gets it. A refused argument is a failed result naming the problem, so the model can fix it.
+ * `effect` is required: every built-in tool says what it does (docs/tools.md, Effects).
+ */
+export function defineTool<Schema extends z.ZodObject>(tool: {
+    name: string;
+    description: string;
+    effect: ToolEffect;
+    /** Whether it leaves this machine. Default: no. */
+    external?: boolean;
+    args: Schema;
+    run(args: z.infer<Schema>, context: ToolContext): Promise<ToolOutcome | string>;
+}): Tool {
+    const { $schema: _schema, ...parameters } = z.toJSONSchema(tool.args, { io: 'input' }) as Record<string, unknown>;
+    return {
+        name: tool.name,
+        description: tool.description,
+        parameters,
+        effect: tool.effect,
+        external: tool.external ?? false,
+        run: async (args, context) => {
+            const parsed = tool.args.safeParse(args);
+            if (!parsed.success) {
+                const problems = parsed.error.issues.map((issue) => `${issue.path.join('.') || 'arguments'}: ${issue.message}`).join('; ');
+                return { text: `The arguments were refused (${problems}). Nothing was done.`, isError: true };
+            }
+            try {
+                const outcome = await tool.run(parsed.data, context);
+                return typeof outcome === 'string' ? { text: outcome } : outcome;
+            } catch (error) {
+                if (error instanceof ToolFailure) return { text: error.message, isError: true };
+                throw error;
+            }
+        }
+    };
+}
+
+/** A built-in provider: always ready, its tools fixed. */
+export abstract class BuiltInProvider implements ToolProvider {
+    abstract readonly id: string;
+    abstract readonly name: string;
+    abstract readonly icon: string;
+    abstract readonly description: string;
+    abstract readonly instructions: string;
+    readonly source: ProviderSource = 'builtin';
+    readonly from = null;
+    private list: Tool[] | null = null;
+
+    /** Its tools, made once. */
+    protected abstract makeTools(): Tool[];
+
+    public tools(): Tool[] {
+        this.list ??= this.makeTools();
+        return this.list;
+    }
+
+    public status(): { status: ProviderStatus; error: string | null } {
+        return { status: 'ready', error: null };
+    }
+}

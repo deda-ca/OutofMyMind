@@ -1,0 +1,229 @@
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { startTestServer, type TestServer } from './helpers.ts';
+import type { ToolCallView, ToolListView } from '../src/types/index.ts';
+
+// Tools through the API (docs/tools.md): the list, on and off, effects, plugins from the config file and the plugins
+// folder, Reload, and a conversation whose model calls a tool (the fake engine's --tool-call), end to end.
+
+const FAKE_ENGINE = path.join(import.meta.dirname, 'fixtures/fake-engine.ts');
+const FAKE_MCP = path.join(import.meta.dirname, 'fixtures/fake-mcp.ts');
+
+let t: TestServer;
+let jwt: string;
+let engine: ChildProcess | null = null;
+
+afterEach(async () => {
+    await t?.close();
+    engine?.kill('SIGKILL');
+    engine = null;
+});
+
+async function freePort(): Promise<number> {
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as net.AddressInfo;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+}
+
+async function startEngine(options: string[]): Promise<string> {
+    const port = await freePort();
+    engine = spawn(process.execPath, [FAKE_ENGINE, '--port', String(port), ...options], { stdio: 'ignore' });
+    const url = `http://127.0.0.1:${port}`;
+    for (let tries = 0; tries < 100; tries++) {
+        if (
+            await fetch(`${url}/health`).then(
+                (response) => response.ok,
+                () => false
+            )
+        )
+            return url;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The fake engine did not start.');
+}
+
+const mcpEntry = (id: string, options: string[] = []) => ({ id, name: `Fake ${id}`, icon: '🧪', command: process.execPath, args: [FAKE_MCP, ...options] });
+
+async function setup(settings: Record<string, unknown>): Promise<void> {
+    t = await startTestServer(settings);
+    const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
+    const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
+    jwt = ((await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string }).jwt;
+}
+
+const api = (route: string, method = 'GET', body?: unknown) =>
+    fetch(`${t.url}${route}`, { method, headers: { 'Content-Type': 'application/json', authorization: `Bearer ${jwt}` }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+const list = async () => (await (await api('/assistant/tool')).json()) as ToolListView;
+const toolOf = (view: ToolListView, name: string) => view.providers.flatMap((provider) => provider.tools).find((tool) => tool.name === name)!;
+
+/** A reply stream's events. */
+async function events(response: Response): Promise<{ event: string; data: Record<string, unknown> }[]> {
+    expect(response.status).toBe(201);
+    return (await response.text())
+        .split('\n\n')
+        .filter((block) => block.trim() && !block.startsWith(':'))
+        .map((block) => {
+            const lines = block.split('\n');
+            return { event: lines.find((line) => line.startsWith('event: '))!.slice(7), data: JSON.parse(lines.find((line) => line.startsWith('data: '))!.slice(6)) as Record<string, unknown> };
+        });
+}
+
+describe('/assistant/tool', () => {
+    it('lists the built-in tools and the plugins with their effects; built in starts on, a plugin off', async () => {
+        await setup({ tools: { mcp: [mcpEntry('fake', ['--instructions', 'Use the fake.'])] } });
+        const view = await list();
+        expect(view.issues).toEqual([]);
+        expect(view.effects).toEqual({ read: true, write: true, destructive: true, external: true });
+        expect(view.providers.map((provider) => [provider.id, provider.source, provider.from, provider.status])).toEqual([
+            ['files', 'builtin', null, 'ready'],
+            ['calculator', 'builtin', null, 'ready'],
+            ['clock', 'builtin', null, 'ready'],
+            ['fake', 'plugin', 'config.jsonc', 'ready']
+        ]);
+        expect(toolOf(view, 'files__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
+        const fake = view.providers[3]!;
+        expect(fake).toMatchObject({ name: 'Fake fake', icon: '🧪', description: 'The MCP server "fake-mcp".', error: null });
+        // The effects come from the plugin's hints.
+        expect(fake.tools.map((tool) => [tool.name, tool.effect, tool.external, tool.enabled])).toEqual([
+            ['fake__echo', 'read', false, false],
+            ['fake__fail', 'write', true, false],
+            ['fake__slow', 'destructive', true, false],
+            ['fake__crash', 'destructive', false, false]
+        ]);
+    });
+
+    it('turns tools on and off, changes a plugin tool’s effect (not a built-in one’s), and switches effects', async () => {
+        await setup({ tools: { mcp: [mcpEntry('fake')] } });
+        expect((await api('/assistant/tool/clock__now', 'PUT', { enabled: false })).status).toBe(200);
+        expect((await api('/assistant/tool/fake__echo', 'PUT', { enabled: true })).status).toBe(200);
+        let view = await list();
+        expect(toolOf(view, 'clock__now').enabled).toBe(false);
+        expect(toolOf(view, 'fake__echo').enabled).toBe(true);
+
+        const missing = await api('/assistant/tool/nope__x', 'PUT', { enabled: false });
+        expect(missing.status).toBe(404);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.tool.notFound');
+        const builtIn = await api('/assistant/tool/files__delete', 'PUT', { effect: 'read' });
+        expect(builtIn.status).toBe(400);
+        expect(((await builtIn.json()) as { key: string }).key).toBe('api.tool.builtInEffect');
+
+        await api('/assistant/tool/fake__slow', 'PUT', { effect: 'read', external: false });
+        view = await list();
+        expect(toolOf(view, 'fake__slow')).toMatchObject({ effect: 'read', external: false, declared: { effect: 'destructive', external: true } });
+        await api('/assistant/tool/fake__slow', 'PUT', { effect: null, external: null });
+        expect(toolOf(await list(), 'fake__slow')).toMatchObject({ effect: 'destructive', external: true });
+
+        expect((await api('/assistant/tool/effects', 'PUT', { external: false, destructive: false })).status).toBe(200);
+        expect((await list()).effects).toEqual({ read: true, write: true, destructive: false, external: false });
+    });
+
+    it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the config file', async () => {
+        await setup({});
+        const plugins = path.join(t.dir, 'plugins');
+        // A plugin.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
+        fs.mkdirSync(path.join(plugins, 'echoes'), { recursive: true });
+        fs.writeFileSync(path.join(plugins, 'echoes/plugin.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
+        fs.mkdirSync(path.join(plugins, 'empty'));
+        fs.mkdirSync(path.join(plugins, 'Bad_Name'));
+        fs.mkdirSync(path.join(plugins, '.aside'));
+        // A server file run with Node, without a plugin.json.
+        fs.mkdirSync(path.join(plugins, 'bare'));
+        fs.writeFileSync(path.join(plugins, 'bare/server.ts'), `await import(${JSON.stringify(FAKE_MCP)});\n`);
+
+        const reloaded = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
+        expect(reloaded.issues.map((issue) => issue.path)).toEqual(['plugins/Bad_Name', 'plugins/empty']);
+        const view = await list();
+        expect(view.providers.map((provider) => [provider.id, provider.name, provider.from, provider.status])).toEqual([
+            ['files', 'Files', null, 'ready'],
+            ['calculator', 'Calculator', null, 'ready'],
+            ['clock', 'Clock', null, 'ready'],
+            ['bare', 'bare', 'plugins/bare', 'ready'],
+            ['echoes', 'Echoes', 'plugins/echoes', 'ready']
+        ]);
+        expect(view.providers[4]!.tools.map((tool) => tool.name)).toEqual(['echoes__echo', 'echoes__fail', 'echoes__slow', 'echoes__crash']);
+
+        // The config file: a built-in id is refused, and a plugin that fails to start says why.
+        const config = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('files')] } }));
+        const refused = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
+        expect(refused.issues).toContainEqual({ path: 'tools.mcp[0].id', message: '"files" is a built-in provider', level: 'error' });
+        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } }));
+        const clash = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
+        expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the config file already: rename the folder.', level: 'error' });
+        const after = (await list()).providers;
+        expect(after.find((provider) => provider.id === 'broken')).toMatchObject({ status: 'failed', error: expect.stringContaining('told to exit'), tools: [] });
+        expect(after.find((provider) => provider.id === 'echoes')).toMatchObject({ from: 'config.jsonc' });
+    });
+});
+
+describe('a conversation with tools', () => {
+    it('calls the tool, gives the model the result, saves the call on the reply and sends it again as history', async () => {
+        const url = await startEngine(['--tool-call', 'calculator__calculate', '{"expression":"6*7"}']);
+        await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
+
+        const created = await events(await api('/assistant/conversation', 'POST', { text: 'What is six times seven?' }));
+        const tools = created.filter((item) => item.event === 'tool').map((item) => item.data.call as ToolCallView);
+        expect(tools.map((call) => call.status)).toEqual(['running', 'done']);
+        expect(tools[1]).toMatchObject({ provider: 'calculator', tool: 'calculate', args: '{"expression":"6*7"}', result: '6*7 = 42', isError: false, round: 1, at: 13, providerName: 'Calculator' });
+
+        const done = created.at(-1)!;
+        expect(done.event).toBe('done');
+        const reply = done.data.message as { text: string; tools: unknown[]; stats: { outputTokens: number } };
+        expect(reply.text).toBe('Let me check. The tool said: 6*7 = 42');
+        expect(reply.tools).toEqual([
+            {
+                id: 'call_1',
+                round: 1,
+                at: 13,
+                provider: 'calculator',
+                tool: 'calculate',
+                args: '{"expression":"6*7"}',
+                result: '6*7 = 42',
+                isError: false,
+                durationMs: expect.any(Number),
+                providerName: 'Calculator',
+                providerIcon: '🧮'
+            }
+        ]);
+        // Both rounds' output tokens.
+        expect(reply.stats.outputTokens).toBeGreaterThan(12);
+
+        // Saved with the conversation.
+        const id = created[0]!.data.conversationId as number;
+        const saved = (await (await api(`/assistant/conversation/${id}`)).json()) as { messages: { tools?: unknown[] }[] };
+        expect(saved.messages[1]!.tools).toHaveLength(1);
+    });
+
+    it('offers an agent only the tools it lists, while they are on and their effect is on', async () => {
+        const url = await startEngine(['--tool-call', 'calculator__calculate', '{"expression":"1+1"}', '--reply', 'No tools here.']);
+        await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
+        const lastCall = async (agent?: number) => {
+            const reply = await events(await api('/assistant/conversation', 'POST', { text: 'Add one and one', ...(agent ? { agent } : {}) }));
+            return reply.filter((item) => item.event === 'tool').at(-1)?.data.call as ToolCallView | undefined;
+        };
+
+        // An agent with no tools is offered none: the model answers in words.
+        const plain = ((await (await api('/assistant/agent', 'POST', { name: 'Plain' })).json()) as { _id: number })._id;
+        expect(await lastCall(plain)).toBeUndefined();
+        // One with only the clock can't use the calculator.
+        const timer = ((await (await api('/assistant/agent', 'POST', { name: 'Timer', tools: ['clock__now'] })).json()) as { _id: number })._id;
+        expect(await lastCall(timer)).toMatchObject({ isError: true, result: "calculator__calculate can't be used in this conversation." });
+
+        // Jarvis has the built-in tools; the calculator works until it is off, or reading is.
+        expect(await lastCall()).toMatchObject({ isError: false, result: '1+1 = 2' });
+        await api('/assistant/tool/calculator__calculate', 'PUT', { enabled: false });
+        expect(await lastCall()).toMatchObject({ isError: true, result: "calculator__calculate can't be used in this conversation." });
+        await api('/assistant/tool/calculator__calculate', 'PUT', { enabled: true });
+        await api('/assistant/tool/effects', 'PUT', { read: false });
+        expect(await lastCall()).toMatchObject({ isError: true });
+        await api('/assistant/tool/effects', 'PUT', { read: true, external: false });
+        expect(await lastCall()).toMatchObject({ isError: false, result: '1+1 = 2' });
+    });
+});

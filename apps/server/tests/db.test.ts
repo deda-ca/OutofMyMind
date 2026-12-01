@@ -58,7 +58,7 @@ describe('the file', () => {
             keys: [],
             sessions: [],
             ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-            assistant: { agents: [], sharedPrompt: null }
+            assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { read: true, write: true, destructive: true, external: true } }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -351,6 +351,7 @@ describe('assistant.agent', () => {
         icon: '',
         description: '',
         prompt: '',
+        skills: [],
         builtIn: false,
         isDefault: false,
         createdAt: new Date('2026-01-04T00:00:00Z'),

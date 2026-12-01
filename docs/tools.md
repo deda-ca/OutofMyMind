@@ -1,0 +1,334 @@
+# Tools and tool calling
+
+> **Status: built.** Built-in tools (Files, Calculator, Clock), plugins (MCP servers, from the plugins folder or the config file), each tool's effect, the global switches, a tool list per agent, and the tool loop in Conversations. [Later](#later) lists what is designed but not built yet.
+
+A **tool** is one thing Jarvis can **do** while it replies: read a file, work out a sum, check the weather. The model asks for a tool, Jarvis runs it and gives back the result, and the model goes on with its reply. That loop is **tool calling**.
+
+Tools are one of three layers, each with its own screen under **Assistant**:
+
+| Layer      | What it is                                                           | Where it is decided                                      |
+| ---------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Tools**  | Functions the model may call, each with an [effect](#effects)        | **Tools**: every tool, on or off; the effects, on or off |
+| **Skills** | Instructions, rules and templates for a task, and the tools it needs | **Skills** ([Skills](skills.md))                         |
+| **Agents** | Who replies: the tools and skills it has                             | **Agents** ([Agents](agents.md#tools-and-skills))        |
+
+A tool is offered to the model only when all of these hold:
+
+```
+the tool is on  AND  its effect is on  AND  (it isn't external  OR  external is on)  AND  the agent has it
+```
+
+A skill never adds a tool: it gets the tools its agent has, and no more ([Skills → Tools](skills.md#tools)).
+
+## Where it is
+
+| Piece                                            | Where                                                                                              |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| The `ToolProvider` interface, `defineTool`       | `apps/server/src/tools/tool.ts`                                                                    |
+| The built-in tools                               | `apps/server/src/tools/files.ts`, `calculator.ts`, `clock.ts`; listed in `tools/index.ts`          |
+| A plugin (an MCP server)                         | `apps/server/src/tools/mcp.ts` (`McpProvider`), over `utility/mcp.ts` (`McpClient`)                |
+| The plugins folder                               | `apps/server/src/tools/plugins.ts` (`findPlugins`)                                                 |
+| The tools of one reply                           | `apps/server/src/tools/toolset.ts` (`Toolset`)                                                     |
+| The loop, and the history built back             | `apps/server/src/models/tool-loop.ts` (`runToolLoop`, `replyHistory`)                              |
+| Leaked markup                                    | `apps/server/src/utility/tool-markup.ts`                                                           |
+| On/off, effects, Reload, the toolset of an agent | `apps/server/src/models/tool.ts` (`ToolModel`)                                                     |
+| Tool calls from the engine                       | `EngineModel.chat` with `{ tools, toolChoice }`, yielding `{ toolCalls }`                          |
+| The screens                                      | `apps/client/src/pages/assistant/ToolPage.vue`, `ToolCallList.vue`, the tools in `AgentDialog.vue` |
+
+## Concepts
+
+- A **tool** is one function: a `name` (`write`), a `description` for the model, its `parameters` (a JSON schema; a built-in tool writes them as a zod schema), its [effect](#effects), and `run(args)`, which returns text (and whether it failed).
+- A **provider** groups tools under an `id` (`files`), with a `name`, an `icon` (emoji), a `description` (for the Tools screen) and `instructions` (one or two lines for the model, added to the system prompt when any of its tools is offered). A provider is **built in** or a **plugin**.
+- The model sees a tool as `<provider>__<tool>` (`files__write`): unique across providers, and within OpenAI's `^[a-zA-Z0-9_-]{1,64}$`. This **full name** is what agents and skills list.
+- `skill` is a reserved provider id: `skill__load` is how the model reads a skill ([Skills](skills.md#how-the-model-gets-a-skill)).
+
+### Built in, or a plugin
+
+|             | Built-in tool                                               | Plugin                                                                    |
+| ----------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| What it is  | A TypeScript class in the server (`apps/server/src/tools/`) | An MCP server: any program that speaks MCP on its stdin and stdout        |
+| How it runs | In Jarvis's process: a function call                        | Its own process, started once with Jarvis; a call is a message on a pipe  |
+| Arguments   | Checked with zod before `run`                               | Checked by the plugin                                                     |
+| Reaches     | Jarvis's data (the database, conversations, engines)        | Only what it is sent; but it runs as your user, so it can read your files |
+| Effect      | Declared in code, fixed                                     | From the plugin's hints, which you can change ([Effects](#effects))       |
+| Starts      | On                                                          | **Off**, until you turn its tools on: it is someone else's code           |
+
+So: anything that belongs to Jarvis or needs its data is built in; anything from elsewhere, or self-contained (weather, an email provider), is a plugin. A plugin's process isolates it from Jarvis, not from your computer: install only plugins you trust.
+
+## Effects
+
+Each tool has one **effect** on data, and may also be **external**:
+
+| Effect        | Means                                       | Examples                                             |
+| ------------- | ------------------------------------------- | ---------------------------------------------------- |
+| `read`        | Looks, changes nothing                      | `files__read`, `calculator__calculate`, `clock__now` |
+| `write`       | Creates or changes something                | `files__write`, `files__append`                      |
+| `destructive` | Removes something                           | `files__delete`                                      |
+| **external**  | Leaves this machine (with any of the above) | the weather, sending an email, fetching a web page   |
+
+External is separate from the other three because it says something different: fetching a web page is `read` and external; deleting a remote email is `destructive` and external. Turning external off stops both.
+
+**The global switches**: Read, Write, Destructive and External, at the top of the Tools screen, all on by default. Off, no tool with that effect is offered to any agent: turn off External and nothing leaves the machine; turn off Write and Destructive and every agent is read-only.
+
+**Where a tool's effect comes from:**
+
+- **Built in**: declared with the tool (`defineTool({ effect: 'read', … })`), required by the compiler. Fixed.
+- **Plugin**: from MCP's tool annotations, read when the plugin starts:
+
+    | Annotation                    | Effect                                                   |
+    | ----------------------------- | -------------------------------------------------------- |
+    | `readOnlyHint: true`          | `read`                                                   |
+    | else `destructiveHint: false` | `write`                                                  |
+    | else (or no annotations)      | `destructive` (MCP's own default for `destructiveHint`)  |
+    | `openWorldHint` not `false`   | external (MCP's own default for `openWorldHint` is true) |
+
+    A plugin with no annotations is therefore destructive and external: it can't reach a read-only or offline Jarvis until you say what it does. The hints are the plugin's own claim, so the Tools screen lets you **change a plugin tool's effect and external** (kept in `db.json`, with **Reset** back to the plugin's).
+
+## The Tools screen
+
+```
+┌───────────────────────────────────────────────────────────────────────┐
+│ 🔧 Tools                                      [Settings] [Reload]     │
+│ Effects:  [✓ Read] [✓ Write] [✓ Destructive] [✓ External]              │
+│───────────────────────────────────────────────────────────────────────│
+│ 📁 Files · Built in                                  [All on][All off]│
+│   list     read                   🤖 👨‍🍳  🛒                    [On]  │
+│   write    write                  🤖       🛒                    [On]  │
+│   delete   destructive            🤖                             [On]  │
+│ 🌦️ Weather · Plugin · plugins/weather                [All on][All off]│
+│   forecast read · external ✎      🤖                             [Off] │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **The effects** at the top: four switches.
+- **A card per provider**: icon, name, Built in or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), **All on** / **All off**.
+- **A row per tool**: its name and description, its effect (a plugin tool's can be changed, ✎), **who has it**: the agents that list it and the skills that need it, as icons with their names on hover, and **On/Off**. A tool that is on but whose effect is off is shown as blocked.
+- **Reload** finds the plugins again and restarts the ones that changed or failed; **Settings** opens the config editor at `tools.mcp`.
+
+## Built-in tools
+
+| Provider      | Tools                                                                              | Notes                                                                                                                                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 📁 Files      | `list`, `read`, `search` (read); `write`, `append` (write); `delete` (destructive) | Text files in `<dataDir>/files/` (folders are fine: `recipes/soup.md`). Paths can't leave the folder. A name without an extension gets `.md`. 256 KB a file; only text (UTF-8). In the backup, being in the data folder. |
+| 🕰️ Clock      | `now` (optional `timeZone`), `days_between` (read)                                 | The date is in the system prompt already; the time there is the message's. This gives the exact time, other time zones, and date arithmetic, which small models get wrong.                                               |
+| 🧮 Calculator | `calculate` (`expression`, read)                                                   | A parser of its own (no `eval`): `+ - * / % ^`, brackets, `sqrt`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `pi`, `e`. Small models get arithmetic wrong.                                                           |
+
+Files replaces the first version's Notes: same folder rules, any text file rather than only Markdown, and `delete`. On the first start, an existing `notes/` folder is renamed to `files/`.
+
+**Adding one**: write the class in `apps/server/src/tools/<id>.ts` (extend `BuiltInProvider`, one `defineTool` per tool with its `effect`), add it to `builtInProviders()` in `tools/index.ts` and its id to `BUILTIN_PROVIDER_IDS`, and test it in `tests/tools/`.
+
+## Plugins
+
+A plugin is an **MCP server** over **stdio**: its tools are the provider's tools, and its `instructions` (from `initialize`) are the provider's instructions. Jarvis has its own small MCP client (`utility/mcp.ts`: JSON-RPC over the process's stdin and stdout; `initialize`, `tools/list`, `tools/call`), so no SDK is needed. A plugin written with the official MCP SDK works as it is (v1's weather plugin does).
+
+### The plugins folder
+
+Drop a plugin into **`<dataDir>/plugins/<id>/`** and press **Reload** (or restart): the folder's name is its id (a slug: `weather`).
+
+```
+.data/plugins/
+  weather/
+    plugin.json      optional: name, icon, how to run it, its environment
+    server.ts        run with Node when plugin.json doesn't say otherwise
+```
+
+- **Without `plugin.json`**, the first of `server.ts`, `server.js`, `index.ts`, `index.js` is run with Jarvis's own Node, in the folder.
+- **`plugin.json`** has the fields of a [config entry](#in-the-config-file) except `id` (all optional; `name` defaults to the folder's name). `${NAME}` in its values is replaced from `.env`, as in `config.jsonc`, so a key stays out of the plugin's folder.
+
+```jsonc
+// .data/plugins/weather/plugin.json
+{
+    "name": "Weather",
+    "icon": "🌦️",
+    "description": "The weather now and for the week (Open-Meteo).",
+    "env": { "WEATHER_HOME": "Ottawa, Ontario, Canada" }
+}
+```
+
+- A folder whose name isn't a slug, that has nothing to run, or whose `plugin.json` is invalid is listed on the Tools screen as a problem (by its path) and left out. One whose id is taken (a built-in provider's, or a config entry's) too.
+- Folders starting with `.` are skipped, so a plugin can be put aside by renaming it `.weather`.
+
+### In the config file
+
+For a server that lives elsewhere, `tools.mcp` in `config.jsonc` (applied on save, like the engines):
+
+```jsonc
+{
+    "tools": {
+        "mcp": [
+            {
+                "id": "weather", // slug: the tools are weather__…
+                "name": "Weather",
+                "icon": "🌦️",
+                "command": "node",
+                "args": ["/opt/plugins/weather/server.ts"],
+                "env": { "WEATHER_HOME": "Ottawa, Ontario, Canada" }
+            }
+        ]
+    }
+}
+```
+
+| Field                | Required | Meaning                                                                                                                                                    |
+| -------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | yes      | Slug, unique, not a built-in provider's. Starts the tool names.                                                                                            |
+| `name`               | yes      | Shown on the Tools screen and in the transcript.                                                                                                           |
+| `icon`               | no       | An emoji.                                                                                                                                                  |
+| `description`        | no       | For the Tools screen. Default: the server's own name.                                                                                                      |
+| `command`            | yes      | The program, as for an engine. No shell.                                                                                                                   |
+| `args`, `cwd`, `env` | no       | As for an engine. `env` is added to a small base environment (`PATH`, `HOME`, `LANG`), not all of Jarvis's, so a plugin only gets the secrets it is given. |
+| `timeout`            | no       | How long one call may take (default `60s`). Past it, the call fails and the model is told.                                                                 |
+
+### Running
+
+- A plugin is **started with Jarvis** (without holding up its start) and stays running: a call is a message to a process already there. It is stopped with Jarvis, and restarted on Reload or a config save when it changed.
+- Its status is on the Tools screen: **running** with its tools, or **failed** with why (it exited, `initialize` failed). A failed plugin is started again on **Reload**, or on the next call after 30 s.
+- Its output on stderr goes to Jarvis's log (`Tool`, at `debug`); stdout is the protocol.
+
+## Agents
+
+An agent has **exactly the tools it lists** (`tools` on the agent: full names). There is no "every tool": adding a plugin never gives an agent new powers by itself. The Agents dialog has the tools grouped by provider, with shortcuts: **All read tools**, **All tools**, **None**. The built-in agent, Jarvis, starts with every built-in tool. See [Agents](agents.md#tools-and-skills).
+
+A tool an agent lists that is gone (a plugin removed) stays on its list, shown as missing, and is never offered.
+
+The system prompt gets one short block when the agent has tools, after the agent's prompt:
+
+```
+You have tools. Use them when they help, and never say you did something without calling the tool for it.
+- Files: Keep anything Ada wants remembered (lists, ideas, plans) in files. Look before you write…
+- Calculator: Use it for any arithmetic beyond the trivial.
+```
+
+followed by the agent's skills ([Skills](skills.md#how-the-model-gets-a-skill)).
+
+## The loop (`runToolLoop`)
+
+A reply with tools is a few **rounds**. Each round is one streamed request to the model:
+
+```
+round 1  →  "Let me write that down."  + calls files__append {…}
+            Jarvis runs it → "Added 1 line to shopping.md."
+round 2  →  "Done: milk is on your shopping list."   (no calls: the reply ends)
+```
+
+- **Text streams as it comes**, in every round, so the voice can say "Let me write that down." while the tool runs. Text from separate rounds is joined with a space when neither side has one.
+- **Calls run one after the other**, in the order the model gave them, each with the reply's abort signal: Stop cancels a tool that is running, and a call not yet started isn't run.
+- **At most 8 rounds** (`TOOL_ROUNDS_MAX`). The last is sent **without tools**, so the reply ends in words.
+- **A call that can't run** goes back to the model as a failed result it can act on: an unknown tool, a tool this agent can't use (not on its list, off, or its effect off), arguments that aren't valid JSON (usually cut off by the length limit; sent back as `{}`, because llama.cpp re-reads the history's arguments and fails the whole request on a broken one), or arguments the tool's schema refuses.
+- **An engine that refuses tools** (llama.cpp started without `--jinja`, some other servers) refuses the first request before it writes anything: the reply is asked for again without tools, so it still answers, only without them.
+- **A tool that throws** is a failed result with the message; the reply goes on.
+- **Results are cut** to 8,000 characters for the model (`TOOL_RESULT_MAX`), with a note saying so.
+- **Leaked markup**: a model whose tool-call format the engine didn't parse writes it as text (`<tool_call>…`, `<function=…`). The text from there on is never shown or spoken (`ToolMarkupFilter` holds back a trailing `<…` until it knows), and the reply ends with a short note.
+- **Stats**: input tokens and speed are the last round's; output tokens are added up across rounds.
+
+### What is saved
+
+The reply (the assistant message) keeps its calls, so the transcript can show them and the next reply's history has them:
+
+```ts
+interface ToolCallRecord {
+    id: string; // the model's call id
+    round: number; // 1, 2, …: calls in one round share it
+    at: number; // where in the reply's text the round's calls were made (characters)
+    provider: string; // 'files'
+    tool: string; // 'write'
+    args: string; // the arguments, as the model wrote them (JSON; '{}' when broken)
+    result: string; // what the model was given back
+    isError: boolean;
+    durationMs: number;
+    providerName: string; // the provider's name and icon as they were then, as a reply keeps its agent's
+    providerIcon: string;
+}
+```
+
+The history sent to the model is built back from `text` and `tools`: for each round, an assistant message with the text since the last round and its `tool_calls`, then one `tool` message per call; then the text after the last round. So the model sees what it really did (v1's lesson: without it, a model learns to say "I've saved it" without calling anything).
+
+### The stream
+
+Two events on the reply's stream ([Conversations](conversations.md)):
+
+| Event  | Data                                                               | When                                          |
+| ------ | ------------------------------------------------------------------ | --------------------------------------------- |
+| `tool` | `{ call }`: the record with `status: 'running'` (no result yet)    | A call starts: shown at once, with a spinner. |
+| `tool` | the same, `status: 'done'`, with `result`, `isError`, `durationMs` | It ended.                                     |
+
+`done`'s message carries `tools` as saved.
+
+## Data
+
+In `db.json`, under `assistant`:
+
+```ts
+/** What you changed about a tool; a tool with no record has its defaults (on when built in, off when a plugin). */
+interface ToolState {
+    name: string; // 'weather__forecast'
+    enabled?: boolean;
+    effect?: 'read' | 'write' | 'destructive'; // a plugin tool's, changed from its hint
+    external?: boolean;
+}
+toolStates: ToolState[];
+toolEffects: { read: boolean; write: boolean; destructive: boolean; external: boolean }; // all true at first
+```
+
+## Routes (area `assistant`, domain `tool`, on the `authed` router)
+
+| Route                                | Body                                                               | Answer                                                                                                              |
+| ------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/tool`         |                                                                    | `{ providers: ToolProviderView[], effects, issues }`                                                                |
+| `PUT /api/v1/assistant/tool/effects` | any of `{ read, write, destructive, external }`                    | `{ success }`                                                                                                       |
+| `PUT /api/v1/assistant/tool/:name`   | any of `{ enabled, effect, external }`; `null` resets the last two | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
+| `POST /api/v1/assistant/tool/reload` |                                                                    | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
+
+```ts
+interface ToolProviderView {
+    id: string;
+    name: string;
+    icon: string;
+    description: string;
+    source: 'builtin' | 'plugin';
+    /** A plugin's: the folder it is in (`plugins/weather`), or `config.jsonc`. */
+    from: string | null;
+    status: 'ready' | 'starting' | 'failed'; // built in: always ready
+    error: string | null;
+    tools: ToolView[];
+}
+
+interface ToolView {
+    name: string; // 'files__write'
+    tool: string; // 'write'
+    description: string;
+    effect: 'read' | 'write' | 'destructive';
+    external: boolean;
+    /** What the tool itself says (its declaration or the plugin's hints), before your change. */
+    declared: { effect: 'read' | 'write' | 'destructive'; external: boolean };
+    enabled: boolean;
+}
+```
+
+## What v1 did, and what changes
+
+| v1                                                                                                                                                                                            | v2                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every tool was an **MCP plugin**: a separate Node process, even for something as small as the weather. Built-in tools (phone, schedules) were a second, different mechanism (`jarvis__…`).    | **One `ToolProvider` interface, two sources.** Built-in tools are TypeScript in the server, run in-process, typed with zod, tested like any model. Plugins are MCP servers, so v1's plugins still fit. |
+| Plugins were listed in `mcp.json` beside the server.                                                                                                                                          | Dropped into a **plugins folder**, or listed in `config.jsonc` (`tools.mcp`).                                                                                                                          |
+| An agent could use every tool, or a list. Nothing said what a tool does.                                                                                                                      | Each tool has an **effect**; the effects can be switched off globally; an agent lists **exactly** its tools.                                                                                           |
+| "Skills" were Markdown rules that governed workspace files, with a guard that refused writes until they were read.                                                                            | [Skills](skills.md) are instructions, rules and templates for a task, with the tools they need, loaded by the model when it needs one.                                                                 |
+| The loop wrote OpenAI messages by hand, and the tool calls were kept only as extra history entries.                                                                                           | The engine model streams tool calls; each call is **saved on the reply**, shown in the transcript and sent back as history.                                                                            |
+| Kept from v1: the lessons in the loop (text streams while tools run, broken JSON goes back as `{}`, the last round can't call tools, leaked markup is never shown, failures go to the model). | Same, each one tested (`tests/models/tool-loop.test.ts`, `tests/utility/tool-markup.test.ts`).                                                                                                         |
+
+## Decided
+
+- **In-process built-ins, MCP for the rest.** A process per tool is isolation our own small tools don't need; MCP stays for anything from elsewhere, so nothing written for v1 is lost.
+- **No MCP SDK.** The client side Jarvis needs is small (three requests over stdio), and the SDK is large. If HTTP MCP servers are wanted, that's the time to reconsider.
+- **An effect plus external**, not CRUD: what matters for permission is what a tool can break and whether it leaves the machine.
+- **Plugins start off; agents list exactly their tools.** Installing a plugin changes nothing until you turn its tools on and give them to an agent.
+- **Calls are saved on the reply**, not as separate messages: a conversation stays a list of user and assistant messages.
+
+## Later
+
+- **Asking before acting.** A destructive or external tool (or any tool marked so) pauses the reply and shows the call in the transcript with **Allow** and **Deny**; the reply goes on with the answer. Unattended turns (schedules) could never allow one.
+- **Tools on demand**, as v1's `tools__load`, when the tool list grows enough to matter: a provider marked `onDemand` is listed by one line and loaded when the model asks.
+- **More built-in tools**: the conversations (search what was said before), Read aloud (hand a text to it), the agents (switch agent), the web (fetching a page; search needs a provider, and leaves the machine).
+- **The v1 plugins with tabs and events** (email, calendar, contacts): v1's plugin protocol (events, triggers, tabs) is a larger design of its own.
+- **Untrusted content**: results that carry text from outside (a web page, an email) marked as such for the model.
+- **HTTP MCP servers**, beside stdio.

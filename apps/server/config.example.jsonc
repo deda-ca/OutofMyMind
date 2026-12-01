@@ -184,5 +184,26 @@
             // ["${JARVIS_GATEWAY_KEY}"]. Required when host is not 127.0.0.1. Empty and local: no key needed.
             "keys": []
         }
+    },
+
+    // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
+    // <dataDir>/plugins (docs/tools.md). Applied on save.
+    "tools": {
+        // MCP servers (stdio) whose tools Jarvis may use, a plugin each, besides the plugins folder. v1’s plugins work
+        // as they are.
+        "mcp": [
+            // An item, to copy and change:
+            // {
+            //     "id": "weather",
+            //     "name": "Weather",
+            //     "icon": "",
+            //     "description": "",
+            //     "command": "node",
+            //     "args": [],
+            //     "cwd": "/opt/plugins/weather",
+            //     "env": {},
+            //     "timeout": "60s"
+            // }
+        ]
     }
 }

@@ -631,7 +631,7 @@ describe('EngineModel', () => {
                 if ('text' in piece) {
                     deltas.push(piece.text);
                     text += piece.text;
-                } else stats = piece.stats;
+                } else if ('stats' in piece) stats = piece.stats;
             }
             return { text, deltas, stats };
         }
