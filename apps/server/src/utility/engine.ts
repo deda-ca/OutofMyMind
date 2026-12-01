@@ -337,9 +337,34 @@ export function parseModels(json: unknown): ReportedModel[] {
         const value = typeof status === 'string' ? status : typeof (status as { value?: unknown })?.value === 'string' ? (status as { value: string }).value : null;
         const state = value !== null && STATES.has(value) ? (value as ReportedModel['state']) : typeof entry.loaded === 'boolean' ? (entry.loaded ? 'loaded' : 'unloaded') : null;
         const aliases = Array.isArray(entry.aliases) ? entry.aliases.filter((alias): alias is string => typeof alias === 'string') : [];
-        models.push({ id, aliases, state, task: taskOf(entry.task) });
+        models.push({ id, aliases, state, task: taskOf(entry.task) ?? modalityTask(entry.architecture) });
     }
     return models;
+}
+
+/** llama.cpp's `architecture.output_modalities`: a model that only writes audio is a voice (`tts`). Null otherwise. */
+function modalityTask(architecture: unknown): ModelTask | null {
+    const output = (architecture as { output_modalities?: unknown })?.output_modalities;
+    if (!Array.isArray(output)) return null;
+    return output.includes('audio') && !output.includes('text') ? 'tts' : null;
+}
+
+/**
+ * The body of a speech request (`POST /v1/audio/speech`, docs/voices.md): `ai.voice.ttsOptions` as they are, then the
+ * model, the text and a WAV answer. A voice from the library is sent inline, as the engine's kind takes it: llama.cpp's
+ * `speaker_ref_b64` and `speaker_ref_text` (and `lang`, from `language`), else audio.cpp's `voice_ref` (base64) and
+ * `reference_text`. It replaces any voice the options name.
+ */
+export function speechBody(kind: EngineKind, options: Record<string, unknown>, model: string, input: string, voice: { wav: Buffer; transcript: string } | null): Record<string, unknown> {
+    const body: Record<string, unknown> = { ...options };
+    if (kind === 'llamacpp' && typeof body.language === 'string' && body.lang === undefined) body.lang = body.language;
+    if (voice) {
+        for (const key of ['voice', 'voice_ref', 'reference_text', 'speaker_ref_b64', 'speaker_ref_text']) delete body[key];
+        const data = voice.wav.toString('base64');
+        if (kind === 'llamacpp') Object.assign(body, { speaker_ref_b64: data, speaker_ref_text: voice.transcript });
+        else Object.assign(body, { voice_ref: { type: 'base64', data }, reference_text: voice.transcript });
+    }
+    return { ...body, model, input, response_format: 'wav' };
 }
 
 // Chat replies (docs/engines.md, Talking to a model). Jarvis always speaks OpenAI chat completions, streamed.

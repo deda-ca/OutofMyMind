@@ -43,7 +43,15 @@ export default {
             nothingToRetry: 'There is no message waiting for a reply.',
             replyFailed: 'Jarvis could not reply. Your message is saved: try again.',
             noModel: 'There is no model to reply with. Choose one below the message box, or set ai.defaultModel in the configuration.',
-            emptyReply: 'The model replied with nothing. Try again, or choose another model.'
+            emptyReply: 'The model replied with nothing. Try again, or choose another model.',
+            speechFailed: 'Jarvis could not speak this reply.',
+            messageNotFound: 'That reply no longer exists.'
+        },
+        voice: {
+            notFound: 'There is no voice “{name}”.',
+            nameTaken: 'There is already a voice named “{name}”.',
+            tooLarge: 'The recording is too large: it can be up to {size} MB. A clip of 5 to 20 seconds is plenty.',
+            badAudio: 'That recording can’t be used: {reason} Save it as a 16-bit PCM WAV.'
         },
         config: {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
@@ -67,7 +75,9 @@ export default {
             starting: '{name} is still starting. Try again in a moment.',
             unreachable: '{name} could not be reached at {url}.',
             noAnswer: '{name} stopped answering, so the reply was given up.',
-            replyFailed: '{name} could not reply: {reason}'
+            replyFailed: '{name} could not reply: {reason}',
+            noVoice: 'There is no voice to speak with: set ai.voice.tts in the configuration.',
+            speechFailed: '{name} could not speak: {reason}'
         }
     },
     nav: {
@@ -86,7 +96,8 @@ export default {
             log: 'Logs',
             config: 'Configuration',
             maintenance: 'Maintenance',
-            engine: 'Engines'
+            engine: 'Engines',
+            voice: 'Voices'
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
@@ -97,7 +108,8 @@ export default {
             log: 'What the server has been doing.',
             config: "The server's settings.",
             maintenance: 'Backups, the server, and its storage.',
-            engine: 'The AI engines: start and stop them, their models and their output.'
+            engine: 'The AI engines: start and stop them, their models and their output.',
+            voice: 'The voices Jarvis speaks with, and the model that speaks.'
         }
     },
     ui: {
@@ -317,7 +329,21 @@ export default {
             placeholder: 'Message Jarvis…',
             send: 'Send',
             stop: 'Stop',
-            stopTitle: 'Stop the reply here; what was written is kept',
+            stopTitle: 'Stop the reply, and stop speaking; what was written is kept',
+            speakLabel: 'Speak replies',
+            speakOn: 'Replies are spoken. Click to turn speech off',
+            speakOff: 'Replies are not spoken. Click to turn speech on',
+            play: 'Say it',
+            playTitle: 'Say this reply aloud',
+            playStop: 'Stop saying this reply',
+            voiceLabel: 'Voice',
+            voiceTitle: 'The voice Jarvis speaks with (AI → Voices)',
+            voiceEngine: 'Engine’s voice',
+            speedLabel: 'Speed',
+            speedTitle: 'How fast Jarvis speaks',
+            ttsLabel: 'Speech model',
+            ttsTitle: 'The model that speaks: which engine does the talking',
+            ttsDefault: 'Default: {name}',
             writing: 'Jarvis is writing…',
             hint: 'Enter sends, Shift+Enter adds a line.',
             agentLabel: 'Agent',
@@ -373,6 +399,46 @@ export default {
         }
     },
     ai: {
+        voice: {
+            loading: 'Loading the voices…',
+            speaking: 'Speaking with',
+            model: 'Speech model',
+            modelHint: 'Which engine does the talking. Only models that speak are listed (llama.cpp needs the model’s mmproj for that).',
+            modelDefault: 'Default: {name}',
+            modelNoDefault: 'Default: none (set ai.voice.tts)',
+            voice: 'Voice',
+            voiceHint: 'Sent with every sentence, so any engine that clones a voice can say it.',
+            voiceEngine: 'The engine’s own voice (ai.voice.ttsOptions)',
+            speed: 'Speed',
+            speedHint: 'How fast Jarvis speaks. Jarvis stretches the sound itself, keeping the pitch, so it works with any model.',
+            speedNormal: '{speed} (as the model speaks)',
+            library: 'Library',
+            folder: 'Folder',
+            folderHint: 'You can also copy a voice in: a folder named for it, with reference.wav and transcript.txt.',
+            noVoices: 'No voices yet. Add one below.',
+            seconds: '{seconds} s',
+            inUse: 'In use',
+            use: 'Use',
+            useTitle: 'Speak with this voice',
+            listen: 'Recording',
+            listenTitle: 'Play the recording',
+            try: 'Try',
+            tryTitle: 'Hear Jarvis say a sentence with this voice and the speech model',
+            trySentence: 'Good evening. All systems are online, and I am at your service.',
+            delete: 'Delete',
+            deleteConfirm: 'Delete the voice “{name}”? Its recording is removed.',
+            add: 'Add a voice',
+            addHint: 'A clear recording of one person, 5 to 20 seconds long, as a 16-bit PCM WAV (up to 5 MB), and exactly what it says.',
+            name: 'Name',
+            namePlaceholder: 'e.g. jarvis',
+            nameRule: 'Letters, digits, spaces, - and _, up to 40.',
+            file: 'Recording (WAV)',
+            fileTooLarge: 'That file is {size} MB: it can be up to 5 MB.',
+            transcript: 'Transcript',
+            transcriptPlaceholder: 'Exactly what is said in the recording.',
+            adding: 'Adding…',
+            added: 'Added “{name}”.'
+        },
         engine: {
             file: 'Configured in',
             noEngines: 'No engines yet. Add them under ai.engines in the configuration.',
@@ -507,7 +573,8 @@ export default {
         },
         audio: {
             server: 'Server settings',
-            serverHint: 'The settings of the whole audio.cpp server: the top level of its JSON file. Where it listens (host and port) comes from the engine’s arguments, and a command-line value beats the file’s.',
+            serverHint:
+                'The settings of the whole audio.cpp server: the top level of its JSON file. Where it listens (host and port) comes from the engine’s arguments, and a command-line value beats the file’s.',
             newModel: 'New model',
             enabled: 'Include in the server',
             import: 'Import from a file…',
@@ -530,7 +597,8 @@ export default {
             modeDefault: '(offline)',
             modeHint: 'Streaming for live results.',
             notesHint: 'Kept here only: the JSON file has no comments.',
-            settingsHint: 'Keys of the model in the file: lazy = true, slots = 2. An option of a map is map.option: default_request_options.language = en. Leave the value empty for a flag. Off: kept here, left out of the file.',
+            settingsHint:
+                'Keys of the model in the file: lazy = true, slots = 2. An option of a map is map.option: default_request_options.language = en. Leave the value empty for a flag. Off: kept here, left out of the file.',
             extras: 'Other keys',
             extrasServerHint: 'Keys with no row, as a JSON object: live_ingest, frontend_options, …',
             extrasModelHint: 'Keys with no row, as a JSON object: voice_presets, default_voice_preset, live_ingest, …',

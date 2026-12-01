@@ -32,10 +32,12 @@ import {
     resolveAudioPaths,
     resolvePresetPaths,
     specHash,
+    speechBody,
     withLoadOnStartup,
     type ReportedModel
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
+import { parseWav, type PcmAudio } from '../utility/speech.ts';
 import type {
     AudioImported,
     AudioPreset,
@@ -54,7 +56,8 @@ import type {
     LlamaPreset,
     LlamaPresetSaved,
     LlamaPresetUpdate,
-    LlamaPresetView
+    LlamaPresetView,
+    VoiceSample
 } from '../types/index.ts';
 import { AudioPresetUpdateSchema, LlamaPresetUpdateSchema } from '../types/index.ts';
 
@@ -204,6 +207,7 @@ export class EngineModel {
             file: this.configFile ?? '',
             issues: this.issues.map((issue) => ({ ...issue })),
             defaultModel: this.ai.defaultModel ?? null,
+            voice: this.voice(),
             engines: this.ai.engines.map((engine) => this.view(engine))
         };
     }
@@ -338,14 +342,8 @@ export class EngineModel {
      * `starting`, `unreachable`, `noAnswer` (nothing for `CHAT_IDLE_MS`) or `replyFailed`.
      */
     public async *chat(ref: string, messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<ChatPiece> {
-        const { engine: id, model } = splitModelRef(ref);
-        const engine = this.ai.engines.find((entry) => entry.id === id);
-        if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        const runtime = this.runtime(id);
-        if (engine.command && !runtime.elsewhere) {
-            if (runtime.status === 'starting') throw new AppError(StatusCode.Conflict, 'api.engine.starting', { params: { name: engine.name } });
-            if (runtime.status !== 'running') throw new AppError(StatusCode.Conflict, 'api.engine.notRunning', { params: { name: engine.name } });
-        }
+        const { engine, model } = this.ready(ref);
+        const id = engine.id;
 
         // No word for this long: the engine is stuck. A first load or a swap can take minutes, so it is long.
         const idle = new AbortController();
@@ -407,6 +405,60 @@ export class EngineModel {
         } finally {
             clearTimeout(timer);
         }
+    }
+
+    /** The speech models (`ai.voice`), as the config file says now: what the client offers (the speaker, later the microphone). */
+    public voice(): { stt: string | null; tts: string | null } {
+        return { stt: this.ai.voice.stt ?? null, tts: this.ai.voice.tts ?? null };
+    }
+
+    /**
+     * Some text spoken: `POST <url>/v1/audio/speech`, answered with a WAV, returned as PCM. The model is `options.model`,
+     * else the text-to-speech model (`ai.voice.tts`); `ai.voice.ttsOptions` are added, and a voice from the library
+     * (`options.voice`) is sent inline (`speechBody`). Aborting `signal` cancels it. Throws `api.engine.noVoice` when
+     * there is no model, the engine errors `chat` throws, or `api.engine.speechFailed`.
+     */
+    public async speak(text: string, signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null } = {}): Promise<PcmAudio> {
+        const ref = options.model ?? this.ai.voice.tts;
+        if (!ref) throw new AppError(StatusCode.Conflict, 'api.engine.noVoice');
+        const { engine, model } = this.ready(ref);
+        const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.speechFailed', { params: { name: engine.name, reason } });
+        let response: Response;
+        try {
+            response = await fetch(`${engine.url}/v1/audio/speech`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'audio/wav', ...authHeaders(engine.apiKey) },
+                body: JSON.stringify(speechBody(engine.kind, this.ai.voice.ttsOptions, model, text, options.voice ?? null)),
+                signal: AbortSignal.any([signal, AbortSignal.timeout(CHAT_IDLE_MS)])
+            });
+        } catch (error) {
+            if (signal.aborted) throw error;
+            throw new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: engine.name, url: engine.url } });
+        }
+        if (!response.ok) {
+            const reason = engineErrorText(await response.text().catch(() => '')) || `HTTP ${response.status}`;
+            this.logger.warn({ engine: engine.id, model, status: response.status, reason }, 'The engine refused to speak.');
+            throw failed(reason);
+        }
+        try {
+            return parseWav(Buffer.from(await response.arrayBuffer()));
+        } catch (error) {
+            if (signal.aborted) throw error;
+            throw failed((error as Error).message);
+        }
+    }
+
+    /** The engine and model id of a reference, when the engine can answer: throws `notFound`, `starting` or `notRunning` otherwise. */
+    private ready(ref: string): { engine: EngineEntry; model: string } {
+        const { engine: id, model } = splitModelRef(ref);
+        const engine = this.ai.engines.find((entry) => entry.id === id);
+        if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const runtime = this.runtime(id);
+        if (engine.command && !runtime.elsewhere) {
+            if (runtime.status === 'starting') throw new AppError(StatusCode.Conflict, 'api.engine.starting', { params: { name: engine.name } });
+            if (runtime.status !== 'running') throw new AppError(StatusCode.Conflict, 'api.engine.notRunning', { params: { name: engine.name } });
+        }
+        return { engine, model };
     }
 
     /**
@@ -674,7 +726,7 @@ export class EngineModel {
                     id: model.name,
                     name: model.name,
                     aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias),
-                    task: kindTask,
+                    task: live?.task ?? kindTask,
                     state: live?.state ?? null,
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,

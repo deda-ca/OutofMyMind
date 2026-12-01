@@ -363,6 +363,39 @@ describe('conversation', () => {
         expect(end).toEqual({ message: reply, error: null });
     });
 
+    it('reads the audio of a spoken reply, and a speech failure', async () => {
+        const audio = { seq: 0, rate: 24000, channels: 1, pcm: 'AAA=', text: 'Hello there.' };
+        const seen = withToken(() =>
+            stream(event('delta', { text: 'Hello there.' }) + event('audio', audio) + event('audio-error', { statusCode: 502, key: 'api.engine.speechFailed' }) + event('done', { message: reply }))
+        );
+        const chunks: unknown[] = [];
+        const failures: unknown[] = [];
+        const end = await client().conversation.retry(9, { audio: (chunk) => chunks.push(chunk), audioError: (error) => failures.push(error) }, { speak: true });
+        expect(seen[1]!.body).toBe(JSON.stringify({ speak: true }));
+        expect(chunks).toEqual([audio]);
+        expect(failures).toEqual([expect.objectContaining({ statusCode: 502, key: 'api.engine.speechFailed' })]);
+        expect(failures[0]).toBeInstanceOf(ApiError);
+        expect(end.message).toEqual(reply);
+    });
+
+    it('says a reply again: its audio, then the end; aborting ends it quietly', async () => {
+        const audio = { seq: 0, rate: 24000, channels: 1, pcm: 'AAA=', text: 'Hello there.' };
+        const seen = withToken(() => stream(event('audio', audio) + event('done', { message: null })));
+        const chunks: unknown[] = [];
+        const end = await client().conversation.speak(9, 3, { audio: (chunk) => chunks.push(chunk) });
+        expect(seen[1]).toMatchObject({ method: 'POST', url: `${BASE}/assistant/conversation/9/message/3/speak`, body: undefined });
+        expect(chunks).toEqual([audio]);
+        expect(end).toEqual({ message: null, error: null });
+
+        // Aborted while it plays: the fetch fails, and that is no error.
+        withToken(() => {
+            throw new DOMException('aborted', 'AbortError');
+        });
+        const controller = new AbortController();
+        controller.abort();
+        expect(await client().conversation.speak(9, 3, {}, controller.signal)).toEqual({ message: null, error: null });
+    });
+
     it('ends with the error when the reply failed, with what was written when there was any', async () => {
         withToken(() => stream(event('message', { conversationId: 9, message: user }) + event('error', { statusCode: 409, key: 'api.engine.notRunning', params: { name: 'llama.cpp' } })));
         const failed = await client().conversation.send(9, { text: 'Hi' });
@@ -447,5 +480,31 @@ describe('engine', () => {
     it('throws a taken port as its key', async () => {
         withToken(() => json({ statusCode: 409, key: 'api.engine.portInUse', params: { name: 'Basalt', url: 'http://127.0.0.1:5554' } }, 409));
         await expect(client().engine.start('basalt')).rejects.toMatchObject({ statusCode: 409, key: 'api.engine.portInUse' });
+    });
+});
+
+describe('voice', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken((call) => (call.url.endsWith('/audio') ? new Response(new Uint8Array([82, 73, 70, 70])) : json({ success: true })));
+        const api = client();
+        await api.voice.list();
+        await api.voice.add({ name: 'Zoe Bright', transcript: 'Hi.', audio: 'UklGRg==' });
+        await api.voice.choose({ model: 'llama/Qwen3-TTS', voice: null });
+        await api.voice.speak('Testing.');
+        await api.voice.speak('Testing.', null);
+        const wav = await api.voice.audio('Zoe Bright');
+        await api.voice.delete('Zoe Bright');
+        expect(new Uint8Array(wav)).toEqual(new Uint8Array([82, 73, 70, 70]));
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/ai/voice`, undefined],
+            ['POST', `${BASE}/ai/voice`, JSON.stringify({ name: 'Zoe Bright', transcript: 'Hi.', audio: 'UklGRg==' })],
+            ['PUT', `${BASE}/ai/voice/choice`, JSON.stringify({ model: 'llama/Qwen3-TTS', voice: null })],
+            ['POST', `${BASE}/ai/voice/speak`, JSON.stringify({ text: 'Testing.' })],
+            ['POST', `${BASE}/ai/voice/speak`, JSON.stringify({ text: 'Testing.', voice: null })],
+            ['GET', `${BASE}/ai/voice/Zoe%20Bright/audio`, undefined],
+            ['DELETE', `${BASE}/ai/voice/Zoe%20Bright`, undefined]
+        ]);
     });
 });

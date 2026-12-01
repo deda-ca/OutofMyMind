@@ -1,0 +1,83 @@
+# Voices
+
+AI → Voices: the **voice library** Jarvis speaks with, and the **speech model** that does the speaking. A voice is a short recording of one person and exactly what it says; Jarvis sends it with every sentence, so any engine that clones a voice from a reference says it in that voice. Speaking a reply itself (sentences, clean-up, the stream) is in [Engines → Jarvis speaks](engines.md#jarvis-speaks-text-to-speech).
+
+## Why Jarvis keeps the voices
+
+audio.cpp has a `voice_dir` and takes a voice by name, but llama.cpp has no voice folder: its `/v1/audio/speech` takes the reference **with each request** (`speaker_ref_b64` and `speaker_ref_text`). audio.cpp takes it inline too (`voice_ref: { type: "base64", data }` and `reference_text`, up to 5 MiB). So the library lives in Jarvis's data folder and every speech request carries the chosen voice, which makes **one library work with every engine**, and switching engines keeps the voice.
+
+Measured on the setup here (Qwen3-TTS 1.7B Base, a 4-second sentence): audio.cpp about 0.46 s with the voice inline, the same as with its own `voice_dir` name once warm (the first request with a new voice takes about 1 s); llama.cpp about 0.4 s. Both answer with a 24 kHz mono 16-bit WAV.
+
+## The library: a folder per voice
+
+```
+.data/voices/
+  jarvis/
+    reference.wav      the recording: a 16-bit PCM WAV, up to 5 MB (5 to 20 seconds is plenty)
+    transcript.txt     exactly what it says
+  zoe/
+    …
+```
+
+- **A voice's name is its folder**: letters, digits, spaces, `-` and `_`, up to 40, starting with a letter or digit (`VoiceNameSchema`). Names are unique whatever their case.
+- **A voice can be added by copying a folder in**, as well as on the screen: the list reads the folder each time. A folder without both files isn't a voice, and one whose recording can't be read is left out with a warning in the log.
+- **The files, not `db.json`, hold the voices.** The recordings are binary and up to 5 MB each, which doesn't belong in the JSON file that is rewritten on every change; and a folder is what you would copy in by hand. The backups include them (they zip the data folder).
+- **Only 16-bit PCM WAV** is taken (`parseWav`), so Jarvis can check it and show its length without a decoder. Both engines would take other formats; convert with `ffmpeg -i in.mp3 -ac 1 -ar 24000 -sample_fmt s16 reference.wav`.
+- The recordings are read once and kept in memory, read again when their files change.
+
+## What speaks: the choice
+
+The **speech model** and the **voice** chosen are stored in `db.json` (`ai.voiceChoice: { model, voice }`), so every device uses the same ones. Null means the default:
+
+- **Model**: null is `ai.voice.tts` from the configuration. Otherwise any model reference; the pickers list the models whose task is `tts` (audio.cpp's speech models, and a llama.cpp model that reports `output_modalities: ["audio"]`).
+- **Voice**: null sends no voice from the library, so `ai.voice.ttsOptions` apply as they are (audio.cpp's `"voice": "jarvis"` from its `voice_dir`, say). A voice from the library replaces any `voice`, `voice_ref` or reference in the options. Deleting the chosen voice sets it back to null.
+
+Every sentence of a spoken reply goes through `VoiceModel.speak`, which reads the choice and calls `EngineModel.speak(text, signal, { model, voice })`. The request body is built per kind by `speechBody` (`utility/engine.ts`): the options, then the voice as the kind takes it, then `model`, `input` and `response_format: "wav"`. For llama.cpp, `language` in the options is also sent as `lang`.
+
+### llama.cpp as the voice
+
+llama.cpp speaks only when the TTS model is loaded **with its mmproj** (the audio encoder and codec). Without it, `/v1/audio/speech` answers "this server does not support audio generation" and the model is listed as a chat model. In AI → Engines → Models, give the Qwen3-TTS model its mmproj:
+
+```ini
+[Qwen3-TTS]
+model = /…/Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf
+mmproj = /…/Qwen3-TTS/mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf
+tts-lang = en
+```
+
+Then restart the engine, and pick `llama/Qwen3-TTS` as the speech model. The mmproj here clones from the speaker embedding (the log says "no reference codes … cloning from the speaker embedding only"); an mmproj converted with the speech tokenizer encoder also uses the transcript, which clones more closely.
+
+### Speed
+
+How fast Jarvis speaks (`ai.voiceChoice.speed`, 0.5 to 2, default 1) is chosen beside the voice. **Qwen3-TTS has no speed of its own on either engine**: llama.cpp's `speed` field only reaches the models that have one (Kokoro, tiny-voca, ZONOS3) and refuses it for others, and audio.cpp refuses any speed but 1 for a model whose spec doesn't declare one. So Jarvis changes the speed itself, after the engine answers: `changeTempo` (`utility/speech.ts`) time-stretches the PCM with WSOLA (30 ms windows, each moved by up to 12 ms to where it best continues the last), which keeps the pitch, so a faster voice doesn't sound higher. It takes about 20 ms for a 4-second sentence. It works the same with every engine and model; a model with its own speed can still be given one in `ai.voice.ttsOptions`.
+
+## Saying a reply again
+
+Each reply's stats line has a **▶** button: Jarvis says that reply again, with the voice and model chosen now. `POST /assistant/conversation/:id/message/:messageId/speak` streams it like a reply ([Conversations → The stream](conversations.md#the-stream)): an `audio` event per sentence, then `done` (`{ message: null }`), or `error` when speaking fails. The text goes through the same cutter and clean-up as a reply being written, and the sentences are spoken one at a time, so the first is heard after one sentence's wait.
+
+- While it plays, its button is **■**, which stops it; so do the main Stop button, another ▶, sending a message, turning the speaker off and opening another conversation. Stopping closes the stream, which cancels the engine's request.
+- The buttons show when there is a speech model.
+
+## Routes (area `ai`, domain `voice`, on the `authed` router)
+
+| Method & path               | Body                                         | Answer                                                                                                  |
+| --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed }`                                                    |
+| `POST /ai/voice`            | `{ name, transcript, audio }` (WAV, base64)  | `201 { success: true }`. `409 nameTaken`, `413 tooLarge`, `422 badAudio`                                |
+| `PUT /ai/voice/choice`      | `{ model?, voice?, speed? }` (null: default) | `{ success: true }`. `404 notFound` for a voice not in the library                                      |
+| `POST /ai/voice/speak`      | `{ text, voice? }`                           | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model |
+| `GET /ai/voice/:name/audio` |                                              | the recording (`audio/wav`)                                                                             |
+| `DELETE /ai/voice/:name`    |                                              | `{ success: true }`                                                                                     |
+
+`/api/v1/ai/voice` takes JSON bodies up to 8 MB (a 5 MB recording as base64). Error keys: `api.voice.notFound`, `nameTaken`, `tooLarge`, `badAudio`, and `api.conversation.messageNotFound` for replaying a message that isn't a reply.
+
+## The screens
+
+- **AI → Voices** (`pages/ai/VoicePage.vue`): the speech model and voice pickers; the library, each voice with its length, its transcript, **Recording** (plays the WAV), **Try** (Jarvis says a sentence with it and the chosen model), **Use** and delete; and **Add a voice**: a WAV (checked for size before it is sent), a name (taken from the file's), and the transcript.
+- **Conversations**: by the speaker button, while it is on, a voice picker (when the library has voices) and a speech model picker (when there is more than one speech model), which change the same choice.
+
+## Later
+
+- A voice per agent ([Agents → Later](agents.md#later)): the agent's voice over the chosen one.
+- Recording a voice in the browser, and trimming one.
+- Converting other formats on the server.

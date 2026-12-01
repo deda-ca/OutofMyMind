@@ -695,6 +695,56 @@ describe('EngineModel', () => {
             expect((await model.log('llama')).text).toContain('chat cancelled');
         });
 
+        it('speaks a sentence with the voice settings, as PCM', async () => {
+            const port = await freePort();
+            writeEngines([fake('audio', port, ['--need-voice'])], { voice: { tts: 'audio/tts', ttsOptions: { language: 'en', voice: 'jarvis' } } });
+            const model = newModel();
+            await model.start();
+            expect(model.voice()).toEqual({ stt: null, tts: 'audio/tts' });
+            await model.startEngine('audio');
+            pids.push((await until(model, 'audio', 'running')).pid!);
+            const audio = await model.speak('Hello.', new AbortController().signal);
+            expect(audio).toMatchObject({ rate: 24000, channels: 1 });
+            expect(audio.pcm.length).toBe(12);
+            expect(audio.pcm.readInt16LE(0)).toBe(6);
+            expect((await model.log('audio')).text).toContain('speech jarvis: Hello.');
+            expect((await model.list()).voice).toEqual({ stt: null, tts: 'audio/tts' });
+        });
+
+        it('speaks with another model and a voice from the library, sent inline', async () => {
+            const port = await freePort();
+            writeEngines([fake('audio', port, ['--need-voice'])], { voice: { tts: 'audio/none', ttsOptions: { voice: 'jarvis' } } });
+            const model = newModel();
+            await model.start();
+            await model.startEngine('audio');
+            pids.push((await until(model, 'audio', 'running')).pid!);
+            await model.speak('Hello.', new AbortController().signal, { model: 'audio/tts', voice: { name: 'zoe', wav: Buffer.from('RIFF1234'), transcript: 'I am Zoe.' } });
+            // The fake is a llama.cpp engine: the voice goes as speaker_ref_b64.
+            expect((await model.log('audio')).text).toContain('speech spk(8):I am Zoe.: Hello.');
+        });
+
+        it('says why it cannot speak: no voice model, or the engine refused', async () => {
+            const port = await freePort();
+            writeEngines([fake('audio', port, ['--need-voice'])], { voice: { tts: 'audio/tts' } });
+            const model = newModel();
+            await model.start();
+            expect(await keyOf(model.speak('Hi.', new AbortController().signal))).toBe('api.engine.notRunning');
+            await model.startEngine('audio');
+            pids.push((await until(model, 'audio', 'running')).pid!);
+            try {
+                await model.speak('Hi.', new AbortController().signal);
+                expect.unreachable();
+            } catch (error) {
+                expect((error as AppError).key).toBe('api.engine.speechFailed');
+                expect((error as AppError).params).toEqual({ name: 'Fake audio', reason: 'Qwen3 base TTS requires voice clone reference audio' });
+            }
+
+            writeEngines([]);
+            const none = newModel();
+            await none.start();
+            expect(await keyOf(none.speak('Hi.', new AbortController().signal))).toBe('api.engine.noVoice');
+        });
+
         it('gives up on an engine that goes quiet', async () => {
             const model = await running(['--reply', 'a b', '--chat-delay', '1000'], { chatIdleMs: 200 });
             expect(await keyOf(collect(model, 'llama/fake-model'))).toBe('api.engine.noAnswer');

@@ -485,8 +485,20 @@ export interface ConversationSummary {
     preview: string;
 }
 
-/** Body of `POST /assistant/conversation/:id/message`. */
+/** Body of `POST /assistant/conversation/:id/message`: the message, and whether to speak the reply. */
 export interface ConversationMessageCreate {
+    text: string;
+    speak?: boolean;
+}
+
+/** A spoken sentence of a reply: 16-bit little-endian PCM, base64. */
+export interface ReplyAudio {
+    /** 0, 1, 2…: the order to play them in. */
+    seq: number;
+    rate: number;
+    channels: number;
+    pcm: string;
+    /** What it says. */
     text: string;
 }
 
@@ -510,6 +522,10 @@ export interface ReplyHandlers {
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta?(text: string): void;
+    /** A sentence spoken, when the reply is spoken. */
+    audio?(audio: ReplyAudio): void;
+    /** Speaking failed (once); the text goes on. */
+    audioError?(error: ApiError): void;
 }
 
 /**
@@ -593,6 +609,8 @@ export interface EngineListView {
     file: string;
     issues: EngineFileIssue[];
     defaultModel: string | null;
+    /** The speech models (`ai.voice`); null when not set. */
+    voice: { stt: string | null; tts: string | null };
     engines: EngineView[];
 }
 
@@ -735,4 +753,53 @@ export interface AudioImported {
     models: AudioModel[];
     /** What was left out or changed on the way in. */
     warnings: string[];
+}
+
+// The voices Jarvis speaks with (docs/voices.md).
+
+/** One voice of the library: a recording and what it says. */
+export interface VoiceInfo {
+    name: string;
+    transcript: string;
+    /** The recording's size in bytes, and its length in seconds. */
+    bytes: number;
+    seconds: number;
+    rate: number;
+    channels: number;
+}
+
+/** `GET /ai/voice`: the library, and what speaks. */
+export interface VoiceListView {
+    /** The folder the voices are in, on the server. */
+    dir: string;
+    voices: VoiceInfo[];
+    /** The speech model chosen; null: the default. */
+    model: string | null;
+    /** The default speech model (`ai.voice.tts`); null when none is set. */
+    defaultModel: string | null;
+    /** The voice chosen; null: none from the library (the engine's own). */
+    voice: string | null;
+    /** How fast Jarvis speaks: 1 as the model speaks, 1.2 a fifth faster (0.5 to 2). */
+    speed: number;
+}
+
+/** Body of `POST /ai/voice`: the name, what the recording says, and the recording (a 16-bit PCM WAV, base64, up to 5 MB). */
+export interface VoiceCreate {
+    name: string;
+    transcript: string;
+    audio: string;
+}
+
+/** Body of `PUT /ai/voice/choice`: any of them; null goes back to the default. */
+export interface VoiceChoiceUpdate {
+    model?: string | null;
+    voice?: string | null;
+    speed?: number;
+}
+
+/** `POST /ai/voice/speak`: the words said, as 16-bit little-endian PCM, base64. */
+export interface VoiceSpoken {
+    rate: number;
+    channels: number;
+    pcm: string;
 }

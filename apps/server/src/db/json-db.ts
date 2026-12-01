@@ -12,6 +12,7 @@ import {
     LlamaPresetStoredSchema,
     SessionSchema,
     UserSchema,
+    VoiceChoiceSchema,
     summarizeConversation,
     type Agent,
     type Conversation,
@@ -25,7 +26,8 @@ import {
     normalizePreset,
     type Id,
     type Session,
-    type User
+    type User,
+    type VoiceChoice
 } from '../types/index.ts';
 import { JsonFile } from './json-file.ts';
 
@@ -44,10 +46,18 @@ const DbDataSchema = z.object({
     keys: z.array(CryptoKeySchema),
     /** The sign-ins that haven't expired. Absent in a file from before sessions were kept. */
     sessions: z.array(SessionSchema).default([]),
-    /** The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md). */
+    /**
+     * The AI engines Jarvis started and that may still run, so a later start takes them back (docs/engines.md), their
+     * presets, and the speech model and voice chosen to speak with (docs/voices.md).
+     */
     ai: z
-        .object({ engines: z.array(EngineRunSchema), presets: z.array(LlamaPresetStoredSchema).default([]), audioPresets: z.array(AudioPresetSchema).default([]) })
-        .default({ engines: [], presets: [], audioPresets: [] }),
+        .object({
+            engines: z.array(EngineRunSchema),
+            presets: z.array(LlamaPresetStoredSchema).default([]),
+            audioPresets: z.array(AudioPresetSchema).default([]),
+            voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1 })
+        })
+        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } }),
     /** The assistant's agents and the instructions they share (docs/agents.md). `sharedPrompt` is null until first set. */
     assistant: z.object({ agents: z.array(AgentSchema), sharedPrompt: z.string().nullable() }).default({ agents: [], sharedPrompt: null })
 });
@@ -57,7 +67,14 @@ type DbData = z.infer<typeof DbDataSchema>;
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
-    return { version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] }, assistant: { agents: [], sharedPrompt: null } };
+    return {
+        version: 1,
+        user: null,
+        keys: [],
+        sessions: [],
+        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } },
+        assistant: { agents: [], sharedPrompt: null }
+    };
 }
 
 /** A deep copy, so what goes in or comes out of the database can't be changed from outside it. Keeps `Date`s. */
@@ -254,6 +271,16 @@ export class JsonDB {
             /** Saves an engine's audio models, replacing the ones it had. */
             replaceOne: async (preset: AudioPreset): Promise<void> => {
                 await this.update((data) => void (data.ai.audioPresets = [...data.ai.audioPresets.filter((item) => item.engine !== preset.engine), copy(preset)]));
+            }
+        },
+
+        /** The speech model, voice and speed chosen to speak with (docs/voices.md); nulls and 1 until chosen. */
+        voiceChoice: {
+            get: async (): Promise<VoiceChoice> => copy(this.current.ai.voiceChoice),
+            set: async (choice: VoiceChoice): Promise<void> => {
+                const now = this.current.ai.voiceChoice;
+                if (now.model === choice.model && now.voice === choice.voice && now.speed === choice.speed) return;
+                await this.update((data) => void (data.ai.voiceChoice = { model: choice.model, voice: choice.voice, speed: choice.speed }));
             }
         }
     };

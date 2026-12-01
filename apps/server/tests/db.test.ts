@@ -52,7 +52,14 @@ const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('the file', () => {
     it('is created, with nothing in it, when there is none', () => {
-        expect(onDisk()).toEqual({ version: 1, user: null, keys: [], sessions: [], ai: { engines: [], presets: [], audioPresets: [] }, assistant: { agents: [], sharedPrompt: null } });
+        expect(onDisk()).toEqual({
+            version: 1,
+            user: null,
+            keys: [],
+            sessions: [],
+            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1 } },
+            assistant: { agents: [], sharedPrompt: null }
+        });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
 
@@ -192,6 +199,32 @@ describe('auth.session', () => {
         await db.disconnect();
         db = await open();
         expect((await db.auth.session.findAll()).map((s) => s._id)).toEqual([1]);
+    });
+});
+
+describe('ai.voiceChoice', () => {
+    it('reads a choice saved before the speed existed as speed 1', async () => {
+        await db.ai.voiceChoice.set({ model: null, voice: 'zoe', speed: 1 });
+        await db.disconnect();
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        data.ai.voiceChoice = { model: null, voice: 'zoe' };
+        fs.writeFileSync(file, JSON.stringify(data));
+        const reopened = await open();
+        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1 });
+        await reopened.disconnect();
+        db = await open();
+    });
+
+    it('starts empty, is set, survives a reopen, and is not written when unchanged', async () => {
+        expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: null, speed: 1 });
+        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        const before = fs.statSync(file).mtimeMs;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        expect(fs.statSync(file).mtimeMs).toBe(before);
+        const reopened = await open();
+        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2 });
+        await reopened.disconnect();
     });
 });
 

@@ -47,11 +47,17 @@ async function startEngine(options: string[] = []): Promise<string> {
 }
 
 /** A server whose default model is on the fake engine (or with no engine: no model). */
-async function setup(options: { engine?: string[] | false } = {}): Promise<void> {
+async function setup(options: { engine?: string[] | false; voice?: Record<string, unknown> } = {}): Promise<void> {
     const ai =
         options.engine === false
             ? {}
-            : { ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url: await startEngine(options.engine ?? ['--reply', 'Hello there.']) }] } };
+            : {
+                  ai: {
+                      defaultModel: 'fake/fake-model',
+                      ...(options.voice ? { voice: options.voice } : {}),
+                      engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url: await startEngine(options.engine ?? ['--reply', 'Hello there.']) }]
+                  }
+              };
     t = await startTestServer(ai);
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
     const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
@@ -161,6 +167,55 @@ describe('/assistant/conversation', () => {
         const missing = await call(`/${_id}`, { method: 'PUT', body: { agent: 1 } });
         expect(missing.status).toBe(404);
         expect(((await missing.json()) as { key: string }).key).toBe('api.agent.notFound');
+    });
+
+    it('speaks a reply when asked: an audio event per sentence, then done', async () => {
+        await setup({ engine: ['--reply', 'Hello there. How are you?', '--need-voice'], voice: { tts: 'fake/tts', ttsOptions: { voice: 'jarvis' } } });
+        const spoken = await events(await call('', { method: 'POST', body: { text: 'Hi', speak: true } }));
+        expect(spoken.map((item) => item.event)).toEqual(['message', 'delta', 'delta', 'delta', 'delta', 'delta', 'audio', 'audio', 'done']);
+        expect(spoken.filter((item) => item.event === 'audio').map((item) => item.data)).toEqual([
+            { seq: 0, rate: 24000, channels: 1, pcm: expect.any(String), text: 'Hello there.' },
+            { seq: 1, rate: 24000, channels: 1, pcm: expect.any(String), text: 'How are you?' }
+        ]);
+        expect(Buffer.from(spoken[6]!.data.pcm as string, 'base64').length).toBe('Hello there.'.length * 2);
+    });
+
+    it('says once that speaking failed, and goes on in text', async () => {
+        await setup({ engine: ['--reply', 'One. Two.', '--need-voice'], voice: { tts: 'fake/tts' } });
+        const spoken = await events(await call('', { method: 'POST', body: { text: 'Hi', speak: true } }));
+        const failed = spoken.filter((item) => item.event === 'audio-error');
+        expect(failed).toEqual([
+            { event: 'audio-error', data: expect.objectContaining({ key: 'api.engine.speechFailed', params: { name: 'Fake', reason: 'Qwen3 base TTS requires voice clone reference audio' } }) }
+        ]);
+        expect(spoken.at(-1)).toEqual({ event: 'done', data: { message: expect.objectContaining({ text: 'One. Two.' }) } });
+    });
+
+    it('says a saved reply again on its play button: audio events, then done', async () => {
+        await setup({ engine: ['--reply', 'Hello there. How are you?', '--need-voice'], voice: { tts: 'fake/tts', ttsOptions: { voice: 'jarvis' } } });
+        const created = await events(await call('', { method: 'POST', body: { text: 'Hi' } }));
+        const _id = created[0]!.data.conversationId as number;
+        const reply = created.at(-1)!.data.message as { _id: number };
+        const spoken = await events(await call(`/${_id}/message/${reply._id}/speak`, { method: 'POST' }));
+        expect(spoken).toEqual([
+            { event: 'audio', data: { seq: 0, rate: 24000, channels: 1, pcm: expect.any(String), text: 'Hello there.' } },
+            { event: 'audio', data: { seq: 1, rate: 24000, channels: 1, pcm: expect.any(String), text: 'How are you?' } },
+            { event: 'done', data: { message: null } }
+        ]);
+
+        // Not a reply: a JSON error before any stream.
+        const user = created[0]!.data.message as { _id: number };
+        const wrong = await call(`/${_id}/message/${user._id}/speak`, { method: 'POST' });
+        expect(wrong.status).toBe(404);
+        expect(((await wrong.json()) as { key: string }).key).toBe('api.conversation.messageNotFound');
+        expect((await call(`/${_id}/message/${reply._id}/speak`, { method: 'POST', token: false })).status).toBe(401);
+    });
+
+    it('ends a replay with the error when the engine cannot speak', async () => {
+        await setup({ engine: ['--reply', 'One. Two.', '--need-voice'], voice: { tts: 'fake/tts' } });
+        const created = await events(await call('', { method: 'POST', body: { text: 'Hi' } }));
+        const reply = created.at(-1)!.data.message as { _id: number };
+        const spoken = await events(await call(`/${created[0]!.data.conversationId as number}/message/${reply._id}/speak`, { method: 'POST' }));
+        expect(spoken).toEqual([{ event: 'error', data: expect.objectContaining({ key: 'api.engine.speechFailed' }) }]);
     });
 
     it('keeps the message when there is no model to reply, and retries it once there is', async () => {

@@ -77,6 +77,8 @@ export class Server {
         this.express.use(cookieParser());
         // The config editor sends the whole file: up to MAX_CONFIG_TEXT characters, escaped. Before the global parser.
         this.express.use('/api/v1/system/config', express.json({ limit: '512kb' }));
+        // A new voice carries its recording (up to 5 MB) as base64.
+        this.express.use('/api/v1/ai/voice', express.json({ limit: '8mb' }));
         this.express.use(express.json());
 
         // Add the routes.
@@ -130,6 +132,7 @@ export class Server {
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
         await this.model.engine.start();
+        await this.model.voice.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -164,6 +167,7 @@ export class Server {
         await this.closeHttpServer();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
+        this.model.voice.stop();
         await this.model.engine.stop();
         this.model.conversation.stop();
         this.model.agent.stop();

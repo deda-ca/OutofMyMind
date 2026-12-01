@@ -236,6 +236,8 @@ export interface EngineListView {
     file: string;
     issues: EngineFileIssue[];
     defaultModel: string | null;
+    /** The speech models (`ai.voice`): null when not set. */
+    voice: { stt: string | null; tts: string | null };
     engines: EngineView[];
 }
 

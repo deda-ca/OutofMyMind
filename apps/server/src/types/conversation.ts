@@ -116,10 +116,15 @@ export function summarizeConversation(conversation: Conversation): ConversationS
 
 // Request bodies.
 
-/** Sending to a conversation: the message. */
-export const ConversationMessageCreateSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX) });
+/** Sending to a conversation: the message, and whether to speak the reply. */
+export const ConversationMessageCreateSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX), speak: z.boolean().optional() });
 
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
+
+/** Asking again for a reply: whether to speak it. The body may be empty. */
+export const ConversationRetrySchema = z.object({ speak: z.boolean().optional() });
+
+export type ConversationRetry = z.infer<typeof ConversationRetrySchema>;
 
 /** Creating a conversation: its first message, and the agent and model to reply with (absent: the defaults). */
 export const ConversationCreateSchema = ConversationMessageCreateSchema.extend({ model: ModelRefSchema.optional(), agent: IdSchema.optional() });

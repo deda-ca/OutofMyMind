@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../../src/db/index.ts';
-import { ConversationModel, EchoResponder, EngineResponder, type ConversationResponder, type ReplyEvents, type ReplyPiece } from '../../src/models/conversation.ts';
+import { ConversationModel, EchoResponder, EngineResponder, type ConversationResponder, type ReplyAudio, type ReplyEvents, type ReplyPiece, type Speaker } from '../../src/models/conversation.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
 import type { Agent, Conversation } from '../../src/types/index.ts';
 
@@ -354,5 +354,149 @@ describe('ConversationModel', () => {
         await conversations.delete(_id);
         expect(await conversations.list()).toEqual([]);
         expect(await key(conversations.get(_id))).toBe('404 api.conversation.notFound');
+    });
+});
+
+describe('speaking a reply', () => {
+    /** A speaker that records what it says; it can fail on a sentence, or wait for `release` before each one. */
+    class FakeSpeaker implements Speaker {
+        said: string[] = [];
+        failOn: string | null = null;
+        gate: Promise<void> | null = null;
+        async speak(text: string, signal: AbortSignal) {
+            if (this.gate) await this.gate;
+            if (signal.aborted) throw new Error('aborted');
+            if (text === this.failOn) throw new AppError(StatusCode.BadGateway, 'api.engine.speechFailed', { params: { name: 'Audio', reason: 'no voice' } });
+            this.said.push(text);
+            return { rate: 24000, channels: 1, pcm: Buffer.from(text) };
+        }
+    }
+
+    const speaking = (speaker: Speaker, pieces: ReplyPiece[]) => {
+        const responder = new ScriptedResponder();
+        responder.pieces = pieces;
+        return new ConversationModel({ logger: createLogger({ console: false }), db, responder, speaker });
+    };
+
+    /** Events that record deltas, audio and audio errors, in the order they came. */
+    function listener() {
+        const seen: string[] = [];
+        const audio: ReplyAudio[] = [];
+        const events: ReplyEvents = {
+            delta: (text) => seen.push(`delta ${text}`),
+            audio: (chunk) => {
+                audio.push(chunk);
+                seen.push(`audio ${chunk.seq} ${chunk.text}`);
+            },
+            audioError: (error) => seen.push(`audio-error ${error.key}`)
+        };
+        return { seen, audio, events };
+    }
+
+    it('speaks each sentence once it is written, in order, before the reply ends', async () => {
+        const speaker = new FakeSpeaker();
+        const conversations = speaking(speaker, [{ text: 'Hello there. How ' }, { text: 'are you?\n- **milk**\n' }, { text: 'Bye' }]);
+        const { seen, audio, events } = listener();
+        const end = await conversations.create({ text: 'Hi', speak: true }, events, signal());
+        expect(speaker.said).toEqual(['Hello there.', 'How are you?', 'milk', 'Bye']);
+        expect(audio.map((chunk) => [chunk.seq, chunk.rate, chunk.channels, Buffer.from(chunk.pcm, 'base64').toString()])).toEqual([
+            [0, 24000, 1, 'Hello there.'],
+            [1, 24000, 1, 'How are you?'],
+            [2, 24000, 1, 'milk'],
+            [3, 24000, 1, 'Bye']
+        ]);
+        // The text never waits for the voice: the first sentence's audio follows its text.
+        expect(seen.indexOf('audio 0 Hello there.')).toBeGreaterThan(seen.indexOf('delta Hello there. How '));
+        expect(end.message).toMatchObject({ text: 'Hello there. How are you?\n- **milk**\nBye' });
+        expect(end.message!.stopped).toBeUndefined();
+    });
+
+    it('speaks only when asked', async () => {
+        const speaker = new FakeSpeaker();
+        const { audio, events } = listener();
+        await speaking(speaker, [{ text: 'Hello there.' }]).create({ text: 'Hi' }, events, signal());
+        expect(audio).toEqual([]);
+        expect(speaker.said).toEqual([]);
+    });
+
+    it('goes on in text when speaking fails, and says so once', async () => {
+        const speaker = new FakeSpeaker();
+        speaker.failOn = 'One.';
+        const { seen, events } = listener();
+        const end = await speaking(speaker, [{ text: 'One. Two. Three.' }]).create({ text: 'Hi', speak: true }, events, signal());
+        expect(seen.filter((line) => line.startsWith('audio'))).toEqual(['audio-error api.engine.speechFailed']);
+        expect(end.error).toBeUndefined();
+        expect(end.message).toMatchObject({ text: 'One. Two. Three.' });
+    });
+
+    it('stops speaking on Stop; a reply already written is not marked stopped', async () => {
+        const speaker = new FakeSpeaker();
+        let release!: () => void;
+        const conversations = speaking(speaker, [{ text: 'One. Two. Three.' }]);
+        const { _id } = await conversations.create({ text: 'First' }, listener().events, signal());
+        speaker.gate = new Promise((resolve) => (release = resolve));
+        const { audio, events } = listener();
+        const sending = conversations.send(_id, { text: 'Again', speak: true }, events, signal());
+        // Let the text finish and the first sentence wait in the speaker, then stop.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(conversations.stopReply(_id)).toBe(true);
+        release();
+        const end = await sending;
+        expect(audio).toEqual([]);
+        expect(speaker.said).toEqual([]);
+        expect(end.message).toMatchObject({ text: 'One. Two. Three.' });
+        expect(end.message!.stopped).toBeUndefined();
+    });
+
+    it('says a saved reply again, sentence by sentence (the play button)', async () => {
+        const speaker = new FakeSpeaker();
+        const conversations = speaking(speaker, [{ text: 'Hello there. How are you?' }]);
+        const { _id, message } = await conversations.create({ text: 'Hi' }, listener().events, signal());
+        const { audio, events } = listener();
+        expect(await conversations.speakMessage(_id, message!._id, events, signal())).toEqual({});
+        expect(audio.map((chunk) => [chunk.seq, chunk.text])).toEqual([
+            [0, 'Hello there.'],
+            [1, 'How are you?']
+        ]);
+        const user = (await conversations.get(_id)).messages[0]!;
+        await expect(conversations.speakMessage(_id, user._id, events, signal())).rejects.toMatchObject({ key: 'api.conversation.messageNotFound' });
+        await expect(conversations.speakMessage(_id + 1, message!._id, events, signal())).rejects.toMatchObject({ key: 'api.conversation.notFound' });
+        await expect(model().speakMessage(_id, message!._id, events, signal())).rejects.toMatchObject({ key: 'api.engine.noVoice' });
+    });
+
+    it('ends a replay with the error when speaking fails, and stops when aborted', async () => {
+        const speaker = new FakeSpeaker();
+        const conversations = speaking(speaker, [{ text: 'One. Two. Three.' }]);
+        const { _id, message } = await conversations.create({ text: 'Hi' }, listener().events, signal());
+        speaker.failOn = 'Two.';
+        const { audio, events } = listener();
+        const end = await conversations.speakMessage(_id, message!._id, events, signal());
+        expect(end.error?.key).toBe('api.engine.speechFailed');
+        expect(audio.map((chunk) => chunk.text)).toEqual(['One.']);
+
+        speaker.failOn = null;
+        const controller = new AbortController();
+        const later = listener();
+        let release!: () => void;
+        speaker.gate = new Promise((resolve) => (release = resolve));
+        const replay = conversations.speakMessage(_id, message!._id, later.events, controller.signal);
+        controller.abort();
+        release();
+        expect(await replay).toEqual({});
+        expect(later.audio).toEqual([]);
+    });
+
+    it('speaks a retried reply when asked', async () => {
+        const speaker = new FakeSpeaker();
+        const responder = new ScriptedResponder();
+        responder.pieces = [];
+        responder.failWith = new Error('down');
+        const conversations = new ConversationModel({ logger: createLogger({ console: false }), db, responder, speaker });
+        const { _id } = await conversations.create({ text: 'Hi', speak: true }, listener().events, signal());
+        responder.failWith = null;
+        responder.pieces = [{ text: 'Back now.' }];
+        const { audio, events } = listener();
+        await conversations.retry(_id, events, signal(), { speak: true });
+        expect(audio.map((chunk) => chunk.text)).toEqual(['Back now.']);
     });
 });

@@ -10,3 +10,4 @@ export * from './conversation.ts';
 export * from './agent.ts';
 export * from './engine.ts';
 export * from './audio.ts';
+export * from './voice.ts';

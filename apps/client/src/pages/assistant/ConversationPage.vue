@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Id } from '@jarvis/api';
 import { api } from '../../api/index.ts';
@@ -11,8 +11,9 @@ import { t } from '../../i18n/index.ts';
 import ConversationList from './ConversationList.vue';
 import ConversationTranscript from './ConversationTranscript.vue';
 import ContextMeter from './ContextMeter.vue';
+import { SpeechPlayer } from './common/speech-player.ts';
 import { STATUS_LABELS } from '../ai/common/engine.ts';
-import { createConversationStore, type ModelGroup } from './common/conversation.ts';
+import { createConversationStore, speedChoices, speedLabel, type ModelGroup } from './common/conversation.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
 
 /**
@@ -22,15 +23,95 @@ import { contextUse, conversationLabel, modelName } from './common/conversation-
  */
 const route = useRoute();
 const router = useRouter();
-const store = createConversationStore(api.conversation, api.engine, api.agent);
+// Spoken replies play here, sentence by sentence, as they arrive.
+const player = new SpeechPlayer();
+const playing = player.playing;
+onUnmounted(() => player.close());
+const store = createConversationStore(api.conversation, api.engine, api.agent, { audio: (audio) => player.play(audio) }, api.voice);
 const state = store.state;
 
+// The speaker button: replies are spoken, or not. Remembered in this browser.
+const SPEAK_KEY = 'jarvis.speak';
+try {
+    state.speak = localStorage.getItem(SPEAK_KEY) !== 'off';
+} catch {
+    // Storage refused (private browsing): spoken, as by default.
+}
+
+function toggleSpeak(): void {
+    state.speak = !state.speak;
+    if (!state.speak) stopReplay();
+    if (!state.speak) player.stop();
+    try {
+        localStorage.setItem(SPEAK_KEY, state.speak ? 'on' : 'off');
+    } catch {
+        // The choice still applies on this page.
+    }
+}
+
+/** Stop: the reply being written, and what is being said. */
+function stopAll(): void {
+    stopReplay();
+    player.stop();
+    if (state.sending) void store.stop();
+}
+
+// A reply said again (its play button). It counts as being said until its sound ends, after the last of it arrived.
+const replayingId = ref<Id | null>(null);
+
+async function play(id: Id): Promise<void> {
+    if (replayingId.value === id) return stopReplay();
+    // A click: the moment the browser lets sound start. Whatever was being said stops.
+    player.stop();
+    player.unlock();
+    replayingId.value = id;
+    await store.replay(id);
+    if (replayingId.value === id && !playing.value) replayingId.value = null;
+}
+
+function stopReplay(): void {
+    store.stopReplay();
+    player.stop();
+    replayingId.value = null;
+}
+
+watch(playing, (now) => {
+    if (!now && state.replaying === null) replayingId.value = null;
+});
+
+// The speech pickers: the voice, and the model that speaks (which engine does the talking).
+const ttsListed = computed(() => state.ttsModels.some((group) => group.models.some((model) => model.ref === state.ttsChoice)));
+const ttsCount = computed(() => state.ttsModels.reduce((count, group) => count + group.models.length, 0));
+
+function chooseVoice(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    void store.chooseVoice(value === '' ? null : value);
+}
+
+function chooseSpeed(event: Event): void {
+    void store.chooseSpeed(Number((event.target as HTMLSelectElement).value));
+}
+
+function chooseTts(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    void store.chooseTts(value === '' ? null : value);
+}
+
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
-watch(routeId, (id) => void store.open(id), { immediate: true });
+watch(
+    routeId,
+    (id) => {
+        player.stop();
+        replayingId.value = null;
+        void store.open(id);
+    },
+    { immediate: true }
+);
 onMounted(() => {
     void store.loadList();
     void store.loadModels();
     void store.loadAgents();
+    void store.loadVoices();
 });
 // After a reply, the engines' models may have loaded or swapped: read them again.
 watch(
@@ -103,6 +184,10 @@ async function send(): Promise<void> {
     const text = draft.value;
     if (!text.trim() || state.sending) return;
     draft.value = '';
+    // Send is a click or a key: the moment the browser allows sound to start. A reply still being said stops.
+    player.stop();
+    replayingId.value = null;
+    if (state.speak && state.voiceTts) player.unlock();
     await nextTick(fit);
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
     const result = await store.send(text, { onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
@@ -133,7 +218,7 @@ function onKeydown(event: KeyboardEvent): void {
             </template>
         </PageHeader>
 
-        <ConversationTranscript :store="store" />
+        <ConversationTranscript :store="store" :replaying-id="replayingId" @play="play" />
 
         <form class="pt-2 border-top" @submit.prevent="send">
             <div v-if="state.error" class="alert theme-danger py-2 mb-2" role="alert">{{ state.error }}</div>
@@ -151,12 +236,12 @@ function onKeydown(event: KeyboardEvent): void {
                     @keydown="onKeydown"
                 ></textarea>
                 <button
-                    v-if="state.sending"
+                    v-if="state.sending || playing"
                     type="button"
                     class="btn-outline theme-danger"
-                    :disabled="!state.conversation || state.stopping"
+                    :disabled="state.sending && (!state.conversation || state.stopping)"
                     :title="t('assistant.conversation.stopTitle')"
-                    @click="store.stop()"
+                    @click="stopAll"
                 >
                     <i class="fa-solid fa-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.stop') }}
                 </button>
@@ -196,6 +281,53 @@ function onKeydown(event: KeyboardEvent): void {
                     </optgroup>
                 </select>
                 <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
+                <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
+                <button
+                    v-if="state.voiceTts"
+                    type="button"
+                    class="btn-text btn-icon btn-sm"
+                    :aria-pressed="state.speak"
+                    :title="state.speak ? t('assistant.conversation.speakOn') : t('assistant.conversation.speakOff')"
+                    :aria-label="t('assistant.conversation.speakLabel')"
+                    @click="toggleSpeak"
+                >
+                    <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
+                </button>
+                <template v-if="state.speak && (state.voiceTts || ttsCount > 0)">
+                    <template v-if="state.voices.length > 0">
+                        <label for="conversation-voice" class="visually-hidden">{{ t('assistant.conversation.voiceLabel') }}</label>
+                        <select
+                            id="conversation-voice"
+                            class="form-control form-control-sm voice-picker"
+                            :value="state.voice ?? ''"
+                            :title="t('assistant.conversation.voiceTitle')"
+                            @change="chooseVoice"
+                        >
+                            <option value="">{{ t('assistant.conversation.voiceEngine') }}</option>
+                            <option v-for="voice in state.voices" :key="voice.name" :value="voice.name">{{ voice.name }}</option>
+                        </select>
+                    </template>
+                    <label for="conversation-speed" class="visually-hidden">{{ t('assistant.conversation.speedLabel') }}</label>
+                    <select id="conversation-speed" class="form-control form-control-sm voice-picker" :value="state.speed" :title="t('assistant.conversation.speedTitle')" @change="chooseSpeed">
+                        <option v-for="speed in speedChoices(state.speed)" :key="speed" :value="speed">{{ speedLabel(speed) }}</option>
+                    </select>
+                    <template v-if="ttsCount > 1 || (state.ttsChoice && !ttsListed)">
+                        <label for="conversation-tts" class="visually-hidden">{{ t('assistant.conversation.ttsLabel') }}</label>
+                        <select
+                            id="conversation-tts"
+                            class="form-control form-control-sm voice-picker"
+                            :value="state.ttsChoice ?? ''"
+                            :title="t('assistant.conversation.ttsTitle')"
+                            @change="chooseTts"
+                        >
+                            <option value="">{{ t('assistant.conversation.ttsDefault', { name: state.ttsDefault ?? '' }) }}</option>
+                            <option v-if="state.ttsChoice && !ttsListed" :value="state.ttsChoice">{{ state.ttsChoice }}</option>
+                            <optgroup v-for="group in state.ttsModels" :key="group.engine" :label="groupLabel(group)">
+                                <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
+                            </optgroup>
+                        </select>
+                    </template>
+                </template>
                 <ContextMeter v-if="context" :use="context" />
             </div>
         </form>
@@ -219,7 +351,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .model-picker,
-.agent-picker {
+.agent-picker,
+.voice-picker {
     width: auto;
     max-width: min(22rem, 100%);
 }

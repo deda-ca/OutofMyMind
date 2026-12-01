@@ -374,6 +374,8 @@ const DATA_PATHS = {
     backups: 'backups',
     /** The engines' output, one log file each (docs/engines.md). */
     engineLogs: 'logs/engines',
+    /** The voices Jarvis speaks with: a folder each, with the recording and its transcript (docs/voices.md). */
+    voices: 'voices',
     /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
     engineFiles: 'engines'
 } as const;
@@ -540,6 +542,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         dbFile: path.join(dataDir, DATA_PATHS.db),
         /** The conversations folder: one file per conversation. */
         conversationDir: path.join(dataDir, DATA_PATHS.conversations),
+        /** The voice library: a folder per voice (docs/voices.md). */
+        voiceDir: path.join(dataDir, DATA_PATHS.voices),
         auth: Object.freeze({
             keyEncryptionFile,
             keyEncryptionSecret: secret,

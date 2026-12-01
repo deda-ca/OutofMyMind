@@ -12,6 +12,7 @@ import { ConfigModel } from './config.ts';
 import { ConversationModel, EngineResponder } from './conversation.ts';
 import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
+import { VoiceModel } from './voice.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -24,6 +25,7 @@ export * from './config.ts';
 export * from './conversation.ts';
 export * from './engine.ts';
 export * from './agent.ts';
+export * from './voice.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -46,6 +48,8 @@ export interface Model {
     agent: AgentModel;
     /** The AI engines: the engines file, starting and stopping them, their models and logs (docs/engines.md). */
     engine: EngineModel;
+    /** The voices Jarvis speaks with, and the speech model and voice chosen (docs/voices.md). */
+    voice: VoiceModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -56,6 +60,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Built first: the config model tells it when the config file is saved.
     const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName });
+    // Every sentence is spoken through it, with the chosen model and voice.
+    const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -73,8 +79,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config'), onSaved: () => void engine.reload() }),
         // Replies come from the conversation's agent and model (or the defaults), on its engine.
-        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EngineResponder(engine, agent), checkAgent: (id) => agent.get(id) }),
+        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EngineResponder(engine, agent), checkAgent: (id) => agent.get(id), speaker: voice }),
         agent,
-        engine
+        engine,
+        voice
     };
 }

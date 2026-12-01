@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import type { Id } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
 import { t } from '../../i18n/index.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
@@ -8,11 +9,16 @@ import type { ConversationStore, ShownMessage } from './common/conversation.ts';
 /**
  * The open conversation's messages: the user's on the right in a bubble, Jarvis's on the left at full width, both as
  * Markdown, with a time divider before each group. Under each reply, how it went: the model, the tokens it wrote, its
- * speed and how long it took. It stays at the bottom while the person is there; scrolled up, a "Latest" button brings
+ * speed and how long it took, and a play button that says it aloud (when there is a voice). It stays at the bottom while the person is there; scrolled up, a "Latest" button brings
  * them back. Below the last message: the reply as it is written ("thinking" before its first word), or why there is
  * none, with Retry.
  */
-const props = defineProps<{ store: ConversationStore }>();
+const props = defineProps<{
+    store: ConversationStore;
+    /** The reply being said again: its play button is a stop button. */
+    replayingId: Id | null;
+}>();
+const emit = defineEmits<{ play: [id: Id] }>();
 
 const state = computed(() => props.store.state);
 const scroller = useTemplateRef<HTMLDivElement>('scroller');
@@ -82,6 +88,18 @@ function statsTitle(message: ShownMessage): string {
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                     <MarkdownText :text="message.text" />
                     <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
+                        <button
+                            v-if="state.voiceTts"
+                            type="button"
+                            class="btn-text btn-icon btn-sm play-button"
+                            :class="{ 'fg-primary': replayingId === message._id }"
+                            :title="replayingId === message._id ? t('assistant.conversation.playStop') : t('assistant.conversation.playTitle')"
+                            :aria-label="replayingId === message._id ? t('assistant.conversation.playStop') : t('assistant.conversation.play')"
+                            :aria-pressed="replayingId === message._id"
+                            @click="emit('play', message._id)"
+                        >
+                            <i class="fa-solid" :class="replayingId === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                        </button>
                         <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
                         <span v-if="message.agent"
                             ><span v-if="message.agent.icon" class="me-1" aria-hidden="true">{{ message.agent.icon }}</span
@@ -124,6 +142,10 @@ function statsTitle(message: ShownMessage): string {
 
 .user-bubble.is-pending {
     opacity: 0.6;
+}
+
+.play-button {
+    margin: -0.25rem 0;
 }
 
 .latest-button {

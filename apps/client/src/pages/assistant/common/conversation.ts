@@ -1,5 +1,20 @@
 import { reactive } from 'vue';
-import type { Agent, ApiClient, Conversation, ConversationMessage, ConversationSummary, EngineListView, EngineModelInfo, EngineStatus, Id, ReplyEnd, ReplyHandlers } from '@jarvis/api';
+import type {
+    Agent,
+    ApiClient,
+    Conversation,
+    ConversationMessage,
+    ConversationSummary,
+    EngineListView,
+    EngineModelInfo,
+    EngineStatus,
+    Id,
+    ModelTask,
+    ReplyAudio,
+    ReplyEnd,
+    ReplyHandlers,
+    VoiceInfo
+} from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { sortSummaries } from './conversation-format.ts';
 
@@ -14,6 +29,22 @@ export type ModelApi = Pick<ApiClient['engine'], 'list'>;
 
 /** The agent call the agent picker makes: `api.agent.list`. */
 export type AgentApi = Pick<ApiClient['agent'], 'list'>;
+
+/** The speeds the pickers offer: 1 is as the model speaks. */
+export const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2];
+
+/** The speeds to offer: `SPEEDS`, with `current` among them when it is another (set elsewhere). */
+export function speedChoices(current: number): number[] {
+    return SPEEDS.includes(current) ? SPEEDS : [...SPEEDS, current].sort((a, b) => a - b);
+}
+
+/** "1.2×". */
+export function speedLabel(speed: number): string {
+    return `${speed}×`;
+}
+
+/** The voice calls the voice pickers make: `api.voice.list` and `choose`. */
+export type VoiceApi = Pick<ApiClient['voice'], 'list' | 'choose'>;
 
 /** A message on screen: saved, or `pending` (sent, not yet confirmed by the server). */
 export interface ShownMessage extends ConversationMessage {
@@ -38,14 +69,14 @@ export interface ModelGroup {
     models: ModelChoice[];
 }
 
-/** The chat models of every engine, by engine, for a picker. Engines that list none are left out. */
-export function modelGroups(view: EngineListView): ModelGroup[] {
+/** The models of every engine that do `task` (chat, or speaking: `tts`), by engine, for a picker. Engines that list none are left out. */
+export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): ModelGroup[] {
     return view.engines
         .map((engine) => ({
             engine: engine.id,
             name: engine.name,
             status: engine.status,
-            models: engine.models.filter((model) => model.task === 'chat' && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state }))
+            models: engine.models.filter((model) => model.task === task && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state }))
         }))
         .filter((group) => group.models.length > 0);
 }
@@ -62,10 +93,15 @@ export interface SendOptions {
     onCreated?(id: Id): void;
 }
 
+/** What the page does with a spoken reply's audio: play it. */
+export interface ConversationHooks {
+    audio?(audio: ReplyAudio): void;
+}
+
 export type ConversationStore = ReturnType<typeof createConversationStore>;
 
 /** One screen's state. Made by the page when it opens, so leaving the page leaves nothing behind. */
-export function createConversationStore(api: ConversationApi, engines?: ModelApi, agentApi?: AgentApi) {
+export function createConversationStore(api: ConversationApi, engines?: ModelApi, agentApi?: AgentApi, hooks: ConversationHooks = {}, voiceApi?: VoiceApi) {
     const state = reactive({
         /** The list, pinned first. */
         list: [] as ConversationSummary[],
@@ -93,7 +129,25 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         /** The agents, the built-in one first. */
         agents: [] as Agent[],
         /** The agent picked for a new conversation; null: the default agent. */
-        newAgent: null as Id | null
+        newAgent: null as Id | null,
+        /** Replies are spoken (the speaker button), when there is a voice model. */
+        speak: true,
+        /** The text-to-speech model that speaks: the one chosen, else `ai.voice.tts`; null: none, so nothing is spoken and the speaker button is hidden. */
+        voiceTts: null as string | null,
+        /** The default text-to-speech model (`ai.voice.tts`), and the one chosen instead (null: the default). */
+        ttsDefault: null as string | null,
+        ttsChoice: null as string | null,
+        /** The text-to-speech models, by engine, for the speech model picker. */
+        ttsModels: [] as ModelGroup[],
+        /** The voice library, and the voice chosen (null: the engine's own). */
+        voices: [] as VoiceInfo[],
+        voice: null as string | null,
+        /** How fast Jarvis speaks: 1 as the model speaks. */
+        speed: 1,
+        /** Speaking the last reply failed: why. */
+        speechError: '',
+        /** The reply being said again (its play button), while its audio streams in; null: none. */
+        replaying: null as Id | null
     });
 
     /** Bumped each time another conversation is opened, so an answer for the one before is ignored. */
@@ -102,6 +156,13 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     let pendingId = -1;
     /** Bumped by each send or retry, and by opening another conversation: only the latest reply settles the screen. */
     let replyToken = 0;
+    /** Stops the reply being said again. */
+    let replayController: AbortController | null = null;
+
+    /** The model that speaks: the one chosen, else the default. */
+    function refreshTts(): void {
+        state.voiceTts = state.ttsChoice ?? state.ttsDefault;
+    }
 
     function setConversation(conversation: Conversation | null): void {
         if (conversation) {
@@ -129,11 +190,116 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         try {
             const view = await engines.list();
             state.defaultModel = view.defaultModel;
+            state.ttsDefault = view.voice?.tts ?? null;
+            refreshTts();
             state.models = modelGroups(view);
+            state.ttsModels = modelGroups(view, 'tts');
             state.modelsError = '';
         } catch (error) {
             state.modelsError = errorMessage(error);
         }
+    }
+
+    /** The voices, and the speech model and voice chosen, for their pickers. */
+    async function loadVoices(): Promise<void> {
+        if (!voiceApi) return;
+        try {
+            const view = await voiceApi.list();
+            state.voices = view.voices;
+            state.voice = view.voice;
+            state.speed = view.speed;
+            state.ttsChoice = view.model;
+            state.ttsDefault = view.defaultModel;
+            refreshTts();
+        } catch (error) {
+            state.speechError = errorMessage(error);
+        }
+    }
+
+    /** Chooses the voice (null: the engine's own), for every reply from now on, on every device. */
+    async function chooseVoice(name: string | null): Promise<void> {
+        if (!voiceApi) return;
+        const before = state.voice;
+        state.voice = name;
+        try {
+            await voiceApi.choose({ voice: name });
+            state.speechError = '';
+        } catch (error) {
+            state.voice = before;
+            state.speechError = errorMessage(error);
+        }
+    }
+
+    /** Chooses how fast Jarvis speaks, for every reply from now on. */
+    async function chooseSpeed(speed: number): Promise<void> {
+        if (!voiceApi) return;
+        const before = state.speed;
+        state.speed = speed;
+        try {
+            await voiceApi.choose({ speed });
+            state.speechError = '';
+        } catch (error) {
+            state.speed = before;
+            state.speechError = errorMessage(error);
+        }
+    }
+
+    /** Chooses the model that speaks (null: the default), for every reply from now on. */
+    async function chooseTts(ref: string | null): Promise<void> {
+        if (!voiceApi) return;
+        const before = state.ttsChoice;
+        state.ttsChoice = ref;
+        refreshTts();
+        try {
+            await voiceApi.choose({ model: ref });
+            state.speechError = '';
+        } catch (error) {
+            state.ttsChoice = before;
+            refreshTts();
+            state.speechError = errorMessage(error);
+        }
+    }
+
+    /**
+     * Says a reply again (its play button): its audio goes to the page as it arrives. Another one being said stops first.
+     * Resolves when all of it has arrived (the page may still be playing it), or when stopped.
+     */
+    async function replay(messageId: Id): Promise<void> {
+        const conversation = state.conversation;
+        if (!conversation) return;
+        replayController?.abort();
+        const controller = new AbortController();
+        replayController = controller;
+        const token = openToken;
+        state.replaying = messageId;
+        state.speechError = '';
+        try {
+            const end = await api.speak(
+                conversation._id,
+                messageId,
+                {
+                    audio: (audio) => {
+                        if (token === openToken && !controller.signal.aborted) hooks.audio?.(audio);
+                    }
+                },
+                controller.signal
+            );
+            if (end.error && token === openToken) state.speechError = errorMessage(end.error);
+        } catch (error) {
+            if (token === openToken && !controller.signal.aborted) state.speechError = errorMessage(error);
+        } finally {
+            if (replayController === controller) {
+                replayController = null;
+                state.replaying = null;
+            }
+        }
+    }
+
+    /** Stops the reply being said again from arriving (the page stops what is already playing). */
+    function stopReplay(): void {
+        replayController?.abort();
+        replayController = null;
+        state.replaying = null;
     }
 
     /** The agents, for the picker. */
@@ -202,6 +368,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         const token = ++openToken;
         // A reply still being written for the one before goes on (and is saved) without the screen.
         replyToken++;
+        stopReplay();
         settle();
         state.error = '';
         state.replyError = '';
@@ -228,11 +395,22 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         if (end.error) state.replyError = errorMessage(end.error);
     }
 
-    /** What a reply's pieces do on screen while `token` is still the open conversation. */
-    function streamInto(token: number): Pick<ReplyHandlers, 'delta'> {
+    /** Whether the next reply is spoken: the speaker is on, and there is a voice model. */
+    function speaking(): boolean {
+        return state.speak && state.voiceTts !== null;
+    }
+
+    /** What a reply's pieces do on screen while `token` is still the open conversation: the text, and its audio to the page. */
+    function streamInto(token: number): Pick<ReplyHandlers, 'delta' | 'audio' | 'audioError'> {
         return {
             delta: (text) => {
                 if (token === openToken) state.streaming += text;
+            },
+            audio: (audio) => {
+                if (token === openToken) hooks.audio?.(audio);
+            },
+            audioError: (error) => {
+                if (token === openToken) state.speechError = errorMessage(error);
             }
         };
     }
@@ -247,11 +425,13 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         if (!trimmed || state.sending) return { sent: false };
         const token = openToken;
         const mine = ++replyToken;
+        stopReplay();
         const pending: ShownMessage = { _id: pendingId--, role: 'user', text: trimmed, createdAt: new Date().toISOString(), pending: true };
         state.sending = true;
         state.streaming = '';
         state.error = '';
         state.replyError = '';
+        state.speechError = '';
         state.messages.push(pending);
         let saved = false;
         let createdId: Id | undefined;
@@ -282,9 +462,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const conversation = state.conversation;
             const model = state.newModel;
             const agent = state.newAgent;
+            const speak = speaking() ? { speak: true } : {};
             const end = conversation
-                ? await api.send(conversation._id, { text: trimmed }, handlers)
-                : await api.create({ text: trimmed, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}) }, handlers);
+                ? await api.send(conversation._id, { text: trimmed, ...speak }, handlers)
+                : await api.create({ text: trimmed, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...speak }, handlers);
             void loadList();
             // Another conversation was opened meanwhile: this one's reply isn't on screen.
             if (token === openToken) ended(end);
@@ -323,8 +504,9 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.sending = true;
         state.streaming = '';
         state.replyError = '';
+        state.speechError = '';
         try {
-            const end = await api.retry(conversation._id, streamInto(token));
+            const end = await api.retry(conversation._id, streamInto(token), { speak: speaking() });
             if (token === openToken) ended(end);
             void loadList();
         } catch (error) {
@@ -389,5 +571,28 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         return state.conversation?._id === id;
     }
 
-    return { state, loadList, loadModels, loadAgents, currentAgent, currentModel, chooseAgent, chooseModel, open, send, unanswered, retry, stop, rename, setPinned, remove };
+    return {
+        state,
+        loadList,
+        loadModels,
+        loadAgents,
+        loadVoices,
+        currentAgent,
+        currentModel,
+        chooseAgent,
+        chooseModel,
+        chooseVoice,
+        chooseSpeed,
+        chooseTts,
+        open,
+        send,
+        unanswered,
+        retry,
+        stop,
+        replay,
+        stopReplay,
+        rename,
+        setPinned,
+        remove
+    };
 }

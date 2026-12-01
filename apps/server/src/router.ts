@@ -13,6 +13,7 @@ import {
     ConfigValidateSchema,
     ConversationCreateSchema,
     ConversationMessageCreateSchema,
+    ConversationRetrySchema,
     ConversationUpdateSchema,
     EngineIdParamSchema,
     EngineLogQuerySchema,
@@ -23,6 +24,10 @@ import {
     AudioPresetUpdateSchema,
     LlamaPresetUpdateSchema,
     LogQuerySchema,
+    VoiceChoiceUpdateSchema,
+    VoiceCreateSchema,
+    VoiceNameParamSchema,
+    VoiceSpeakSchema,
     LogStreamQuerySchema
 } from './types/index.ts';
 
@@ -98,6 +103,7 @@ export class Routes {
         authed.post('/assistant/conversation/:id/message', this.conversation.send);
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
         authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
+        authed.post('/assistant/conversation/:id/message/:messageId/speak', this.conversation.speak);
         // Agents (docs/agents.md). The shared instructions first, so `shared-prompt` isn't taken for an id.
         authed.get('/assistant/agent', this.agent.list);
         authed.post('/assistant/agent', this.agent.create);
@@ -118,6 +124,13 @@ export class Routes {
         authed.get('/ai/engine/:id/audio', this.engine.audioPreset);
         authed.put('/ai/engine/:id/audio', this.engine.saveAudioPreset);
         authed.post('/ai/engine/:id/audio/import', this.engine.importAudio);
+        // The voices (docs/voices.md).
+        authed.get('/ai/voice', this.voice.list);
+        authed.post('/ai/voice', this.voice.add);
+        authed.put('/ai/voice/choice', this.voice.choose);
+        authed.post('/ai/voice/speak', this.voice.speak);
+        authed.get('/ai/voice/:name/audio', this.voice.audio);
+        authed.delete('/ai/voice/:name', this.voice.delete);
 
         return router;
     }
@@ -289,7 +302,7 @@ export class Routes {
             response.json(await this.model.conversation.list());
         },
 
-        /** POST /assistant/conversation: `{ text, model? }`. A new conversation with its first message, then the reply, streamed (see `streamReply`). */
+        /** POST /assistant/conversation: `{ text, model?, agent?, speak? }`. A new conversation with its first message, then the reply, streamed (see `streamReply`). */
         create: async (request: Request, response: Response): Promise<void> => {
             const input = ConversationCreateSchema.parse(request.body);
             await this.streamReply(response, (events, signal) => this.model.conversation.create(input, events, signal));
@@ -312,23 +325,71 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /assistant/conversation/:id/message: `{ text }`. Saves it, then the reply, streamed (see `streamReply`). */
+        /** POST /assistant/conversation/:id/message: `{ text, speak? }`. Saves it, then the reply, streamed (see `streamReply`). */
         send: async (request: Request, response: Response): Promise<void> => {
             const id = IdParamSchema.parse(request.params.id);
             const input = ConversationMessageCreateSchema.parse(request.body);
             await this.streamReply(response, (events, signal) => this.model.conversation.send(id, input, events, signal));
         },
 
-        /** POST /assistant/conversation/:id/reply: asks again for the reply to the last message, streamed. `409` when it already has one. */
+        /** POST /assistant/conversation/:id/reply: `{ speak? }`. Asks again for the reply to the last message, streamed. `409` when it already has one. */
         retry: async (request: Request, response: Response): Promise<void> => {
             const id = IdParamSchema.parse(request.params.id);
-            await this.streamReply(response, (events, signal) => this.model.conversation.retry(id, events, signal));
+            const options = ConversationRetrySchema.parse(request.body ?? {});
+            await this.streamReply(response, (events, signal) => this.model.conversation.retry(id, events, signal, options));
+        },
+
+        /**
+         * POST /assistant/conversation/:id/message/:messageId/speak: says a reply again, streamed like a reply: an `audio`
+         * event per sentence, then `done` (`{ message: null }`) or `error`. Closing the connection stops it.
+         */
+        speak: async (request: Request, response: Response): Promise<void> => {
+            const id = IdParamSchema.parse(request.params.id);
+            const messageId = IdParamSchema.parse(request.params.messageId);
+            await this.streamReply(response, (events, signal) => this.model.conversation.speakMessage(id, messageId, events, signal));
         },
 
         /** POST /assistant/conversation/:id/stop: stops the reply being written; it is saved as it is, and its stream ends with `done`. */
         stop: (request: Request, response: Response): void => {
             const stopped = this.model.conversation.stopReply(IdParamSchema.parse(request.params.id));
             response.json({ success: true, stopped });
+        }
+    };
+
+    /** The voices' handlers (docs/voices.md). */
+    private readonly voice = {
+        /** GET /ai/voice: the library, and the speech model and voice chosen. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.voice.list());
+        },
+
+        /** POST /ai/voice: `{ name, transcript, audio }` (a 16-bit PCM WAV, base64, up to 5 MB). */
+        add: async (request: Request, response: Response): Promise<void> => {
+            await this.model.voice.add(VoiceCreateSchema.parse(request.body));
+            response.status(StatusCode.Created).json({ success: true });
+        },
+
+        /** PUT /ai/voice/choice: `{ model?, voice? }`; null goes back to the default. */
+        choose: async (request: Request, response: Response): Promise<void> => {
+            await this.model.voice.choose(VoiceChoiceUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** POST /ai/voice/speak: `{ text, voice? }`. The words said, as `{ rate, channels, pcm }`. */
+        speak: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.voice.try(VoiceSpeakSchema.parse(request.body)));
+        },
+
+        /** GET /ai/voice/:name/audio: the recording, as a WAV. */
+        audio: async (request: Request, response: Response): Promise<void> => {
+            const wav = await this.model.voice.audio(VoiceNameParamSchema.parse(request.params.name));
+            response.type('audio/wav').send(wav);
+        },
+
+        /** DELETE /ai/voice/:name */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.voice.delete(VoiceNameParamSchema.parse(request.params.name));
+            response.json({ success: true });
         }
     };
 
@@ -443,7 +504,8 @@ export class Routes {
      * A reply as Server-Sent Events (docs/conversations.md, The stream): `message` once the user's message is saved
      * (`{ conversationId, message }`), a `delta` per piece of text (`{ text }`), then `done` (`{ message }`, the saved
      * reply, null when stopped before a word) or `error` (the error's client body, with `message` when part of the reply
-     * was saved). The stream opens with the first event: a failure before it (a bad id, no conversation) is a JSON error
+     * was saved). A spoken reply also carries an `audio` event per sentence (`{ seq, rate, channels, pcm, text }`, base64
+     * 16-bit PCM), and `audio-error` once if speaking fails; `done` comes after the last audio. The stream opens with the first event: a failure before it (a bad id, no conversation) is a JSON error
      * as usual. The client closing the connection stops the reply.
      */
     private async streamReply(response: Response, run: (events: ReplyEvents, signal: AbortSignal) => Promise<ReplyEnd>): Promise<void> {
@@ -460,7 +522,13 @@ export class Routes {
             if (!response.writableEnded) response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         };
         try {
-            const end = await run({ saved: (message, conversationId) => send('message', { conversationId, message }), delta: (text) => send('delta', { text }) }, controller.signal);
+            const events: ReplyEvents = {
+                saved: (message, conversationId) => send('message', { conversationId, message }),
+                delta: (text) => send('delta', { text }),
+                audio: (audio) => send('audio', audio),
+                audioError: (error) => send('audio-error', error.toClientResponse())
+            };
+            const end = await run(events, controller.signal);
             if (end.error) send('error', { ...end.error.toClientResponse(), ...(end.message ? { message: end.message } : {}) });
             else send('done', { message: end.message ?? null });
         } catch (error) {

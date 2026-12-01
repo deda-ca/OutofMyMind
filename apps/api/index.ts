@@ -63,6 +63,7 @@ export type {
     ModelTask,
     PasswordChange,
     ReplyAgent,
+    ReplyAudio,
     ReplyEnd,
     ReplyHandlers,
     ReplyStats,
@@ -73,5 +74,10 @@ export type {
     SuccessResponse,
     SystemInfo,
     SystemStats,
-    UserProfile
+    UserProfile,
+    VoiceChoiceUpdate,
+    VoiceCreate,
+    VoiceInfo,
+    VoiceListView,
+    VoiceSpoken
 } from './src/types.ts';

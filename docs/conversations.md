@@ -182,13 +182,14 @@ All but `durationMs` are optional: an engine that doesn't report usage (Basalt, 
 | Method & path                         | Body                     | Answer                                              |
 | ------------------------------------- | ------------------------ | --------------------------------------------------- |
 | `GET /assistant/conversation`         |                          | `ConversationSummary[]`                             |
-| `POST /assistant/conversation`        | `{ text, model? }`       | `201` [stream](#the-stream): a new conversation with its first message, then the reply |
+| `POST /assistant/conversation`        | `{ text, model?, agent?, speak? }` | `201` [stream](#the-stream): a new conversation with its first message, then the reply |
 | `GET /assistant/conversation/:id`     |                          | `Conversation` (with messages)                      |
 | `PUT /assistant/conversation/:id`     | `{ title?, pinned?, model? }` | `{ success: true }`                            |
 | `DELETE /assistant/conversation/:id`  |                          | `{ success: true }`                                 |
-| `POST /assistant/conversation/:id/message` | `{ text }`          | `201` [stream](#the-stream): the message, then the reply |
-| `POST /assistant/conversation/:id/reply` |                       | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply (`409 nothingToRetry` otherwise, as JSON) |
+| `POST /assistant/conversation/:id/message` | `{ text, speak? }`  | `201` [stream](#the-stream): the message, then the reply |
+| `POST /assistant/conversation/:id/reply` | `{ speak? }`          | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply (`409 nothingToRetry` otherwise, as JSON) |
 | `POST /assistant/conversation/:id/stop` |                        | `{ success: true, stopped }`: stops the reply being written; its stream ends with `done` |
+| `POST /assistant/conversation/:id/message/:messageId/speak` |   | `201` [stream](#the-stream) of `audio` events, then `done` (`{ message: null }`) or `error`: says a reply again ([Voices](voices.md#saying-a-reply-again)). `404 messageNotFound` when it isn't a reply |
 
 ### The stream
 
@@ -197,7 +198,9 @@ Sending, creating and retrying answer with **Server-Sent Events** (`text/event-s
 ```
 event: message   data: { conversationId, message }   // the user's message, saved (not on a retry); a new conversation's id
 event: delta     data: { text }                       // as many as the model writes
-event: done      data: { message }                    // the reply, saved; null when stopped before a word
+event: audio     data: { seq, rate, channels, pcm, text }   // with `speak: true`: a sentence's sound (base64 16-bit PCM)
+event: audio-error data: { statusCode, key, params? } // speaking failed (once); the text goes on
+event: done      data: { message }                    // the reply, saved; null when stopped before a word; after the last audio
 event: error     data: { statusCode, key, params?, id?, message? }   // instead of done; `message`: the part saved, if any
 ```
 
@@ -255,7 +258,7 @@ The page fills the space between the menu and the panel and never scrolls as a w
 
 - **Header**: the conversation's name (cut with an ellipsis when long), rename (a prompt) and delete buttons, and the panel button.
 - **Transcript**: your messages on the right in a subtle bubble, Jarvis's on the left at full width, both formatted as Markdown. A message's time shows in its `title`, and a time divider appears between messages more than 10 minutes apart (as in v1). The transcript stays scrolled to the bottom while you are there. If you scroll up, a **↓ Latest** button appears. An empty conversation shows a short prompt.
-- **Transcript, replies**: under each reply, **Stopped** (when it was), the model, the tokens written, tokens per second and the time ([Reply stats](#reply-stats)). The reply being written shows as it arrives, after a "Jarvis is thinking…" placeholder until its first word.
+- **Transcript, replies**: under each reply, a **▶** that says it again ([Voices](voices.md#saying-a-reply-again)), **Stopped** (when it was), the model, the tokens written, tokens per second and the time ([Reply stats](#reply-stats)). The reply being written shows as it arrives, after a "Jarvis is thinking…" placeholder until its first word.
 - **Message box**: a `textarea` that grows to about 8 lines and then scrolls, with **Send** beside it, which becomes **Stop** while a reply is written. Enter sends, Shift+Enter starts a new line, and Enter during IME composition doesn't send. The box keeps focus after sending.
 - **Under the box**: the **model picker** (the chat models of every engine, grouped by engine, "(loaded)" on the loaded ones; a model whose engine is stopped shows as "(not running)"), the hint, and the **context meter**. Picking a model saves it to the open conversation, or keeps it for a new one until its first message. The picker is disabled while a reply is written.
 
@@ -319,6 +322,6 @@ Roughly in order, each one added on top of this structure:
 - **A system prompt** (who Jarvis is), and the model's **thinking** (`reasoning_content`) as a collapsible block.
 - **Automatic titles** from the first exchange.
 - **Agents and voice** per conversation (v1's pickers).
-- **Voice**: the microphone, transcription into the box or straight to Jarvis, replies spoken with ▶ to replay, wake word, speaker badges.
+- **Voice**: ✅ replies spoken, with ▶ to say one again and a voice and speech model picker ([Voices](voices.md)); then the microphone, transcription into the box or straight to Jarvis, wake word, speaker badges.
 - **Tool calls** shown in a reply (v1's `ToolCallLine`), **files** (attach, drop), the document viewer.
 - **Live updates** across devices and tabs, **search**, **export** as Markdown.

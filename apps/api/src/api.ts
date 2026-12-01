@@ -32,6 +32,7 @@ import {
     type MaintenanceView,
     type MonitorView,
     type PasswordChange,
+    type ReplyAudio,
     type ReplyEnd,
     type ReplyHandlers,
     type SuccessResponse,
@@ -45,7 +46,11 @@ import {
     type LogStreamHandlers,
     type LogStreamQuery,
     type LogView,
-    type SystemInfo
+    type SystemInfo,
+    type VoiceChoiceUpdate,
+    type VoiceCreate,
+    type VoiceListView,
+    type VoiceSpoken
 } from './types.ts';
 
 /** How long before an access token expires to get a new one. */
@@ -279,8 +284,16 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/conversation/${id}`),
         /** Sends a message, then the reply, streamed. Throws only when the message wasn't saved; a reply that failed is the end's `error`. */
         send: (id: Id, input: ConversationMessageCreate, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply(`/assistant/conversation/${id}/message`, input, handlers),
-        /** Asks again for the reply to the last message, streamed. `409 api.conversation.nothingToRetry` when it already has one. */
-        retry: (id: Id, handlers: ReplyHandlers = {}): Promise<ReplyEnd> => this.streamReply(`/assistant/conversation/${id}/reply`, undefined, handlers),
+        /** Asks again for the reply to the last message, streamed (and spoken, with `speak`). `409 api.conversation.nothingToRetry` when it already has one. */
+        retry: (id: Id, handlers: ReplyHandlers = {}, options: { speak?: boolean } = {}): Promise<ReplyEnd> =>
+            this.streamReply(`/assistant/conversation/${id}/reply`, options.speak ? { speak: true } : undefined, handlers),
+        /**
+         * Says a reply again (its play button): an `audio` handler call per sentence. Resolves when it has all been said, with
+         * `error` when speaking failed part-way; aborting `signal` stops it (resolving with no error). Throws an
+         * {@link ApiError} when it can't start (`404 api.conversation.messageNotFound`, `409 api.engine.noVoice`).
+         */
+        speak: (id: Id, messageId: Id, handlers: Pick<ReplyHandlers, 'audio'>, signal?: AbortSignal): Promise<ReplyEnd> =>
+            this.streamReply(`/assistant/conversation/${id}/message/${messageId}/speak`, undefined, handlers, false, signal),
         /** Stops the reply being written: its stream ends with what was written, saved. `stopped` is false when none was. */
         stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`)
     };
@@ -331,6 +344,21 @@ export default class ApiClient {
         importAudio: (id: string, file: string): Promise<AudioImported> => this.fetch<AudioImported>('POST', `/ai/engine/${encodeURIComponent(id)}/audio/import`, { file })
     };
 
+    /** The voices Jarvis speaks with, and the speech model and voice chosen (docs/voices.md). */
+    voice = {
+        /** The library, and the speech model and voice chosen. */
+        list: (): Promise<VoiceListView> => this.fetch<VoiceListView>('GET', '/ai/voice'),
+        /** Adds a voice. `409 api.voice.nameTaken`, `413 api.voice.tooLarge`, `422 api.voice.badAudio` (not a 16-bit PCM WAV). */
+        add: (input: VoiceCreate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/ai/voice', input),
+        /** Chooses the speech model, the voice (null goes back to the default) or the speed (0.5 to 2). `404 api.voice.notFound`. */
+        choose: (input: VoiceChoiceUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/ai/voice/choice', input),
+        /** A few words said with a voice (absent: the chosen one; null: none from the library) and the chosen model. */
+        speak: (text: string, voice?: string | null): Promise<VoiceSpoken> => this.fetch<VoiceSpoken>('POST', '/ai/voice/speak', voice === undefined ? { text } : { text, voice }),
+        /** A voice's recording, as a WAV. */
+        audio: (name: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/voice/${encodeURIComponent(name)}/audio`, undefined, { binary: true }),
+        delete: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/voice/${encodeURIComponent(name)}`)
+    };
+
     /** The log viewer (docs/logger.md, Log viewer). */
     log = {
         /** No query: the latest records (the server's buffer). With `before` and `skip`: the page before them, from the log files. */
@@ -375,18 +403,21 @@ export default class ApiClient {
      * A failure before the stream opens (the message wasn't saved) is thrown; one after it is the end's `error`, and so
      * is a stream cut off before its end (`api.error.network`).
      */
-    private async streamReply(path: string, body: object | undefined, handlers: ReplyHandlers, retried = false): Promise<ReplyEnd> {
+    private async streamReply(path: string, body: object | undefined, handlers: ReplyHandlers, retried = false, signal?: AbortSignal): Promise<ReplyEnd> {
         const headers: Record<string, string> = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
         if (body != null) headers['Content-Type'] = 'application/json';
+        // Aborted: the stream ends quietly, as when the server ends it.
+        const stopped = (): ReplyEnd => ({ message: null, error: null });
         let response: Response;
         try {
-            response = await fetch(this.options.baseUrl + path, { method: 'POST', credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined });
+            response = await fetch(this.options.baseUrl + path, { method: 'POST', credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined, signal });
         } catch {
+            if (signal?.aborted) return stopped();
             throw new ApiError(0, 'api.error.network');
         }
         if (response.status === 401 && !retried) {
             this.token = null;
-            return this.streamReply(path, body, handlers, true);
+            return this.streamReply(path, body, handlers, true, signal);
         }
         if (!response.ok || !response.body) {
             const error = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
@@ -396,11 +427,15 @@ export default class ApiClient {
         const end: ReplyEnd = { message: null, error: null };
         let ended = false;
         try {
-            await readEventStream(response.body, new AbortController().signal, (name, data) => {
+            await readEventStream(response.body, signal ?? new AbortController().signal, (name, data) => {
                 const json = JSON.parse(data) as Record<string, unknown>;
                 if (name === 'message') handlers.saved?.(json.message as ConversationMessage, json.conversationId as Id);
                 else if (name === 'delta') handlers.delta?.(json.text as string);
-                else if (name === 'done' || name === 'error') {
+                else if (name === 'audio') handlers.audio?.(json as unknown as ReplyAudio);
+                else if (name === 'audio-error') {
+                    const error = json as Partial<ApiErrorBody>;
+                    handlers.audioError?.(new ApiError(error.statusCode ?? 0, error.key ?? 'api.error.unknown', error));
+                } else if (name === 'done' || name === 'error') {
                     ended = true;
                     end.message = (json.message as ConversationMessage | null | undefined) ?? null;
                     if (name === 'error') {
@@ -412,7 +447,10 @@ export default class ApiClient {
         } catch {
             // The connection broke: below.
         }
-        if (!ended) end.error = new ApiError(0, 'api.error.network');
+        if (!ended) {
+            if (signal?.aborted) return stopped();
+            end.error = new ApiError(0, 'api.error.network');
+        }
         return end;
     }
 

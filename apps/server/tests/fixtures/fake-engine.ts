@@ -13,6 +13,10 @@
 //   --no-timings          the last chunk has `usage` but not llama.cpp's `timings`
 //   --ctx <n>             the context size /props reports (default 8192)
 //   --reply-system        replies with the system message it was sent ("(no system message)" without one)
+// Speech (`POST /v1/audio/speech`): a WAV of 16-bit PCM at 24 kHz, one sample per character of `input`, each the
+// input's length. It prints `speech <voice>: <input>`.
+//   --need-voice          refuses a request with no `voice`, as Qwen3-TTS Base does
+//   --speech-delay <ms>   the wait before answering
 // It prints `chat <model>: <n> messages` for each chat request, and `chat cancelled` when one is cut off.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -85,12 +89,51 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
     response.end('data: [DONE]\n\n');
 }
 
+/** Answers a speech request with a WAV, as audio.cpp does. */
+async function speech(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    let raw = '';
+    for await (const chunk of request) raw += String(chunk);
+    const body = JSON.parse(raw) as { input: string; voice?: string; reference_text?: string; voice_ref?: { data?: string }; speaker_ref_text?: string; speaker_ref_b64?: string };
+    // A voice by name (audio.cpp's voice_dir), or sent inline: audio.cpp's voice_ref, llama.cpp's speaker_ref_b64.
+    const inline = body.voice_ref?.data
+        ? `ref(${Buffer.from(body.voice_ref.data, 'base64').length}):${body.reference_text}`
+        : body.speaker_ref_b64
+          ? `spk(${Buffer.from(body.speaker_ref_b64, 'base64').length}):${body.speaker_ref_text}`
+          : null;
+    const voice = body.voice ?? inline;
+    console.log(`speech ${voice ?? '-'}: ${body.input}`);
+    if (flag('need-voice') && !voice) {
+        response.writeHead(500, { 'Content-Type': 'application/json' });
+        return void response.end(JSON.stringify({ error: { message: 'Qwen3 base TTS requires voice clone reference audio', type: 'server_error' } }));
+    }
+    const delay = Number(option('speech-delay', '0'));
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const data = Buffer.alloc(body.input.length * 2);
+    for (let i = 0; i < body.input.length; i++) data.writeInt16LE(body.input.length, i * 2);
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0, 'ascii');
+    header.writeUInt32LE(36 + data.length, 4);
+    header.write('WAVEfmt ', 8, 'ascii');
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(24000, 24);
+    header.writeUInt32LE(48000, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36, 'ascii');
+    header.writeUInt32LE(data.length, 40);
+    response.writeHead(200, { 'Content-Type': 'audio/wav' });
+    response.end(Buffer.concat([header, data]));
+}
+
 http.createServer((request, response) => {
     const send = (status: number, body: unknown) => {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify(body));
     };
     if (request.method === 'POST' && request.url === '/v1/chat/completions') return void chat(request, response);
+    if (request.method === 'POST' && request.url === '/v1/audio/speech') return void speech(request, response);
     if (request.url?.startsWith('/props')) return send(200, { default_generation_settings: { n_ctx: contextSize } });
     if (request.url === '/health') return Date.now() - started < healthDelay ? send(503, { status: 'loading' }) : send(200, { status: 'ok' });
     if (request.url === '/v1/models') {

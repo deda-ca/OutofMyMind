@@ -39,6 +39,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     await server.model.auth.start();
     await server.model.agent.start();
     await server.model.engine.start();
+    await server.model.voice.start();
     const listener = http.createServer(server.express);
     await new Promise<void>((resolve) => listener.listen(0, resolve));
     const { port } = listener.address() as { port: number };

@@ -1,8 +1,21 @@
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
+import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
 import { REPLY_MAX } from '../types/index.ts';
-import type { Agent, Conversation, ConversationCreate, ConversationMessage, ConversationMessageCreate, ConversationSummary, ConversationUpdate, Id, ReplyAgent, ReplyStats } from '../types/index.ts';
+import type {
+    Agent,
+    Conversation,
+    ConversationCreate,
+    ConversationRetry,
+    ConversationMessage,
+    ConversationMessageCreate,
+    ConversationSummary,
+    ConversationUpdate,
+    Id,
+    ReplyAgent,
+    ReplyStats
+} from '../types/index.ts';
 import type { ChatMessage } from './engine.ts';
 
 /** One piece of a reply, as a responder yields it: the agent and model writing it (first), some text, or what the engine said about it. */
@@ -68,12 +81,85 @@ export class EngineResponder implements ConversationResponder {
     }
 }
 
+/** A spoken sentence's audio, as the reply's stream carries it: 16-bit little-endian PCM, base64. */
+export interface ReplyAudio {
+    /** 0, 1, 2…: the order to play them in. */
+    seq: number;
+    rate: number;
+    channels: number;
+    pcm: string;
+    /** What it says. */
+    text: string;
+}
+
 /** What a reply calls as it goes. The route turns these into the stream's events. */
 export interface ReplyEvents {
     /** The user's message is saved (not on a retry). For a new conversation, this is when its id is known. */
     saved?(message: ConversationMessage, conversationId: Id): void;
     /** More of the reply. */
     delta(text: string): void;
+    /** A sentence spoken, when the reply is spoken. */
+    audio?(audio: ReplyAudio): void;
+    /** Speaking failed: the text goes on, unspoken. Once per reply. */
+    audioError?(error: AppError): void;
+}
+
+/** Speaks a sentence: the text-to-speech model (`EngineModel.speak`). */
+export interface Speaker {
+    speak(text: string, signal: AbortSignal): Promise<PcmAudio>;
+}
+
+/**
+ * A reply's voice: the text, as it streams, cut into sentences, each spoken in turn (never two at once: audio.cpp runs
+ * one job per model) and sent on as `audio`. The text never waits for it. The first failure stops it, and is reported once.
+ */
+class ReplyVoice {
+    private readonly cutter = new SentenceCutter();
+    private readonly speaker: Speaker;
+    private readonly events: ReplyEvents;
+    private readonly signal: AbortSignal;
+    private readonly logger: Logger;
+    /** The sentences in line, one after the other. */
+    private queue: Promise<void> = Promise.resolve();
+    private seq = 0;
+    private failed = false;
+
+    constructor(speaker: Speaker, events: ReplyEvents, signal: AbortSignal, logger: Logger) {
+        this.speaker = speaker;
+        this.events = events;
+        this.signal = signal;
+        this.logger = logger;
+    }
+
+    /** More of the reply's text. */
+    push(text: string): void {
+        for (const sentence of this.cutter.push(text)) this.say(sentence);
+    }
+
+    /** The text is over: speaks the rest when it ended normally (`complete`), and resolves once every sentence is sent. */
+    finished(complete: boolean): Promise<void> {
+        if (complete) for (const sentence of this.cutter.flush()) this.say(sentence);
+        return this.queue;
+    }
+
+    private say(sentence: string): void {
+        this.queue = this.queue.then(() => this.speakOne(sentence));
+    }
+
+    private async speakOne(text: string): Promise<void> {
+        if (this.failed || this.signal.aborted) return;
+        try {
+            const audio = await this.speaker.speak(text, this.signal);
+            if (this.signal.aborted) return;
+            this.events.audio?.({ seq: this.seq++, rate: audio.rate, channels: audio.channels, pcm: audio.pcm.toString('base64'), text });
+        } catch (caught: unknown) {
+            if (this.signal.aborted) return;
+            this.failed = true;
+            const error = caught instanceof AppError ? caught : new AppError(StatusCode.ServerError, 'api.conversation.speechFailed', { cause: caught });
+            this.logger.warn({ err: caught }, 'Speaking the reply failed; the text goes on.');
+            this.events.audioError?.(error);
+        }
+    }
 }
 
 /**
@@ -92,6 +178,8 @@ export interface ConversationContext {
     responder: ConversationResponder;
     /** Checks an agent a conversation is given exists (throws `api.agent.notFound`). Absent: not checked (tests). */
     checkAgent?: (id: Id) => Promise<unknown>;
+    /** Speaks a reply's sentences when it is asked to. Absent: replies are never spoken. */
+    speaker?: Speaker;
 }
 
 /**
@@ -108,6 +196,7 @@ export class ConversationModel {
     private readonly db: JsonDB;
     private readonly responder: ConversationResponder;
     private readonly checkAgent: (id: Id) => Promise<unknown>;
+    private readonly speaker: Speaker | null;
     /** The send or retry under way per conversation: the next one waits for it. */
     private readonly busy = new Map<Id, Promise<unknown>>();
     /** The reply being written per conversation, to stop it. */
@@ -118,6 +207,7 @@ export class ConversationModel {
         this.db = ctx.db;
         this.responder = ctx.responder;
         this.checkAgent = ctx.checkAgent ?? (async () => undefined);
+        this.speaker = ctx.speaker ?? null;
     }
 
     /** Called when the server starts. The database has read the conversations by then. */
@@ -161,7 +251,7 @@ export class ConversationModel {
         this.logger.info({ conversationId: _id }, 'Conversation started.');
         const end = await this.exclusive(_id, () => {
             events.saved?.(message, _id);
-            return this.answer(_id, events, signal);
+            return this.answer(_id, events, signal, input.speak ?? false);
         });
         return { _id, ...end };
     }
@@ -192,17 +282,33 @@ export class ConversationModel {
             const message = this.userMessage(input.text);
             if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
             events.saved?.(message, id);
-            return this.answer(id, events, signal);
+            return this.answer(id, events, signal, input.speak ?? false);
         });
     }
 
     /** Asks again for the reply to the last message, when it is the user's and has none. Throws `nothingToRetry` otherwise. */
-    public async retry(id: Id, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+    public async retry(id: Id, events: ReplyEvents, signal: AbortSignal, options: ConversationRetry = {}): Promise<ReplyEnd> {
         return this.exclusive(id, async () => {
             const conversation = await this.get(id);
             if (conversation.messages.at(-1)?.role !== 'user') throw new AppError(StatusCode.Conflict, 'api.conversation.nothingToRetry');
-            return this.answer(id, events, signal);
+            return this.answer(id, events, signal, options.speak ?? false);
         });
+    }
+
+    /**
+     * Says a reply again (its play button): the text cut into sentences, each spoken in turn and sent as `audio`, as when
+     * it was written. Aborting `signal` stops it. Throws `notFound`, `messageNotFound` or `api.engine.noVoice` before
+     * the first sentence; a failure while speaking is the end's `error`.
+     */
+    public async speakMessage(id: Id, messageId: Id, events: Pick<ReplyEvents, 'audio'>, signal: AbortSignal): Promise<ReplyEnd> {
+        if (!this.speaker) throw new AppError(StatusCode.Conflict, 'api.engine.noVoice');
+        const message = (await this.get(id)).messages.find((item) => item._id === messageId && item.role === 'assistant');
+        if (!message) throw new AppError(StatusCode.NotFound, 'api.conversation.messageNotFound');
+        let error: AppError | undefined;
+        const voice = new ReplyVoice(this.speaker, { delta: () => undefined, audio: (audio) => events.audio?.(audio), audioError: (caught) => (error = caught) }, signal, this.logger);
+        voice.push(message.text);
+        await voice.finished(true);
+        return error ? { error } : {};
     }
 
     /** Stops the reply being written, which is saved as it is. False when none is. */
@@ -214,12 +320,26 @@ export class ConversationModel {
 
     /**
      * After the user's message is saved: streams the reply, then saves it with its stats. A failure is returned, not
-     * thrown: the message is saved. Text written before a stop or a failure is saved, marked `stopped`.
+     * thrown: the message is saved. Text written before a stop or a failure is saved, marked `stopped`. With `speak`,
+     * each sentence is spoken as it is finished, and this resolves after the last one's audio (docs/engines.md, Jarvis
+     * speaks); a stop while it speaks ends the speech, and the reply, already complete, isn't marked stopped.
      */
-    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal, speak: boolean): Promise<ReplyEnd> {
         const controller = new AbortController();
         this.writing.set(id, controller);
         const stop = AbortSignal.any([signal, controller.signal]);
+        const voice = speak && this.speaker ? new ReplyVoice(this.speaker, events, stop, this.logger) : null;
+        try {
+            const end = await this.write(id, events, stop, controller, voice);
+            await voice?.finished(!end.message?.stopped && !end.error);
+            return end;
+        } finally {
+            if (this.writing.get(id) === controller) this.writing.delete(id);
+        }
+    }
+
+    /** Streams the reply and saves it (see `answer`). Each piece of text also goes to `voice`. */
+    private async write(id: Id, events: ReplyEvents, stop: AbortSignal, controller: AbortController, voice: ReplyVoice | null): Promise<ReplyEnd> {
         const started = performance.now();
         let firstTokenMs: number | undefined;
         let text = '';
@@ -241,7 +361,10 @@ export class ConversationModel {
                     const room = REPLY_MAX - text.length;
                     const part = piece.text.slice(0, room);
                     text += part;
-                    if (part) events.delta(part);
+                    if (part) {
+                        events.delta(part);
+                        voice?.push(part);
+                    }
                     if (piece.text.length > room) {
                         cut = true;
                         controller.abort();
@@ -252,8 +375,6 @@ export class ConversationModel {
         } catch (caught: unknown) {
             error = caught instanceof AppError ? caught : new AppError(StatusCode.ServerError, 'api.conversation.replyFailed', { cause: caught });
             this.logger.error({ conversationId: id, model, err: caught }, 'The reply failed; the message is kept.');
-        } finally {
-            if (this.writing.get(id) === controller) this.writing.delete(id);
         }
 
         if (text === '') {

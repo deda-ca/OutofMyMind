@@ -1,6 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, type Agent, type Conversation, type ConversationMessage, type ConversationSummary, type EngineListView, type EngineView, type ReplyEnd, type ReplyHandlers } from '@jarvis/api';
-import { createConversationStore, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
+import {
+    ApiError,
+    type Agent,
+    type Conversation,
+    type ConversationMessage,
+    type ConversationSummary,
+    type EngineListView,
+    type EngineView,
+    type ReplyAudio,
+    type ReplyEnd,
+    type ReplyHandlers,
+    type VoiceListView
+} from '@jarvis/api';
+import { createConversationStore, modelGroups, speedChoices, speedLabel, type ConversationApi, type VoiceApi } from '../src/pages/assistant/common/conversation.ts';
 import {
     contextUse,
     conversationLabel,
@@ -54,6 +66,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
         send: vi.fn(async (id, { text }, handlers) => replied(handlers, message(61, 'user', text), id, ['echo ', text], { message: message(62, 'assistant', `echo ${text}`) })),
         retry: vi.fn(async (id, handlers) => replied(handlers, null, id, ['late reply'], { message: message(71, 'assistant', 'late reply') })),
         stop: vi.fn(async () => ({ success: true as const, stopped: true })),
+        speak: vi.fn(async () => ({ message: null, error: null })),
         ...overrides
     };
 }
@@ -191,7 +204,7 @@ describe('conversation store', () => {
         expect(store.unanswered()).toBe(true);
 
         await store.retry();
-        expect(api.retry).toHaveBeenCalledWith(9, expect.anything());
+        expect(api.retry).toHaveBeenCalledWith(9, expect.anything(), { speak: false });
         expect(store.state.messages.map((m) => m._id)).toEqual([61, 71]);
         expect(store.state.replyError).toBe('');
         expect(store.unanswered()).toBe(false);
@@ -246,6 +259,7 @@ describe('conversation store', () => {
             file: '',
             issues: [],
             defaultModel: 'basalt/flash',
+            voice: { stt: null, tts: null },
             engines: [
                 engineView('llama', 'running', [
                     ['qwen', 'chat', 'loaded'],
@@ -297,7 +311,7 @@ describe('conversation store', () => {
             { ...base, _id: 2, name: 'Chef', model: 'llama/chef' }
         ];
         const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [], { agent: 2, model: 'llama/picked' })) });
-        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/default', engines: [] };
+        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/default', voice: { stt: null, tts: null }, engines: [] };
         const store = createConversationStore(api, { list: vi.fn(async () => view) }, { list: vi.fn(async () => ({ sharedPrompt: '', agents })) });
         await store.loadModels();
         await store.loadAgents();
@@ -321,6 +335,39 @@ describe('conversation store', () => {
         await store.chooseAgent(1);
         expect(api.update).toHaveBeenCalledWith(8, { agent: 1 });
         expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Jarvis', 'llama/default']);
+    });
+
+    it('asks for the reply spoken when the speaker is on and there is a voice, and plays its audio', async () => {
+        const audio = { seq: 0, rate: 24000, channels: 1, pcm: 'AAA=', text: 'Hi.' };
+        const api = fakeApi({
+            send: vi.fn(async (id, { text, speak }, handlers) => {
+                handlers?.saved?.(message(61, 'user', text), id);
+                if (speak) {
+                    handlers?.audio?.(audio);
+                    handlers?.audioError?.(new ApiError(502, 'api.engine.speechFailed', { params: { name: 'audio.cpp', reason: 'no voice' } }));
+                }
+                return { message: message(62, 'assistant', 'Hi.'), error: null };
+            })
+        });
+        const view: EngineListView = { file: '', issues: [], defaultModel: null, voice: { stt: null, tts: 'audio/tts' }, engines: [] };
+        const played = vi.fn();
+        const store = createConversationStore(api, { list: vi.fn(async () => view) }, undefined, { audio: played });
+        await store.open(9);
+        // No voice model known yet: not spoken.
+        await store.send('one');
+        expect(api.send).toHaveBeenLastCalledWith(9, { text: 'one' }, expect.anything());
+
+        await store.loadModels();
+        expect(store.state.voiceTts).toBe('audio/tts');
+        await store.send('two');
+        expect(api.send).toHaveBeenLastCalledWith(9, { text: 'two', speak: true }, expect.anything());
+        expect(played).toHaveBeenCalledWith(audio);
+        expect(store.state.speechError).toBe('audio.cpp could not speak: no voice');
+
+        store.state.speak = false;
+        await store.send('three');
+        expect(api.send).toHaveBeenLastCalledWith(9, { text: 'three' }, expect.anything());
+        expect(store.state.speechError).toBe('');
     });
 
     it('renames and pins in the list at once, re-sorted', async () => {
@@ -382,5 +429,130 @@ describe('plain text labels', () => {
         expect(plainText('# Title > quoted [a link](https://example.com) and ![pic](x.png) `code` ~~gone~~')).toBe('Title quoted a link and pic code gone');
         expect(conversationLabel({ title: '', preview: '**Bold** start' })).toEqual({ text: 'Bold start', untitled: true });
         expect(plainText('keep snake_case, drop _this_ and __that__')).toBe('keep snake_case, drop this and that');
+    });
+});
+
+describe('voices and replays', () => {
+    const voiceView = (extra: Partial<VoiceListView> = {}): VoiceListView => ({
+        dir: '/data/voices',
+        voices: [{ name: 'zoe', transcript: 'I am Zoe.', bytes: 1000, seconds: 2, rate: 24000, channels: 1 }],
+        model: null,
+        defaultModel: 'audio/Qwen3-TTS',
+        voice: null,
+        speed: 1,
+        ...extra
+    });
+    const fakeVoices = (view = voiceView(), choose: VoiceApi['choose'] = vi.fn(async () => ({ success: true as const }))): VoiceApi => ({ list: vi.fn(async () => view), choose });
+
+    it('lists the speech models by engine', () => {
+        const view = {
+            engines: [
+                engineView('audio', 'running', [
+                    ['Qwen3-TTS', 'tts' as 'chat', 'loaded'],
+                    ['asr', 'stt', null]
+                ]),
+                engineView('llama', 'running', [
+                    ['qwen', 'chat', 'loaded'],
+                    ['Qwen3-TTS', 'tts' as 'chat', null]
+                ])
+            ]
+        } as unknown as EngineListView;
+        expect(modelGroups(view, 'tts').map((group) => [group.engine, group.models.map((model) => model.ref)])).toEqual([
+            ['audio', ['audio/Qwen3-TTS']],
+            ['llama', ['llama/Qwen3-TTS']]
+        ]);
+        expect(modelGroups(view).map((group) => group.engine)).toEqual(['llama']);
+    });
+
+    it('loads the voices and the choice; the chosen model speaks over the default', async () => {
+        const store = createConversationStore(fakeApi(), undefined, undefined, {}, fakeVoices(voiceView({ model: 'llama/Qwen3-TTS', voice: 'zoe' })));
+        await store.loadVoices();
+        expect(store.state).toMatchObject({ voice: 'zoe', ttsChoice: 'llama/Qwen3-TTS', ttsDefault: 'audio/Qwen3-TTS', voiceTts: 'llama/Qwen3-TTS' });
+        expect(store.state.voices.map((voice) => voice.name)).toEqual(['zoe']);
+    });
+
+    it('chooses a voice and a model, and puts them back when saving fails', async () => {
+        const choose = vi.fn(async () => ({ success: true as const }));
+        const store = createConversationStore(fakeApi(), undefined, undefined, {}, fakeVoices(voiceView(), choose));
+        await store.loadVoices();
+        await store.chooseVoice('zoe');
+        await store.chooseTts('llama/Qwen3-TTS');
+        expect(choose.mock.calls).toEqual([[{ voice: 'zoe' }], [{ model: 'llama/Qwen3-TTS' }]]);
+        expect(store.state).toMatchObject({ voice: 'zoe', voiceTts: 'llama/Qwen3-TTS' });
+        await store.chooseTts(null);
+        expect(store.state.voiceTts).toBe('audio/Qwen3-TTS');
+
+        choose.mockRejectedValueOnce(new ApiError(404, 'api.voice.notFound', { params: { name: 'alba' } }));
+        await store.chooseVoice('alba');
+        expect(store.state.voice).toBe('zoe');
+        expect(store.state.speechError).not.toBe('');
+    });
+
+    it('chooses the speed, and puts it back when saving fails', async () => {
+        const choose = vi.fn(async () => ({ success: true as const }));
+        const store = createConversationStore(fakeApi(), undefined, undefined, {}, fakeVoices(voiceView({ speed: 1.25 }), choose));
+        await store.loadVoices();
+        expect(store.state.speed).toBe(1.25);
+        await store.chooseSpeed(1.5);
+        expect(choose).toHaveBeenLastCalledWith({ speed: 1.5 });
+        expect(store.state.speed).toBe(1.5);
+        choose.mockRejectedValueOnce(new ApiError(422, 'api.error.validation'));
+        await store.chooseSpeed(2);
+        expect(store.state.speed).toBe(1.5);
+        expect(speedChoices(1.2)).toContain(1.2);
+        expect(speedChoices(1.25)).toEqual([0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2]);
+        expect(speedLabel(1.5)).toBe('1.5×');
+    });
+
+    it('says a reply again: its audio goes to the page, and a failure shows', async () => {
+        const audio: ReplyAudio = { seq: 0, rate: 24000, channels: 1, pcm: 'AAA=', text: 'Hi.' };
+        const api = fakeApi({
+            get: vi.fn(async (id: number) => conversation(id, [message(1, 'user', 'Hi'), message(2, 'assistant', 'Hi.')])),
+            speak: vi.fn(async (_id, _messageId, handlers) => {
+                handlers.audio?.(audio);
+                return { message: null, error: null };
+            })
+        });
+        const played = vi.fn();
+        const store = createConversationStore(api, undefined, undefined, { audio: played });
+        await store.open(9);
+        const replay = store.replay(2);
+        expect(store.state.replaying).toBe(2);
+        await replay;
+        expect(api.speak).toHaveBeenCalledWith(9, 2, expect.anything(), expect.any(AbortSignal));
+        expect(played).toHaveBeenCalledWith(audio);
+        expect(store.state.replaying).toBeNull();
+
+        api.speak = vi.fn(async () => ({ message: null, error: new ApiError(502, 'api.engine.speechFailed', { params: { name: 'llama.cpp', reason: 'no mmproj' } }) }));
+        await store.replay(2);
+        expect(store.state.speechError).toBe('llama.cpp could not speak: no mmproj');
+    });
+
+    it('stops a replay when stopped, when another starts, and when a message is sent', async () => {
+        const signals: AbortSignal[] = [];
+        const api = fakeApi({
+            speak: vi.fn(
+                (_id, _messageId, _handlers, signal) =>
+                    new Promise<ReplyEnd>((resolve) => {
+                        signals.push(signal!);
+                        signal!.addEventListener('abort', () => resolve({ message: null, error: null }));
+                    })
+            )
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const first = store.replay(2);
+        const second = store.replay(3);
+        expect(signals[0]!.aborted).toBe(true);
+        expect(store.state.replaying).toBe(3);
+        store.stopReplay();
+        expect(signals[1]!.aborted).toBe(true);
+        expect(store.state.replaying).toBeNull();
+        await Promise.all([first, second]);
+
+        const third = store.replay(2);
+        await store.send('hello');
+        expect(signals[2]!.aborted).toBe(true);
+        await third;
     });
 });

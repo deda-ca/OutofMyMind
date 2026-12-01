@@ -12,6 +12,7 @@ import {
     parseChatChunk,
     parseContextSize,
     parseModels,
+    speechBody,
     sseData,
     presetFiles,
     readAiSettings,
@@ -184,6 +185,22 @@ describe('parseModels', () => {
             { id: 'asr', aliases: [], state: 'loaded', task: 'stt' },
             { id: 'tts', aliases: [], state: 'loading', task: 'tts' },
             { id: 'no-id', aliases: [], state: null, task: null }
+        ]);
+    });
+
+    it("takes a model that only writes audio for a voice (llama.cpp's output_modalities)", () => {
+        expect(
+            parseModels({
+                data: [
+                    { id: 'Qwen3-TTS', architecture: { input_modalities: ['text', 'audio'], output_modalities: ['audio'] } },
+                    { id: 'omni', architecture: { output_modalities: ['text', 'audio'] } },
+                    { id: 'qwen', architecture: { output_modalities: ['text'] } }
+                ]
+            }).map((model) => [model.id, model.task])
+        ).toEqual([
+            ['Qwen3-TTS', 'tts'],
+            ['omni', null],
+            ['qwen', null]
         ]);
     });
 
@@ -382,5 +399,44 @@ describe('chat streams', () => {
         expect(engineErrorText('{"detail":"nope"}')).toBe('nope');
         expect(engineErrorText(' plain text ')).toBe('plain text');
         expect(engineErrorText('x'.repeat(400))).toHaveLength(300);
+    });
+});
+
+describe('speechBody', () => {
+    const voice = { wav: Buffer.from('RIFF-voice'), transcript: 'Hello sir.' };
+    const data = Buffer.from('RIFF-voice').toString('base64');
+
+    it('adds the options as they are, then the model, the text and a WAV answer', () => {
+        expect(speechBody('audiocpp', { language: 'en', voice: 'jarvis', model: 'ignored' }, 'tts', 'Hi.', null)).toEqual({
+            language: 'en',
+            voice: 'jarvis',
+            model: 'tts',
+            input: 'Hi.',
+            response_format: 'wav'
+        });
+    });
+
+    it("sends a library voice inline as audio.cpp takes it, in place of the options' voice", () => {
+        expect(speechBody('audiocpp', { language: 'en', voice: 'jarvis' }, 'tts', 'Hi.', voice)).toEqual({
+            language: 'en',
+            voice_ref: { type: 'base64', data },
+            reference_text: 'Hello sir.',
+            model: 'tts',
+            input: 'Hi.',
+            response_format: 'wav'
+        });
+    });
+
+    it("sends it as llama.cpp takes it, with the language as llama.cpp's lang", () => {
+        expect(speechBody('llamacpp', { language: 'en', voice: 'jarvis' }, 'Qwen3-TTS', 'Hi.', voice)).toEqual({
+            language: 'en',
+            lang: 'en',
+            speaker_ref_b64: data,
+            speaker_ref_text: 'Hello sir.',
+            model: 'Qwen3-TTS',
+            input: 'Hi.',
+            response_format: 'wav'
+        });
+        expect(speechBody('llamacpp', { language: 'en', lang: 'fr' }, 'm', 'Hi.', null)).toMatchObject({ lang: 'fr' });
     });
 });

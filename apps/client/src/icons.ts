@@ -5,6 +5,7 @@ export const ICONS = {
     skill: 'fa-solid fa-wand-magic-sparkles',
     device: 'fa-solid fa-microchip',
     engine: 'fa-solid fa-brain',
+    voice: 'fa-solid fa-microphone-lines',
     overview: 'fa-solid fa-gauge',
     log: 'fa-solid fa-scroll',
     config: 'fa-solid fa-sliders',

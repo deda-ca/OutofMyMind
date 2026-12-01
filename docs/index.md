@@ -16,6 +16,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Conversations](conversations.md): Assistant → Conversations (v1's Live tab): the list, the transcript, the message box, the files they are kept in, and the routes, with model replies streamed word by word.
 - [Agents](agents.md): Assistant → Agents: named instructions a conversation replies with (Jarvis built in), the shared system prompt, and how agents will take skills and a voice later.
 - [Engines and models](engines.md) (proposal): starting local AI engines (Basalt, llama.cpp, audio.cpp) from a JSON file, picking one of their models to reply word by word in a conversation, voice both ways through audio.cpp, and the gateway that routes `/<engine>/…` to them.
+- [Voices](voices.md): AI → Voices: the voice library in the data folder, sent with every sentence so llama.cpp and audio.cpp both clone it; the speech model chosen; and saying a reply again with ▶.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.
