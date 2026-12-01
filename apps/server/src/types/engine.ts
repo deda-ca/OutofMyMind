@@ -30,6 +30,17 @@ export const ModelRefSchema = z
     .max(240)
     .regex(/^[a-z0-9][a-z0-9-]{0,39}\/.+$/, 'Expected "<engine>/<model>", e.g. "llama/qwen3-8b"');
 
+/**
+ * How hard a model thinks before it answers (docs/effort-and-sampling.md): one scale for every model, which the server
+ * turns into what each one understands.
+ */
+export const EFFORTS = ['off', 'low', 'medium', 'high', 'max'] as const;
+export const EffortSchema = z.enum(EFFORTS);
+export type Effort = z.infer<typeof EffortSchema>;
+
+/** A temperature: how free the model is with its words, 0 (steady) to 2 (inventive). */
+export const TemperatureSchema = z.number().min(0).max(2);
+
 /** A boolean: a JSON boolean, or a string such as "true" or "no" (from a ${NAME} reference). */
 const Bool = z.union([z.boolean(), z.stringbool()]).meta({ kind: 'bool' });
 
@@ -208,6 +219,8 @@ export interface EngineModelInfo {
      * model with audio input (it may still turn out not to stream), or another engine's `stt` model.
      */
     listens: boolean;
+    /** A llama.cpp preset model's default effort (docs/effort-and-sampling.md); null for none, and for any other model. */
+    effort: Effort | null;
 }
 
 /** The base URLs a client uses: OpenAI (`…/v1`) and, when the engine serves it, Anthropic. */
@@ -343,7 +356,9 @@ export const LlamaModelSchema = z.object({
     notes: z.string().max(2000),
     /** Off: kept here, but left out of the INI. */
     enabled: z.boolean(),
-    params: z.array(LlamaParamSchema).max(100)
+    params: z.array(LlamaParamSchema).max(100),
+    /** The model's default effort (docs/effort-and-sampling.md): Jarvis's own setting, not written to the INI. */
+    effort: EffortSchema.optional()
 });
 
 export type LlamaModel = z.infer<typeof LlamaModelSchema>;
@@ -377,7 +392,8 @@ const LlamaModelInputSchema = z.object({
     mmproj: OneLine(1000).transform((value) => value.trim()),
     notes: z.string().max(2000),
     enabled: z.boolean(),
-    params: z.array(LlamaParamInputSchema).max(100)
+    params: z.array(LlamaParamInputSchema).max(100),
+    effort: EffortSchema.optional()
 });
 
 /** The message for a setting that is really one of a model's own fields. */

@@ -5,15 +5,17 @@ import type { ChildProcess } from 'node:child_process';
 
 import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
 
-import type { AiSettings, Config } from '../config.ts';
+import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
     audioFiles,
+    effortFields,
     engineErrorText,
     parseChatChunk,
     parseContextSize,
+    parseEffortLevels,
     splitModelRef,
     sseData,
     type ChatPiece,
@@ -48,6 +50,7 @@ import type {
     AudioPresetSaved,
     AudioPresetUpdate,
     AudioPresetView,
+    Effort,
     EngineEntry,
     EngineFileIssue,
     EngineListView,
@@ -98,16 +101,21 @@ export interface ChatMessage {
     tool_call_id?: string;
 }
 
-/** What a chat request may add: the tools the model may call, and whether it may call them now (`none`: words only). */
+/**
+ * What a chat request may add: the tools the model may call, and whether it may call them now (`none`: words only); and
+ * how hard it thinks and its temperature (docs/effort-and-sampling.md), absent to leave them to the engine.
+ */
 export interface ChatOptions {
     tools?: ChatTool[];
     toolChoice?: 'auto' | 'none';
+    effort?: Effort;
+    temperature?: number;
 }
 
 /** What the engine model receives. */
 export interface EngineContext {
-    /** The `ai` section of the configuration, as the server started with it. */
-    config: Omit<Config['ai'], 'gateway'>;
+    /** The `ai` section of the configuration, as the server started with it. Without thinking budgets (tests): the defaults. */
+    config: Omit<Config['ai'], 'gateway' | 'thinkingBudgets'> & { thinkingBudgets?: ThinkingBudgets };
     /** The config file, which the engines are read from again on Reload and when the config editor saves it; null when the configuration was built in code. */
     file: string | null;
     db: JsonDB;
@@ -167,17 +175,17 @@ function newRuntime(): Runtime {
  * later Jarvis (after a restart or a crash) takes it back. Stopping Jarvis stops them only when `stopOnExit` is on.
  */
 export class EngineModel {
-    private readonly config: Omit<Config['ai'], 'gateway'>;
+    private readonly config: EngineContext['config'];
     private readonly configFile: string | null;
     private readonly db: JsonDB;
     private readonly logger: Logger;
     private readonly env: NodeJS.ProcessEnv;
     private readonly stopGraceMs: number;
     private readonly chatIdleMs: number;
-    /** The models' context sizes, by reference, and when they were asked for. */
-    private readonly contextSizes = new Map<string, { size: number | null; at: number }>();
-    /** The engines, the default model and the voice models: as the config file says, read again by `reload()`. */
-    private ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines'>;
+    /** What llama.cpp says about each model (`/props`), by reference: its context size and its effort levels, and when it was asked. */
+    private readonly modelProps = new Map<string, { size: number | null; levels: string[]; at: number }>();
+    /** The engines, the default model, the voice models and the thinking budgets: as the config file says, read again by `reload()`. */
+    private ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines' | 'thinkingBudgets'>;
     private issues: EngineFileIssue[];
     private readonly runtimes = new Map<string, Runtime>();
     /** The llama.cpp presets, by engine, as in the database. */
@@ -192,7 +200,12 @@ export class EngineModel {
     constructor(ctx: EngineContext) {
         this.config = ctx.config;
         this.configFile = ctx.file;
-        this.ai = { defaultModel: ctx.config.defaultModel, voice: { ...ctx.config.voice }, engines: [...ctx.config.engines] };
+        this.ai = {
+            defaultModel: ctx.config.defaultModel,
+            voice: { ...ctx.config.voice },
+            engines: [...ctx.config.engines],
+            thinkingBudgets: { ...(ctx.config.thinkingBudgets ?? ThinkingBudgetsSchema.parse({})) }
+        };
         this.issues = checkAi(this.ai);
         this.db = ctx.db;
         this.logger = ctx.logger;
@@ -360,6 +373,12 @@ export class EngineModel {
         return this.ai.defaultModel;
     }
 
+    /** A model's default effort (docs/effort-and-sampling.md): a llama.cpp preset model's own setting; undefined for none, and for any other model. */
+    public defaultEffort(ref: string): Effort | undefined {
+        const { engine, model } = splitModelRef(ref);
+        return this.presets.get(engine)?.models.find((item) => item.name === model)?.effort;
+    }
+
     /**
      * A reply from a model (`<engine>/<model>`), streamed: `POST <url>/v1/chat/completions` with `stream: true`, yielding
      * the text (and the model's thinking) as it arrives, then (once) what the engine says about the reply, with the model's context size. Aborting
@@ -382,6 +401,13 @@ export class EngineModel {
         const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.replyFailed', { params: { name: engine.name, reason } });
 
         try {
+            // How hard it thinks: on llama.cpp, what its template allows decides how it is asked (docs/effort-and-sampling.md).
+            const levels = options.effort && engine.kind === 'llamacpp' ? (await this.props(engine, model, both)).levels : [];
+            if (signal.aborted) return;
+            const tuning = {
+                ...(options.effort ? effortFields(engine.kind, levels, options.effort, this.ai.thinkingBudgets) : {}),
+                ...(options.temperature !== undefined ? { temperature: options.temperature } : {})
+            };
             let response: Response;
             try {
                 response = await fetch(`${engine.url}/v1/chat/completions`, {
@@ -392,6 +418,7 @@ export class EngineModel {
                         messages,
                         stream: true,
                         stream_options: { include_usage: true },
+                        ...tuning,
                         ...(options.tools?.length ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto' } : {})
                     }),
                     signal: both
@@ -527,24 +554,33 @@ export class EngineModel {
         return { engine, model };
     }
 
-    /**
-     * A model's context window, in tokens: llama.cpp's `/props?model=` (`n_ctx`), kept for a minute. Null for an engine
-     * that doesn't say, or when asking fails: the reply is shown without it.
-     */
+    /** A model's context window, in tokens (`/props`). Null for an engine that doesn't say, or when asking fails: the reply is shown without it. */
     private async contextSize(engine: EngineEntry, model: string): Promise<number | null> {
         if (engine.kind !== 'llamacpp' && engine.kind !== 'openai') return null;
+        return (await this.props(engine, model, AbortSignal.timeout(PROBE_TIMEOUT_MS))).size;
+    }
+
+    /**
+     * What llama.cpp says about a model on `/props?model=`: its context window (`n_ctx`) and the effort levels its chat
+     * template lists. Kept for a minute (a failed answer for 10 s). Asking a router loads the model, so before a reply it waits as the reply
+     * would (`signal`). When asking fails, it says nothing (no size, no levels), and that is kept only briefly.
+     */
+    private async props(engine: EngineEntry, model: string, signal: AbortSignal): Promise<{ size: number | null; levels: string[] }> {
         const key = `${engine.id}/${model}`;
-        const known = this.contextSizes.get(key);
-        if (known && Date.now() - known.at < MODELS_TTL_MS * 6) return known.size;
-        let size: number | null = null;
+        const known = this.modelProps.get(key);
+        if (known && Date.now() - known.at < (known.size === null ? MODELS_TTL_MS : MODELS_TTL_MS * 6)) return known;
+        let found = { size: null as number | null, levels: [] as string[] };
         try {
-            const response = await fetch(`${engine.url}/props?model=${encodeURIComponent(model)}`, { headers: authHeaders(engine.apiKey), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-            size = response.ok ? parseContextSize(await response.json()) : null;
+            const response = await fetch(`${engine.url}/props?model=${encodeURIComponent(model)}`, { headers: authHeaders(engine.apiKey), signal });
+            if (response.ok) {
+                const json: unknown = await response.json();
+                found = { size: parseContextSize(json), levels: parseEffortLevels(json) };
+            }
         } catch {
-            size = null;
+            // Not known: the reply goes on without it.
         }
-        this.contextSizes.set(key, { size, at: Date.now() });
-        return size;
+        this.modelProps.set(key, { ...found, at: Date.now() });
+        return found;
     }
 
     // Internals.
@@ -574,7 +610,7 @@ export class EngineModel {
             this.logger.warn({ file: this.configFile, issues: read.issues }, 'The ai settings are not valid; the previous engines stay.');
             return false;
         }
-        this.ai = { defaultModel: read.data.defaultModel, voice: read.data.voice, engines: read.data.engines };
+        this.ai = { defaultModel: read.data.defaultModel, voice: read.data.voice, engines: read.data.engines, thinkingBudgets: read.data.thinkingBudgets };
         for (const issue of read.issues) this.logger.warn({ file: this.configFile, ...issue }, 'Engine settings warning.');
         return true;
     }
@@ -761,7 +797,8 @@ export class EngineModel {
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
                     loadOnStartup: null,
-                    listens: live?.listens ?? (audioTask(model.task) === 'stt' && model.mode === 'streaming')
+                    listens: live?.listens ?? (audioTask(model.task) === 'stt' && model.mode === 'streaming'),
+                    effort: null
                 };
             });
             for (const live of runtime.models ?? []) {
@@ -776,7 +813,8 @@ export class EngineModel {
                     source: 'engine',
                     enabled: null,
                     loadOnStartup: null,
-                    listens: live.listens
+                    listens: live.listens,
+                    effort: null
                 });
             }
             return list;
@@ -799,7 +837,8 @@ export class EngineModel {
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
                     loadOnStartup: loadsOnStartup(model, global),
-                    listens: live?.listens ?? false
+                    listens: live?.listens ?? false,
+                    effort: model.effort ?? null
                 };
             });
             for (const live of runtime.models ?? []) {
@@ -814,7 +853,8 @@ export class EngineModel {
                     source: 'engine',
                     enabled: null,
                     loadOnStartup: null,
-                    listens: live.listens
+                    listens: live.listens,
+                    effort: null
                 });
             }
             return list;
@@ -831,7 +871,8 @@ export class EngineModel {
                 source: 'engine' as const,
                 enabled: null,
                 loadOnStartup: null,
-                listens: model.listens
+                listens: model.listens,
+                effort: null
             }));
         }
         return [];

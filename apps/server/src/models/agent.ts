@@ -110,6 +110,8 @@ export class AgentModel {
             description: input.description ?? '',
             prompt: input.prompt ?? '',
             ...(input.model ? { model: input.model } : {}),
+            ...(input.effort ? { effort: input.effort } : {}),
+            ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
             tools: [...new Set(input.tools ?? [])],
             skills: await this.checkSkills(input.skills ?? []),
             builtIn: false,

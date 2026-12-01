@@ -12,6 +12,7 @@ import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
 import { t } from '../../i18n/index.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
 import { messageKey, type ConversationStore, type ShownMessage } from './common/conversation.ts';
+import { effortKey, formatTemperature } from './common/tuning.ts';
 
 /**
  * The open conversation's messages: the user's on the right in a bubble, Jarvis's on the left at full width, both as
@@ -96,6 +97,8 @@ function statsTitle(message: ShownMessage): string {
     const stats = message.stats;
     const lines = [time(message.createdAt)];
     if (message.model) lines.push(t('assistant.conversation.statsModel', { model: message.model }));
+    if (message.effort) lines.push(t('assistant.tuning.statsEffort', { level: t(effortKey(message.effort)) }));
+    if (message.temperature !== undefined) lines.push(t('assistant.tuning.statsTemperature', { value: formatTemperature(message.temperature) }));
     if (stats?.inputTokens !== undefined) lines.push(t('assistant.conversation.statsInput', { count: stats.inputTokens.toLocaleString() }));
     if (stats?.outputTokens !== undefined) lines.push(t('assistant.conversation.statsOutput', { count: stats.outputTokens.toLocaleString() }));
     if (stats?.firstTokenMs !== undefined) lines.push(t('assistant.conversation.statsFirstWord', { time: shortDuration(stats.firstTokenMs) }));
@@ -178,6 +181,10 @@ function statsTitle(message: ShownMessage): string {
                             >{{ message.agent.name }}</span
                         >
                         <span v-if="message.model"><i class="fa-solid fa-microchip me-1" aria-hidden="true"></i>{{ modelName(message.model) }}</span>
+                        <span v-if="message.effort" :title="t('assistant.tuning.effortLabel')"><i class="fa-solid fa-brain me-1" aria-hidden="true"></i>{{ t(effortKey(message.effort)) }}</span>
+                        <span v-if="message.temperature !== undefined" :title="t('assistant.tuning.temperatureLabel')"
+                            ><i class="fa-solid fa-temperature-half me-1" aria-hidden="true"></i>{{ formatTemperature(message.temperature) }}</span
+                        >
                         <span v-if="message.stats?.outputTokens !== undefined">{{ t('assistant.conversation.statsTokens', { count: shortCount(message.stats.outputTokens) }) }}</span>
                         <span v-if="message.stats?.tokensPerSecond !== undefined">{{ t('assistant.conversation.statsSpeed', { speed: message.stats.tokensPerSecond.toFixed(1) }) }}</span>
                         <span v-if="message.stats"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>{{ shortDuration(message.stats.durationMs) }}</span>

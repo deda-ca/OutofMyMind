@@ -1,6 +1,6 @@
 import z from 'zod';
 import { IdSchema, IsoDate } from './common.ts';
-import { ModelRefSchema } from './engine.ts';
+import { EffortSchema, ModelRefSchema, TemperatureSchema } from './engine.ts';
 import { TOOL_LIST_MAX, ToolNameSchema } from './tool.ts';
 
 // Agents (docs/agents.md): named instructions a conversation replies with. Kept in db.json.
@@ -21,6 +21,10 @@ export const AgentSchema = z.object({
     prompt: z.string().max(AGENT_PROMPT_MAX),
     /** The model it replies with; absent: `ai.defaultModel`. */
     model: ModelRefSchema.optional(),
+    /** How hard it thinks (docs/effort-and-sampling.md); absent: the model's default. */
+    effort: EffortSchema.optional(),
+    /** Its temperature; absent: the model's. */
+    temperature: TemperatureSchema.optional(),
     /**
      * The tools it has (docs/tools.md, Agents): exactly these, while each is on and its effect is on. Absent until first
      * set: none (the built-in agent's is filled with every built-in tool when the server starts).
@@ -43,7 +47,7 @@ export const ReplyAgentSchema = z.object({ _id: IdSchema, name: z.string().max(6
 
 export type ReplyAgent = z.infer<typeof ReplyAgentSchema>;
 
-// Request bodies. `model: null` in an update clears it (the default model again).
+// Request bodies. `model: null` in an update clears it (the default model again); so do `effort: null` and `temperature: null`.
 
 export const AgentCreateSchema = z.object({
     name: AgentSchema.shape.name,
@@ -51,13 +55,19 @@ export const AgentCreateSchema = z.object({
     description: AgentSchema.shape.description.optional(),
     prompt: AgentSchema.shape.prompt.optional(),
     model: ModelRefSchema.optional(),
+    effort: EffortSchema.optional(),
+    temperature: TemperatureSchema.optional(),
     tools: z.array(ToolNameSchema).max(TOOL_LIST_MAX).optional(),
     skills: z.array(IdSchema).max(AGENT_SKILLS_MAX).optional()
 });
 
 export type AgentCreate = z.infer<typeof AgentCreateSchema>;
 
-export const AgentUpdateSchema = AgentCreateSchema.partial().extend({ model: ModelRefSchema.nullable().optional() });
+export const AgentUpdateSchema = AgentCreateSchema.partial().extend({
+    model: ModelRefSchema.nullable().optional(),
+    effort: EffortSchema.nullable().optional(),
+    temperature: TemperatureSchema.nullable().optional()
+});
 
 export type AgentUpdate = z.infer<typeof AgentUpdateSchema>;
 

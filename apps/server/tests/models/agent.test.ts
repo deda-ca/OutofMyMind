@@ -73,6 +73,18 @@ describe('AgentModel', () => {
         expect(edited.updatedAt.getTime()).toBeGreaterThanOrEqual(edited.createdAt.getTime());
     });
 
+    it('keeps an effort and a temperature, and clears them with null', async () => {
+        const model = await started();
+        const coder = await model.create({ name: 'Coder', effort: 'high', temperature: 0.2 });
+        expect(await model.get(coder)).toMatchObject({ effort: 'high', temperature: 0.2 });
+        await model.update(coder, { effort: 'off', temperature: 0 });
+        expect(await model.get(coder)).toMatchObject({ effort: 'off', temperature: 0 });
+        await model.update(coder, { effort: null, temperature: null });
+        const cleared = await model.get(coder);
+        expect(cleared.effort).toBeUndefined();
+        expect(cleared.temperature).toBeUndefined();
+    });
+
     it('refuses a name taken (whatever the case), and an agent that does not exist', async () => {
         const model = await started();
         const chef = await model.create({ name: 'Chef' });

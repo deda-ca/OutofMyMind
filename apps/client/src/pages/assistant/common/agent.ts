@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
-import type { Agent, AgentCreate, AgentUpdate, ApiClient, Id } from '@jarvis/api';
+import type { Agent, AgentCreate, AgentUpdate, ApiClient, Effort, Id } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
+import { formatTemperature, parseTemperature } from './tuning.ts';
 
 // The Agents screen's state and actions (docs/agents.md): the shared instructions and the agents. No Vue components
 // here, so it can be tested with a fake API.
@@ -8,13 +9,18 @@ import { errorMessage } from '../../../api/errors.ts';
 /** The calls this screen makes: `api.agent`. */
 export type AgentScreenApi = ApiClient['agent'];
 
-/** What the agent dialog edits. `model` '' is "the default model"; `tools` are exactly its tools (docs/tools.md, Agents). */
+/**
+ * What the agent dialog edits. `model` '' is "the default model", and `effort` and `temperature` '' the model's own
+ * (docs/effort-and-sampling.md); the temperature is what its number box holds. `tools` are exactly its tools (docs/tools.md, Agents).
+ */
 export interface AgentDraft {
     name: string;
     icon: string;
     description: string;
     prompt: string;
     model: string;
+    effort: Effort | '';
+    temperature: string | number;
     tools: string[];
     skills: Id[];
 }
@@ -27,21 +33,26 @@ export function agentDraft(agent?: Agent | null): AgentDraft {
         description: agent?.description ?? '',
         prompt: agent?.prompt ?? '',
         model: agent?.model ?? '',
+        effort: agent?.effort ?? '',
+        temperature: agent?.temperature !== undefined ? formatTemperature(agent.temperature) : '',
         tools: [...(agent?.tools ?? [])],
         skills: [...(agent?.skills ?? [])]
     };
 }
 
-/** What a draft sends for a new agent: trimmed, without a model when it uses the default one. */
+/** What a draft sends for a new agent: trimmed, without a model, effort or temperature when it uses the model's. */
 export function createBody(draft: AgentDraft): AgentCreate {
     const body: AgentCreate = { name: draft.name.trim(), icon: draft.icon.trim(), description: draft.description.trim(), prompt: draft.prompt, tools: [...draft.tools], skills: [...draft.skills] };
     if (draft.model) body.model = draft.model;
+    if (draft.effort) body.effort = draft.effort;
+    const temperature = parseTemperature(draft.temperature);
+    if (temperature !== null) body.temperature = temperature;
     return body;
 }
 
-/** What a draft sends for an edit: as for a new one, with `model: null` to clear it. */
+/** What a draft sends for an edit: as for a new one, with `null` to clear the model, effort or temperature. */
 export function updateBody(draft: AgentDraft): AgentUpdate {
-    return { ...createBody(draft), model: draft.model || null };
+    return { ...createBody(draft), model: draft.model || null, effort: draft.effort || null, temperature: parseTemperature(draft.temperature) };
 }
 
 export type AgentStore = ReturnType<typeof createAgentStore>;

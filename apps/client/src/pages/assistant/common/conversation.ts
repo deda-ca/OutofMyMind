@@ -6,6 +6,7 @@ import type {
     Conversation,
     ConversationMessage,
     ConversationSummary,
+    Effort,
     EngineListView,
     EngineModelInfo,
     EngineStatus,
@@ -68,6 +69,17 @@ export interface ModelChoice {
     ref: string;
     name: string;
     state: EngineModelInfo['state'];
+    /** Its default effort (docs/effort-and-sampling.md); null for none. */
+    effort: Effort | null;
+}
+
+/** Where the effort or temperature of the next reply comes from (docs/effort-and-sampling.md); null: nowhere, so nothing is sent. */
+export type TuningSource = 'conversation' | 'agent' | 'model' | null;
+
+/** A setting of the next reply, and where it comes from. */
+export interface Tuning<T> {
+    value: T | null;
+    from: TuningSource;
 }
 
 /** An engine's chat models, for one group of the picker. */
@@ -89,7 +101,7 @@ export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): Mod
             engine: engine.id,
             name: engine.name,
             status: engine.status,
-            models: engine.models.filter((model) => does(model) && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state }))
+            models: engine.models.filter((model) => does(model) && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state, effort: model.effort ?? null }))
         }))
         .filter((group) => group.models.length > 0);
 }
@@ -160,6 +172,9 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         agents: [] as Agent[],
         /** The agent picked for a new conversation; null: the default agent. */
         newAgent: null as Id | null,
+        /** The effort and temperature picked for a new conversation; null: the agent's, else the model's. */
+        newEffort: null as Effort | null,
+        newTemperature: null as number | null,
         /** Replies are spoken (the speaker button), when there is a voice model. */
         speak: true,
         /** Speaking the last reply failed: why. */
@@ -274,17 +289,40 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         return own ?? currentAgent()?.model ?? state.defaultModel;
     }
 
-    /** Picks the agent: saved on the open conversation, or kept for a new one. It clears a model picked before, so the agent's applies. */
+    /** The effort of the next reply: the conversation's (or the one picked for a new one), else the agent's, else the model's default. */
+    function currentEffort(): Tuning<Effort> {
+        const own = state.conversation ? state.conversation.effort : state.newEffort;
+        if (own) return { value: own, from: 'conversation' };
+        const agent = currentAgent()?.effort;
+        if (agent) return { value: agent, from: 'agent' };
+        const ref = currentModel();
+        const model = state.models.flatMap((group) => group.models).find((choice) => choice.ref === ref)?.effort;
+        return model ? { value: model, from: 'model' } : { value: null, from: null };
+    }
+
+    /** The temperature of the next reply: the conversation's, else the agent's; null: the model's own. */
+    function currentTemperature(): Tuning<number> {
+        const own = state.conversation ? state.conversation.temperature : state.newTemperature;
+        if (own !== undefined && own !== null) return { value: own, from: 'conversation' };
+        const agent = currentAgent()?.temperature;
+        return agent !== undefined ? { value: agent, from: 'agent' } : { value: null, from: null };
+    }
+
+    /** Picks the agent: saved on the open conversation, or kept for a new one. It clears a model, effort and temperature picked before, so the agent's apply. */
     async function chooseAgent(id: Id): Promise<void> {
         const conversation = state.conversation;
         if (!conversation) {
             state.newAgent = id;
             state.newModel = null;
+            state.newEffort = null;
+            state.newTemperature = null;
             return;
         }
-        const before = { agent: conversation.agent, model: conversation.model };
+        const before = { agent: conversation.agent, model: conversation.model, effort: conversation.effort, temperature: conversation.temperature };
         conversation.agent = id;
         delete conversation.model;
+        delete conversation.effort;
+        delete conversation.temperature;
         try {
             await api.update(conversation._id, { agent: id });
             state.error = '';
@@ -308,6 +346,38 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             state.error = '';
         } catch (error) {
             if (state.conversation === conversation) conversation.model = before;
+            state.error = errorMessage(error);
+        }
+    }
+
+    /** Picks the effort (null: the agent's, else the model's): saved on the open conversation, or kept for a new one. */
+    async function chooseEffort(effort: Effort | null): Promise<void> {
+        await chooseTuning('effort', effort);
+    }
+
+    /** Picks the temperature (null: the agent's, else the model's): saved on the open conversation, or kept for a new one. */
+    async function chooseTemperature(temperature: number | null): Promise<void> {
+        await chooseTuning('temperature', temperature);
+    }
+
+    async function chooseTuning<K extends 'effort' | 'temperature'>(field: K, value: OpenConversation[K] | null): Promise<void> {
+        const conversation = state.conversation;
+        if (!conversation) {
+            if (field === 'effort') state.newEffort = value as Effort | null;
+            else state.newTemperature = value as number | null;
+            return;
+        }
+        const before = conversation[field];
+        if (value === null) delete conversation[field];
+        else conversation[field] = value;
+        try {
+            await api.update(conversation._id, { [field]: value });
+            state.error = '';
+        } catch (error) {
+            if (state.conversation === conversation) {
+                if (before === undefined) delete conversation[field];
+                else conversation[field] = before;
+            }
             state.error = errorMessage(error);
         }
     }
@@ -429,11 +499,15 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
                         pinned: false,
                         ...(state.newModel ? { model: state.newModel } : {}),
                         ...(state.newAgent !== null ? { agent: state.newAgent } : {}),
+                        ...(state.newEffort !== null ? { effort: state.newEffort } : {}),
+                        ...(state.newTemperature !== null ? { temperature: state.newTemperature } : {}),
                         createdAt: message.createdAt,
                         updatedAt: message.createdAt
                     };
                     state.newModel = null;
                     state.newAgent = null;
+                    state.newEffort = null;
+                    state.newTemperature = null;
                     options.onCreated?.(conversationId);
                 }
             }
@@ -442,6 +516,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const conversation = state.conversation;
             const model = state.newModel;
             const agent = state.newAgent;
+            const tuning = {
+                ...(state.newEffort !== null ? { effort: state.newEffort } : {}),
+                ...(state.newTemperature !== null ? { temperature: state.newTemperature } : {})
+            };
             const speak = speaking() ? { speak: true } : {};
             const files = {
                 ...(attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {}),
@@ -449,7 +527,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             };
             const end = conversation
                 ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)
-                : await api.create({ text: trimmed, ...files, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...speak }, handlers);
+                : await api.create({ text: trimmed, ...files, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...tuning, ...speak }, handlers);
             void loadList();
             // Another conversation was opened meanwhile: this one's reply isn't on screen.
             if (token === openToken) ended(end);
@@ -580,8 +658,12 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         loadAgents,
         currentAgent,
         currentModel,
+        currentEffort,
+        currentTemperature,
         chooseAgent,
         chooseModel,
+        chooseEffort,
+        chooseTemperature,
         open,
         send,
         unanswered,

@@ -12,6 +12,7 @@
 //   --chat-delay <ms>     the wait before each chunk
 //   --no-timings          the last chunk has `usage` but not llama.cpp's `timings`
 //   --ctx <n>             the context size /props reports (default 8192)
+//   --effort-levels <a,b> the effort levels /props says the chat template lists (default none: a model that only thinks or not)
 //   --reply-system        replies with the system message it was sent ("(no system message)" without one)
 //   --cut                 ends the stream after the words, with no finish and no [DONE], as a crashed model does
 //   --reply-last          replies with the last message's content, as JSON (to see files and images as sent)
@@ -22,7 +23,8 @@
 // --tool-call <name> <json>: when it is offered tools, it calls this one first (saying "Let me check."); given the result,
 // it replies "The tool said: <result>".
 // `/echo…` (any method) answers with what it was sent: `{ method, url, headers, body }`.
-// It prints `chat <model>: <n> messages` for each chat request, and `chat cancelled` when one is cut off.
+// It prints `chat <model>: <n> messages` for each chat request, `tuning <json>` when it carries effort or temperature fields,
+// and `chat cancelled` when one is cut off.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
@@ -57,6 +59,9 @@ if (exitAfter) setTimeout(() => process.exit(3), Number(exitAfter));
 const reply = option('reply', 'Hello from the fake engine.')!;
 const chatDelay = Number(option('chat-delay', '0'));
 const contextSize = Number(option('ctx', '8192'));
+const effortLevels = (option('effort-levels', '') ?? '').split(',').filter(Boolean);
+/** The request fields effort and temperature set (docs/effort-and-sampling.md). */
+const TUNING_KEYS = ['reasoning_effort', 'chat_template_kwargs', 'thinking_budget_tokens', 'reasoning_budget_message', 'temperature'];
 
 /** Streams a chat reply as llama.cpp does: a word per chunk, then `usage` (and `timings`), then `[DONE]`. */
 async function chat(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
@@ -64,6 +69,8 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
     for await (const chunk of request) raw += String(chunk);
     const body = JSON.parse(raw) as { model: string; messages: { role: string; content: unknown }[]; stream?: boolean; tools?: { function: { name: string } }[]; tool_choice?: string };
     console.log(`chat ${body.model}: ${body.messages.length} messages${body.tools ? `, ${body.tools.length} tools (${body.tool_choice})` : ''}`);
+    const tuning = Object.fromEntries(Object.entries(body).filter(([key]) => TUNING_KEYS.includes(key)));
+    if (Object.keys(tuning).length > 0) console.log(`tuning ${JSON.stringify(tuning)}`);
     if (body.model === 'missing') {
         response.writeHead(404, { 'Content-Type': 'application/json' });
         return void response.end(JSON.stringify({ error: { code: 404, message: 'model not found', type: 'not_found_error' } }));
@@ -169,7 +176,11 @@ http.createServer((request, response) => {
         request.on('end', () => send(200, { method: request.method, url: request.url, headers: request.headers, body: raw }));
         return;
     }
-    if (request.url?.startsWith('/props')) return send(200, { default_generation_settings: { n_ctx: contextSize } });
+    if (request.url?.startsWith('/props'))
+        return send(200, {
+            default_generation_settings: { n_ctx: contextSize },
+            chat_template_caps: { supports_reasoning_effort: effortLevels.length > 0, reasoning_effort_levels: effortLevels, reasoning_effort_rejected: [] }
+        });
     if (request.url === '/health') return Date.now() - started < healthDelay ? send(503, { status: 'loading' }) : send(200, { status: 'ok' });
     if (request.url === '/v1/models') {
         return send(200, { object: 'list', data: models.map((id) => ({ id, object: 'model', ...(loaded ? { status: { value: id === loaded ? 'loaded' : 'unloaded' } } : {}) })) });

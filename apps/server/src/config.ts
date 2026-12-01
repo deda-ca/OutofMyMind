@@ -252,6 +252,22 @@ export const GatewaySchema = z
 
 export type GatewaySettings = z.infer<typeof GatewaySchema>;
 
+/** The thinking budgets: a llama.cpp model without effort levels thinks up to these at Low, Medium and High (docs/effort-and-sampling.md). */
+export const ThinkingBudgetsSchema = z
+    .object({
+        low: int(0, 1_000_000).default(1024).meta({ description: 'Tokens of thinking at Low effort.' }),
+        medium: int(0, 1_000_000).default(4096).meta({ description: 'Tokens of thinking at Medium effort.' }),
+        high: int(0, 1_000_000).default(16384).meta({ description: 'Tokens of thinking at High effort. Max has no budget.' }),
+        message: z
+            .string()
+            .max(500)
+            .default('Okay, I have thought enough. Time to answer.')
+            .meta({ kind: 'text', description: 'Put at the end of a thought cut off by its budget, so the answer starts cleanly. Empty: none.' })
+    })
+    .strict();
+
+export type ThinkingBudgets = z.infer<typeof ThinkingBudgetsSchema>;
+
 /**
  * The AI engines and models (docs/engines.md). Saving this section in the config editor applies it at once: the engines
  * are read again without a restart (the rest of the file applies at the next start).
@@ -266,7 +282,11 @@ export const AiSchema = z
         defaultModel: ModelRefSchema.optional().meta({ kind: 'text', description: 'The model a new conversation uses: engine/model.', example: 'llama/Qwen3.6-35B-A3B' }),
         voice: VoiceSettingsSchema.prefault({}).meta({ description: 'Which audio models Jarvis listens and speaks with.' }),
         engines: z.array(EngineEntrySchema).max(50).default([]).meta({ description: 'The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.' }),
-        gateway: GatewaySchema.prefault({}).meta({ description: 'One entry point to the engines for other programs, by path: http://<host>:6082/<engine>/v1. Applies at the next start.' })
+        gateway: GatewaySchema.prefault({}).meta({ description: 'One entry point to the engines for other programs, by path: http://<host>:6082/<engine>/v1. Applies at the next start.' }),
+        thinkingBudgets: ThinkingBudgetsSchema.prefault({}).meta({
+            description:
+                'How much a llama.cpp model that only thinks or not (Qwen3) may think at each effort, in tokens (docs/effort-and-sampling.md). A model with its own effort levels, and other engines, use theirs. Applied on save.'
+        })
     })
     .strict()
     .superRefine(checkAiRules);
@@ -653,6 +673,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
             defaultModel: e.ai.defaultModel,
             voice: Object.freeze({ ...e.ai.voice }),
+            /** As the file says at start; read again with the engines when the config file is saved. */
+            thinkingBudgets: Object.freeze({ ...e.ai.thinkingBudgets }),
             /** The engines as the file says now. They are read again when the file is saved in the config editor (Reload on AI → Engines). */
             engines: e.ai.engines,
             /** The gateway, as the server started with it: unlike the engines, a change applies at the next start. */

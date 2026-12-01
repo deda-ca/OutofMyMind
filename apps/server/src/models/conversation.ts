@@ -18,6 +18,7 @@ import type {
     ConversationMessageCreate,
     ConversationSummary,
     ConversationUpdate,
+    Effort,
     Id,
     ReplyAgent,
     ReplyStats,
@@ -30,7 +31,7 @@ import type { ChatContentPart, ChatMessage, ChatOptions } from './engine.ts';
  * One piece of a reply, as a responder yields it: the agent and model writing it (first), some text or thinking, a tool call as it
  * starts and ends (docs/tools.md), or what the engine said about it.
  */
-export type ReplyPiece = { agent: ReplyAgent } | { model: string } | LoopPiece;
+export type ReplyPiece = { agent: ReplyAgent } | { model: string; effort?: Effort; temperature?: number } | LoopPiece;
 
 /** How a reply is asked for, beyond the conversation itself. */
 export interface ReplyOptions {
@@ -64,6 +65,8 @@ export class EchoResponder implements ConversationResponder {
 /** What the engine responder needs from the engines. */
 export interface ChatEngines {
     defaultModel(): string | undefined;
+    /** A model's default effort (docs/effort-and-sampling.md); absent: engines that have none. */
+    defaultEffort?(ref: string): Effort | undefined;
     chat(ref: string, messages: ChatMessage[], signal: AbortSignal, options?: ChatOptions): AsyncIterable<ChatPiece>;
 }
 
@@ -107,7 +110,11 @@ export class EngineResponder implements ConversationResponder {
         yield { agent: { _id: agent._id, name: agent.name, icon: agent.icon } };
         const ref = conversation.model ?? agent.model ?? this.engines.defaultModel();
         if (!ref) throw new AppError(StatusCode.Conflict, 'api.conversation.noModel');
-        yield { model: ref };
+        // How hard it thinks and its temperature, each on its own: the conversation's, else the agent's, else the model's (docs/effort-and-sampling.md).
+        const effort = conversation.effort ?? agent.effort ?? this.engines.defaultEffort?.(ref);
+        const temperature = conversation.temperature ?? agent.temperature;
+        const tuning = { ...(effort ? { effort } : {}), ...(temperature !== undefined ? { temperature } : {}) };
+        yield { model: ref, ...tuning };
         // The tools and skills its agent has, and the lines about them in the system prompt (docs/tools.md, docs/skills.md).
         const now = new Date();
         const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now)) : null;
@@ -125,10 +132,10 @@ export class EngineResponder implements ConversationResponder {
         if (options.earlier && last?.role === 'user') messages[messages.length - 1] = { ...last, content: withNotes(last.content, earlierNotes(options.earlier)) };
         const all = system ? [{ role: 'system' as const, content: system }, ...messages] : messages;
         if (!toolset || toolset.empty) {
-            for await (const piece of this.engines.chat(ref, all, signal)) if (!('toolCalls' in piece)) yield piece;
+            for await (const piece of this.engines.chat(ref, all, signal, tuning)) if (!('toolCalls' in piece)) yield piece;
             return;
         }
-        yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, options), all, toolset, signal);
+        yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, { ...options, ...tuning }), all, toolset, signal);
     }
 
     /**
@@ -449,6 +456,8 @@ export class ConversationModel {
             pinned: false,
             ...(input.model ? { model: input.model } : {}),
             ...(input.agent !== undefined ? { agent: input.agent } : {}),
+            ...(input.effort ? { effort: input.effort } : {}),
+            ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
             createdAt: message.createdAt,
             updatedAt: message.createdAt,
             messages: [message]
@@ -462,14 +471,18 @@ export class ConversationModel {
     }
 
     /**
-     * Renames (which counts as an update), pins, or changes the model or the agent (which don't move it in the list).
-     * Another agent clears the conversation's model, so the agent's own applies, unless a model comes with it.
+     * Renames (which counts as an update), pins, or changes the model, effort, temperature or agent (which don't move it
+     * in the list). Another agent clears the conversation's model, effort and temperature, so the agent's own apply,
+     * unless they come with it.
      */
     public async update(id: Id, input: ConversationUpdate): Promise<void> {
         if (input.agent !== undefined) await this.checkAgent(input.agent);
+        const another = input.agent !== undefined;
         const changed = await this.db.assistant.conversation.update(id, {
             ...input,
-            ...(input.agent !== undefined && input.model === undefined ? { model: null } : {}),
+            ...(another && input.model === undefined ? { model: null } : {}),
+            ...(another && input.effort === undefined ? { effort: null } : {}),
+            ...(another && input.temperature === undefined ? { temperature: null } : {}),
             ...(input.title !== undefined ? { updatedAt: new Date() } : {})
         });
         if (!changed) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
@@ -557,6 +570,7 @@ export class ConversationModel {
         let firstTokenMs: number | undefined;
         let text = '';
         let model: string | undefined;
+        let tuning: { effort?: Effort; temperature?: number } = {};
         let agent: ReplyAgent | undefined;
         let reported: Partial<ReplyStats> = {};
         let error: AppError | undefined;
@@ -589,8 +603,10 @@ export class ConversationModel {
                 }
                 if (stop.aborted) break;
                 if ('agent' in piece) agent = piece.agent;
-                else if ('model' in piece) model = piece.model;
-                else if ('stats' in piece) {
+                else if ('model' in piece) {
+                    model = piece.model;
+                    tuning = { ...(piece.effort ? { effort: piece.effort } : {}), ...(piece.temperature !== undefined ? { temperature: piece.temperature } : {}) };
+                } else if ('stats' in piece) {
                     thoughtEnds();
                     reported = { ...reported, ...piece.stats };
                 } else if ('thinking' in piece) {
@@ -647,7 +663,7 @@ export class ConversationModel {
             role: 'assistant',
             text,
             createdAt: new Date(),
-            ...(model ? { model } : {}),
+            ...(model ? { model, ...tuning } : {}),
             ...(agent ? { agent } : {}),
             ...(thinking ? { thinking } : {}),
             ...(stop.aborted || error || cut ? { stopped: true } : {}),

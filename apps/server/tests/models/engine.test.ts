@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { JsonDB } from '../../src/db/index.ts';
-import { EngineModel } from '../../src/models/engine.ts';
+import { EngineModel, type ChatOptions } from '../../src/models/engine.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
 import { readAiSettings } from '../../src/utility/engine.ts';
 import type { EngineView } from '../../src/types/index.ts';
@@ -68,7 +68,15 @@ function newModel(stopOnExit = false, options: { chatIdleMs?: number } = {}): En
     // No file: no engines.
     const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {} }, engines: [] };
     const model = new EngineModel({
-        config: { defaultModel: ai.defaultModel, voice: ai.voice, engines: ai.engines, stopOnExit, logDir: path.join(dir, 'logs/engines'), presetDir: path.join(dir, 'engines') },
+        config: {
+            defaultModel: ai.defaultModel,
+            voice: ai.voice,
+            engines: ai.engines,
+            ...('thinkingBudgets' in ai ? { thinkingBudgets: ai.thinkingBudgets } : {}),
+            stopOnExit,
+            logDir: path.join(dir, 'logs/engines'),
+            presetDir: path.join(dir, 'engines')
+        },
         file,
         db,
         logger: createLogger({ console: false }),
@@ -127,8 +135,8 @@ describe('EngineModel', () => {
         expect((await db.ai.engine.findAll())[0]).toMatchObject({ id: 'llama', pid: view.pid });
         // Running: what the engine reports.
         expect(view.models).toEqual([
-            { ref: 'llama/qwen3-8b', id: 'qwen3-8b', name: 'qwen3-8b', aliases: [], task: 'chat', state: 'loaded', source: 'engine', enabled: null, loadOnStartup: null, listens: false },
-            { ref: 'llama/gemma', id: 'gemma', name: 'gemma', aliases: [], task: 'chat', state: 'unloaded', source: 'engine', enabled: null, loadOnStartup: null, listens: false }
+            { ref: 'llama/qwen3-8b', id: 'qwen3-8b', name: 'qwen3-8b', aliases: [], task: 'chat', state: 'loaded', source: 'engine', enabled: null, loadOnStartup: null, listens: false, effort: null },
+            { ref: 'llama/gemma', id: 'gemma', name: 'gemma', aliases: [], task: 'chat', state: 'unloaded', source: 'engine', enabled: null, loadOnStartup: null, listens: false, effort: null }
         ]);
         expect(await keyOf(model.startEngine('llama'))).toBe('api.engine.alreadyRunning');
 
@@ -388,8 +396,8 @@ describe('EngineModel', () => {
         expect((await db.ai.preset.findOne('llama'))?.models).toHaveLength(2);
         // Stopped: every model of the preset, with its alias, and whether it is on. The one that is off is listed too, to turn it on.
         expect((await engine(model, 'llama')).models).toEqual([
-            { ref: 'llama/Qwen3.6', id: 'Qwen3.6', name: 'Qwen3.6', aliases: ['fast'], task: 'chat', state: null, source: 'file', enabled: true, loadOnStartup: false, listens: false },
-            { ref: 'llama/Off', id: 'Off', name: 'Off', aliases: [], task: 'chat', state: null, source: 'file', enabled: false, loadOnStartup: false, listens: false }
+            { ref: 'llama/Qwen3.6', id: 'Qwen3.6', name: 'Qwen3.6', aliases: ['fast'], task: 'chat', state: null, source: 'file', enabled: true, loadOnStartup: false, listens: false, effort: null },
+            { ref: 'llama/Off', id: 'Off', name: 'Off', aliases: [], task: 'chat', state: null, source: 'file', enabled: false, loadOnStartup: false, listens: false, effort: null }
         ]);
 
         // A file of a model that is On is missing: it isn't started, and the error names the file.
@@ -653,6 +661,45 @@ describe('EngineModel', () => {
             expect(reply.deltas).toEqual(['One ', 'two ', 'three.']);
             expect(reply.stats).toEqual({ inputTokens: 20, outputTokens: 3, tokensPerSecond: 42.5, contextSize: 32768 });
             expect((await model.log('llama')).text).toContain('chat fake-model: 1 messages');
+        });
+
+        /** The `tuning` lines the fake engine printed: the effort and temperature fields of each request, in order. */
+        async function tunings(model: EngineModel): Promise<unknown[]> {
+            const lines = (await model.log('llama')).text.split('\n').filter((line) => line.startsWith('tuning '));
+            return lines.map((line) => JSON.parse(line.slice('tuning '.length)));
+        }
+
+        async function ask(model: EngineModel, options: ChatOptions): Promise<void> {
+            for await (const piece of model.chat('llama/fake-model', [{ role: 'user', content: 'Hi' }], new AbortController().signal, options)) void piece;
+        }
+
+        it('asks a model without effort levels to think or not, with the budgets of the config file, and sends the temperature', async () => {
+            const port = await freePort();
+            writeEngines([fake('llama', port)], { thinkingBudgets: { low: 100, medium: 200, message: '' } });
+            const model = newModel();
+            await model.start();
+            await model.startEngine('llama');
+            pids.push((await until(model, 'llama', 'running')).pid!);
+            await ask(model, {});
+            await ask(model, { effort: 'off', temperature: 0 });
+            await ask(model, { effort: 'low' });
+            await ask(model, { effort: 'high', temperature: 1.5 });
+            await ask(model, { effort: 'max' });
+            expect(await tunings(model)).toEqual([
+                { chat_template_kwargs: { enable_thinking: false }, temperature: 0 },
+                { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 100 },
+                // High keeps its default; the message is off.
+                { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 16384, temperature: 1.5 },
+                { chat_template_kwargs: { enable_thinking: true } }
+            ]);
+        });
+
+        it("asks a model with effort levels for the nearest it lists, and says 'none' for off", async () => {
+            const model = await running(['--effort-levels', 'low,medium,high']);
+            await ask(model, { effort: 'off' });
+            await ask(model, { effort: 'medium' });
+            await ask(model, { effort: 'max' });
+            expect(await tunings(model)).toEqual([{ reasoning_effort: 'none' }, { reasoning_effort: 'medium' }, { reasoning_effort: 'high' }]);
         });
 
         it('gives the counts without a speed when the engine has no timings', async () => {

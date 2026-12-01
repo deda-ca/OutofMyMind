@@ -1,6 +1,6 @@
 import z from 'zod';
 import { IdSchema, IsoDate, type Id } from './common.ts';
-import { ModelRefSchema } from './engine.ts';
+import { EffortSchema, ModelRefSchema, TemperatureSchema, type Effort } from './engine.ts';
 import { ReplyAgentSchema } from './agent.ts';
 import { AttachmentSchema, MESSAGE_ATTACHMENTS_MAX } from './attachment.ts';
 import { TOOL_CALLS_MAX, ToolCallRecordSchema } from './tool.ts';
@@ -73,6 +73,10 @@ export const ConversationMessageSchema = z.object({
     createdAt: IsoDate,
     /** A reply: the model that wrote it (`<engine>/<model>`). */
     model: z.string().max(240).optional(),
+    /** A reply: how hard the model was asked to think (docs/effort-and-sampling.md); absent: nothing was sent. */
+    effort: EffortSchema.optional(),
+    /** A reply: the temperature it was written with; absent: the model's own. */
+    temperature: TemperatureSchema.optional(),
     /** A reply: the agent it was written as, as it was then. */
     agent: ReplyAgentSchema.optional(),
     /** A reply cut short: stopped by the user, or the model failed part-way. */
@@ -101,6 +105,10 @@ export const ConversationSchema = z.object({
     model: z.string().max(240).optional(),
     /** The agent that replies; absent (or deleted): the default agent. */
     agent: IdSchema.optional(),
+    /** How hard the model thinks (docs/effort-and-sampling.md); absent: the agent's, else the model's default. */
+    effort: EffortSchema.optional(),
+    /** The temperature; absent: the agent's, else the model's. */
+    temperature: TemperatureSchema.optional(),
     createdAt: IsoDate,
     /** When its last message was added, or it was renamed. Pinning doesn't change it. */
     updatedAt: IsoDate,
@@ -128,6 +136,9 @@ export interface ConversationChange {
     /** null: no model of its own (the agent's, else the default). */
     model?: string | null;
     agent?: Id;
+    /** null: none of its own (the agent's, else the model's). */
+    effort?: Effort | null;
+    temperature?: number | null;
     updatedAt?: Date;
 }
 
@@ -172,12 +183,29 @@ export const ConversationRetrySchema = z.object({ speak: z.boolean().optional(),
 
 export type ConversationRetry = z.infer<typeof ConversationRetrySchema>;
 
-/** Creating a conversation: its first message, and the agent and model to reply with (absent: the defaults). */
-export const ConversationCreateSchema = ConversationMessageCreateSchema.extend({ model: ModelRefSchema.optional(), agent: IdSchema.optional() });
+/** Creating a conversation: its first message, and the agent, model, effort and temperature to reply with (absent: the defaults). */
+export const ConversationCreateSchema = ConversationMessageCreateSchema.extend({
+    model: ModelRefSchema.optional(),
+    agent: IdSchema.optional(),
+    effort: EffortSchema.optional(),
+    temperature: TemperatureSchema.optional()
+});
 
 export type ConversationCreate = z.infer<typeof ConversationCreateSchema>;
 
-/** A rename, a pin, another model, or another agent (which clears the conversation's model: the agent's applies). */
-export const ConversationUpdateSchema = z.object({ title: z.string().trim().max(TITLE_MAX), pinned: z.boolean(), model: ModelRefSchema, agent: IdSchema }).partial();
+/**
+ * A rename, a pin, another model, effort or temperature (`null` clears either), or another agent, which clears the
+ * conversation's model, effort and temperature: the agent's apply.
+ */
+export const ConversationUpdateSchema = z
+    .object({
+        title: z.string().trim().max(TITLE_MAX),
+        pinned: z.boolean(),
+        model: ModelRefSchema,
+        agent: IdSchema,
+        effort: EffortSchema.nullable(),
+        temperature: TemperatureSchema.nullable()
+    })
+    .partial();
 
 export type ConversationUpdate = z.infer<typeof ConversationUpdateSchema>;

@@ -6,6 +6,8 @@ import { agentDraft, type AgentDraft, type AgentStore } from './common/agent.ts'
 import type { ModelGroup } from './common/conversation.ts';
 import { modelName } from './common/conversation-format.ts';
 import { EFFECT_LABEL, effectAllowed, goneTools, missingTools, shortcutTools } from './common/tools.ts';
+import { EFFORTS, effortKey } from './common/tuning.ts';
+import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '@jarvis/api';
 
 /**
  * Adds or edits an agent (docs/agents.md): its icon, name, description, model, tools, skills and prompt. Delete is here
@@ -127,6 +129,31 @@ defineExpose({ open });
                 </select>
                 <div class="form-text text-xs">{{ t('assistant.agent.modelHint') }}</div>
             </div>
+            <div>
+                <div class="d-flex flex-wrap gap-3">
+                    <div class="tuning-field">
+                        <label class="form-label text-sm" for="agent-effort">{{ t('assistant.tuning.effortLabel') }}</label>
+                        <select id="agent-effort" v-model="draft.effort" class="form-control">
+                            <option value="">{{ t('assistant.tuning.modelDefault') }}</option>
+                            <option v-for="level in EFFORTS" :key="level" :value="level">{{ t(effortKey(level)) }}</option>
+                        </select>
+                    </div>
+                    <div class="tuning-field">
+                        <label class="form-label text-sm" for="agent-temperature">{{ t('assistant.tuning.temperatureLabel') }}</label>
+                        <input
+                            id="agent-temperature"
+                            v-model="draft.temperature"
+                            type="number"
+                            class="form-control"
+                            :min="TEMPERATURE_MIN"
+                            :max="TEMPERATURE_MAX"
+                            step="0.05"
+                            :placeholder="t('assistant.tuning.temperaturePlaceholder')"
+                        />
+                    </div>
+                </div>
+                <div class="form-text text-xs">{{ t('assistant.tuning.agentHint') }}</div>
+            </div>
             <fieldset>
                 <legend class="form-label text-sm">{{ t('assistant.agent.tools') }}</legend>
                 <div class="d-flex flex-wrap gap-2 mb-2">
@@ -205,6 +232,10 @@ defineExpose({ open });
 </template>
 
 <style scoped>
+.tuning-field {
+    flex: 1 1 12rem;
+}
+
 .icon-field {
     width: 5rem;
 }

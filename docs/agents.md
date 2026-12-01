@@ -53,6 +53,7 @@ The system message is never stored with the conversation: it is built for each r
 - **The agent picker** sits beside the model picker under the message box: the icon and name of each agent, Jarvis first. A new conversation starts with the default agent.
 - **Picking an agent** saves it to the conversation (`agent` on the conversation), as picking a model does. It applies from the next reply; earlier replies stay as they were.
 - **Which model replies:** the model picked in the conversation, else the agent's model, else `ai.defaultModel`. Picking an agent **clears** a model picked earlier in that conversation, so the agent's own model applies. Picking a model after that overrides it again.
+- **Effort and temperature** follow the same order, with the model's own default last; picking an agent clears the conversation's too ([Effort and sampling](effort-and-sampling.md)).
 - **Each reply records its agent** (`agent` on the assistant message, as it records `model`), and the line under a reply shows the agent's icon and name before the model.
 - **A deleted agent:** conversations that used it reply with the default agent from then on. Their old replies still show the name they were written under.
 

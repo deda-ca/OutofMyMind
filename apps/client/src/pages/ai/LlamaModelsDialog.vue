@@ -6,6 +6,7 @@ import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t } from '../../i18n/index.ts';
 import LlamaParamRows from './LlamaParamRows.vue';
+import { EFFORTS, effortKey, isEffort } from '../assistant/common/tuning.ts';
 import { blankModel, copyModel, findModel, hasIssueUnder, isAbsolutePath, issuesByPath, nameFromFile, newName, settingCount, warningsByPath } from './common/llama-preset.ts';
 
 // AI → Engines → Models (docs/engines.md, llama.cpp models): a llama.cpp engine's router preset. A list of models on the
@@ -40,6 +41,15 @@ const paramsView = ref<'rows' | 'ini'>('rows');
 const iniInvalid = ref(false);
 
 const current = computed(() => (typeof picked.value === 'number' ? models.value[picked.value] : undefined));
+/** The picked model's default effort (docs/effort-and-sampling.md); '' for none, which leaves it out of the model. */
+const currentEffort = computed({
+    get: () => current.value?.effort ?? '',
+    set: (value: string) => {
+        if (!current.value) return;
+        if (isEffort(value)) current.value.effort = value;
+        else delete current.value.effort;
+    }
+});
 const changed = computed(() => JSON.stringify({ global: global.value, models: models.value }) !== baseline.value);
 const at = (field: string) => (typeof picked.value === 'number' ? issues.value[`models.${picked.value}.${field}`] : undefined);
 const missing = computed(() => warningsByPath(warnings.value));
@@ -279,6 +289,14 @@ defineExpose({ open });
                             <div v-else class="fg-2 text-xs">{{ isAbsolutePath(current.model) ? t('ai.llama.modelAbsolute') : t('ai.llama.modelRelative', { dir: modelDir }) }}</div>
                         </div>
                         <div class="mb-3">
+                            <label class="form-label text-sm" for="llama-effort">{{ t('assistant.tuning.presetEffort') }}</label>
+                            <select id="llama-effort" v-model="currentEffort" class="form-control effort-field">
+                                <option value="">{{ t('assistant.tuning.presetEffortDefault') }}</option>
+                                <option v-for="level in EFFORTS" :key="level" :value="level">{{ t(effortKey(level)) }}</option>
+                            </select>
+                            <div class="fg-2 text-xs">{{ t('assistant.tuning.presetEffortHint') }}</div>
+                        </div>
+                        <div class="mb-3">
                             <label class="form-label text-sm" for="llama-notes">{{ t('ai.llama.notes') }}</label>
                             <textarea id="llama-notes" v-model="current.notes" class="form-control text-sm" rows="2"></textarea>
                         </div>
@@ -319,6 +337,10 @@ defineExpose({ open });
 </template>
 
 <style scoped>
+.effort-field {
+    max-width: 16rem;
+}
+
 /* The same width On or Off, like the settings' buttons. */
 .llama-include {
     min-width: 4.75rem;

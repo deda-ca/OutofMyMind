@@ -8,9 +8,11 @@ import {
     engineErrorText,
     engineSpec,
     engineUrls,
+    effortFields,
     loadsOnStartup,
     parseChatChunk,
     parseContextSize,
+    parseEffortLevels,
     parseModels,
     speechBody,
     sseData,
@@ -423,6 +425,41 @@ describe('chat streams', () => {
         expect(engineErrorText('{"detail":"nope"}')).toBe('nope');
         expect(engineErrorText(' plain text ')).toBe('plain text');
         expect(engineErrorText('x'.repeat(400))).toHaveLength(300);
+    });
+});
+
+describe('effortFields', () => {
+    const budgets = { low: 1024, medium: 4096, high: 16384, message: 'Time to answer.' };
+
+    it("reads a template's effort levels, without none", () => {
+        expect(parseEffortLevels({ chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ['none', 'low', 'medium', 'high'] } })).toEqual(['low', 'medium', 'high']);
+        expect(parseEffortLevels({ chat_template_caps: { supports_reasoning_effort: false, reasoning_effort_levels: [] } })).toEqual([]);
+        expect(parseEffortLevels({})).toEqual([]);
+    });
+
+    it('turns thinking on or off, with a budget, for a llama.cpp model without levels', () => {
+        expect(effortFields('llamacpp', [], 'off', budgets)).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+        expect(effortFields('llamacpp', [], 'medium', budgets)).toEqual({
+            chat_template_kwargs: { enable_thinking: true },
+            thinking_budget_tokens: 4096,
+            reasoning_budget_message: '\n\nTime to answer.'
+        });
+        expect(effortFields('llamacpp', [], 'max', budgets)).toEqual({ chat_template_kwargs: { enable_thinking: true } });
+    });
+
+    it('picks the nearest level a llama.cpp template lists', () => {
+        const levels = ['low', 'medium', 'high'];
+        expect(effortFields('llamacpp', levels, 'off', budgets)).toEqual({ reasoning_effort: 'none' });
+        expect(effortFields('llamacpp', levels, 'low', budgets)).toEqual({ reasoning_effort: 'low' });
+        expect(effortFields('llamacpp', levels, 'max', budgets)).toEqual({ reasoning_effort: 'high' });
+        expect(effortFields('llamacpp', ['high', 'max'], 'low', budgets)).toEqual({ reasoning_effort: 'high' });
+        expect(effortFields('llamacpp', ['minimal', 'high'], 'medium', budgets)).toEqual({ reasoning_effort: 'high' });
+    });
+
+    it("sends OpenAI's reasoning_effort to other engines", () => {
+        expect(effortFields('basalt', [], 'off', budgets)).toEqual({ reasoning_effort: 'none' });
+        expect(effortFields('openai', [], 'high', budgets)).toEqual({ reasoning_effort: 'high' });
+        expect(effortFields('basalt', [], 'max', budgets)).toEqual({ reasoning_effort: 'xhigh' });
     });
 });
 

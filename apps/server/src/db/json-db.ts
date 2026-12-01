@@ -326,15 +326,22 @@ export class JsonDB {
                 return agent._id;
             },
 
-            /** Changes an agent's fields; `model: null` removes its model. `false` when there is no such agent. */
-            update: async (id: Id, change: Partial<Omit<Agent, '_id' | 'model'>> & { model?: string | null }): Promise<boolean> => {
+            /** Changes an agent's fields; `null` removes its model, effort or temperature. `false` when there is no such agent. */
+            update: async (
+                id: Id,
+                change: Partial<Omit<Agent, '_id' | 'model' | 'effort' | 'temperature'>> & { model?: string | null; effort?: Agent['effort'] | null; temperature?: number | null }
+            ): Promise<boolean> => {
                 if (!this.current.assistant.agents.some((agent) => agent._id === id)) return false;
                 await this.update((data) => {
                     const agent = data.assistant.agents.find((item) => item._id === id)!;
-                    const { model, ...rest } = copy(change);
+                    const { model, effort, temperature, ...rest } = copy(change);
                     Object.assign(agent, rest);
                     if (model === null) delete agent.model;
                     else if (model !== undefined) agent.model = model;
+                    if (effort === null) delete agent.effort;
+                    else if (effort !== undefined) agent.effort = effort;
+                    if (temperature === null) delete agent.temperature;
+                    else if (temperature !== undefined) agent.temperature = temperature;
                 });
                 return true;
             },
@@ -438,7 +445,7 @@ export class JsonDB {
                 return conversation._id;
             },
 
-            /** Sets the title, the pin, the model (`null`: none), the agent or `updatedAt`; `false` when there is no such conversation. */
+            /** Sets the title, the pin, the model, effort or temperature (`null`: none), the agent or `updatedAt`; `false` when there is no such conversation. */
             update: async (id: Id, change: ConversationChange): Promise<boolean> =>
                 this.conversations.change(id, (conversation) => {
                     if (change.title !== undefined) conversation.title = change.title;
@@ -446,6 +453,10 @@ export class JsonDB {
                     if (change.model === null) delete conversation.model;
                     else if (change.model !== undefined) conversation.model = change.model;
                     if (change.agent !== undefined) conversation.agent = change.agent;
+                    if (change.effort === null) delete conversation.effort;
+                    else if (change.effort !== undefined) conversation.effort = change.effort;
+                    if (change.temperature === null) delete conversation.temperature;
+                    else if (change.temperature !== undefined) conversation.temperature = change.temperature;
                     if (change.updatedAt !== undefined) conversation.updatedAt = new Date(change.updatedAt);
                 }),
 

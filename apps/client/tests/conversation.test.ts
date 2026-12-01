@@ -373,8 +373,8 @@ describe('conversation store', () => {
                 name: 'LLAMA',
                 status: 'running',
                 models: [
-                    { ref: 'llama/qwen', name: 'qwen', state: 'loaded' },
-                    { ref: 'llama/gemma', name: 'gemma', state: 'unloaded' }
+                    { ref: 'llama/qwen', name: 'qwen', state: 'loaded', effort: null },
+                    { ref: 'llama/gemma', name: 'gemma', state: 'unloaded', effort: null }
                 ]
             }
         ]);
@@ -430,6 +430,53 @@ describe('conversation store', () => {
         await store.chooseAgent(1);
         expect(api.update).toHaveBeenCalledWith(8, { agent: 1 });
         expect([store.currentAgent()?.name, store.currentModel()]).toEqual(['Jarvis', 'llama/default']);
+    });
+
+    it("picks the effort and temperature: the conversation's, else the agent's, else the model's; an agent clears them", async () => {
+        const base = { icon: '', description: '', prompt: '', skills: [], builtIn: false, isDefault: false, createdAt: at(0), updatedAt: at(0) };
+        const agents: Agent[] = [
+            { ...base, _id: 1, name: 'Jarvis', builtIn: true, isDefault: true },
+            { ...base, _id: 2, name: 'Coder', effort: 'high', temperature: 0.2 }
+        ];
+        const engine = engineView('llama', 'running', [['qwen', 'chat', 'loaded']]);
+        engine.models[0]!.effort = 'low';
+        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/qwen', voice: { stt: null, tts: null }, gateway: null, engines: [engine] };
+        const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [], { agent: 2, effort: 'off' })) });
+        const store = createConversationStore(api, { list: vi.fn(async () => view) }, { list: vi.fn(async () => ({ sharedPrompt: '', agents })) });
+        await store.loadModels();
+        await store.loadAgents();
+
+        // A new conversation: the model's effort, no temperature; the agent's; then one picked, sent with the first message.
+        expect([store.currentEffort(), store.currentTemperature()]).toEqual([
+            { value: 'low', from: 'model' },
+            { value: null, from: null }
+        ]);
+        await store.chooseAgent(2);
+        expect([store.currentEffort(), store.currentTemperature()]).toEqual([
+            { value: 'high', from: 'agent' },
+            { value: 0.2, from: 'agent' }
+        ]);
+        await store.chooseEffort('max');
+        await store.chooseTemperature(1);
+        expect([store.currentEffort().value, store.currentTemperature().value]).toEqual(['max', 1]);
+        await store.send('Hello');
+        expect(api.create).toHaveBeenCalledWith({ text: 'Hello', agent: 2, effort: 'max', temperature: 1 }, expect.anything());
+        expect(store.state.conversation).toMatchObject({ effort: 'max', temperature: 1 });
+        expect([store.state.newEffort, store.state.newTemperature]).toEqual([null, null]);
+
+        // An open conversation: its own; a change is saved, null goes back to the agent's, another agent clears them.
+        await store.open(8);
+        expect(store.currentEffort()).toEqual({ value: 'off', from: 'conversation' });
+        await store.chooseTemperature(0.7);
+        expect(api.update).toHaveBeenCalledWith(8, { temperature: 0.7 });
+        await store.chooseEffort(null);
+        expect(api.update).toHaveBeenCalledWith(8, { effort: null });
+        expect(store.currentEffort()).toEqual({ value: 'high', from: 'agent' });
+        await store.chooseAgent(1);
+        expect([store.currentEffort(), store.currentTemperature()]).toEqual([
+            { value: 'low', from: 'model' },
+            { value: null, from: null }
+        ]);
     });
 
     it('asks for the reply spoken when the speaker is on and there is a voice, and plays its audio', async () => {

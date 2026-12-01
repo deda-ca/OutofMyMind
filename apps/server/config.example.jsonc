@@ -183,6 +183,19 @@
             // The keys a client may send (Authorization: Bearer <key>, or x-api-key), each from .env:
             // ["${JARVIS_GATEWAY_KEY}"]. Required when host is not 127.0.0.1. Empty and local: no key needed.
             "keys": []
+        },
+        // How much a llama.cpp model that only thinks or not (Qwen3) may think at each effort, in tokens
+        // (docs/effort-and-sampling.md). A model with its own effort levels, and other engines, use theirs. Applied on
+        // save.
+        "thinkingBudgets": {
+            // Tokens of thinking at Low effort.
+            "low": 1024,
+            // Tokens of thinking at Medium effort.
+            "medium": 4096,
+            // Tokens of thinking at High effort. Max has no budget.
+            "high": 16384,
+            // Put at the end of a thought cut off by its budget, so the answer starts cleanly. Empty: none.
+            "message": "Okay, I have thought enough. Time to answer."
         }
     },
 

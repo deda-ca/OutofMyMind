@@ -381,6 +381,14 @@ export class ApiError extends Error {
     }
 }
 
+/** How hard a model thinks before it answers (docs/effort-and-sampling.md), weakest first. */
+export const EFFORTS = ['off', 'low', 'medium', 'high', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** The lowest and highest temperature. */
+export const TEMPERATURE_MIN = 0;
+export const TEMPERATURE_MAX = 2;
+
 /** An agent: named instructions a conversation replies with (docs/agents.md). Dates are ISO strings. */
 export interface Agent {
     _id: Id;
@@ -392,6 +400,10 @@ export interface Agent {
     prompt: string;
     /** The model it replies with; absent: the default model. */
     model?: string;
+    /** How hard it thinks; absent: the model's default. */
+    effort?: Effort;
+    /** Its temperature (0 to 2); absent: the model's. */
+    temperature?: number;
     /** The tools it has (full names, `files__write`): exactly these, while each is on and its effect is on (docs/tools.md). Absent: none. */
     tools?: string[];
     /** The skills it has, by id (docs/skills.md). They get only its tools. */
@@ -417,14 +429,16 @@ export interface AgentCreate {
     description?: string;
     prompt?: string;
     model?: string;
+    effort?: Effort;
+    temperature?: number;
     /** Its tools, by full name. Absent: none. */
     tools?: string[];
     /** Its skills, by id. `400 api.agent.skillNotFound` for one that isn't there. */
     skills?: Id[];
 }
 
-/** Body of `PUT /assistant/agent/:id`: any of the fields; `model: null` clears its model. */
-export type AgentUpdate = Partial<Omit<AgentCreate, 'model'>> & { model?: string | null };
+/** Body of `PUT /assistant/agent/:id`: any of the fields; `null` clears its model, effort or temperature. */
+export type AgentUpdate = Partial<Omit<AgentCreate, 'model' | 'effort' | 'temperature'>> & { model?: string | null; effort?: Effort | null; temperature?: number | null };
 
 /** What a reply keeps of the agent that wrote it. */
 export interface ReplyAgent {
@@ -503,6 +517,10 @@ export interface ConversationMessage {
     createdAt: string;
     /** A reply: the model that wrote it (`<engine>/<model>`). */
     model?: string;
+    /** A reply: how hard the model was asked to think; absent: nothing was sent. */
+    effort?: Effort;
+    /** A reply: its temperature; absent: the model's own. */
+    temperature?: number;
     /** A reply: the agent it was written as, as it was then. */
     agent?: ReplyAgent;
     /** A reply cut short: stopped, or the model failed part-way. */
@@ -684,6 +702,10 @@ export interface Conversation {
     model?: string;
     /** The agent that replies; absent (or deleted): the default agent. */
     agent?: Id;
+    /** How hard the model thinks; absent: the agent's, else the model's default. */
+    effort?: Effort;
+    /** The temperature; absent: the agent's, else the model's. */
+    temperature?: number;
     messages: ConversationMessage[];
 }
 
@@ -738,18 +760,25 @@ export interface ReplyAudio {
     text: string;
 }
 
-/** Body of `POST /assistant/conversation`: the first message, and the agent and model to reply with (absent: the defaults). */
+/** Body of `POST /assistant/conversation`: the first message, and the agent, model, effort and temperature to reply with (absent: the defaults). */
 export interface ConversationCreate extends ConversationMessageCreate {
     model?: string;
     agent?: Id;
+    effort?: Effort;
+    temperature?: number;
 }
 
-/** Body of `PUT /assistant/conversation/:id`: a rename, a pin, another model, or another agent (which clears the model, unless one comes with it). */
+/**
+ * Body of `PUT /assistant/conversation/:id`: a rename, a pin, another model, effort or temperature (`null` clears them), or
+ * another agent (which clears the model, effort and temperature, unless they come with it).
+ */
 export interface ConversationUpdate {
     title?: string;
     pinned?: boolean;
     model?: string;
     agent?: Id;
+    effort?: Effort | null;
+    temperature?: number | null;
 }
 
 /** What a streamed reply calls as it goes. */
@@ -805,6 +834,8 @@ export interface EngineModelInfo {
     loadOnStartup: boolean | null;
     /** Whether it can be dictated to (docs/dictation.md): a speech-to-text model that streams, or a llama.cpp model with audio input. */
     listens: boolean;
+    /** A llama.cpp preset model's default effort (docs/effort-and-sampling.md); null for none, and for any other model. */
+    effort: Effort | null;
 }
 
 /** An engine's base URLs: OpenAI (`…/v1`) and, when it serves it, Anthropic. */
@@ -908,6 +939,8 @@ export interface LlamaModel {
     /** Off: kept, but left out of the INI. */
     enabled: boolean;
     params: LlamaParam[];
+    /** Its default effort (docs/effort-and-sampling.md): Jarvis's own setting, not written to the INI. Absent: none. */
+    effort?: Effort;
 }
 
 /** `GET /ai/engine/:id/preset`: a llama.cpp engine's models, and the INI they make. `updatedAt` is an ISO string. */

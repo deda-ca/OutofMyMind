@@ -210,6 +210,30 @@ describe('EngineResponder', () => {
         expect(await collect(responder, conversationOf(messages, { agent: 99 }))).toEqual([jarvis, { model: 'llama/default' }, { text: 'Hi' }]);
     });
 
+    it("picks the effort and the temperature, each on its own: the conversation's, else the agent's, else the model's", async () => {
+        const options: unknown[] = [];
+        const fake = {
+            defaultModel: () => 'llama/default',
+            defaultEffort: (ref: string) => (ref === 'llama/chef-model' ? ('high' as const) : undefined),
+            async *chat(_ref: string, _messages: unknown, _signal: AbortSignal, chatOptions?: unknown) {
+                options.push(chatOptions);
+                yield { text: 'Hi' };
+            }
+        };
+        const careful = (systemFor: (agent: Agent) => string = () => '') => {
+            const base = agents(systemFor);
+            return { ...base, resolve: async (id?: number) => ({ ...(await base.resolve(id)), ...(id === 11 ? { temperature: 0.2 } : {}) }) };
+        };
+        const responder = new EngineResponder(fake, careful());
+        // The model's default effort, the agent's temperature.
+        expect((await collect(responder, conversationOf(messages, { agent: 11 })))[1]).toEqual({ model: 'llama/chef-model', effort: 'high', temperature: 0.2 });
+        // The conversation's override both.
+        expect((await collect(responder, conversationOf(messages, { agent: 11, effort: 'off', temperature: 0 })))[1]).toEqual({ model: 'llama/chef-model', effort: 'off', temperature: 0 });
+        // Nothing set anywhere: nothing sent.
+        expect((await collect(responder, conversationOf(messages)))[1]).toEqual({ model: 'llama/default' });
+        expect(options).toEqual([{ effort: 'high', temperature: 0.2 }, { effort: 'off', temperature: 0 }, {}]);
+    });
+
     it('sends no system message when there is none, and says so when there is no model', async () => {
         const fake = engines('llama/default');
         await collect(
@@ -225,6 +249,14 @@ describe('EngineResponder', () => {
 });
 
 describe('ConversationModel', () => {
+    it('records on the reply the effort and temperature it was written with', async () => {
+        const responder = new ScriptedResponder();
+        responder.pieces = [{ model: 'fake/model', effort: 'medium', temperature: 0.4 }, { text: 'Hi' }];
+        const end = await model(responder).create({ text: 'Hello', effort: 'medium', temperature: 0.4 }, recorder().events, signal());
+        expect(end.message).toMatchObject({ model: 'fake/model', effort: 'medium', temperature: 0.4 });
+        expect(await model(responder).get(end._id)).toMatchObject({ effort: 'medium', temperature: 0.4 });
+    });
+
     it('creates a conversation with its first message, then streams and saves the reply', async () => {
         const conversations = model(new ScriptedResponder());
         const { seen, events, deltas } = recorder();
@@ -233,6 +265,7 @@ describe('ConversationModel', () => {
         expect(seen[0]).toBe(`saved user:Hello in ${end._id}`);
         expect(deltas()).toEqual(['Hello', ' there']);
         expect(end.message).toMatchObject({ role: 'assistant', text: 'Hello there', model: 'fake/model', agent: { _id: 5, name: 'Chef', icon: '👨‍🍳' } });
+        expect(end.message?.effort).toBeUndefined();
         expect(end.message!.stopped).toBeUndefined();
         expect(end.message!.stats).toMatchObject({ inputTokens: 12, outputTokens: 2, tokensPerSecond: 40, contextSize: 4096 });
         expect(end.message!.stats!.durationMs).toBeGreaterThanOrEqual(0);
@@ -465,6 +498,13 @@ describe('ConversationModel', () => {
         expect((await conversations.get(_id)).model).toBeUndefined();
         await conversations.update(_id, { agent: 8, model: 'llama/kept' });
         expect(await conversations.get(_id)).toMatchObject({ agent: 8, model: 'llama/kept', updatedAt: before });
+        // Effort and temperature: set, cleared with null, and cleared by another agent like the model.
+        await conversations.update(_id, { effort: 'low', temperature: 0.7 });
+        expect(await conversations.get(_id)).toMatchObject({ effort: 'low', temperature: 0.7 });
+        await conversations.update(_id, { effort: null });
+        expect((await conversations.get(_id)).effort).toBeUndefined();
+        await conversations.update(_id, { agent: 7 });
+        expect((await conversations.get(_id)).temperature).toBeUndefined();
         await conversations.update(_id, { title: 'Named' });
         const named = await conversations.get(_id);
         expect(named).toMatchObject({ title: 'Named', pinned: true });

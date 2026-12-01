@@ -4,8 +4,8 @@ import path from 'node:path';
 import z from 'zod';
 import { AUDIO_PATH_KEYS, PRESET_PATH_KEYS, extrasObject, isModelRelative, type AudioPresetData, type PresetData, type PresetModel, type PresetParam } from '@jarvis/shared';
 
-import { AiSchema, formatPath, readConfigFile, type AiSettings } from '../config.ts';
-import type { EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
+import { AiSchema, formatPath, readConfigFile, type AiSettings, type ThinkingBudgets } from '../config.ts';
+import type { Effort, EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
 import type { ProcessSpec } from './process.ts';
 
 // The engine settings and the engine kinds (docs/engines.md): plain functions, kept apart from the model so they are easy to test.
@@ -499,6 +499,55 @@ export function parseContextSize(json: unknown): number | null {
     const props = json as { default_generation_settings?: { n_ctx?: unknown }; n_ctx?: unknown };
     const size = props?.default_generation_settings?.n_ctx ?? props?.n_ctx;
     return typeof size === 'number' && Number.isInteger(size) && size > 0 ? size : null;
+}
+
+/**
+ * The effort levels a llama.cpp model's chat template lists (`/props`: `chat_template_caps.reasoning_effort_levels`),
+ * without `none`; empty when it lists none (a model that only thinks or not, such as Qwen3), or when the answer doesn't say.
+ */
+export function parseEffortLevels(json: unknown): string[] {
+    const caps = (json as { chat_template_caps?: { supports_reasoning_effort?: unknown; reasoning_effort_levels?: unknown } })?.chat_template_caps;
+    if (!caps || caps.supports_reasoning_effort === false || !Array.isArray(caps.reasoning_effort_levels)) return [];
+    return caps.reasoning_effort_levels.filter((level): level is string => typeof level === 'string' && level !== 'none');
+}
+
+/** The usual effort words, weakest first: to find the nearest of a template's levels to one of Jarvis's. */
+const EFFORT_SCALE = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Of `levels`, the one nearest to `effort` on the usual scale (a tie goes to the weaker); `effort` itself when it is listed. */
+function nearestLevel(effort: Effort, levels: string[]): string {
+    if (levels.includes(effort)) return effort;
+    const at = EFFORT_SCALE.indexOf(effort);
+    let best = levels[0]!;
+    let distance = Infinity;
+    for (const level of levels) {
+        const index = EFFORT_SCALE.indexOf(level);
+        // A word not on the scale is never nearer than one that is.
+        const gap = index === -1 ? EFFORT_SCALE.length : Math.abs(index - at);
+        if (gap < distance || (gap === distance && index < EFFORT_SCALE.indexOf(best))) {
+            best = level;
+            distance = gap;
+        }
+    }
+    return best;
+}
+
+/**
+ * What an effort adds to a chat request (docs/effort-and-sampling.md, What is sent). On llama.cpp, a model whose template
+ * has levels (`levels`, from `parseEffortLevels`) gets `reasoning_effort`, the nearest it lists; one without them gets
+ * thinking on or off, with a thinking budget at Low, Medium and High. Any other engine gets OpenAI's `reasoning_effort`.
+ */
+export function effortFields(kind: EngineKind, levels: string[], effort: Effort, budgets: ThinkingBudgets): Record<string, unknown> {
+    if (kind !== 'llamacpp') return { reasoning_effort: effort === 'off' ? 'none' : effort === 'max' ? 'xhigh' : effort };
+    if (levels.length > 0) return { reasoning_effort: effort === 'off' ? 'none' : nearestLevel(effort, levels) };
+    if (effort === 'off') return { chat_template_kwargs: { enable_thinking: false } };
+    if (effort === 'max') return { chat_template_kwargs: { enable_thinking: true } };
+    return {
+        chat_template_kwargs: { enable_thinking: true },
+        thinking_budget_tokens: budgets[effort],
+        // On a paragraph of its own: llama.cpp puts it straight after the last word of the cut-off thought.
+        ...(budgets.message.trim() ? { reasoning_budget_message: `\n\n${budgets.message.trim()}` } : {})
+    };
 }
 
 /** The message in an engine's error answer (`{ error: { message } }`, `{ error: "…" }`, `{ message }`), else its text, cut short. */

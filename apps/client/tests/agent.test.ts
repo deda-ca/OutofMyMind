@@ -30,12 +30,23 @@ function fakeApi(overrides: Partial<AgentScreenApi> = {}): AgentScreenApi {
 
 describe('agent drafts', () => {
     it('edits an agent as text, and sends it trimmed, with the default model left out or cleared', () => {
-        expect(agentDraft()).toEqual({ name: '', icon: '', description: '', prompt: '', model: '', tools: [], skills: [] });
+        expect(agentDraft()).toEqual({ name: '', icon: '', description: '', prompt: '', model: '', effort: '', temperature: '', tools: [], skills: [] });
         const draft = { ...agentDraft(agent(2, { model: 'llama/q' })), name: ' Chef ', icon: ' 👨‍🍳 ', prompt: '  keep spaces ' };
         expect(createBody(draft)).toEqual({ name: 'Chef', icon: '👨‍🍳', description: '', prompt: '  keep spaces ', model: 'llama/q', tools: [], skills: [] });
         expect(createBody({ ...draft, model: '' })).not.toHaveProperty('model');
         expect(updateBody({ ...draft, model: '' }).model).toBeNull();
         expect(updateBody(draft).model).toBe('llama/q');
+    });
+
+    it("sends an effort and a temperature, leaves them out for the model's, and clears them in an edit", () => {
+        const draft = agentDraft(agent(2, { effort: 'high', temperature: 0.2 }));
+        expect([draft.effort, draft.temperature]).toEqual(['high', '0.2']);
+        expect(createBody(draft)).toMatchObject({ effort: 'high', temperature: 0.2 });
+        // A number box gives a number; out of range is left out.
+        expect(createBody({ ...draft, temperature: 0 })).toMatchObject({ temperature: 0 });
+        expect(createBody({ ...draft, effort: '', temperature: 3 })).not.toHaveProperty('temperature');
+        expect(createBody({ ...draft, effort: '', temperature: '' })).not.toHaveProperty('effort');
+        expect(updateBody({ ...draft, effort: '', temperature: '' })).toMatchObject({ effort: null, temperature: null });
     });
 
     it('sends exactly its tools and skills; an agent saved before tools has none', () => {
@@ -66,7 +77,7 @@ describe('agent store', () => {
         expect(api.create).toHaveBeenCalledWith({ name: 'Coder', icon: '', description: '', prompt: '', tools: [], skills: [] });
         expect(api.list).toHaveBeenCalledTimes(1);
         expect(await store.save(2, agentDraft(agent(2, { name: 'Chef' })))).toBe('');
-        expect(api.update).toHaveBeenCalledWith(2, { name: 'Chef', icon: '', description: '', prompt: '', model: null, tools: [], skills: [] });
+        expect(api.update).toHaveBeenCalledWith(2, { name: 'Chef', icon: '', description: '', prompt: '', model: null, effort: null, temperature: null, tools: [], skills: [] });
 
         const refused = createAgentStore(fakeApi({ create: vi.fn(async () => Promise.reject(new ApiError(409, 'api.agent.nameTaken', { params: { name: 'Chef' } }))) }));
         expect(await refused.save(null, { ...agentDraft(), name: 'Chef' })).toBe('There is already an agent named “Chef”.');

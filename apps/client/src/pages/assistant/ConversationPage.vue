@@ -43,6 +43,7 @@ import VoiceButton from '../ai/VoiceButton.vue';
 import ListenButton from '../ai/ListenButton.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
+import { EFFORTS, TEMPERATURE_STEPS, effortKey, formatTemperature, isEffort } from './common/tuning.ts';
 import { createDraftFiles } from './common/draft-files.ts';
 import { createImageCache } from './common/attachment-images.ts';
 import AttachmentChip from './AttachmentChip.vue';
@@ -217,6 +218,39 @@ function chooseAgent(event: Event): void {
 
 function chooseModel(event: Event): void {
     void store.chooseModel((event.target as HTMLSelectElement).value);
+}
+
+// Effort and temperature (docs/effort-and-sampling.md): the conversation's own, or '' for the default, which says what it comes to.
+const effort = computed(() => store.currentEffort());
+const temperature = computed(() => store.currentTemperature());
+/** Where a default comes from: the agent's name, or "model". */
+function fromLabel(from: 'agent' | 'model' | 'conversation' | null): string {
+    return from === 'agent' ? (currentAgent.value?.name ?? '') : t('assistant.tuning.fromModel');
+}
+const effortDefaultLabel = computed(() =>
+    effort.value.from && effort.value.from !== 'conversation' && effort.value.value
+        ? t('assistant.tuning.effortFrom', { level: t(effortKey(effort.value.value)), from: fromLabel(effort.value.from) })
+        : t('assistant.tuning.effortDefault')
+);
+const temperatureDefaultLabel = computed(() =>
+    temperature.value.from === 'agent' && temperature.value.value !== null
+        ? t('assistant.tuning.temperatureFrom', { value: formatTemperature(temperature.value.value), from: fromLabel('agent') })
+        : t('assistant.tuning.temperatureDefault')
+);
+/** The temperatures offered: the steps, and the conversation's own when it is another. */
+const temperatureSteps = computed(() => {
+    const own = temperature.value.from === 'conversation' ? temperature.value.value : null;
+    return own === null || TEMPERATURE_STEPS.includes(own) ? TEMPERATURE_STEPS : [...TEMPERATURE_STEPS, own].sort((a, b) => a - b);
+});
+
+function chooseEffort(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    void store.chooseEffort(isEffort(value) ? value : null);
+}
+
+function chooseTemperature(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    void store.chooseTemperature(value === '' ? null : Number(value));
 }
 
 /** The header: the conversation's name (as in the list), or "New conversation". */
@@ -681,6 +715,30 @@ function onKeydown(event: KeyboardEvent): void {
                         </option>
                     </optgroup>
                 </select>
+                <label for="conversation-effort" class="visually-hidden">{{ t('assistant.tuning.effortLabel') }}</label>
+                <select
+                    id="conversation-effort"
+                    class="form-control form-control-sm tuning-picker"
+                    :value="effort.from === 'conversation' ? (effort.value ?? '') : ''"
+                    :disabled="state.sending"
+                    :title="t('assistant.tuning.effortTitle')"
+                    @change="chooseEffort"
+                >
+                    <option value="">{{ effortDefaultLabel }}</option>
+                    <option v-for="level in EFFORTS" :key="level" :value="level">{{ t('assistant.tuning.effortOption', { level: t(effortKey(level)) }) }}</option>
+                </select>
+                <label for="conversation-temperature" class="visually-hidden">{{ t('assistant.tuning.temperatureLabel') }}</label>
+                <select
+                    id="conversation-temperature"
+                    class="form-control form-control-sm tuning-picker"
+                    :value="temperature.from === 'conversation' && temperature.value !== null ? String(temperature.value) : ''"
+                    :disabled="state.sending"
+                    :title="t('assistant.tuning.temperatureTitle')"
+                    @change="chooseTemperature"
+                >
+                    <option value="">{{ temperatureDefaultLabel }}</option>
+                    <option v-for="step in temperatureSteps" :key="step" :value="String(step)">{{ t('assistant.tuning.temperatureOption', { value: formatTemperature(step) }) }}</option>
+                </select>
                 <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button
@@ -789,7 +847,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .model-picker,
-.agent-picker {
+.agent-picker,
+.tuning-picker {
     width: auto;
     max-width: min(22rem, 100%);
 }
