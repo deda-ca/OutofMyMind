@@ -15,6 +15,8 @@ import {
     SkillCreateSchema,
     SkillUpdateSchema,
     NotificationSendSchema,
+    NotificationSnoozeSchema,
+    ScheduleUpdateSchema,
     ToolEffectsUpdateSchema,
     ToolNameSchema,
     ToolUpdateSchema,
@@ -152,6 +154,12 @@ export class Routes {
         authed.post('/assistant/notification/test', this.notification.test);
         authed.post('/assistant/notification/:id/acknowledge', this.notification.acknowledge);
         authed.post('/assistant/notification/:id/cancel', this.notification.cancel);
+        authed.post('/assistant/notification/:id/snooze', this.notification.snooze);
+        // Timers, alarms, reminders and tasks (docs/schedules.md): made by talking to Jarvis; here, what the screen does.
+        authed.get('/assistant/schedule', this.schedule.list);
+        authed.put('/assistant/schedule/:id', this.schedule.update);
+        authed.post('/assistant/schedule/:id/run', this.schedule.run);
+        authed.delete('/assistant/schedule/:id', this.schedule.delete);
         // Skills (docs/skills.md).
         authed.get('/assistant/skill', this.skill.list);
         authed.post('/assistant/skill', this.skill.create);
@@ -426,6 +434,32 @@ export class Routes {
         }
     };
 
+    /** The schedules' handlers (docs/schedules.md). */
+    private readonly schedule = {
+        /** GET /assistant/schedule: `{ schedules }`, soonest first. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.schedule.list());
+        },
+
+        /** PUT /assistant/schedule/:id: any of `{ enabled, pause, resume, add }`. `404 notFound`, `400 notTimer`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.schedule.update(IdParamSchema.parse(request.params.id), ScheduleUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/schedule/:id/run: goes off now; its next time doesn't move. */
+        run: async (request: Request, response: Response): Promise<void> => {
+            await this.model.schedule.runNow(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/schedule/:id: stops it ringing too. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.schedule.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        }
+    };
+
     /** The notifications' handlers (docs/notifications.md). */
     private readonly notification = {
         /** GET /assistant/notification: `{ notifications, waiting, channels }`, newest first. */
@@ -448,6 +482,13 @@ export class Routes {
         /** POST /assistant/notification/:id/acknowledge. `404 api.notification.notFound`. */
         acknowledge: async (request: Request, response: Response): Promise<void> => {
             await this.model.notification.acknowledge(IdParamSchema.parse(request.params.id), 'screen');
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/notification/:id/snooze: `{ minutes? }`: it stops now and comes again then. `404 api.notification.notFound`. */
+        snooze: async (request: Request, response: Response): Promise<void> => {
+            const { minutes } = NotificationSnoozeSchema.parse(request.body ?? {});
+            await this.model.notification.snooze(IdParamSchema.parse(request.params.id), minutes !== undefined ? minutes * 60_000 : undefined);
             response.json({ success: true });
         },
 

@@ -20,6 +20,7 @@ import { GatewayModel } from './gateway.ts';
 import { SkillModel } from './skill.ts';
 import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
+import { ScheduleModel } from './schedule.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
@@ -43,6 +44,7 @@ export * from './skill.ts';
 export * from './tool.ts';
 export * from './tool-loop.ts';
 export * from './notification.ts';
+export * from './schedule.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -81,6 +83,8 @@ export interface Model {
     skill: SkillModel;
     /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
     notification: NotificationModel;
+    /** Timers, alarms, reminders and tasks (docs/schedules.md). */
+    schedule: ScheduleModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -106,7 +110,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         mcp: config.tools.mcp,
         file: config.file,
         skills: () => skill.all(),
-        notify: notification
+        notify: notification,
+        // Made below: the schedules need the conversations, which need the tools.
+        schedule: () => schedule
     });
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName, builtInTools: () => tool.builtInToolNames() });
     // Every sentence is spoken through it, with the chosen model and voice.
@@ -120,6 +126,17 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         origin: { env: config.env, domain: config.domain, address: hostAddress(), port: config.port },
         logger: log('Backup')
     });
+    // Replies come from the conversation's agent and model (or the defaults), on its engine.
+    const conversation = new ConversationModel({
+        logger: log('Conversation'),
+        db,
+        responder: new EngineResponder(engine, agent, attachment, tool),
+        checkAgent: (id) => agent.get(id),
+        speaker: voice,
+        attachments: attachment
+    });
+    // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
+    const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule });
     return {
         system,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
@@ -138,15 +155,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 void tool.reload();
             }
         }),
-        // Replies come from the conversation's agent and model (or the defaults), on its engine.
-        conversation: new ConversationModel({
-            logger: log('Conversation'),
-            db,
-            responder: new EngineResponder(engine, agent, attachment, tool),
-            checkAgent: (id) => agent.get(id),
-            speaker: voice,
-            attachments: attachment
-        }),
+        conversation,
         agent,
         engine,
         voice,
@@ -157,6 +166,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
         tool,
         skill,
-        notification
+        notification,
+        schedule
     };
 }

@@ -43,6 +43,10 @@ export default {
             notFound: 'That skill no longer exists.',
             nameTaken: 'There is already a skill named “{name}”.'
         },
+        schedule: {
+            notFound: 'That timer, alarm, reminder or task no longer exists.',
+            notTimer: 'Only a timer can be paused, resumed or given more time.'
+        },
         notification: {
             noChannel: 'No notification channel is set up: add Telegram under notification.channels in the configuration.',
             tooMany: 'Too many notifications from conversations this hour (at most {count}).',
@@ -131,7 +135,8 @@ export default {
             engine: 'Engines',
             voice: 'Voices',
             reading: 'Read aloud',
-            notification: 'Notifications'
+            notification: 'Notifications',
+            schedule: 'Schedules'
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
@@ -146,7 +151,8 @@ export default {
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
-            notification: 'What Jarvis sent to your phone, and whether you got it.'
+            notification: 'What Jarvis sent to your phone, and whether you got it.',
+            schedule: 'Timers, alarms, reminders and tasks: what’s coming, and what happened.'
         }
     },
     ui: {
@@ -510,6 +516,43 @@ export default {
             skillsCount: '{count} skills',
             skillMissing: 'Needs {tools}, which this agent doesn’t have: it can do only part of the task.'
         },
+        schedule: {
+            intro: 'Timers, alarms, reminders and tasks, sent to your phone. Ask Jarvis to set them: “a 5-minute timer called oven”, “wake me at 5”, “remind me at 6 to call Sam”.',
+            settings: 'Settings',
+            settingsTitle: 'How timers and alarms ring, and Snooze, in the configuration',
+            loading: 'Loading…',
+            empty: 'Nothing is scheduled.',
+            timers: 'Timers',
+            alarms: 'Alarms',
+            others: 'Reminders and tasks',
+            kindTimer: 'Timer',
+            kindAlarm: 'Alarm',
+            kindReminder: 'Reminder',
+            kindTask: 'Task',
+            ringing: 'Ringing',
+            snoozed: 'Snoozed',
+            paused: 'Paused',
+            done: 'Done',
+            doneAt: 'Done at {at}',
+            of: 'of {length}',
+            untilGotIt: 'until ✓ Got it',
+            pause: 'Pause',
+            resume: 'Resume',
+            addMinute: '+1 min',
+            runNow: 'Run now',
+            delete: 'Delete',
+            snoozeLength: 'Snooze: {minutes} min',
+            allowChanges: 'may change things',
+            last: 'Last: {at}, {result}',
+            resultSent: 'sent',
+            resultLate: 'sent late',
+            resultSkipped: 'skipped (Jarvis was off)',
+            resultFailed: 'failed',
+            resultQuiet: 'nothing to tell',
+            madeIn: 'Where it was set',
+            runs: 'Its runs',
+            notifications: 'Notifications'
+        },
         notification: {
             intro: 'What Jarvis sent you on Telegram. Ask Jarvis in a conversation to message you, and to keep at it until you press ✓ Got it.',
             settings: 'Settings',
@@ -529,7 +572,10 @@ export default {
             copy: 'Copy',
             history: 'Sent',
             acknowledge: 'Got it',
-            cancel: 'Stop',
+            stop: 'Stop',
+            snooze: 'Snooze {minutes} min',
+            snoozedUntil: 'until {at}',
+            cancel: 'Dismiss',
             cancelTitle: 'Stop repeating it, without it being acknowledged',
             sends: 'Sends',
             sendOk: 'Sent',
@@ -546,6 +592,7 @@ export default {
             statusDelivered: 'Delivered',
             statusFailed: 'Failed',
             statusWaiting: 'Waiting for ✓ Got it',
+            statusSnoozed: 'Snoozed',
             statusAcknowledged: 'Got it',
             statusExpired: 'Never acknowledged',
             statusCancelled: 'Stopped',

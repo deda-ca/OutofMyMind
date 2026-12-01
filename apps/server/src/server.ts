@@ -148,6 +148,8 @@ export class Server {
         await this.model.gateway.start();
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.
         await this.model.notification.start();
+        // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
+        await this.model.schedule.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -186,6 +188,7 @@ export class Server {
         await this.model.dictation.stop();
         await this.closeHttpServer();
         await this.model.gateway.stop();
+        await this.model.schedule.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).

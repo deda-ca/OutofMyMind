@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Notification } from '@jarvis/api';
 
-import { intervalText, isOpen, sendCount } from '../src/pages/assistant/common/notification.ts';
+import { canSnooze, intervalText, isOpen, sendCount } from '../src/pages/assistant/common/notification.ts';
 
 // The Notifications screen's helpers (docs/notifications.md).
 
@@ -12,6 +12,9 @@ function notification(change: Partial<Notification> = {}): Notification {
         title: '',
         text: 'Hi',
         repeat: { every: 300_000, times: 12 },
+        ring: false,
+        snooze: null,
+        round: 0,
         source: { kind: 'system' },
         status: 'waiting',
         sends: [],
@@ -50,5 +53,19 @@ describe('notification helpers', () => {
         expect(isOpen(notification())).toBe(true);
         expect(isOpen(notification({ status: 'sending' }))).toBe(true);
         for (const status of ['delivered', 'failed', 'acknowledged', 'expired', 'cancelled'] as const) expect(isOpen(notification({ status }))).toBe(false);
+    });
+
+    it('counts the sends of this round only, after a snooze', () => {
+        const at = '2026-12-01T10:00:00.000Z';
+        const sends = [1, 2, 3].map(() => ({ at, channel: 'telegram', ok: true }));
+        expect(sendCount(notification({ sends, round: 2 }))).toBe(1);
+    });
+
+    it('offers Snooze on one that rings or has a snooze, until it is snoozed', () => {
+        expect(canSnooze(notification())).toBe(false);
+        expect(canSnooze(notification({ ring: true }))).toBe(true);
+        expect(canSnooze(notification({ snooze: 300_000 }))).toBe(true);
+        expect(canSnooze(notification({ ring: true, status: 'snoozed' }))).toBe(false);
+        expect(isOpen(notification({ status: 'snoozed' }))).toBe(true);
     });
 });

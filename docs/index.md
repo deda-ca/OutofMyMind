@@ -25,6 +25,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Dictation](dictation.md): the microphone in the message box: speech typed at the cursor as you say it, streamed through Jarvis to audio.cpp's or llama.cpp's live transcription, and every dictation kept as a recording.
 - [Voices](voices.md): AI → Voices: the voice library in the data folder, sent with every sentence so llama.cpp and audio.cpp both clone it; the speech model chosen; and saying a reply again with ▶.
 - [Notifications and Telegram](notifications.md): notifications to the owner on Telegram, repeated until they press ✓ Got it, set up by talking to Jarvis; channels and the rules between them designed for later.
+- [Timers, alarms, reminders and tasks](schedules.md): named timers and alarms that ring until stopped or snoozed, reminders and scheduled tasks, set up by talking to Jarvis, delivered on Telegram.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.

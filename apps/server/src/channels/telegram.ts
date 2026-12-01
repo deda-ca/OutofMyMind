@@ -1,10 +1,11 @@
 import type { Logger } from '../utility/index.ts';
 import { TelegramClient, TelegramError, escapeHtml, splitMessage, type TelegramBot, type TelegramButton, type TelegramUpdate } from '../utility/telegram.ts';
 import type { Id, Notification, NotificationChannelView } from '../types/index.ts';
-import type { AcknowledgeHandler, NotificationChannel } from './channel.ts';
+import type { ChannelHandlers, NotificationChannel } from './channel.ts';
 
-/** The button's data: `ack:<notification id>`. */
+/** The buttons' data: `ack:<notification id>`, `snooze:<notification id>`. */
 const ACK_PREFIX = 'ack:';
+const SNOOZE_PREFIX = 'snooze:';
 /** Room left in a message part for the title, the repeat line and the ending line. */
 const PART_MAX = 3800;
 /** A 429 is waited out once when Telegram asks for at most this long. */
@@ -39,7 +40,7 @@ export class TelegramChannel implements NotificationChannel {
     private readonly chatId: string;
     private readonly logger: Logger;
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
-    private onAcknowledge: AcknowledgeHandler = async () => false;
+    private handlers: ChannelHandlers = { acknowledge: async () => false, snooze: async () => false };
     private bot: TelegramBot | null = null;
     /** Why it can't send, when it can't (a bad token, blocked by the owner, another program reading the bot). */
     private error: string | null = null;
@@ -55,8 +56,8 @@ export class TelegramChannel implements NotificationChannel {
         this.sleep = ctx.sleep ?? sleep;
     }
 
-    public start(onAcknowledge: AcknowledgeHandler): void {
-        this.onAcknowledge = onAcknowledge;
+    public start(handlers: ChannelHandlers): void {
+        this.handlers = handlers;
         this.abort = new AbortController();
         this.polling = this.poll(this.abort.signal);
     }
@@ -81,7 +82,7 @@ export class TelegramChannel implements NotificationChannel {
 
     public async send(notification: Notification, sendNo: number): Promise<string[]> {
         const parts = this.render(notification, sendNo);
-        const buttons: TelegramButton[] = notification.repeat ? [{ text: '✓ Got it', data: `${ACK_PREFIX}${notification._id}` }] : [];
+        const buttons = this.buttons(notification);
         const refs: string[] = [];
         try {
             for (const [index, part] of parts.entries()) {
@@ -122,11 +123,13 @@ export class TelegramChannel implements NotificationChannel {
                 this.stranger(String(press.from.id), press.from.first_name ?? press.from.username ?? '');
                 return;
             }
-            const id = press.data?.startsWith(ACK_PREFIX) ? Number(press.data.slice(ACK_PREFIX.length)) : NaN;
-            let answer = 'Got it';
-            if (Number.isSafeInteger(id) && id > 0) {
-                const waiting = await this.onAcknowledge(id as Id, this.id);
-                if (!waiting) answer = 'Already done';
+            const data = press.data ?? '';
+            const snooze = data.startsWith(SNOOZE_PREFIX);
+            const id = Number(data.slice(snooze ? SNOOZE_PREFIX.length : ACK_PREFIX.length));
+            let answer = 'Already done';
+            if ((snooze || data.startsWith(ACK_PREFIX)) && Number.isSafeInteger(id) && id > 0) {
+                const waiting = snooze ? await this.handlers.snooze(id as Id) : await this.handlers.acknowledge(id as Id, this.id);
+                if (waiting) answer = snooze ? 'Snoozed' : 'Got it';
             }
             await this.client.answerCallback(press.id, answer).catch((error: unknown) => this.logger.debug({ err: error }, 'Could not answer a button press.'));
             return;
@@ -205,9 +208,18 @@ export class TelegramChannel implements NotificationChannel {
         this.logger.info({ chatId, name }, 'Telegram: ignored someone who is not the owner.');
     }
 
+    /** Under the last part: ⏹ Stop for one that rings, ✓ Got it for one that repeats, and Snooze when it offers one. */
+    private buttons(notification: Notification): TelegramButton[] {
+        const buttons: TelegramButton[] = [];
+        if (notification.ring) buttons.push({ text: '⏹ Stop', data: `${ACK_PREFIX}${notification._id}` });
+        else if (notification.repeat) buttons.push({ text: '✓ Got it', data: `${ACK_PREFIX}${notification._id}` });
+        if (notification.snooze) buttons.push({ text: `💤 Snooze ${minutesText(notification.snooze)}`, data: `${SNOOZE_PREFIX}${notification._id}` });
+        return buttons;
+    }
+
     /** The message's parts as HTML: the first with the title, a repeat marked, and the text split to fit. */
     private render(notification: Notification, sendNo: number): string[] {
-        const repeat = sendNo > 1 && notification.repeat ? `🔁 ${sendNo} of ${notification.repeat.times}\n` : '';
+        const repeat = sendNo > 1 && notification.repeat ? `${notification.ring ? '🔔' : '🔁'} ${sendNo} of ${notification.repeat.times}\n` : '';
         const title = notification.title ? `<b>${escapeHtml(notification.title)}</b>\n` : '';
         return splitMessage(notification.text, PART_MAX).map((part, index) => `${index === 0 ? repeat + title : ''}${escapeHtml(part)}`);
     }
@@ -216,10 +228,20 @@ export class TelegramChannel implements NotificationChannel {
 /** What a sent message says once its notification ended; null when there's nothing to say. */
 function endLine(notification: Notification): string | null {
     const at = notification.endedAt ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(notification.endedAt) : '';
-    if (notification.status === 'acknowledged') return `✓ <i>Got it, ${at}</i>`;
+    const time = (date: Date | null) => (date ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(date) : '');
+    if (notification.status === 'snoozed') return `💤 <i>Snoozed until ${time(notification.nextAt)}</i>`;
+    if (notification.status === 'acknowledged') return notification.ring ? `⏹ <i>Stopped, ${at}</i>` : `✓ <i>Got it, ${at}</i>`;
     if (notification.status === 'cancelled') return `✕ <i>Stopped, ${at}</i>`;
     if (notification.status === 'expired') return `⏹ <i>Stopped after ${notification.sends.length} tries</i>`;
     return null;
+}
+
+/** "5 min", "1 h", "1 h 30 min". */
+function minutesText(ms: number): string {
+    const minutes = Math.round(ms / 60_000);
+    const hours = Math.floor(minutes / 60);
+    if (hours === 0) return `${minutes} min`;
+    return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

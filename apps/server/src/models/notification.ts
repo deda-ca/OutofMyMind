@@ -1,7 +1,7 @@
 import type { JsonDB } from '../db/index.ts';
-import type { AcknowledgeHandler, NotificationChannel } from '../channels/channel.ts';
+import type { ChannelHandlers, NotificationChannel } from '../channels/channel.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
-import type { Id, Notification, NotificationListView, NotificationRepeat, NotificationSend, NotificationSource } from '../types/index.ts';
+import { SNOOZE_DEFAULT, SNOOZE_MAX, type Id, type Notification, type NotificationListView, type NotificationRepeat, type NotificationSend, type NotificationSource } from '../types/index.ts';
 
 /** The most notifications kept; older ones that are done are removed. */
 export const MAX_NOTIFICATIONS = 200;
@@ -52,8 +52,8 @@ export class NotificationModel {
     /** Starts the channels, sends again what was being sent when the server stopped, and schedules the repeats. */
     public async start(): Promise<void> {
         this.stopped = false;
-        const onAcknowledge: AcknowledgeHandler = (id, via) => this.acknowledgeOne(id, via);
-        for (const channel of this.channels) channel.start(onAcknowledge);
+        const handlers: ChannelHandlers = { acknowledge: (id, via) => this.acknowledgeOne(id, via), snooze: (id) => this.snoozeOne(id, undefined) };
+        for (const channel of this.channels) channel.start(handlers);
         const unsent = (await this.db.assistant.notification.findAll()).filter((notification) => notification.status === 'sending');
         this.running = Promise.all(unsent.map((notification) => this.deliver(notification._id))).then(() => undefined);
         await this.schedule();
@@ -90,13 +90,16 @@ export class NotificationModel {
     public async send(input: NotificationSend, source: NotificationSource): Promise<Notification> {
         if (this.channels.length === 0) throw new AppError(StatusCode.Conflict, 'api.notification.noChannel');
         if (source.kind === 'conversation') this.countToolSend();
-        const repeats = input.untilAcknowledged === true || input.every !== undefined || input.times !== undefined;
+        const repeats = input.ring === true || input.untilAcknowledged === true || input.every !== undefined || input.times !== undefined;
         const notification: Notification = {
             _id: generateId(),
             createdAt: this.now(),
             title: input.title ?? '',
             text: input.text,
-            repeat: repeats && input.untilAcknowledged !== false ? { every: input.every ?? this.defaults.every, times: input.times ?? this.defaults.times } : null,
+            repeat: repeats && (input.ring === true || input.untilAcknowledged !== false) ? { every: input.every ?? this.defaults.every, times: input.times ?? this.defaults.times } : null,
+            ring: input.ring === true,
+            snooze: input.snooze ?? null,
+            round: 0,
             source,
             status: 'sending',
             sends: [],
@@ -126,23 +129,44 @@ export class NotificationModel {
         }
         const done: Notification[] = [];
         for (const item of await this.db.assistant.notification.findAll()) {
-            if (item.status === 'waiting' && (await this.acknowledgeOne(item._id, via))) done.push(await this.require(item._id));
+            if ((item.status === 'waiting' || item.status === 'snoozed') && (await this.acknowledgeOne(item._id, via))) done.push(await this.require(item._id));
         }
         return done;
+    }
+
+    /**
+     * Snoozes a waiting notification: it stops now, and comes again (a new round of repeats) after `ms`, or its own
+     * snooze length, or 5 minutes. Throws `api.notification.notFound`; `false` when it wasn't waiting.
+     */
+    public async snooze(id: Id, ms?: number): Promise<boolean> {
+        await this.require(id);
+        return this.snoozeOne(id, ms);
     }
 
     /** Stops a waiting notification without acknowledging it. Throws `api.notification.notFound`; one already ended stays. */
     public async cancel(id: Id): Promise<boolean> {
         const notification = await this.require(id);
-        if (notification.status !== 'waiting' && notification.status !== 'sending') return false;
+        if (!isOpen(notification)) return false;
         await this.end(notification, 'cancelled', null);
+        return true;
+    }
+
+    private async snoozeOne(id: Id, ms: number | undefined): Promise<boolean> {
+        const notification = await this.db.assistant.notification.findOne(id);
+        if (!notification || (notification.status !== 'waiting' && notification.status !== 'sending')) return false;
+        const length = Math.min(Math.max(ms ?? notification.snooze ?? SNOOZE_DEFAULT, 60_000), SNOOZE_MAX);
+        const snoozed: Notification = { ...notification, status: 'snoozed', nextAt: new Date(this.now().getTime() + length) };
+        await this.db.assistant.notification.replaceOne(snoozed);
+        this.logger.info({ notificationId: id, minutes: Math.round(length / 60_000) }, 'Notification snoozed.');
+        await Promise.all(this.channels.map((channel) => channel.ended(snoozed)));
+        await this.schedule();
         return true;
     }
 
     /** Ends a waiting notification as acknowledged; `false` when it isn't one (unknown, or ended already). */
     private async acknowledgeOne(id: Id, via: string): Promise<boolean> {
         const notification = await this.db.assistant.notification.findOne(id);
-        if (!notification || (notification.status !== 'waiting' && notification.status !== 'sending')) return false;
+        if (!notification || !isOpen(notification)) return false;
         await this.end(notification, 'acknowledged', via);
         return true;
     }
@@ -204,7 +228,7 @@ export class NotificationModel {
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
         if (this.stopped) return;
-        const due = (await this.db.assistant.notification.findAll()).filter((item) => item.status === 'waiting' && item.nextAt).map((item) => item.nextAt!.getTime());
+        const due = (await this.db.assistant.notification.findAll()).filter((item) => (item.status === 'waiting' || item.status === 'snoozed') && item.nextAt).map((item) => item.nextAt!.getTime());
         if (due.length === 0) return;
         const wait = Math.max(0, Math.min(Math.min(...due) - this.now().getTime(), MAX_SLEEP_MS));
         this.timer = setTimeout(() => {
@@ -217,10 +241,14 @@ export class NotificationModel {
     private async repeatDue(): Promise<void> {
         this.timer = null;
         const now = this.now().getTime();
-        const due = (await this.db.assistant.notification.findAll()).filter((item) => item.status === 'waiting' && item.nextAt && item.nextAt.getTime() <= now);
+        const due = (await this.db.assistant.notification.findAll()).filter((item) => (item.status === 'waiting' || item.status === 'snoozed') && item.nextAt && item.nextAt.getTime() <= now);
         for (const item of due) {
             try {
-                if (item.repeat && this.sendCount(item) >= item.repeat.times) {
+                if (item.status === 'snoozed') {
+                    // The snooze is over: a new round, counted from 1.
+                    await this.db.assistant.notification.replaceOne({ ...item, status: 'waiting', round: item.sends.length, nextAt: null });
+                    await this.deliver(item._id);
+                } else if (item.repeat && this.sendCount(item) >= item.repeat.times) {
                     await this.end(item, 'expired', null);
                     this.logger.info({ notificationId: item._id }, 'Notification expired: never acknowledged.');
                 } else await this.deliver(item._id);
@@ -231,10 +259,10 @@ export class NotificationModel {
         await this.schedule();
     }
 
-    /** How many times it has been sent: the sends on its first channel (one record each). */
+    /** How many times it has been sent in this round (since the last snooze): the sends on its first channel. */
     private sendCount(notification: Notification): number {
         const first = this.channels[0]?.id;
-        return notification.sends.filter((send) => send.channel === first).length;
+        return notification.sends.slice(notification.round).filter((send) => send.channel === first).length;
     }
 
     private countToolSend(): void {
@@ -244,9 +272,19 @@ export class NotificationModel {
         this.toolSends.push(now);
     }
 
+    /** Its notifications from one source (a schedule's), newest first. */
+    public async fromSource(kind: NotificationSource['kind'], id: Id): Promise<Notification[]> {
+        return (await this.db.assistant.notification.findAll()).filter((item) => item.source.kind === kind && item.source.id === id).reverse();
+    }
+
     private async require(id: Id): Promise<Notification> {
         const notification = await this.db.assistant.notification.findOne(id);
         if (!notification) throw new AppError(StatusCode.NotFound, 'api.notification.notFound');
         return notification;
     }
+}
+
+/** Whether it can still be acknowledged, snoozed or stopped: being sent, waiting for ✓ Got it, or snoozed. */
+function isOpen(notification: Notification): boolean {
+    return notification.status === 'sending' || notification.status === 'waiting' || notification.status === 'snoozed';
 }

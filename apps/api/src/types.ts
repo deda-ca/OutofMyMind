@@ -661,7 +661,7 @@ export interface NotificationSendRecord {
     refs?: string[];
 }
 
-export type NotificationStatus = 'sending' | 'delivered' | 'failed' | 'waiting' | 'acknowledged' | 'expired' | 'cancelled';
+export type NotificationStatus = 'sending' | 'delivered' | 'failed' | 'waiting' | 'snoozed' | 'acknowledged' | 'expired' | 'cancelled';
 
 /** A notification to the owner (docs/notifications.md). Dates are ISO strings; `repeat.every` is in ms. */
 export interface Notification {
@@ -670,6 +670,12 @@ export interface Notification {
     title: string;
     text: string;
     repeat: { every: number; times: number } | null;
+    /** It rings (a timer, an alarm): ⏹ Stop rather than ✓ Got it. */
+    ring: boolean;
+    /** How long Snooze puts it off (ms); null: no Snooze. */
+    snooze: number | null;
+    /** Where the sends of its current round start (a snooze starts a new one). */
+    round: number;
     source: NotificationSource;
     status: NotificationStatus;
     sends: NotificationSendRecord[];
@@ -703,6 +709,51 @@ export interface NotificationSend {
     untilAcknowledged?: boolean;
     every?: string | number;
     times?: number;
+}
+
+export type ScheduleKind = 'timer' | 'alarm' | 'reminder' | 'task';
+
+/** A timer, alarm, reminder or task (docs/schedules.md). Dates are ISO strings; durations are ms. */
+export interface Schedule {
+    _id: Id;
+    createdAt: string;
+    updatedAt: string;
+    kind: ScheduleKind;
+    title: string;
+    message: string;
+    instructions: string;
+    start: string;
+    repeat: { every: 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year'; interval?: number; days?: string[]; until?: string } | null;
+    /** The next time it goes off; null: done, or a paused timer. */
+    next: string | null;
+    enabled: boolean;
+    /** A timer's length, and what was left when it was paused. */
+    duration: number | null;
+    pausedLeft: number | null;
+    notify: { untilAcknowledged: boolean; every?: number; times?: number };
+    snooze: number;
+    agent: Id | null;
+    allowChanges: boolean;
+    conversationId: Id | null;
+    source: { kind: 'conversation' | 'screen'; id?: Id };
+    last: { at: string; result: 'sent' | 'late' | 'skipped' | 'failed' | 'quiet'; note?: string; notificationId?: Id } | null;
+    /** "every weekday at 06:45"; null when it doesn't repeat. */
+    repeatText: string | null;
+    /** Its notification ringing or waiting now. */
+    ringing: { notificationId: Id; status: 'waiting' | 'snoozed' } | null;
+}
+
+/** GET /assistant/schedule. */
+export interface ScheduleListView {
+    schedules: Schedule[];
+}
+
+/** PUT /assistant/schedule/:id. `add` is ms. */
+export interface ScheduleUpdate {
+    enabled?: boolean;
+    pause?: boolean;
+    resume?: boolean;
+    add?: number;
 }
 
 /** A skill: how to do a task (docs/skills.md). Dates are ISO strings. */

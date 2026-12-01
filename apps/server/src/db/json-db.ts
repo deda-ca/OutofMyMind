@@ -10,6 +10,7 @@ import {
     EngineRunSchema,
     LlamaPresetStoredSchema,
     NotificationSchema,
+    ScheduleSchema,
     ReadingSchema,
     SessionSchema,
     SkillSchema,
@@ -30,6 +31,7 @@ import {
     type EngineRun,
     type LlamaPreset,
     type Notification,
+    type Schedule,
     normalizePreset,
     type Id,
     type Reading,
@@ -83,9 +85,11 @@ const DbDataSchema = z.object({
             toolStates: z.array(ToolStateSchema).default([]),
             toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS }),
             /** The notifications sent to the owner, the most recent (docs/notifications.md). */
-            notifications: z.array(NotificationSchema).default([])
+            notifications: z.array(NotificationSchema).default([]),
+            /** The timers, alarms, reminders and tasks (docs/schedules.md). */
+            schedules: z.array(ScheduleSchema).default([])
         })
-        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [] })
+        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -99,7 +103,7 @@ function emptyDb(): DbData {
         keys: [],
         sessions: [],
         ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [] }
+        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [], schedules: [] }
     };
 }
 
@@ -456,6 +460,38 @@ export class JsonDB {
                     const stored = data.assistant.notifications[at]!;
                     data.assistant.notifications[at] = { ...copy(notification), _id: stored._id, createdAt: stored.createdAt };
                 });
+                return true;
+            }
+        },
+
+        /** The timers, alarms, reminders and tasks (docs/schedules.md). */
+        schedule: {
+            /** Every schedule, in the order they were added. */
+            findAll: async (): Promise<Schedule[]> => copy(this.current.assistant.schedules),
+
+            findOne: async (id: Id): Promise<Schedule | null> => copy(this.current.assistant.schedules.find((item) => item._id === id) ?? null),
+
+            insertOne: async (schedule: Schedule): Promise<Id> => {
+                if (this.current.assistant.schedules.some((item) => item._id === schedule._id)) throw new Error(`There is a schedule ${schedule._id} already.`);
+                await this.update((data) => void data.assistant.schedules.push(copy(schedule)));
+                return schedule._id;
+            },
+
+            /** Replaces every field except `_id` and `createdAt`; `false` when there is no such schedule. */
+            replaceOne: async (schedule: Schedule): Promise<boolean> => {
+                const at = this.current.assistant.schedules.findIndex((item) => item._id === schedule._id);
+                if (at < 0) return false;
+                await this.update((data) => {
+                    const stored = data.assistant.schedules[at]!;
+                    data.assistant.schedules[at] = { ...copy(schedule), _id: stored._id, createdAt: stored.createdAt };
+                });
+                return true;
+            },
+
+            /** `false` when there is no such schedule. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.schedules.some((item) => item._id === id)) return false;
+                await this.update((data) => void (data.assistant.schedules = data.assistant.schedules.filter((item) => item._id !== id)));
                 return true;
             }
         },

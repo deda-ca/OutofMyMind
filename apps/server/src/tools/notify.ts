@@ -21,6 +21,7 @@ export interface NotifyBackend {
     list(): Promise<NotificationListView>;
     acknowledge(id: Id | undefined, via: string): Promise<Notification[]>;
     cancel(id: Id): Promise<boolean>;
+    snooze(id: Id, ms?: number): Promise<boolean>;
 }
 
 /** How many notifications `list` shows. */
@@ -36,7 +37,7 @@ export class NotifyProvider extends BuiltInProvider {
     readonly icon = '🔔';
     readonly description = 'Sends you a notification on your phone (Telegram), repeated until you press ✓ Got it when you ask.';
     readonly instructions =
-        'notify__send reaches {{user}} on their phone (Telegram), now. When {{user}} wants to be sure they see it ("make sure I get it", "keep at it until I answer"), set untilAcknowledged, with every and times if they said; it repeats until they press ✓ Got it. When {{user}} says they got it, use notify__acknowledge; to stop one without that, notify__cancel.';
+        'notify__send reaches {{user}} on their phone (Telegram), now. When {{user}} wants to be sure they see it ("make sure I get it", "keep at it until I answer"), set untilAcknowledged, with every and times if they said; it repeats until they press ✓ Got it. When {{user}} says they got it, or "stop" to something ringing, use notify__acknowledge; "snooze", notify__snooze; to stop one without it counting as seen, notify__cancel.';
     private readonly backend: NotifyBackend;
 
     constructor(backend: NotifyBackend) {
@@ -88,7 +89,7 @@ export class NotifyProvider extends BuiltInProvider {
             defineTool({
                 name: 'acknowledge',
                 effect: 'write',
-                description: 'For when the user says they got a notification: stops it repeating, as if they pressed ✓ Got it. Without an id, every waiting one.',
+                description: 'For when the user says they got a notification, or says "stop" to something ringing: stops it, as if they pressed ✓ Got it or ⏹ Stop. Without an id, every waiting one.',
                 args: z.object({ id: z.int().positive().optional().describe('The notification’s id (from notify__list). Leave it out for every waiting one.') }),
                 run: async ({ id }) => {
                     const done = await this.backend.acknowledge(id, 'conversation').catch(notFound);
@@ -102,6 +103,23 @@ export class NotifyProvider extends BuiltInProvider {
                 description: 'Stops a waiting notification from repeating, without it being acknowledged.',
                 args: z.object({ id: z.int().positive().describe('The notification’s id (from notify__list).') }),
                 run: async ({ id }) => ((await this.backend.cancel(id).catch(notFound)) ? `Stopped notification ${id}.` : `Notification ${id} wasn’t waiting: nothing to do.`)
+            }),
+            defineTool({
+                name: 'snooze',
+                effect: 'write',
+                description: 'Snoozes what is ringing or waiting ("snooze", "five more minutes"): it stops now and comes again later. Without an id, everything ringing or waiting.',
+                args: z.object({
+                    id: z.int().positive().optional().describe('The notification’s id (from notify__list). Leave it out for everything ringing or waiting.'),
+                    minutes: z.int().min(1).max(1440).optional().describe('How long. Default: its own snooze length, else 5 minutes.')
+                }),
+                run: async ({ id, minutes }) => {
+                    const ms = minutes !== undefined ? minutes * 60_000 : undefined;
+                    const ids = id !== undefined ? [id] : (await this.backend.list()).notifications.filter((item) => item.status === 'waiting').map((item) => item._id);
+                    const done: Id[] = [];
+                    for (const each of ids) if (await this.backend.snooze(each, ms).catch(notFound)) done.push(each);
+                    if (done.length === 0) return 'Nothing was ringing or waiting.';
+                    return `Snoozed ${done.length === 1 ? `notification ${done[0]}` : `${done.length} notifications`}${minutes ? ` for ${minutes} minutes` : ''}.`;
+                }
             })
         ];
     }

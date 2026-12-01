@@ -41,7 +41,8 @@ export const LOG_MODULES = [
     'Tool',
     'Skill',
     'Notification',
-    'Telegram'
+    'Telegram',
+    'Schedule'
 ] as const;
 
 /** One of `LOG_MODULES`. */

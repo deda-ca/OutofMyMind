@@ -265,6 +265,23 @@ const NotificationSettingsSchema = z
     })
     .strict();
 
+/** Timers, alarms, reminders and tasks (docs/schedules.md): how timers and alarms ring, and Snooze. */
+const ScheduleSettingsSchema = z
+    .object({
+        ring: z
+            .object({
+                every: duration('1min').meta({ description: 'How often a ringing timer or alarm is sent again until ⏹ Stop (1min to 1d).' }),
+                times: int(2, 100).default(15).meta({ description: 'How many times in all it is sent, the first included.' })
+            })
+            .strict()
+            .prefault({})
+            .refine((ring) => ring.every >= 60_000 && ring.every <= 86_400_000, { message: 'every must be from 1min to 1d', path: ['every'] })
+            .meta({ description: 'How timers and alarms ring.' }),
+        snooze: duration('5min').meta({ description: 'How long Snooze puts a timer, alarm or reminder off, when it doesn’t say (1min to 1d).' })
+    })
+    .strict()
+    .refine((settings) => settings.snooze >= 60_000 && settings.snooze <= 86_400_000, { message: 'snooze must be from 1min to 1d', path: ['snooze'] });
+
 /** The host names that only this machine can reach. */
 export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
 
@@ -374,6 +391,9 @@ export const ConfigFileSchema = z
         ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
         notification: NotificationSettingsSchema.prefault({}).meta({
             description: 'Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md). Applies at the next start.'
+        }),
+        schedule: ScheduleSettingsSchema.prefault({}).meta({
+            description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
         }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
@@ -718,6 +738,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
+        /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */
+        schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
         /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
         notification: Object.freeze({
             telegram: e.notification.channels.telegram ? Object.freeze({ ...e.notification.channels.telegram }) : null,

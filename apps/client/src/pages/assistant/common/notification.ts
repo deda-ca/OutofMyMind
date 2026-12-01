@@ -10,6 +10,7 @@ export const STATUS_LABEL: Record<NotificationStatus, TranslationKey> = {
     delivered: 'assistant.notification.statusDelivered',
     failed: 'assistant.notification.statusFailed',
     waiting: 'assistant.notification.statusWaiting',
+    snoozed: 'assistant.notification.statusSnoozed',
     acknowledged: 'assistant.notification.statusAcknowledged',
     expired: 'assistant.notification.statusExpired',
     cancelled: 'assistant.notification.statusCancelled'
@@ -29,6 +30,7 @@ export const STATUS_LOOK: Record<NotificationStatus, { icon: string; theme: stri
     delivered: { icon: 'fa-solid fa-check', theme: 'theme-success' },
     failed: { icon: 'fa-solid fa-triangle-exclamation', theme: 'theme-danger' },
     waiting: { icon: 'fa-solid fa-hourglass-half', theme: 'theme-warning' },
+    snoozed: { icon: 'fa-solid fa-moon', theme: 'theme-info' },
     acknowledged: { icon: 'fa-solid fa-check-double', theme: 'theme-success' },
     expired: { icon: 'fa-solid fa-bell-slash', theme: 'theme-danger' },
     cancelled: { icon: 'fa-solid fa-ban', theme: 'theme-secondary' }
@@ -44,15 +46,20 @@ export function intervalText(ms: number): string {
     return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-/** How many times it has been sent: once per round, however many channels (the sends of its first channel). */
+/** How many times it has been sent in this round (since the last snooze), however many channels (its first channel's sends). */
 export function sendCount(notification: Notification): number {
     const first = notification.sends[0]?.channel;
-    return notification.sends.filter((send) => send.channel === first).length;
+    return notification.sends.slice(notification.round).filter((send) => send.channel === first).length;
 }
 
-/** Whether it can still be acknowledged or stopped. */
+/** Whether it can still be acknowledged, snoozed or stopped. */
 export function isOpen(notification: Notification): boolean {
-    return notification.status === 'waiting' || notification.status === 'sending';
+    return notification.status === 'waiting' || notification.status === 'sending' || notification.status === 'snoozed';
+}
+
+/** Whether it offers Snooze now: it rings or offers one, and isn't snoozed already. */
+export function canSnooze(notification: Notification): boolean {
+    return (notification.ring || notification.snooze !== null) && (notification.status === 'waiting' || notification.status === 'sending');
 }
 
 /** A date and time, short, in this browser's time zone. */

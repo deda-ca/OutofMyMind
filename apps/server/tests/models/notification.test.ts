@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { JsonDB } from '../../src/db/index.ts';
 import { MAX_NOTIFICATIONS, NotificationModel, TOOL_SENDS_PER_HOUR } from '../../src/models/notification.ts';
-import type { AcknowledgeHandler, NotificationChannel } from '../../src/channels/channel.ts';
+import type { AcknowledgeHandler, ChannelHandlers, NotificationChannel } from '../../src/channels/channel.ts';
 import type { Notification, NotificationChannelView } from '../../src/types/index.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
 
@@ -23,8 +23,10 @@ class FakeChannel implements NotificationChannel {
     acknowledge: AcknowledgeHandler = async () => false;
     stopped = false;
 
-    start(onAcknowledge: AcknowledgeHandler): void {
-        this.acknowledge = onAcknowledge;
+    snooze: (id: number) => Promise<boolean> = async () => false;
+    start(handlers: ChannelHandlers): void {
+        this.acknowledge = handlers.acknowledge;
+        this.snooze = handlers.snooze;
     }
     async stop(): Promise<void> {
         this.stopped = true;
@@ -200,6 +202,9 @@ describe('NotificationModel', () => {
                 title: '',
                 text: 'Half sent',
                 repeat: null,
+                ring: false,
+                snooze: null,
+                round: 0,
                 source: { kind: 'system' },
                 status: 'sending',
                 sends: [],
@@ -237,5 +242,34 @@ describe('NotificationModel', () => {
         await model.stop();
         model = await startModel([]);
         expect(await key(model.send({ text: 'Hello' }, { kind: 'system' }))).toBe('409 api.notification.noChannel');
+    });
+    it('rings until stopped, and a snooze starts a new round later', async () => {
+        const sent = await model.send({ title: 'Oven', text: 'Time is up.', ring: true, every: 60_000, times: 3, snooze: 5 * 60_000 }, { kind: 'schedule', id: 5 });
+        expect(sent).toMatchObject({ ring: true, snooze: 300_000, repeat: { every: 60_000, times: 3 }, status: 'waiting' });
+        await minutes(1);
+        expect(channel.sent.map((item) => item.sendNo)).toEqual([1, 2]);
+        // Snoozed from the channel's button: quiet for 5 minutes, then from 1 again.
+        expect(await channel.snooze(sent._id)).toBe(true);
+        expect(await model.get(sent._id)).toMatchObject({ status: 'snoozed', nextAt: new Date('2026-12-01T10:06:00Z') });
+        expect(channel.endings.map((item) => item.status)).toEqual(['snoozed']);
+        await minutes(4);
+        expect(channel.sent).toHaveLength(2);
+        await minutes(1);
+        expect(channel.sent.map((item) => item.sendNo)).toEqual([1, 2, 1]);
+        expect(await model.get(sent._id)).toMatchObject({ status: 'waiting', round: 2 });
+        // Stopped: done.
+        expect((await model.acknowledge(sent._id, 'telegram')).map((item) => item.status)).toEqual(['acknowledged']);
+        expect(await model.fromSource('schedule', 5)).toHaveLength(1);
+    });
+
+    it('snoozes for the length asked, and a snoozed one can be stopped', async () => {
+        const sent = await model.send({ text: 'Alarm', ring: true }, { kind: 'schedule', id: 6 });
+        expect(sent.repeat).toEqual(repeat);
+        expect(await model.snooze(sent._id, 10 * 60_000)).toBe(true);
+        expect((await model.get(sent._id)).nextAt).toEqual(new Date('2026-12-01T10:10:00Z'));
+        expect(await model.snooze(sent._id)).toBe(false);
+        expect(await model.cancel(sent._id)).toBe(true);
+        await minutes(15);
+        expect(channel.sent).toHaveLength(1);
     });
 });

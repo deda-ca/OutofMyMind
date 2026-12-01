@@ -218,6 +218,20 @@
         }
     },
 
+    // Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the
+    // next start.
+    "schedule": {
+        // How timers and alarms ring.
+        "ring": {
+            // How often a ringing timer or alarm is sent again until ⏹ Stop (1min to 1d).
+            "every": "1min",
+            // How many times in all it is sent, the first included.
+            "times": 15
+        },
+        // How long Snooze puts a timer, alarm or reminder off, when it doesn’t say (1min to 1d).
+        "snooze": "5min"
+    },
+
     // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
     // <dataDir>/plugins (docs/tools.md). Applied on save.
     "tools": {

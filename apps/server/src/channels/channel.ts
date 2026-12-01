@@ -6,6 +6,13 @@ import type { Id, Notification, NotificationChannelView } from '../types/index.t
 /** Called by a channel when the owner acknowledges a notification there (a button). Resolves to whether it was waiting. */
 export type AcknowledgeHandler = (id: Id, via: string) => Promise<boolean>;
 
+/** What a channel calls when the owner presses a notification's buttons: ✓ Got it (or ⏹ Stop), and Snooze. */
+export interface ChannelHandlers {
+    acknowledge: AcknowledgeHandler;
+    /** Snoozes it for its own snooze length. Resolves to whether it was waiting. */
+    snooze: (id: Id) => Promise<boolean>;
+}
+
 export interface NotificationChannel {
     /** Its id, as in the config file and in a notification's sends: `telegram`. */
     readonly id: string;
@@ -13,7 +20,7 @@ export interface NotificationChannel {
     /** An emoji. */
     readonly icon: string;
     /** Starts it (Telegram: checks the bot and starts receiving). Doesn't wait for the network. */
-    start(onAcknowledge: AcknowledgeHandler): void;
+    start(handlers: ChannelHandlers): void;
     stop(): Promise<void>;
     /** How it is now, for the screen. */
     view(): NotificationChannelView;
@@ -22,6 +29,6 @@ export interface NotificationChannel {
      * what it sent (to change them when it ends); throws an `Error` whose message says why it failed, in words.
      */
     send(notification: Notification, sendNo: number): Promise<string[]>;
-    /** The notification ended (acknowledged, cancelled, expired): what it showed is changed to say so. Never throws. */
+    /** The notification ended (acknowledged, cancelled, expired) or was snoozed: what it showed is changed to say so. Never throws. */
     ended(notification: Notification): Promise<void>;
 }

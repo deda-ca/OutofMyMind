@@ -2,6 +2,7 @@ import { CalculatorProvider } from './calculator.ts';
 import { ClockProvider } from './clock.ts';
 import { FilesProvider } from './files.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
+import { ScheduleProvider, type ScheduleBackend } from './schedule.ts';
 import type { ToolProvider } from './tool.ts';
 
 export * from './tool.ts';
@@ -9,6 +10,7 @@ export * from './clock.ts';
 export * from './calculator.ts';
 export * from './files.ts';
 export * from './notify.ts';
+export * from './schedule.ts';
 export * from './mcp.ts';
 export * from './plugins.ts';
 export * from './toolset.ts';
@@ -19,6 +21,8 @@ export interface BuiltInProviderContext {
     filesDir: string;
     /** The notifications, for the Notify tools; without it there are none (tests). */
     notify?: NotifyBackend;
+    /** The schedules, for the Schedule tools: a getter, as they are made after the tools; without it there are none (tests). */
+    schedule?: () => ScheduleBackend;
 }
 
 /**
@@ -26,5 +30,11 @@ export interface BuiltInProviderContext {
  * here (docs/tools.md, Built-in tools).
  */
 export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
-    return [new FilesProvider(ctx.filesDir), new CalculatorProvider(), new ClockProvider(), ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : [])];
+    return [
+        new FilesProvider(ctx.filesDir),
+        new CalculatorProvider(),
+        new ClockProvider(),
+        ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),
+        ...(ctx.schedule ? [new ScheduleProvider(ctx.schedule)] : [])
+    ];
 }

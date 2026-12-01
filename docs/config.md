@@ -56,6 +56,8 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `ai.engines` | `[]` | The AI engines Jarvis starts and talks to: a list, one block each (`id`, `name`, `kind`, `url`, `command`, `args`, …). **Applies at once** when saved in System → Configuration, with no restart. See [Engines](engines.md#the-settings-ai-in-configjsonc). |
 | `notification.channels.telegram` | none | The Telegram channel: `{ botToken, chatId, enabled? }`, the token as `${JARVIS_TELEGRAM_BOT_TOKEN}` from `.env`. Leave it out for none. See [Notifications](notifications.md#settings). |
 | `notification.repeat.every`, `.times` | `5min`, `12` | How often a notification waiting for ✓ Got it is sent again, and how many times in all, when it doesn't say. |
+| `schedule.ring.every`, `.times` | `1min`, `15` | How often a ringing timer or alarm is sent again until ⏹ Stop, and how many times in all. See [Schedules](schedules.md#ringing). |
+| `schedule.snooze` | `5min` | How long Snooze puts a timer, alarm or reminder off, when it doesn't say. |
 | `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |
 
 ### Data directory

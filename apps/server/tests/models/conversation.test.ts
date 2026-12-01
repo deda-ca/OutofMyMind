@@ -17,7 +17,7 @@ import {
     type Speaker
 } from '../../src/models/conversation.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
-import { toolName } from '../../src/tools/index.ts';
+import { Toolset, toolName } from '../../src/tools/index.ts';
 import type { Agent, Conversation } from '../../src/types/index.ts';
 
 let dir: string;
@@ -172,6 +172,23 @@ describe('EngineResponder', () => {
                 { role: 'user', content: 'three' }
             ]
         });
+    });
+
+    it('replies fresh, from the last message alone, and asks for read-only tools when told to (a scheduled task)', async () => {
+        const fake = engines('llama/default');
+        const asked: { readOnly?: boolean }[] = [];
+        const tools = {
+            toolset: async (_agent: unknown, _fill?: unknown, _id?: number, options?: { readOnly?: boolean }) => {
+                asked.push(options ?? {});
+                return new Toolset({ tools: [] });
+            }
+        };
+        for await (const _piece of new EngineResponder(fake, agents(), undefined, tools).reply(conversationOf(messages), signal(), { fresh: true, readOnly: true })) void _piece;
+        expect(fake.calls[0]!.messages).toEqual([
+            { role: 'system', content: 'system for Jarvis' },
+            { role: 'user', content: 'three' }
+        ]);
+        expect(asked).toEqual([{ readOnly: true }]);
     });
 
     it('goes on from a stopped reply: its thinking, tool calls and text as notes after the user’s last message', async () => {
@@ -518,6 +535,22 @@ describe('ConversationModel', () => {
         expect(await key(conversations.delete(1))).toBe('404 api.conversation.notFound');
         expect(await key(conversations.send(1, { text: 'x' }, recorder().events, signal()))).toBe('404 api.conversation.notFound');
         expect(await key(conversations.retry(1, recorder().events, signal()))).toBe('404 api.conversation.notFound');
+    });
+
+    it('runs a scheduled task in a conversation of its own, made once and reused', async () => {
+        const conversations = model();
+        const task = { conversationId: null, title: 'Weather', agent: null, text: 'Umbrella?', allowChanges: false };
+        const first = await conversations.runTask(task, signal());
+        expect(first.message?.text).toBe('You said:\n\n> Umbrella?');
+        const made = await conversations.get(first.conversationId);
+        expect(made.title).toBe('⏰ Weather');
+        expect(made.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+        const second = await conversations.runTask({ ...task, conversationId: first.conversationId, text: 'Again?' }, signal());
+        expect(second.conversationId).toBe(first.conversationId);
+        expect((await conversations.get(first.conversationId)).messages).toHaveLength(4);
+        // Deleted: a new one is made.
+        await conversations.delete(first.conversationId);
+        expect((await conversations.runTask({ ...task, conversationId: first.conversationId }, signal())).conversationId).not.toBe(first.conversationId);
     });
 
     it('checks an agent it is given exists', async () => {

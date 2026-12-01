@@ -68,6 +68,9 @@ describe('Notify tools', () => {
                     title: input.title ?? '',
                     text: input.text,
                     repeat: input.untilAcknowledged || input.every || input.times ? { every: input.every ?? 300_000, times: input.times ?? 12 } : null,
+                    ring: false,
+                    snooze: null,
+                    round: 0,
                     source,
                     status: 'waiting',
                     sends: [{ at: new Date(), channel: 'telegram', ok: true }],
@@ -78,7 +81,8 @@ describe('Notify tools', () => {
             },
             list: async () => ({ notifications: [], waiting: 0, channels: [] }),
             acknowledge: async () => [],
-            cancel: async () => false
+            cancel: async () => false,
+            snooze: async () => false
         };
         return { sent, provider: new NotifyProvider(fake) };
     }
@@ -113,7 +117,8 @@ describe('Notify tools', () => {
             send: { effect: 'write', external: true },
             list: { effect: 'read', external: false },
             acknowledge: { effect: 'write', external: false },
-            cancel: { effect: 'write', external: false }
+            cancel: { effect: 'write', external: false },
+            snooze: { effect: 'write', external: false }
         });
     });
 });

@@ -35,7 +35,10 @@ interface Notification {
     /** Repeat until acknowledged; null: sent once. */
     repeat: { every: number; times: number } | null; // ms; how many sends in all, the first included
     source: { kind: 'conversation' | 'schedule' | 'test' | 'system'; id?: Id }; // who asked: a conversation's id, later a reminder's
-    status: 'sending' | 'delivered' | 'failed' | 'waiting' | 'acknowledged' | 'expired' | 'cancelled';
+    status: 'sending' | 'delivered' | 'failed' | 'waiting' | 'snoozed' | 'acknowledged' | 'expired' | 'cancelled';
+    ring: boolean; // a timer or alarm: ⏹ Stop instead of ✓ Got it (docs/schedules.md, Ringing)
+    snooze: number | null; // how long 💤 Snooze puts it off (ms); null: no Snooze button
+    round: number; // where the sends of this round start: a snooze starts a new round, counted from 1
     /** Every send: the first and each repeat. */
     sends: { at: Date; channel: string; ok: boolean; error?: string; refs?: string[] }[]; // refs: Telegram's message ids
     nextAt: Date | null; // the next repeat, while waiting
@@ -51,7 +54,8 @@ interface Notification {
 | `waiting`      | It repeats: sent, not acknowledged yet. Sent again at `nextAt`.                      |
 | `acknowledged` | **✓ Got it** was pressed (or "I got it" told to Jarvis). Done; no more repeats.      |
 | `expired`      | Sent `repeat.times` times and never acknowledged. Done.                              |
-| `cancelled`    | Stopped without being acknowledged (**Stop**, or `notify__cancel`). Done.            |
+| `cancelled`    | Stopped without being acknowledged (**Dismiss**, or `notify__cancel`). Done.         |
+| `snoozed`      | 💤 Snoozed: quiet until `nextAt`, then sent again, a new round of repeats.           |
 | `failed`       | Telegram refused it, or isn't set up, and it doesn't repeat. Done; logged at `warn`. |
 
 - **Delivered** means Telegram accepted it, not that the owner saw it. Only **✓ Got it** says that.
@@ -134,6 +138,7 @@ A built-in provider, **🔔 Notify** (`notify`). This is how notifications are u
 | `notify__send`        | write · external | `text`; `title?`; `untilAcknowledged?`; `every?` ("2min"); `times?` | Sends it now, on Telegram. Answers with what happened ("Sent on Telegram; it repeats every 5 minutes, 12 times, until you press Got it.") or why it failed. |
 | `notify__list`        | read             | `waiting?`                                                          | The recent notifications: id, title, when, status, sends so far.                                                                                            |
 | `notify__acknowledge` | write            | `id?` (default: every waiting one)                                  | For "I got it, stop": acknowledges as if the button was pressed.                                                                                            |
+| `notify__snooze`      | write            | `id?` (default: every waiting one), `minutes?`                      | "Snooze", "ten more minutes": stops it now and sends it again then (its own snooze length, else 5 minutes).                                                 |
 | `notify__cancel`      | write            | `id`                                                                | Stops a waiting one without acknowledging it ("stop that, I'll deal with it later").                                                                        |
 
 - `every` or `times` alone imply `untilAcknowledged`.
@@ -205,11 +210,11 @@ In order, each step tested before the next:
 
 Designed for, built when needed:
 
-- **More channels**: the phone app (push), SMS, email, the Jarvis screen. Each is a class with the channel interface, and a key under `notification.channels`.
+- **Next: the Jarvis screen** (important): notifications pop up on every open Jarvis screen, are spoken, and ringing ones (timers, alarms) beep until stopped. See [Schedules → Later](schedules.md#later).
+- **More channels**: the phone app (push), SMS, email. Each is a class with the channel interface, and a key under `notification.channels`.
 - **Rules between channels**: a notification or a reminder names a **route**, a list of steps, each a list of channels sent together (`[["telegram", "screen"]]`), the next step tried when one fails (`[["push"], ["sms"]]`); **escalation** to the next step when nobody acknowledges; **quiet hours**.
 - **The webhook** for Telegram, when Jarvis is reachable from outside ([above](#webhook-later)).
 - **Chatting over Telegram** (v1's channel): text and voice notes into the active conversation, replies as text and voice, files into the workspace.
-- **Snooze** and other buttons, for reminders.
 - **Acknowledging by reply** ("ok") as well as the button, once Telegram messages are read as chat.
 - **A badge** on the menu item with how many are waiting, once an app-wide event stream can keep it current.
 

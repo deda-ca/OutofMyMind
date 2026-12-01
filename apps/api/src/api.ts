@@ -40,6 +40,8 @@ import {
     type SkillCreate,
     type NotificationListView,
     type NotificationSend,
+    type ScheduleListView,
+    type ScheduleUpdate,
     type SkillListView,
     type SkillUpdate,
     type ToolCallView,
@@ -362,7 +364,21 @@ export default class ApiClient {
         /** As if ✓ Got it was pressed. `404 api.notification.notFound`. */
         acknowledge: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/acknowledge`),
         /** Stops it repeating, without it being acknowledged. `404 api.notification.notFound`. */
-        cancel: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/cancel`)
+        cancel: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/cancel`),
+        /** Snoozes it: it stops now and comes again after `minutes` (default: its own snooze). */
+        snooze: (id: Id, minutes?: number): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/snooze`, minutes !== undefined ? { minutes } : {})
+    };
+
+    /** Timers, alarms, reminders and tasks (docs/schedules.md): made by talking to Jarvis; the screen lists and controls them. */
+    schedule = {
+        /** Soonest first; paused and done last. */
+        list: (): Promise<ScheduleListView> => this.fetch<ScheduleListView>('GET', '/assistant/schedule'),
+        /** On or off, a timer's pause, resume or more time. `404 api.schedule.notFound`, `400 api.schedule.notTimer`. */
+        update: (id: Id, input: ScheduleUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/schedule/${id}`, input),
+        /** Goes off now; its next time doesn't move. */
+        run: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/schedule/${id}/run`),
+        /** Deletes it, and stops it ringing. */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/schedule/${id}`)
     };
 
     /** How to do a task: instructions, templates and the tools it needs (docs/skills.md). */

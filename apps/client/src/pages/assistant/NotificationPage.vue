@@ -7,7 +7,7 @@ import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import { SOURCE_LABEL, STATUS_LABEL, STATUS_LOOK, intervalText, isOpen, sendCount, whenText } from './common/notification.ts';
+import { SOURCE_LABEL, STATUS_LABEL, STATUS_LOOK, canSnooze, intervalText, isOpen, sendCount, whenText } from './common/notification.ts';
 
 /**
  * Assistant → Notifications (docs/notifications.md): the channels (Telegram) with a test, and what was sent, newest
@@ -124,12 +124,17 @@ async function copy(text: string): Promise<void> {
                     <span class="d-flex flex-wrap gap-2 text-xs fg-2 mt-1">
                         <span>{{ whenText(item.createdAt) }}</span>
                         <span class="badge" :class="STATUS_LOOK[item.status].theme">{{ t(STATUS_LABEL[item.status]) }}</span>
-                        <span v-if="item.repeat">{{ progress(item) }}</span>
+                        <span v-if="item.repeat && item.status !== 'snoozed'">{{ progress(item) }}</span>
+                        <span v-if="item.status === 'snoozed' && item.nextAt">{{ t('assistant.notification.snoozedUntil', { at: whenText(item.nextAt) }) }}</span>
                     </span>
                 </button>
                 <div v-if="isOpen(item)" class="d-flex gap-1 flex-shrink-0">
                     <button type="button" class="btn-solid theme-success btn-sm" :disabled="busy" @click="act(() => api.notification.acknowledge(item._id))">
-                        <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('assistant.notification.acknowledge') }}
+                        <i :class="item.ring ? 'fa-solid fa-stop' : 'fa-solid fa-check'" class="me-1" aria-hidden="true"></i
+                        >{{ item.ring ? t('assistant.notification.stop') : t('assistant.notification.acknowledge') }}
+                    </button>
+                    <button v-if="canSnooze(item)" type="button" class="btn-outline theme-info btn-sm" :disabled="busy" @click="act(() => api.notification.snooze(item._id))">
+                        <i class="fa-solid fa-moon me-1" aria-hidden="true"></i>{{ t('assistant.notification.snooze', { minutes: Math.round((item.snooze ?? 300_000) / 60_000) }) }}
                     </button>
                     <button
                         type="button"

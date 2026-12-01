@@ -16,7 +16,11 @@ export const REPEAT_EVERY_MAX = 86_400_000;
 export const REPEAT_TIMES_MIN = 2;
 export const REPEAT_TIMES_MAX = 100;
 
-export const NotificationStatusSchema = z.enum(['sending', 'delivered', 'failed', 'waiting', 'acknowledged', 'expired', 'cancelled']);
+/** How long a snooze lasts when nothing says: 5 minutes. And the longest: a day. */
+export const SNOOZE_DEFAULT = 300_000;
+export const SNOOZE_MAX = 86_400_000;
+
+export const NotificationStatusSchema = z.enum(['sending', 'delivered', 'failed', 'waiting', 'snoozed', 'acknowledged', 'expired', 'cancelled']);
 export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 
 /** Where a notification came from: a conversation (the model's tool), a reminder (later), the test button, Jarvis itself. */
@@ -50,10 +54,16 @@ export const NotificationSchema = z.object({
     text: z.string().max(NOTIFICATION_TEXT_MAX),
     /** Sent again until acknowledged: how often (ms), and how many sends in all. Null: sent once. */
     repeat: NotificationRepeatSchema.nullable(),
+    /** It rings (a timer, an alarm): its button is ⏹ Stop rather than ✓ Got it, and a screen beeps for it. */
+    ring: z.boolean().default(false),
+    /** How long Snooze puts it off (ms); null: no Snooze button. */
+    snooze: z.int().min(REPEAT_EVERY_MIN).max(SNOOZE_MAX).nullable().default(null),
+    /** Where the sends of its current round start: a snooze starts a new round, counted from 1 again. */
+    round: z.int().min(0).default(0),
     source: NotificationSourceSchema,
     status: NotificationStatusSchema,
     sends: z.array(NotificationSendRecordSchema),
-    /** The next repeat, while waiting. */
+    /** The next repeat, while waiting; the end of the snooze, while snoozed. */
     nextAt: IsoDate.nullable(),
     /** When it ended: acknowledged, cancelled or expired. */
     endedAt: IsoDate.nullable(),
@@ -82,9 +92,16 @@ export const NotificationSendSchema = z.object({
     title: z.string().trim().max(NOTIFICATION_TITLE_MAX).optional(),
     untilAcknowledged: z.boolean().optional(),
     every: RepeatEvery.optional(),
-    times: z.int().min(REPEAT_TIMES_MIN).max(REPEAT_TIMES_MAX).optional()
+    times: z.int().min(REPEAT_TIMES_MIN).max(REPEAT_TIMES_MAX).optional(),
+    /** It rings (timers and alarms): implies untilAcknowledged. */
+    ring: z.boolean().optional(),
+    /** Offers Snooze, for this long (a duration or ms). */
+    snooze: RepeatEvery.optional()
 });
 export type NotificationSend = z.infer<typeof NotificationSendSchema>;
+
+/** POST /assistant/notification/:id/snooze. */
+export const NotificationSnoozeSchema = z.object({ minutes: z.int().min(1).max(1440).optional() });
 
 /** A channel as the screen shows it. */
 export interface NotificationChannelView {

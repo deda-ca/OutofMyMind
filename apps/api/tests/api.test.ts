@@ -493,12 +493,22 @@ describe('notification', () => {
         await api.notification.test();
         await api.notification.acknowledge(7);
         await api.notification.cancel(7);
+        await api.notification.snooze(7, 10);
+        await api.schedule.list();
+        await api.schedule.update(7, { pause: true });
+        await api.schedule.run(7);
+        await api.schedule.delete(7);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/notification`, undefined],
             ['POST', `${BASE}/assistant/notification`, JSON.stringify({ text: 'Hello', every: '2min', times: 5 })],
             ['POST', `${BASE}/assistant/notification/test`, undefined],
             ['POST', `${BASE}/assistant/notification/7/acknowledge`, undefined],
-            ['POST', `${BASE}/assistant/notification/7/cancel`, undefined]
+            ['POST', `${BASE}/assistant/notification/7/cancel`, undefined],
+            ['POST', `${BASE}/assistant/notification/7/snooze`, JSON.stringify({ minutes: 10 })],
+            ['GET', `${BASE}/assistant/schedule`, undefined],
+            ['PUT', `${BASE}/assistant/schedule/7`, JSON.stringify({ pause: true })],
+            ['POST', `${BASE}/assistant/schedule/7/run`, undefined],
+            ['DELETE', `${BASE}/assistant/schedule/7`, undefined]
         ]);
     });
 });

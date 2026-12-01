@@ -37,6 +37,7 @@ export const SECTIONS: AppSection[] = [
     section('assistant', 'menu.area.assistant', [
         { domain: 'conversation', label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
         { domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' },
+        { domain: 'schedule', label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
         { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification' },
         { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
     ]),

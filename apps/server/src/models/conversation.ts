@@ -4,7 +4,7 @@ import type { ChatPiece } from '../utility/engine.ts';
 import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { CONTEXT_PART_KEYS, REPLY_MAX, type ContextPartKey } from '../types/index.ts';
+import { CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, type ContextPartKey } from '../types/index.ts';
 import type {
     Agent,
     Attachment,
@@ -37,6 +37,10 @@ export type ReplyPiece = { agent: ReplyAgent } | { model: string; effort?: Effor
 export interface ReplyOptions {
     /** A stopped reply to go on from (Go on, docs/conversations.md): given to the model as notes with the user's last message. */
     earlier?: ConversationMessage;
+    /** Only the last message is sent, not the conversation before it: a scheduled task's run (docs/schedules.md). */
+    fresh?: boolean;
+    /** Only the agent's tools that read are offered: an unattended run (docs/schedules.md). */
+    readOnly?: boolean;
 }
 
 /** Writes the assistant's reply to a conversation, whose last message is the user's, a piece at a time. */
@@ -79,7 +83,7 @@ export interface ReplyAgents {
 
 /** What the engine responder needs from the tools: the tools and skills a reply as an agent has (docs/tools.md, docs/skills.md). */
 export interface ReplyTools {
-    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id): Promise<Toolset>;
+    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id, options?: { readOnly?: boolean }): Promise<Toolset>;
 }
 
 /** What the engine responder needs from the files: one as the model is given it (throws `api.attachment.notFound`). */
@@ -117,12 +121,12 @@ export class EngineResponder implements ConversationResponder {
         yield { model: ref, ...tuning };
         // The tools and skills its agent has, and the lines about them in the system prompt (docs/tools.md, docs/skills.md).
         const now = new Date();
-        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id) : null;
+        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id, { readOnly: options.readOnly ?? false }) : null;
         const system = await this.agents.systemPrompt(agent, now, toolset?.prompt() ?? '');
         // A reply stopped before its first word was never saved; one with text or tool calls, stopped or not, is part of
         // the conversation, with its calls (so the model sees what it really did). A message of the user's may be only files.
         const messages: ChatMessage[] = [];
-        for (const message of conversation.messages) {
+        for (const message of options.fresh ? conversation.messages.slice(-1) : conversation.messages) {
             if (message.role === 'assistant') messages.push(...replyHistory(message));
             else if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
             else if (message.text !== '') messages.push({ role: message.role, content: message.text });
@@ -537,6 +541,38 @@ export class ConversationModel {
         return error ? { error } : {};
     }
 
+    /**
+     * A scheduled task's run (docs/schedules.md, When it goes off): `text` is added to the task's conversation (made when
+     * there is none, or it was deleted) and answered fresh, with only the agent's read tools unless `allowChanges`. Nobody
+     * watches: nothing streams. Resolves to the conversation and the answer; a failure is the end's `error`.
+     */
+    public async runTask(task: { conversationId: Id | null; title: string; agent: Id | null; text: string; allowChanges: boolean }, signal: AbortSignal): Promise<ReplyEnd & { conversationId: Id }> {
+        const message = await this.userMessage({ text: task.text });
+        let id = task.conversationId;
+        let added = false;
+        if (id === null || !(await this.db.assistant.conversation.findOne(id))) {
+            id = generateId();
+            added = true;
+            await this.db.assistant.conversation.insertOne({
+                _id: id,
+                title: `⏰ ${task.title}`.slice(0, TITLE_MAX),
+                pinned: false,
+                ...(task.agent !== null ? { agent: task.agent } : {}),
+                createdAt: message.createdAt,
+                updatedAt: message.createdAt,
+                messages: [message]
+            });
+            this.logger.info({ conversationId: id, task: task.title }, 'Conversation started for a scheduled task.');
+        }
+        const conversationId = id;
+        const quiet: ReplyEvents = { delta: () => undefined };
+        const end = await this.exclusive(conversationId, async () => {
+            if (!added) await this.db.assistant.conversation.appendMessages(conversationId, [message]);
+            return this.answer(conversationId, quiet, signal, false, undefined, { fresh: true, readOnly: !task.allowChanges });
+        });
+        return { ...end, conversationId };
+    }
+
     /** Stops the reply being written, which is saved as it is. False when none is. */
     public stopReply(id: Id): boolean {
         const controller = this.writing.get(id);
@@ -550,13 +586,13 @@ export class ConversationModel {
      * each sentence is spoken as it is finished, and this resolves after the last one's audio (docs/engines.md, Jarvis
      * speaks); a stop while it speaks ends the speech, and the reply, already complete, isn't marked stopped.
      */
-    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal, speak: boolean, again?: Again): Promise<ReplyEnd> {
+    private async answer(id: Id, events: ReplyEvents, signal: AbortSignal, speak: boolean, again?: Again, options: ReplyOptions = {}): Promise<ReplyEnd> {
         const controller = new AbortController();
         this.writing.set(id, controller);
         const stop = AbortSignal.any([signal, controller.signal]);
         const voice = speak && this.speaker ? new ReplyVoice(this.speaker, events, stop, this.logger) : null;
         try {
-            const end = await this.write(id, events, stop, controller, voice, again);
+            const end = await this.write(id, events, stop, controller, voice, again, options);
             await voice?.finished(!end.message?.stopped && !end.error);
             return end;
         } finally {
@@ -565,7 +601,7 @@ export class ConversationModel {
     }
 
     /** Streams the reply and saves it (see `answer`), in the place of the stopped one it replaces. Each piece of text also goes to `voice`. */
-    private async write(id: Id, events: ReplyEvents, stop: AbortSignal, controller: AbortController, voice: ReplyVoice | null, again?: Again): Promise<ReplyEnd> {
+    private async write(id: Id, events: ReplyEvents, stop: AbortSignal, controller: AbortController, voice: ReplyVoice | null, again?: Again, options: ReplyOptions = {}): Promise<ReplyEnd> {
         const started = performance.now();
         let firstTokenMs: number | undefined;
         let text = '';
@@ -592,7 +628,7 @@ export class ConversationModel {
             // The stopped reply being replaced isn't part of the conversation the model sees (with Go on, it is its notes).
             const conversation = await this.get(id);
             if (again) conversation.messages = conversation.messages.filter((message) => message._id !== again.replaces._id);
-            for await (const piece of this.responder.reply(conversation, stop, again?.goOn ? { earlier: again.replaces } : {})) {
+            for await (const piece of this.responder.reply(conversation, stop, again?.goOn ? { ...options, earlier: again.replaces } : options)) {
                 if ('toolCall' in piece) {
                     thoughtEnds();
                     // A call that ended is part of the reply even when the reply was stopped as it ended.

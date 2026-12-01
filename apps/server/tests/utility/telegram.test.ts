@@ -37,6 +37,9 @@ function notification(change: Partial<Notification> = {}): Notification {
         title: 'Reminder',
         text: 'Take the <chicken> out & rest it',
         repeat: { every: 300_000, times: 12 },
+        ring: false,
+        snooze: null,
+        round: 0,
         source: { kind: 'system' },
         status: 'waiting',
         sends: [],
@@ -103,6 +106,25 @@ describe('TelegramChannel', () => {
         expect(calls[1]!.body.reply_markup).toBeUndefined();
     });
 
+    it('rings with ⏹ Stop and 💤 Snooze, and a press on Snooze snoozes it', async () => {
+        const { channel, calls } = channelWith(() => ok({ message_id: 14 }));
+        await channel.send(notification({ ring: true, snooze: 300_000 }), 2);
+        expect(String(calls[0]!.body.text)).toMatch(/^🔔 2 of 12/);
+        expect(calls[0]!.body.reply_markup).toEqual({
+            inline_keyboard: [
+                [
+                    { text: '⏹ Stop', callback_data: 'ack:42' },
+                    { text: '💤 Snooze 5 min', callback_data: 'snooze:42' }
+                ]
+            ]
+        });
+        const snoozed: number[] = [];
+        channel['handlers'] = { acknowledge: async () => true, snooze: async (id) => (snoozed.push(id), true) };
+        await channel.handleUpdate({ update_id: 5, callback_query: { id: 'q5', from: { id: Number(OWNER) }, data: 'snooze:42' } });
+        expect(snoozed).toEqual([42]);
+        expect(calls.at(-1)!.body).toEqual({ callback_query_id: 'q5', text: 'Snoozed' });
+    });
+
     it('fails with why in words, and shows a blocked bot as the channel’s error', async () => {
         const { channel } = channelWith(() => ({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }));
         await expect(channel.send(notification(), 1)).rejects.toThrow(/blocked it/);
@@ -119,9 +141,12 @@ describe('TelegramChannel', () => {
     it('acknowledges a press from the owner only', async () => {
         const { channel, calls } = channelWith(() => ok(true));
         const acknowledged: number[] = [];
-        channel['onAcknowledge'] = async (id) => {
-            acknowledged.push(id);
-            return true;
+        channel['handlers'] = {
+            acknowledge: async (id) => {
+                acknowledged.push(id);
+                return true;
+            },
+            snooze: async () => false
         };
         await channel.handleUpdate({ update_id: 1, callback_query: { id: 'q1', from: { id: Number(OWNER) }, data: 'ack:42' } });
         expect(acknowledged).toEqual([42]);
@@ -173,9 +198,12 @@ describe('TelegramChannel', () => {
             return ok(true);
         });
         const acknowledged: number[] = [];
-        channel.start(async (id) => {
-            acknowledged.push(id);
-            return true;
+        channel.start({
+            acknowledge: async (id) => {
+                acknowledged.push(id);
+                return true;
+            },
+            snooze: async () => false
         });
         await expect.poll(() => polls).toBe(2);
         expect(acknowledged).toEqual([42]);
