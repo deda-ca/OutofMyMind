@@ -123,6 +123,7 @@ export class Server {
         this.model.log.start();
         this.model.backup.start();
         this.model.maintenance.start();
+        this.model.monitor.start();
         this.model.config.start();
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).
@@ -164,6 +165,7 @@ export class Server {
         await this.model.engine.stop();
         this.model.conversation.stop();
         this.model.config.stop();
+        this.model.monitor.stop();
         this.model.maintenance.stop();
         await this.model.backup.stop();
         this.model.log.stop();

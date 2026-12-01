@@ -73,6 +73,8 @@ export class Routes {
         authed.post('/system/maintenance/backup', this.maintenance.backup);
         // Restart server (docs/restart.md).
         authed.post('/system/maintenance/restart', this.maintenance.restart);
+        // The Maintenance page's machine cards: CPU, memory, disk and graphics cards.
+        authed.get('/system/monitor', this.monitor.get);
         // The config editor (docs/config-editor.md): the server's own config file, checked and saved.
         authed.get('/system/config', this.config.get);
         authed.post('/system/config/validate', this.config.validate);
@@ -320,6 +322,14 @@ export class Routes {
         /** POST /system/maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
         restart: (_request: Request, response: Response): void => {
             response.json(this.model.maintenance.restart());
+        }
+    };
+
+    /** The machine monitor's handlers (docs/monitor.md). */
+    private readonly monitor = {
+        /** GET /system/monitor: the CPU, memory, disk and every graphics card, now. */
+        get: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.monitor.get());
         }
     };
 

@@ -175,6 +175,46 @@ export interface MaintenanceView {
     };
 }
 
+// --- Monitor (docs/monitor.md) -----------------------------------------------
+
+/** One graphics card. A figure the card or its driver doesn't report is null. */
+export interface Gpu {
+    /** Unique across vendors: `nvidia:0`, `amd:1`. */
+    id: string;
+    vendor: 'nvidia' | 'amd';
+    /** The card's number within its vendor. */
+    index: number;
+    name: string;
+    memoryUsedMb: number;
+    memoryTotalMb: number;
+    temperatureC: number | null;
+    utilizationPct: number | null;
+    powerDrawW: number | null;
+    pcieGen: number | null;
+    pcieWidth: number | null;
+}
+
+/** The machine's CPU, memory and disk. */
+export interface SystemStats {
+    cpu: {
+        /** The average of the cores, 0 to 100. */
+        overallPercent: number;
+        coreCount: number;
+        /** Cores above 5%. */
+        activeCores: number;
+        perCore: number[];
+    };
+    ram: { usedBytes: number; totalBytes: number };
+    /** The disk the data folder is on. The throughput is null until two samples exist, and off Linux. */
+    disk: { usedBytes: number; totalBytes: number; readMBs: number | null; writeMBs: number | null };
+}
+
+/** `GET /system/monitor`: the machine now, and each graphics card (none when no driver reports one). */
+export interface MonitorView {
+    system: SystemStats;
+    gpus: Gpu[];
+}
+
 // --- Config editor (docs/config-editor.md) -----------------------------------
 
 /** What a config setting holds: picks the editor's control. */

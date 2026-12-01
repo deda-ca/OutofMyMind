@@ -7,6 +7,7 @@ import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
 import { BackupModel } from './backup.ts';
 import { MaintenanceModel } from './maintenance.ts';
+import { MonitorModel } from './monitor.ts';
 import { ConfigModel } from './config.ts';
 import { ConversationModel, EchoResponder } from './conversation.ts';
 import { EngineModel } from './engine.ts';
@@ -17,6 +18,7 @@ export * from './auth.ts';
 export * from './log.ts';
 export * from './backup.ts';
 export * from './maintenance.ts';
+export * from './monitor.ts';
 export * from './config.ts';
 export * from './conversation.ts';
 export * from './engine.ts';
@@ -32,6 +34,8 @@ export interface Model {
     backup: BackupModel;
     /** The Maintenance page's data: the backups, the server and the storage. */
     maintenance: MaintenanceModel;
+    /** The machine now: CPU, memory, disk and graphics cards. */
+    monitor: MonitorModel;
     /** Admin → Configuration: the server's config file, read, checked and saved (docs/config-editor.md). */
     config: ConfigModel;
     /** Conversations with Jarvis (docs/conversations.md). */
@@ -61,6 +65,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         log: new LogModel({ logger: rootLogger, log: config.log }),
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
+        monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config'), onSaved: () => void engine.reload() }),
         // The reply is an echo until the model is connected: swap the responder here.
         conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EchoResponder() }),

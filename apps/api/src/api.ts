@@ -22,6 +22,7 @@ import {
     type LlamaPresetView,
     type RestartStarted,
     type MaintenanceView,
+    type MonitorView,
     type PasswordChange,
     type SuccessResponse,
     type UserProfile,
@@ -236,6 +237,11 @@ export default class ApiClient {
          * one is under way. Wait for `/health` to report a `startedAt` other than the one returned.
          */
         restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart')
+    };
+
+    /** The machine now (docs/monitor.md): CPU, memory, disk and graphics cards. Read it every couple of seconds. */
+    monitor = {
+        get: (): Promise<MonitorView> => this.fetch<MonitorView>('GET', '/system/monitor')
     };
 
     /** The config editor (docs/config-editor.md): the server's own config file. Saving applies at the next start. */

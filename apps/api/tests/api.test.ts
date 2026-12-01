@@ -270,6 +270,15 @@ describe('maintenance', () => {
     });
 });
 
+describe('monitor', () => {
+    it('reads the machine', async () => {
+        const view = { system: {}, gpus: [] };
+        const seen = install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : json(view)));
+        expect(await client().monitor.get()).toEqual(view);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['GET', `${BASE}/system/monitor`, undefined]]);
+    });
+});
+
 describe('config', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
 

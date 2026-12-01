@@ -7,6 +7,9 @@ import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import RestartStatus from './RestartStatus.vue';
+import SystemCard from './SystemCard.vue';
+import GpuCard from './GpuCard.vue';
+import { useMonitor } from './common/use-monitor.ts';
 import { useRestart } from './common/restart.ts';
 import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts, type BackupState } from './common/maintenance.ts';
 
@@ -91,6 +94,8 @@ async function backUpNow() {
 }
 
 onMounted(load);
+
+const { view: machine, error: machineError } = useMonitor();
 </script>
 
 <template>
@@ -106,6 +111,12 @@ onMounted(load);
     <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
 
     <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
+    <!-- The machine, live (docs/monitor.md). -->
+    <div v-if="machineError && !machine" class="alert theme-danger" role="alert">{{ machineError }}</div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 mb-3">
+        <SystemCard :stats="machine?.system ?? null" />
+        <GpuCard :gpus="machine?.gpus ?? null" />
+    </div>
     <p v-if="loading && !view" class="fg-2">{{ t('system.maintenance.loading') }}</p>
 
     <template v-if="view">

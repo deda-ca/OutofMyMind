@@ -46,8 +46,10 @@ export type {
     LogStreamQuery,
     LogStreamRecord,
     LogStreamStart,
+    Gpu,
     LogView,
     MaintenanceView,
+    MonitorView,
     ModelTask,
     PasswordChange,
     RestartMode,
@@ -56,5 +58,6 @@ export type {
     Size,
     SuccessResponse,
     SystemInfo,
+    SystemStats,
     UserProfile
 } from './src/types.ts';
