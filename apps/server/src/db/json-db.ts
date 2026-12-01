@@ -9,6 +9,7 @@ import {
     CryptoKeySchema,
     EngineRunSchema,
     LlamaPresetStoredSchema,
+    MemorySchema,
     NotificationSchema,
     ScheduleSchema,
     TodoListSchema,
@@ -32,6 +33,7 @@ import {
     type CryptoKey,
     type EngineRun,
     type LlamaPreset,
+    type Memory,
     type Notification,
     type Schedule,
     type Todo,
@@ -102,7 +104,9 @@ const DbDataSchema = z.object({
             schedules: z.array(ScheduleSchema).default([]),
             /** The to-do lists and their to-dos (docs/todos.md). */
             todoLists: z.array(TodoListSchema).default([]),
-            todos: z.array(TodoSchema).default([])
+            todos: z.array(TodoSchema).default([]),
+            /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
+            memories: z.array(MemorySchema).default([])
         })
         .default({
             agents: [],
@@ -114,7 +118,8 @@ const DbDataSchema = z.object({
             notifications: [],
             schedules: [],
             todoLists: [],
-            todos: []
+            todos: [],
+            memories: []
         })
 });
 
@@ -139,7 +144,8 @@ function emptyDb(): DbData {
             notifications: [],
             schedules: [],
             todoLists: [],
-            todos: []
+            todos: [],
+            memories: []
         }
     };
 }
@@ -407,7 +413,19 @@ export class JsonDB {
             /** `false` when there is no such agent. */
             deleteOne: async (id: Id): Promise<boolean> => {
                 if (!this.current.assistant.agents.some((agent) => agent._id === id)) return false;
-                await this.update((data) => void (data.assistant.agents = data.assistant.agents.filter((agent) => agent._id !== id)));
+                await this.update((data) => {
+                    data.assistant.agents = data.assistant.agents.filter((agent) => agent._id !== id);
+                    // A memory for this agent only isn't widened to every agent: it is switched off, and says so in its history (docs/memory.md).
+                    const now = new Date();
+                    for (const memory of data.assistant.memories) {
+                        if (!memory.agents.includes(id)) continue;
+                        memory.agents = memory.agents.filter((item) => item !== id);
+                        if (memory.agents.length === 0) memory.enabled = false;
+                        memory.updatedAt = now;
+                        const { text, kind, topic, mode, agents, until, enabled } = memory;
+                        memory.history.push({ text, kind, topic, mode, agents: [...agents], until, enabled, at: now, action: 'changed', by: 'user', deleted: memory.deletedAt !== null });
+                    }
+                });
                 return true;
             }
         },
@@ -445,6 +463,28 @@ export class JsonDB {
                     data.assistant.skills = data.assistant.skills.filter((skill) => skill._id !== id);
                     for (const agent of data.assistant.agents) agent.skills = agent.skills.filter((item) => item !== id);
                 });
+                return true;
+            }
+        },
+
+        /** What Jarvis is told to remember (docs/memory.md). Nothing is deleted from here: a memory's `deletedAt` is set instead. */
+        memory: {
+            /** Every memory, deleted ones too, in no order. */
+            findAll: async (): Promise<Memory[]> => copy(this.current.assistant.memories),
+
+            findOne: async (id: Id): Promise<Memory | null> => copy(this.current.assistant.memories.find((memory) => memory._id === id) ?? null),
+
+            insertOne: async (memory: Memory): Promise<Id> => {
+                if (this.current.assistant.memories.some((item) => item._id === memory._id)) throw new Error(`There is a memory ${memory._id} already.`);
+                await this.update((data) => void data.assistant.memories.push(copy(memory)));
+                return memory._id;
+            },
+
+            /** Replaces a memory as a whole (the model changes it, appending to its history). `false` when there is no such memory. */
+            replaceOne: async (memory: Memory): Promise<boolean> => {
+                const at = this.current.assistant.memories.findIndex((item) => item._id === memory._id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.assistant.memories[at] = copy(memory)));
                 return true;
             }
         },

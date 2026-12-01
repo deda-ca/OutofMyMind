@@ -12,6 +12,9 @@ import {
     AgentCreateSchema,
     AgentUpdateSchema,
     SharedPromptSchema,
+    MemoryCreateSchema,
+    MemoryRestoreSchema,
+    MemoryUpdateSchema,
     SkillCreateSchema,
     SkillUpdateSchema,
     NotificationSendSchema,
@@ -189,6 +192,13 @@ export class Routes {
         authed.post('/assistant/skill', this.skill.create);
         authed.put('/assistant/skill/:id', this.skill.update);
         authed.delete('/assistant/skill/:id', this.skill.delete);
+
+        // Memory (docs/memory.md).
+        authed.get('/assistant/memory', this.memory.list);
+        authed.post('/assistant/memory', this.memory.create);
+        authed.put('/assistant/memory/:id', this.memory.update);
+        authed.delete('/assistant/memory/:id', this.memory.delete);
+        authed.post('/assistant/memory/:id/restore', this.memory.restore);
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
@@ -461,6 +471,38 @@ export class Routes {
         /** DELETE /assistant/skill/:id: also takes it off the agents that have it. */
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.skill.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        }
+    };
+
+    /** The memories' handlers (docs/memory.md). A change made here is the user's. */
+    private readonly memory = {
+        /** GET /assistant/memory: `{ memories, deleted, budget }`. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.memory.list());
+        },
+
+        /** POST /assistant/memory: `{ text, kind, topic?, mode?, agents?, until?, enabled? }`. One that says the same as another is merged into it. */
+        create: async (request: Request, response: Response): Promise<void> => {
+            const { _id } = await this.model.memory.create(MemoryCreateSchema.parse(request.body), { by: 'user' });
+            response.status(StatusCode.Created).json({ success: true, _id });
+        },
+
+        /** PUT /assistant/memory/:id: any of the create fields. The version it replaces stays in its history. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.memory.update(IdParamSchema.parse(request.params.id), MemoryUpdateSchema.parse(request.body), { by: 'user' });
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/memory/:id: hides it; it is kept, with its history, and can be restored. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.memory.delete(IdParamSchema.parse(request.params.id), { by: 'user' });
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/memory/:id/restore: `{ version? }`: goes back to a version of its history, or to the one before the last change. */
+        restore: async (request: Request, response: Response): Promise<void> => {
+            await this.model.memory.restore(IdParamSchema.parse(request.params.id), MemoryRestoreSchema.parse(request.body ?? {}).version, { by: 'user' });
             response.json({ success: true });
         }
     };

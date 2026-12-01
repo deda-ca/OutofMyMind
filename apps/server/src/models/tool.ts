@@ -8,6 +8,7 @@ import {
     type ScheduleBackend,
     type TodoBackend,
     type SkillBackend,
+    type MemoryBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -21,6 +22,7 @@ import {
     type Id,
     type McpEntry,
     type Skill,
+    MEMORY_PROVIDER_ID,
     type ToolEffects,
     type ToolIssue,
     type ToolListView,
@@ -56,12 +58,15 @@ export interface ToolContext {
     todo?: () => TodoBackend;
     /** The skills, for the Skills tools: a getter, as the skill model needs the tool names. */
     skill?: () => SkillBackend;
+    /** The memories, for the Memory tools: a getter too. */
+    memory?: () => MemoryBackend;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
 
 /** An agent, as far as its toolset goes. */
 export interface ToolsetAgent {
+    _id?: Id;
     tools?: readonly string[];
     skills?: readonly Id[];
 }
@@ -105,7 +110,8 @@ export class ToolModel {
                 ...(ctx.notify ? { notify: ctx.notify } : {}),
                 ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
                 ...(ctx.todo ? { todo: ctx.todo } : {}),
-                ...(ctx.skill ? { skill: ctx.skill } : {})
+                ...(ctx.skill ? { skill: ctx.skill } : {}),
+                ...(ctx.memory ? { memory: ctx.memory } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -196,9 +202,10 @@ export class ToolModel {
 
     /**
      * The tools a reply as this agent may call (docs/tools.md): the ones it lists that are on, with their effect on; and
-     * its skills (docs/skills.md). `fill` fills placeholders in a skill's text.
+     * its skills (docs/skills.md). `fill` fills placeholders in a skill's text. The Memory tools are every agent's, listed
+     * or not (docs/memory.md); `memory__recall` only when `options.recall` says something is left out of the prompt.
      */
-    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id, options: { readOnly?: boolean } = {}): Promise<Toolset> {
+    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id, options: { readOnly?: boolean; recall?: boolean } = {}): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
         const effects = await this.db.assistant.toolEffects.get();
@@ -213,13 +220,15 @@ export class ToolModel {
                         const name = toolName(provider.id, tool.name);
                         const state = states.get(name);
                         if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
-                        return listed.has(name) && this.allowed(provider, tool, state, effects);
+                        const memory = provider.id === MEMORY_PROVIDER_ID;
+                        if (memory && tool.name === 'recall' && !options.recall) return false;
+                        return (listed.has(name) || memory) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => ({ provider, tool }))
             );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
-        return new Toolset({ tools, skills, providers, fill, conversationId });
+        return new Toolset({ tools, skills, providers, fill, conversationId, ...(agent._id !== undefined ? { agentId: agent._id } : {}) });
     }
 
     private all(): ToolProvider[] {

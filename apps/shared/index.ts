@@ -44,7 +44,8 @@ export const LOG_MODULES = [
     'Telegram',
     'Schedule',
     'Event',
-    'Todo'
+    'Todo',
+    'Memory'
 ] as const;
 
 /** One of `LOG_MODULES`. */
@@ -53,3 +54,4 @@ export * from './src/preset.ts';
 export * from './src/audio-preset.ts';
 export * from './src/speech-text.ts';
 export * from './src/todo.ts';
+export * from './src/memory.ts';

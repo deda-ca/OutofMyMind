@@ -89,6 +89,7 @@ describe('/assistant/tool', () => {
             ['schedule', 'builtin', null, 'ready'],
             ['todo', 'builtin', null, 'ready'],
             ['skills', 'builtin', null, 'ready'],
+            ['memory', 'builtin', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
         ]);
         expect(toolOf(view, 'files__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
@@ -152,6 +153,7 @@ describe('/assistant/tool', () => {
             ['schedule', 'Schedule', null, 'ready'],
             ['todo', 'To-do', null, 'ready'],
             ['skills', 'Skill editor', null, 'ready'],
+            ['memory', 'Memory', null, 'ready'],
             ['bare', 'bare', 'plugins/bare', 'ready'],
             ['echoes', 'Echoes', 'plugins/echoes', 'ready']
         ]);
@@ -217,9 +219,9 @@ describe('a conversation with tools', () => {
             return reply.filter((item) => item.event === 'tool').at(-1)?.data.call as ToolCallView | undefined;
         };
 
-        // An agent with no tools is offered none: the model answers in words.
+        // An agent with no tools is offered only the Memory tools (every agent has them): the calculator is not one.
         const plain = ((await (await api('/assistant/agent', 'POST', { name: 'Plain' })).json()) as { _id: number })._id;
-        expect(await lastCall(plain)).toBeUndefined();
+        expect(await lastCall(plain)).toMatchObject({ isError: true, result: "calculator__calculate can't be used in this conversation." });
         // One with only the clock can't use the calculator.
         const timer = ((await (await api('/assistant/agent', 'POST', { name: 'Timer', tools: ['clock__now'] })).json()) as { _id: number })._id;
         expect(await lastCall(timer)).toMatchObject({ isError: true, result: "calculator__calculate can't be used in this conversation." });

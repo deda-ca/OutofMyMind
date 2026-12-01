@@ -43,6 +43,7 @@ export const SECTIONS: AppSection[] = [
         { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount }
     ]),
     section('ai', 'menu.area.ai', [
+        { domain: 'memory', label: 'menu.item.memory', icon: ICONS.memory, description: 'menu.card.memory' },
         { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
         { domain: 'tool', label: 'menu.item.tool', icon: ICONS.tool, description: 'menu.card.tool' },
         { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },

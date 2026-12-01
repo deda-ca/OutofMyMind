@@ -50,6 +50,9 @@ import {
     type TodoUpdate,
     type ScreenEventHandlers,
     type Notification,
+    type MemoryCreate,
+    type MemoryListView,
+    type MemoryUpdate,
     type SkillListView,
     type SkillUpdate,
     type ToolCallView,
@@ -295,6 +298,7 @@ export default class ApiClient {
                 else if (name === 'schedule') handlers.schedule?.();
                 else if (name === 'todo') handlers.todo?.();
                 else if (name === 'skill') handlers.skill?.();
+                else if (name === 'memory') handlers.memory?.();
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
@@ -449,6 +453,20 @@ export default class ApiClient {
         /** Any of its fields; `done` ticks it. `404 api.todo.notFound`. */
         update: (id: Id, input: TodoUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/todo/item/${id}`, input),
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`)
+    };
+
+    /** What Jarvis is told to remember, with every change kept (docs/memory.md). */
+    memory = {
+        /** The memories (newest change first), the deleted ones, and how full the prompt's block is. */
+        list: (): Promise<MemoryListView> => this.fetch<MemoryListView>('GET', '/assistant/memory'),
+        /** Saves a memory; one that says the same as another is merged into it (its `_id` answers). `400 api.memory.agentNotFound`, `400 api.memory.tooMany`. */
+        create: (input: MemoryCreate): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/memory', input),
+        /** Changes a memory; the version it replaces stays in its history. `404 api.memory.notFound`. */
+        update: (id: Id, input: MemoryUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/memory/${id}`, input),
+        /** Deletes a memory: hidden and not sent, but kept with its history. */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/memory/${id}`),
+        /** Goes back to a version of its history (its index), or, without one, to the version before the last change (a deleted memory: before it was deleted). */
+        restore: (id: Id, version?: number): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/memory/${id}/restore`, version === undefined ? {} : { version })
     };
 
     /** How to do a task: instructions (templates in them) and the tools it needs (docs/skills.md). */

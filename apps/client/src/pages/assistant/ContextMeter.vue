@@ -31,6 +31,7 @@ const title = computed(() =>
 const PART_LABELS: Record<ContextPartKey, TranslationKey> = {
     instructions: 'assistant.conversation.contextPartInstructions',
     agent: 'assistant.conversation.contextPartAgent',
+    memory: 'assistant.conversation.contextPartMemory',
     toolNotes: 'assistant.conversation.contextPartToolNotes',
     skills: 'assistant.conversation.contextPartSkills',
     toolDefinitions: 'assistant.conversation.contextPartToolDefinitions',
@@ -45,6 +46,7 @@ const PART_LABELS: Record<ContextPartKey, TranslationKey> = {
 const PART_THEMES: Record<ContextPartKey, string> = {
     instructions: 'primary',
     agent: 'info',
+    memory: 'accent',
     toolNotes: 'secondary',
     skills: 'accent',
     toolDefinitions: 'warning',

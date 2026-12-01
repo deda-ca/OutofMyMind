@@ -160,7 +160,10 @@ describe('/assistant/conversation', () => {
 
         const created = await events(await call('', { method: 'POST', body: { text: 'Hello', agent: chef } }));
         const reply = created.at(-1)!.data.message as { text: string; agent: unknown; model: string };
-        expect(reply).toMatchObject({ text: 'You help Ada.\n\nYou are Chef.', agent: { _id: chef, name: 'Chef', icon: '👨‍🍳' }, model: 'fake/fake-model' });
+        // The system message is the instructions, then the memory tools' line (every agent has them, docs/memory.md).
+        expect(reply).toMatchObject({ agent: { _id: chef, name: 'Chef', icon: '👨‍🍳' }, model: 'fake/fake-model' });
+        expect(reply.text).toMatch(/^You help Ada\.\n\nYou are Chef\.\n\nYou have tools\./);
+        expect(reply.text).toContain('- Memory: memory__ tools keep what Ada asks you to remember.');
         const _id = created[0]!.data.conversationId as number;
         expect(((await (await call(`/${_id}`)).json()) as { agent: number }).agent).toBe(chef);
 

@@ -2,6 +2,7 @@ import { CalculatorProvider } from './calculator.ts';
 import { ClockProvider } from './clock.ts';
 import { FilesProvider } from './files.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
+import { MemoryProvider, type MemoryBackend } from './memory.ts';
 import { SkillsProvider, type SkillBackend } from './skills.ts';
 import { ScheduleProvider, type ScheduleBackend } from './schedule.ts';
 import { TodoProvider, type TodoBackend } from './todo.ts';
@@ -15,6 +16,7 @@ export * from './notify.ts';
 export * from './schedule.ts';
 export * from './todo.ts';
 export * from './skills.ts';
+export * from './memory.ts';
 export * from './mcp.ts';
 export * from './plugins.ts';
 export * from './toolset.ts';
@@ -31,6 +33,8 @@ export interface BuiltInProviderContext {
     todo?: () => TodoBackend;
     /** The skills, for the Skills tools: a getter too; without it there are none (tests). */
     skill?: () => SkillBackend;
+    /** The memories, for the Memory tools: a getter too; without it there are none (tests). */
+    memory?: () => MemoryBackend;
 }
 
 /**
@@ -45,6 +49,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),
         ...(ctx.schedule ? [new ScheduleProvider(ctx.schedule)] : []),
         ...(ctx.todo ? [new TodoProvider(ctx.todo)] : []),
-        ...(ctx.skill ? [new SkillsProvider(ctx.skill)] : [])
+        ...(ctx.skill ? [new SkillsProvider(ctx.skill)] : []),
+        ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : [])
     ];
 }

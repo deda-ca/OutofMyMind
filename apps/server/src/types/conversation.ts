@@ -49,7 +49,7 @@ export const ReplyStatsSchema = z.object({
 export type ReplyStats = z.infer<typeof ReplyStatsSchema>;
 
 /** What a part of the context is (docs/conversations.md, Context breakdown). */
-export const CONTEXT_PART_KEYS = ['instructions', 'agent', 'toolNotes', 'skills', 'toolDefinitions', 'messages', 'files', 'screen', 'replies', 'toolCalls'] as const;
+export const CONTEXT_PART_KEYS = ['instructions', 'agent', 'memory', 'toolNotes', 'skills', 'toolDefinitions', 'messages', 'files', 'screen', 'replies', 'toolCalls'] as const;
 
 export type ContextPartKey = (typeof CONTEXT_PART_KEYS)[number];
 

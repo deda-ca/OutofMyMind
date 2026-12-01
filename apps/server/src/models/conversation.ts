@@ -83,7 +83,12 @@ export interface ReplyAgents {
 
 /** What the engine responder needs from the tools: the tools and skills a reply as an agent has (docs/tools.md, docs/skills.md). */
 export interface ReplyTools {
-    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id, options?: { readOnly?: boolean }): Promise<Toolset>;
+    toolset(agent: Pick<Agent, '_id' | 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id, options?: { readOnly?: boolean; recall?: boolean }): Promise<Toolset>;
+}
+
+/** What the engine responder needs from the memory: the block of memories a reply as an agent reads (docs/memory.md). */
+export interface ReplyMemory {
+    block(agentId: Id | undefined): Promise<{ text: string; recall: boolean }>;
 }
 
 /** What the engine responder needs from the files: one as the model is given it (throws `api.attachment.notFound`). */
@@ -101,12 +106,14 @@ export class EngineResponder implements ConversationResponder {
     private readonly agents: ReplyAgents;
     private readonly attachments: ReplyAttachments | null;
     private readonly tools: ReplyTools | null;
+    private readonly memory: ReplyMemory | null;
 
-    constructor(engines: ChatEngines, agents: ReplyAgents, attachments?: ReplyAttachments, tools?: ReplyTools) {
+    constructor(engines: ChatEngines, agents: ReplyAgents, attachments?: ReplyAttachments, tools?: ReplyTools, memory?: ReplyMemory) {
         this.engines = engines;
         this.agents = agents;
         this.attachments = attachments ?? null;
         this.tools = tools ?? null;
+        this.memory = memory ?? null;
     }
 
     async *reply(conversation: Conversation, signal: AbortSignal, options: ReplyOptions = {}): AsyncIterable<ReplyPiece> {
@@ -120,9 +127,13 @@ export class EngineResponder implements ConversationResponder {
         const tuning = { ...(effort ? { effort } : {}), ...(temperature !== undefined ? { temperature } : {}) };
         yield { model: ref, ...tuning };
         // The tools and skills its agent has, and the lines about them in the system prompt (docs/tools.md, docs/skills.md).
+        // What it was told to remember goes before them (docs/memory.md); the memory tools look up what didn't fit.
         const now = new Date();
-        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id, { readOnly: options.readOnly ?? false }) : null;
-        const system = await this.agents.systemPrompt(agent, now, toolset?.prompt() ?? '');
+        const memory = this.memory ? await this.memory.block(agent._id) : null;
+        const toolset = this.tools
+            ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id, { readOnly: options.readOnly ?? false, recall: memory?.recall ?? false })
+            : null;
+        const system = await this.agents.systemPrompt(agent, now, [memory?.text ?? '', toolset?.prompt() ?? ''].filter(Boolean).join('\n\n'));
         // A reply stopped before its first word was never saved; one with text or tool calls, stopped or not, is part of
         // the conversation, with its calls (so the model sees what it really did). A message of the user's may be only files.
         // The screen a message was sent from goes before its text: the latest in full, earlier ones short (docs/bubble.md).
@@ -157,13 +168,15 @@ export class EngineResponder implements ConversationResponder {
     async context(conversation: Conversation): Promise<ContextBreakdown> {
         const agent = await this.agents.resolve(conversation.agent);
         const now = new Date();
-        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now)) : null;
+        const memory = this.memory ? await this.memory.block(agent._id) : null;
+        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), undefined, { recall: memory?.recall ?? false }) : null;
         const notes = toolset?.promptParts() ?? { tools: '', skills: '' };
         const own = bytes(this.agents.fill(agent, agent.prompt.trim(), now));
         const instructions = Math.max(0, bytes(await this.agents.systemPrompt(agent, now)) - own - (own > 0 ? 2 : 0));
         const sizes: Record<ContextPartKey, number> = {
             instructions,
             agent: own,
+            memory: bytes(this.agents.fill(agent, memory?.text ?? '', now)),
             toolNotes: bytes(this.agents.fill(agent, notes.tools, now)),
             skills: bytes(this.agents.fill(agent, notes.skills, now)),
             toolDefinitions: toolset && !toolset.empty ? bytes(JSON.stringify(toolset.chatTools())) : 0,

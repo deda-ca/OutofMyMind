@@ -3,6 +3,7 @@ export const ICONS = {
     conversation: 'fa-solid fa-comments',
     agent: 'fa-solid fa-robot',
     skill: 'fa-solid fa-book',
+    memory: 'fa-solid fa-memory',
     tool: 'fa-solid fa-toolbox',
     engine: 'fa-solid fa-brain',
     voice: 'fa-solid fa-microphone-lines',

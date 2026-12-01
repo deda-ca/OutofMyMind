@@ -237,6 +237,17 @@
         "snooze": "5min"
     },
 
+    // What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.
+    "memory": {
+        // How facts, projects, decisions and context reach the model (rules are always in the prompt). inject: all of
+        // them, as far as the budget allows (the rest are looked up with memory__recall). recall: none, only looked up.
+        // Applied on save.
+        "facts": "inject",
+        // The most characters of memories in the system prompt (about a quarter as many tokens). Rules that do not fit
+        // are shown in red on the Memory screen. Applied on save.
+        "budget": 3000
+    },
+
     // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
     // <dataDir>/plugins (docs/tools.md). Applied on save.
     "tools": {

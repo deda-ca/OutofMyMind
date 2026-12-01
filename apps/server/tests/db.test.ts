@@ -68,7 +68,8 @@ describe('the file', () => {
                 notifications: [],
                 schedules: [],
                 todoLists: [],
-                todos: []
+                todos: [],
+                memories: []
             }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);

@@ -1,4 +1,4 @@
-import type { TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
+import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
 
 export const ApiMethod = {
     GET: 'GET',
@@ -351,6 +351,8 @@ export interface ScreenEventHandlers {
     todo?(): void;
     /** The skills changed (one added, edited or deleted, by hand or by Jarvis). */
     skill?(): void;
+    /** The memories changed (one saved, changed, deleted or restored, by hand or by Jarvis). */
+    memory?(): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
 }
@@ -486,7 +488,7 @@ export interface ReplyStats {
 }
 
 /** A part of the context (docs/conversations.md, Context breakdown). */
-export type ContextPartKey = 'instructions' | 'agent' | 'toolNotes' | 'skills' | 'toolDefinitions' | 'messages' | 'files' | 'screen' | 'replies' | 'toolCalls';
+export type ContextPartKey = 'instructions' | 'agent' | 'memory' | 'toolNotes' | 'skills' | 'toolDefinitions' | 'messages' | 'files' | 'screen' | 'replies' | 'toolCalls';
 
 /** How much of the context one part takes, in bytes of text. */
 export interface ContextPart {
@@ -940,6 +942,86 @@ export type SkillUpdate = Partial<SkillCreate>;
 
 /** The longest instructions, in characters. */
 export const SKILL_TEXT_MAX = 20_000;
+
+/** Who made a change to a memory, and in which conversation (when Jarvis did, in one). */
+export interface MemorySource {
+    by: MemoryBy;
+    conversationId?: Id;
+}
+
+/** What a memory holds that can change. */
+export interface MemoryFields {
+    /** One self-contained sentence. */
+    text: string;
+    kind: MemoryKind;
+    /** One or two words that group it; '' for none. */
+    topic: string;
+    mode: MemoryMode;
+    /** The agents it is for, by id; empty: every agent. */
+    agents: Id[];
+    /** The last day it holds (`YYYY-MM-DD`); after it the memory is expired. Null: no end. */
+    until: string | null;
+    enabled: boolean;
+}
+
+/** One entry of a memory's history: the memory as that change made it. Never trimmed. */
+export interface MemoryVersion extends MemoryFields {
+    at: string;
+    action: MemoryAction;
+    by: MemoryBy;
+    conversationId?: Id;
+    /** Whether the memory was deleted by this change. */
+    deleted: boolean;
+}
+
+/** What Jarvis is told to remember (docs/memory.md). Dates are ISO strings. */
+export interface Memory extends MemoryFields {
+    _id: Id;
+    /** Who first saved it. */
+    source: MemorySource;
+    /** Every change, oldest first. */
+    history: MemoryVersion[];
+    /** When it was deleted; null: it is there. A deleted memory is kept, and can be restored. */
+    deletedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** How full the prompt's block of memories is, and what is not in it. */
+export interface MemoryBudget {
+    /** Characters in the block. */
+    used: number;
+    limit: number;
+    facts: MemoryFacts;
+    /** Rules and always-on memories that don't fit: never sent. */
+    notSent: Id[];
+    /** Facts left out of the block (looked up instead). */
+    leftOut: Id[];
+    /** Memories whose `until` has passed. */
+    expired: Id[];
+}
+
+/** `GET /assistant/memory`: the memories (newest change first), the deleted ones, and the budget. */
+export interface MemoryListView {
+    memories: Memory[];
+    deleted: Memory[];
+    budget: MemoryBudget;
+}
+
+/** Body of `POST /assistant/memory`. */
+export interface MemoryCreate {
+    text: string;
+    kind: MemoryKind;
+    topic?: string;
+    /** Absent: the kind's own mode. */
+    mode?: MemoryMode;
+    agents?: Id[];
+    until?: string | null;
+    enabled?: boolean;
+}
+
+/** Body of `PUT /assistant/memory/:id`: any of the fields. */
+export type MemoryUpdate = Partial<MemoryCreate>;
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
 export interface Conversation {

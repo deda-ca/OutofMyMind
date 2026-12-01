@@ -328,5 +328,5 @@ Run everything from the root: `npm run typecheck`, `npm test`, `npm run build`.
 8. `apps/api`: types, methods, exports.
 9. `sections.ts`, `icons.ts`, `en.ts`, `router.ts` (`PAGES`), the page.
 10. The page tells the bubble what it shows: `useScreen(() => ({ app, title, selected, view }))` (`src/screen.ts`), with a selection (a click selects, a pencil edits) so "this" means something ([The Jarvis bubble](bubble.md#selecting)).
-11. **Undo: nothing lost.** Note what the module can change or delete (by hand or by Jarvis's tools) and how it would be put back. Undo with a history of changes is not designed yet, but it is needed for every app ([The Jarvis bubble → Later](bubble.md#later)), so keep each change one model call that knows what it replaced.
+11. **Undo: nothing lost.** Note what the module can change or delete (by hand or by Jarvis's tools) and how it would be put back. Undo with a history of changes is not designed yet, but it is needed for every app ([The Jarvis bubble → Later](bubble.md#later)), so keep each change one model call that knows what it replaced. [Memory](memory.md#undo-and-history) is the first module built with it: a history entry per change, and a delete that only hides.
 12. Tests at each layer; `npm run typecheck && npm test && npm run build`.

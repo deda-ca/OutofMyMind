@@ -9,7 +9,9 @@ import { parseDuration } from '../utility/duration.ts';
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "weather"');
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills'];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory'];
+/** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
+export const MEMORY_PROVIDER_ID = 'memory';
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no plugin can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids a plugin can't take. */

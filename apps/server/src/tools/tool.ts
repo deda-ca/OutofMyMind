@@ -18,6 +18,8 @@ export interface ToolContext {
     signal: AbortSignal;
     /** The conversation the reply is in, when there is one: a notification sent from it says so. */
     conversationId?: number;
+    /** The agent replying, when there is one: memory tools look up what applies to it. */
+    agentId?: number;
 }
 
 /** One tool, as the model is offered it. */

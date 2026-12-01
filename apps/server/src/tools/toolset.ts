@@ -1,4 +1,4 @@
-import { SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill } from '../types/index.ts';
+import { MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill } from '../types/index.ts';
 import type { Tool, ToolProvider } from './tool.ts';
 
 /** A tool as the model is offered it (OpenAI's chat completions `tools`). */
@@ -56,6 +56,8 @@ export interface ToolsetParts {
     fill?: (text: string) => string;
     /** The conversation the reply is in, given to every tool's run. */
     conversationId?: number;
+    /** The agent replying, given to every tool's run. */
+    agentId?: number;
 }
 
 /**
@@ -69,12 +71,16 @@ export class Toolset {
     private readonly providers: ToolProvider[];
     private readonly fill: (text: string) => string;
     private readonly conversationId: number | undefined;
+    private readonly agentId: number | undefined;
+    /** Whether this reply has read from outside (a plugin, or a tool that leaves the machine): it can't save memories then (docs/memory.md, Safety). */
+    private tainted = false;
 
     constructor(parts: ToolsetParts) {
         this.skills = parts.skills ?? [];
         this.providers = parts.providers ?? [...new Set(parts.tools.map((item) => item.provider))];
         this.fill = parts.fill ?? ((text) => text);
         this.conversationId = parts.conversationId;
+        this.agentId = parts.agentId;
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 
@@ -165,8 +171,20 @@ export class Toolset {
         }
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { provider, tool, result: 'The arguments must be a JSON object. Nothing was done.', isError: true };
         if (!found) return { provider, tool, ...this.loadSkill(parsed as Record<string, unknown>) };
+        if (found.provider.id === MEMORY_PROVIDER_ID && found.tool.effect !== 'read' && this.tainted)
+            return {
+                provider,
+                tool,
+                result: `Not done: this reply has read from outside (a plugin, or a tool that reaches out), and what that said must not be saved as a memory. Ask the user in a new message to remember it.`,
+                isError: true
+            };
         try {
-            const outcome = await found.tool.run(parsed as Record<string, unknown>, { signal, ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}) });
+            const outcome = await found.tool.run(parsed as Record<string, unknown>, {
+                signal,
+                ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
+                ...(this.agentId !== undefined ? { agentId: this.agentId } : {})
+            });
+            if (found.provider.source !== 'builtin' || found.tool.external) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {
             if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };

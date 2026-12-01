@@ -11,6 +11,7 @@ import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './util
 import { parseDuration } from './utility/duration.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
+import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
 
 /** The host name used when `domain` isn't set. */
 const DEFAULT_DOMAIN = 'localhost';
@@ -361,6 +362,23 @@ export const AiSchema = z
     .strict()
     .superRefine(checkAiRules);
 
+/** Memory (docs/memory.md): how the facts Jarvis was told to remember reach the model, and how much of the prompt they may take. */
+export const MemorySettingsSchema = z
+    .object({
+        facts: z.enum(MEMORY_FACTS).default('inject').meta({
+            description:
+                'How facts, projects, decisions and context reach the model (rules are always in the prompt). inject: all of them, as far as the budget allows (the rest are looked up with memory__recall). recall: none, only looked up. Applied on save.'
+        }),
+        budget: int(200, 100_000)
+            .default(MEMORY_DEFAULT_BUDGET)
+            .meta({
+                description: 'The most characters of memories in the system prompt (about a quarter as many tokens). Rules that do not fit are shown in red on the Memory screen. Applied on save.'
+            })
+    })
+    .strict();
+
+export type MemorySettings = z.infer<typeof MemorySettingsSchema>;
+
 /** The `ai` section as validated, with every default applied. */
 export type AiSettings = z.infer<typeof AiSchema>;
 
@@ -400,6 +418,7 @@ export const ConfigFileSchema = z
         schedule: ScheduleSettingsSchema.prefault({}).meta({
             description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
         }),
+        memory: MemorySettingsSchema.prefault({}).meta({ description: 'What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.' }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
         })
@@ -753,6 +772,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         }),
         /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
         tools: Object.freeze({ mcp: e.tools.mcp }),
+        /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
+        memory: Object.freeze({ ...e.memory }),
         ai: Object.freeze({
             stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
             defaultModel: e.ai.defaultModel,

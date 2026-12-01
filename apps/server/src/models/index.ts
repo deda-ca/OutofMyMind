@@ -18,6 +18,7 @@ import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
 import { GatewayModel } from './gateway.ts';
 import { SkillModel } from './skill.ts';
+import { MemoryModel } from './memory.ts';
 import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
@@ -44,6 +45,7 @@ export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './gateway.ts';
 export * from './skill.ts';
+export * from './memory.ts';
 export * from './tool.ts';
 export * from './tool-loop.ts';
 export * from './notification.ts';
@@ -86,6 +88,8 @@ export interface Model {
     tool: ToolModel;
     /** How to do a task: instructions (templates in them) and the tools it needs, given to agents (docs/skills.md). */
     skill: SkillModel;
+    /** What Jarvis is told to remember, with every change kept: in the system prompt, or looked up (docs/memory.md). */
+    memory: MemoryModel;
     /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
     notification: NotificationModel;
     /** Timers, alarms, reminders and tasks (docs/schedules.md). */
@@ -107,6 +111,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
     const skill = new SkillModel({ logger: log('Skill'), db, onChange: () => event.publish({ type: 'skill' }) });
+    // What it is told to remember: a change, by hand or by Jarvis, is told to the open screens too.
+    const memory = new MemoryModel({ logger: log('Memory'), db, settings: config.memory, file: config.file, onChange: () => event.publish({ type: 'memory' }) });
     const channels: NotificationChannel[] = [];
     if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
     const telegram = config.notification.telegram;
@@ -126,6 +132,20 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // Made below: the schedules need the conversations, which need the tools.
         schedule: () => schedule,
         todo: () => todo,
+        // The Memory tools: the memories, and the agents by name.
+        memory: () => ({
+            create: (input, source) => memory.create(input, source),
+            update: (id, input, source) => memory.update(id, input, source),
+            delete: (id, source) => memory.delete(id, source),
+            get: (id) => memory.get(id),
+            find: (options) => memory.find(options),
+            all: async () => (await memory.list()).memories,
+            agents: async (names) => {
+                const agents = (await agent.list()).agents;
+                const found = names.map((name) => ({ name, agent: agents.find((item) => item.name.toLowerCase() === name.trim().toLowerCase()) }));
+                return { ids: found.flatMap((item) => (item.agent ? [item.agent._id] : [])), unknown: found.filter((item) => !item.agent).map((item) => item.name) };
+            }
+        }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -152,7 +172,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const conversation = new ConversationModel({
         logger: log('Conversation'),
         db,
-        responder: new EngineResponder(engine, agent, attachment, tool),
+        responder: new EngineResponder(engine, agent, attachment, tool, memory),
         checkAgent: (id) => agent.get(id),
         speaker: voice,
         attachments: attachment
@@ -177,6 +197,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             onSaved: () => {
                 void engine.reload();
                 void tool.reload();
+                memory.reload();
             }
         }),
         conversation,
@@ -190,6 +211,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
         tool,
         skill,
+        memory,
         notification,
         schedule,
         event,

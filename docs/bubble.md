@@ -116,7 +116,7 @@ A modal dialog (a skill, a to-do) makes the rest of the page inert and paints ov
 
 - **Screen actions** and **hands-free listening** ([Order of work](#order-of-work), steps 3 and 4).
 - **Sending by itself** when you finish talking, and listening while Jarvis speaks. Both wait for hands-free (step 4): a pause is not the end of what you mean to say, and until then the microphone would hear Jarvis. Until then it listens again only after the reply is said, and sends only when told.
-- **Undo, and a history of what Jarvis changed.** Today a to-do or heading Jarvis deletes is gone (deleting a list asks first). The plan: each tool call that changes data records what it changed (before and after) in a change log, shown as a history where each change can be undone, and "undo that" by voice. Until then, deleting by voice is as final as deleting by hand.
+- **Undo, and a history of what Jarvis changed.** Today a to-do or heading Jarvis deletes is gone (deleting a list asks first). The plan: each tool call that changes data records what it changed (before and after) in a change log, shown as a history where each change can be undone, and "undo that" by voice. Until then, deleting by voice is as final as deleting by hand. (Memory is the exception: nothing is ever deleted and every change is in its history, so [“forget that”](memory.md#undo-and-history) can be restored.)
 - **A key to talk** (push-to-talk on a keyboard).
 - **Selecting several** (Ctrl/⌘-click) for "mark these done"; `selected` already takes a list.
 - **Highlighting what Jarvis changed** on the screen for a moment, so a change by voice is easy to spot.

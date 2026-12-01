@@ -197,6 +197,45 @@ describe('EngineResponder', () => {
         });
     });
 
+    it('puts what it remembers in the system prompt before the tools, and asks for the lookup tool only when some is left out', async () => {
+        const fake = engines('llama/default');
+        const extras: string[] = [];
+        const asked: (boolean | undefined)[] = [];
+        const base = agents();
+        const spying = {
+            ...base,
+            systemPrompt: async (_agent: Agent, _now?: Date, extra = '') => {
+                extras.push(extra);
+                return `system\n${extra}`;
+            }
+        };
+        const tools = {
+            toolset: async (_agent: unknown, _fill?: unknown, _id?: number, options?: { recall?: boolean }) => {
+                asked.push(options?.recall);
+                return new Toolset({ tools: [] });
+            }
+        };
+        const block = { text: 'Memory, what {{user}} has told you.\n- [instruction] Be brief.', recall: false };
+        const memory = { block: async (agentId?: number) => (agentId === 10 ? block : { text: '', recall: true }) };
+        await collect(new EngineResponder(fake, spying, undefined, tools, memory), conversationOf(messages));
+        expect(extras).toEqual([block.text]);
+        expect(asked).toEqual([false]);
+        expect((fake.calls[0]!.messages as { content: string }[])[0]!.content).toContain('- [instruction] Be brief.');
+        // For the agent with more remembered than fits, the lookup is asked for.
+        await collect(new EngineResponder(fake, spying, undefined, tools, memory), { ...conversationOf(messages), agent: 11 });
+        expect(asked).toEqual([false, true]);
+
+        // And the context meter counts it as a part of its own.
+        const context = await new EngineResponder(
+            engines(),
+            agents(() => ''),
+            undefined,
+            undefined,
+            memory
+        ).context(conversationOf(messages));
+        expect(context.parts.find((part) => part.key === 'memory')?.bytes).toBe(Buffer.byteLength(block.text));
+    });
+
     it('replies fresh, from the last message alone, and asks for read-only tools when told to (a scheduled task)', async () => {
         const fake = engines('llama/default');
         const asked: { readOnly?: boolean }[] = [];
@@ -211,7 +250,7 @@ describe('EngineResponder', () => {
             { role: 'system', content: 'system for Jarvis' },
             { role: 'user', content: 'three' }
         ]);
-        expect(asked).toEqual([{ readOnly: true }]);
+        expect(asked).toEqual([{ readOnly: true, recall: false }]);
     });
 
     it('goes on from a stopped reply: its thinking, tool calls and text as notes after the user’s last message', async () => {
