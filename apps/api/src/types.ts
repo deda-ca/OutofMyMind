@@ -667,7 +667,19 @@ export interface EngineListView {
     defaultModel: string | null;
     /** The speech models (`ai.voice`); null when not set. */
     voice: { stt: string | null; tts: string | null };
+    /** The gateway, when it listens; null when it is off (or could not listen). */
+    gateway: GatewayView | null;
     engines: EngineView[];
+}
+
+/** The gateway while it listens (docs/engines.md, The gateway). */
+export interface GatewayView {
+    /** Its base URL: an engine's is this with `/<engine id>` after it. */
+    url: string;
+    /** Open to the local network, not only this machine. */
+    network: boolean;
+    /** A client must send one of the keys in `ai.gateway.keys`. */
+    keyRequired: boolean;
 }
 
 /** `GET /ai/engine/:id/log`: the log from an offset on. */

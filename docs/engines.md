@@ -10,7 +10,7 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 - **List every model from every engine** in one catalog. Each model is named by its engine and its own id, so the same model on two engines appears twice and you can choose between them.
 - **Talk to a model** from Conversations: the echo becomes the selected model's reply, written word by word as it arrives.
 - **Voice both ways:** your speech is typed into the message as you say it (live speech-to-text, [Dictation](dictation.md)), and the reply is read aloud as it is written (text-to-speech). Both run on audio.cpp or llama.cpp, with the model chosen in a picker.
-- **Let other projects use the engines through one entry point**, the [gateway](#the-gateway-one-entry-point-by-path): `http://<jarvis>:6081/basalt/v1` for OpenAI clients and `http://<jarvis>:6081/basalt` for Anthropic clients. Each engine's own URL works too.
+- **Let other projects use the engines through one entry point**, the [gateway](#the-gateway-one-entry-point-by-path): `http://<jarvis>:6082/basalt/v1` for OpenAI clients and `http://<jarvis>:6082/basalt` for Anthropic clients. Each engine's own URL works too.
 - **Keep it simple.** Configuration is JSON, and there are no parameter editors or generated config files yet.
 
 **Not in scope (for now):** choosing an engine from the request body, translating between API dialects, token totals across all traffic ([later](#token-counts-later); each of Jarvis's own replies shows its counts already), parameter editors, GPU monitoring. Strata is not used.
@@ -43,25 +43,28 @@ None of that is needed:
 It is still a reverse proxy, but one that only forwards. The first path segment is an engine `id`. The gateway removes that segment and passes the rest of the request to the engine unchanged, streaming in both directions:
 
 ```
-POST http://jarvis:6081/basalt/v1/chat/completions   →  POST http://127.0.0.1:5554/v1/chat/completions
-POST http://jarvis:6081/basalt/v1/messages           →  POST http://127.0.0.1:5554/v1/messages
-GET  http://jarvis:6081/llama/v1/models              →  GET  http://127.0.0.1:7001/v1/models
-GET  http://jarvis:6081/                             →  the engines, their status and their two base URLs (JSON)
+POST http://jarvis:6082/basalt/v1/chat/completions   →  POST http://127.0.0.1:5554/v1/chat/completions
+POST http://jarvis:6082/basalt/v1/messages           →  POST http://127.0.0.1:5554/v1/messages
+GET  http://jarvis:6082/llama/v1/models              →  GET  http://127.0.0.1:7001/v1/models
+GET  http://jarvis:6082/                             →  the engines, their status and their two base URLs (JSON)
 ```
 
 | Client                                            | Base URL                         |
 | ------------------------------------------------- | -------------------------------- |
-| OpenAI SDK, Codex, most tools                     | `http://jarvis:6081/<engine>/v1` |
-| Anthropic SDK, Claude Code (`ANTHROPIC_BASE_URL`) | `http://jarvis:6081/<engine>`    |
+| OpenAI SDK, Codex, most tools                     | `http://jarvis:6082/<engine>/v1` |
+| Anthropic SDK, Claude Code (`ANTHROPIC_BASE_URL`) | `http://jarvis:6082/<engine>`    |
 
-**What it does**, in about 100 lines and with no new dependency (`node:http`):
+**What it does** (`apps/server/src/models/gateway.ts`, `GatewayModel`; `node:http`, no new dependency):
 
-- Pipes the request body to the engine and the engine's answer back, with `http.request` and `.pipe()`. Nothing is buffered, so a stream arrives exactly as the engine sends it, and a swap that takes a minute just waits.
-- Drops hop-by-hop headers (`connection`, `keep-alive`, `transfer-encoding`, `upgrade`, `host`).
-- **Checks the client's key and replaces it with the engine's.** The client sends a gateway key (`Authorization: Bearer` or `x-api-key`). The gateway removes it and adds the engine's own `apiKey`, if it has one. So clients never learn the engines' keys, and the engines can keep listening on `127.0.0.1`.
-- **Cancels the engine's work when the client disconnects.** When the client's connection closes, the request to the engine is destroyed, so a cancelled generation stops instead of running to the end.
-- Answers on its own only when it can't forward: an unknown engine (`404`), a stopped engine (`503`), a bad key (`401`), or an engine that can't be reached (`502`). The error body uses the shape the client expects, chosen from the path: Anthropic's `{ type: "error", error: { type, message } }` for `/v1/messages`, OpenAI's `{ error: { message, type } }` for everything else.
-- Logs one line per request: the engine, method, path, status and duration. This is a basic record of use without reading any bodies.
+- Pipes the request body to the engine and the engine's answer back. Nothing is buffered, so a stream arrives exactly as the engine sends it, and a swap that takes a minute just waits (there is no time limit on an answer).
+- Drops hop-by-hop headers (`connection`, `keep-alive`, `transfer-encoding`, `upgrade`, `te`, `trailer`, `host`) both ways.
+- **Checks the client's key and replaces it with the engine's.** The client sends a gateway key (`Authorization: Bearer` or `x-api-key`), compared in constant time. The gateway always removes it, and adds the engine's own `apiKey` (as both headers), if it has one. So clients never learn the engines' keys, an engine never sees a gateway key, and the engines can keep listening on `127.0.0.1`. With no keys set (only allowed on `127.0.0.1`), nothing is checked.
+- **Cancels the engine's work when the client disconnects.** When the client's connection closes before the answer ends, the request to the engine is destroyed, so a cancelled generation stops instead of running to the end. Tried on llama.cpp: the reply stops.
+- Answers on its own only when it can't forward: a missing or wrong key (`401`, `authentication_error`), an unknown engine or one with `"gateway": false` (`404`, `not_found_error`), an engine that isn't running (`503`, `api_error`: a managed engine whose URL refuses the connection, with "still starting" while it starts), or one that can't be reached (`502`, `api_error`). The error body uses the shape the client expects, chosen from the path: Anthropic's `{ type: "error", error: { type, message } }` for `/v1/messages`, OpenAI's `{ error: { message, type, code } }` for everything else. These messages are in English and are not i18n keys: they are read by SDKs and tools, not shown by the client.
+- The status Jarvis has for an engine never blocks a request: it is always tried, and the status only explains a refused connection. So a copy of an engine started outside Jarvis is reached too.
+- `GET /` (with the key) lists the engines it offers: `{ engines: [{ id, name, kind, status, urls: { openai, anthropic } }] }`.
+- Logs one line per request (log module `Gateway`): the engine, method, path, status, duration and the client's address. `499` means the client went away before the answer ended. This is a basic record of use without reading any bodies.
+- **Its port can be taken.** Then the error is logged and the gateway stays off: Jarvis still starts, and the Engines screen says the gateway is off and shows the engines' own URLs.
 
 **What it never does:** read or rewrite bodies, rename models, route by `model`, translate between dialects, or count tokens. If one of these is ever needed, it belongs in the engine or in Jarvis's own responder, not in the gateway.
 
@@ -79,12 +82,12 @@ The gateway listens on **its own port**, separate from Jarvis's app port, but in
 
 ### Settings (in `config.jsonc`, new `ai.gateway` section)
 
-| Path                 | Default     | Description                                                                                                                                                                                                                      |
-| -------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ai.gateway.enabled` | `true`      | Run the gateway.                                                                                                                                                                                                                 |
-| `ai.gateway.host`    | `127.0.0.1` | Where it listens. `127.0.0.1`: this machine only. `0.0.0.0`: the local network too. This is the "local network" switch.                                                                                                          |
-| `ai.gateway.port`    | `6081`      | Its port.                                                                                                                                                                                                                        |
-| `ai.gateway.keys`    | `[]`        | Accepted keys, each from `.env` (`["${JARVIS_GATEWAY_KEY}"]`). **Required when `host` is not `127.0.0.1`**: start-up fails without one, so the gateway is never open to the network with no key. Empty and local: no key needed. |
+| Path                 | Default     | Description                                                                                                                                                                                                                                                                                 |
+| -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ai.gateway.enabled` | `true`      | Run the gateway.                                                                                                                                                                                                                                                                            |
+| `ai.gateway.host`    | `127.0.0.1` | Where it listens. `127.0.0.1`: this machine only. `0.0.0.0`: the local network too. This is the "local network" switch.                                                                                                                                                                     |
+| `ai.gateway.port`    | `6082`      | Its port (6080 is the app, 6081 the client's dev server).                                                                                                                                                                                                                                   |
+| `ai.gateway.keys`    | `[]`        | Accepted keys, each from `.env` (`["${JARVIS_GATEWAY_KEY}"]`), at least 16 characters. **Required when `host` is not `127.0.0.1`, `localhost` or `::1`**: the config doesn't validate without one, so the gateway is never open to the network with no key. Empty and local: no key needed. |
 
 These go in `config.jsonc` next to the engines (`ai.gateway`) because they describe the server, like its own port, and a change applies at the next start. Each engine can opt out with `"gateway": false` in its settings.
 
@@ -334,7 +337,7 @@ interface EngineView {
     startedAt: Date | null;
     exitCode: number | null;
     error: string | null;
-    urls: { openai: string; anthropic?: string }; // through the gateway when it's on: http://jarvis:6081/llama/v1, http://jarvis:6081/llama
+    urls: { openai: string; anthropic?: string }; // through the gateway when it's on: http://jarvis:6082/llama/v1, http://jarvis:6082/llama
     directUrls: { openai: string; anthropic?: string }; // the engine itself: http://127.0.0.1:7001/v1, http://127.0.0.1:7001
     models: EngineModelInfo[]; // what the running engine reports; a llama.cpp preset's models, on or off, even while it is stopped
 }
@@ -503,8 +506,8 @@ Engines                      [⚙ Edit the engine settings] [Reload]
 Configured in: /…/.data/config.jsonc
 ┌─────────────────────────────────────────────────────────────────────┐
 │ llama.cpp  llamacpp  Running      [⚙ Settings] [Models] [Stop]        │
-│   OpenAI     http://jarvis:6081/llama/v1   [copy]                     │
-│   Anthropic  http://jarvis:6081/llama      [copy]                     │
+│   OpenAI     http://jarvis:6082/llama/v1   [copy]                     │
+│   Anthropic  http://jarvis:6082/llama      [copy]                     │
 │   Models     Qwen3.6-35B-A3B  alias: fast  chat  loaded        [On ]  │
 │              Qwen3.6-35B-A3B copy  alias: fast (faded)         [Off]  │
 │   ▸ Show the log                                                      │
@@ -528,7 +531,7 @@ Each step is complete and tested before the next, from the server to the API to 
 2. ✅ **Streamed replies.** `chat()` streaming, the streaming responder, `EngineResponder`, the SSE send and retry routes, Stop, `model` on conversations and replies, the picker, `api.conversation` with `delta` handlers; and each reply's stats (tokens, speed, time) and the context meter. Tests: deltas arrive in order, the reply is saved at the end with its stats, Stop and a client that goes away save a partial reply and cancel the engine's request, each error key.
 3. ✅ **Jarvis speaks.** `speak()`, the sentence cutter and the text clean-up (`utility/speech.ts`, pure and tested), `audio` events in the stream, the speaker toggle, Web Audio playback. Tests: sentence cutting on tricky text, sentences spoken one after another and in order, a speech failure that leaves the text going, Stop ends the speech.
 4. ✅ **You speak, live.** The `AudioWorklet` down-sampler, the dictation WebSocket and its recordings, `EngineModel.listen` with a connector for audio.cpp's live endpoint and one for llama.cpp's realtime WebSocket, the speech-to-text picker, the microphone in the message box. See [Dictation](dictation.md).
-5. **Gateway.** The `ai.gateway` settings, the second listener, the pass-through (keys, headers, streaming, cancel on disconnect, error shapes), and the gateway URLs on the Engines screen. Tests against the fake engine: a streamed answer arrives as sent, a client that disconnects ends the engine's request, the key is replaced, and a stopped or unknown engine gets the right error shape.
+5. ✅ **Gateway.** The `ai.gateway` settings, the second listener, the pass-through (keys, headers, streaming, cancel on disconnect, error shapes), and the gateway URLs on the Engines screen (with the engine's own URL beside each, and a line saying where the gateway listens). Tests against the fake engine (`tests/models/gateway.test.ts`): a streamed answer arrives as sent, a client that disconnects ends the engine's request, the key is replaced, and a stopped or unknown engine gets the right error shape.
 6. **More voice.** Voice activity detection, a wake word, interrupting Jarvis by speaking, telling speakers apart: on the dictation's audio stream.
 7. **Kind extras.** Load/Unload for llama.cpp and Basalt, start on demand. (Tokens per second for Jarvis's own replies came with step 2: llama.cpp's `timings`, else output tokens over the time spent writing.)
 8. **Token counts.** See [Token counts](#token-counts-later).

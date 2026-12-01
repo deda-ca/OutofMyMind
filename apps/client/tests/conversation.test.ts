@@ -281,6 +281,7 @@ describe('conversation store', () => {
             issues: [],
             defaultModel: 'basalt/flash',
             voice: { stt: null, tts: null },
+            gateway: null,
             engines: [
                 engineView('llama', 'running', [
                     ['qwen', 'chat', 'loaded'],
@@ -332,7 +333,7 @@ describe('conversation store', () => {
             { ...base, _id: 2, name: 'Chef', model: 'llama/chef' }
         ];
         const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, [], { agent: 2, model: 'llama/picked' })) });
-        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/default', voice: { stt: null, tts: null }, engines: [] };
+        const view: EngineListView = { file: '', issues: [], defaultModel: 'llama/default', voice: { stt: null, tts: null }, gateway: null, engines: [] };
         const store = createConversationStore(api, { list: vi.fn(async () => view) }, { list: vi.fn(async () => ({ sharedPrompt: '', agents })) });
         await store.loadModels();
         await store.loadAgents();

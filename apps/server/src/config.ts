@@ -216,6 +216,41 @@ const BackupSchema = z
     })
     .strict();
 
+/** The host names that only this machine can reach. */
+export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
+
+/**
+ * The gateway (docs/engines.md, The gateway): one entry point to the engines, by path (`/<engine>/v1/…`), on its own
+ * plain HTTP port. Applies at the next start.
+ */
+export const GatewaySchema = z
+    .object({
+        enabled: Bool.default(true).meta({ description: 'Run the gateway: one entry point to the engines, by path (http://<host>:<port>/<engine>/v1). Applies at the next start.' }),
+        host: Text.default('127.0.0.1').meta({
+            description: 'Where it listens. 127.0.0.1: this machine only. 0.0.0.0: the local network too, which needs a key in keys. Applies at the next start.',
+            example: '127.0.0.1'
+        }),
+        port: int(1, 65535).default(6082).meta({ description: 'Its port: plain HTTP, apart from the app (6080) and the client in development (6081). Applies at the next start.' }),
+        keys: z
+            .array(z.string().min(16, 'Expected a key of at least 16 characters'))
+            .max(20)
+            .default([])
+            .meta({
+                kind: 'json',
+                description:
+                    'The keys a client may send (Authorization: Bearer <key>, or x-api-key), each from .env: ["${JARVIS_GATEWAY_KEY}"]. Required when host is not 127.0.0.1. Empty and local: no key needed.',
+                example: ['${JARVIS_GATEWAY_KEY}']
+            })
+    })
+    .strict()
+    .superRefine((gateway, context) => {
+        if (gateway.enabled && !LOOPBACK_HOSTS.includes(gateway.host) && gateway.keys.length === 0) {
+            context.addIssue({ code: 'custom', path: ['keys'], message: `The gateway listens on ${gateway.host}, open to the network: give it a key` });
+        }
+    });
+
+export type GatewaySettings = z.infer<typeof GatewaySchema>;
+
 /**
  * The AI engines and models (docs/engines.md). Saving this section in the config editor applies it at once: the engines
  * are read again without a restart (the rest of the file applies at the next start).
@@ -229,7 +264,8 @@ export const AiSchema = z
         }),
         defaultModel: ModelRefSchema.optional().meta({ kind: 'text', description: 'The model a new conversation uses: engine/model.', example: 'llama/Qwen3.6-35B-A3B' }),
         voice: VoiceSettingsSchema.prefault({}).meta({ description: 'Which audio models Jarvis listens and speaks with.' }),
-        engines: z.array(EngineEntrySchema).max(50).default([]).meta({ description: 'The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.' })
+        engines: z.array(EngineEntrySchema).max(50).default([]).meta({ description: 'The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.' }),
+        gateway: GatewaySchema.prefault({}).meta({ description: 'One entry point to the engines for other programs, by path: http://<host>:6082/<engine>/v1. Applies at the next start.' })
     })
     .strict()
     .superRefine(checkAiRules);
@@ -601,6 +637,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             voice: Object.freeze({ ...e.ai.voice }),
             /** The engines as the file says now. They are read again when the file is saved in the config editor (Reload on AI → Engines). */
             engines: e.ai.engines,
+            /** The gateway, as the server started with it: unlike the engines, a change applies at the next start. */
+            gateway: Object.freeze({ ...e.ai.gateway, keys: Object.freeze([...e.ai.gateway.keys]) }),
             logDir: path.join(dataDir, DATA_PATHS.engineLogs),
             presetDir: path.join(dataDir, DATA_PATHS.engineFiles)
         })

@@ -51,7 +51,7 @@ export const EngineEntrySchema = z
     .object({
         id: EngineIdSchema.meta({
             kind: 'text',
-            description: 'A slug that names it: it starts every model reference (llama/qwen3-8b) and, later, the gateway path. Lower-case letters, digits and -.',
+            description: 'A slug that names it: it starts every model reference (llama/qwen3-8b) and its gateway path (/llama/v1). Lower-case letters, digits and -.',
             example: 'llama'
         }),
         name: z.string().trim().min(1).max(80).meta({ kind: 'text', description: 'The name shown for it.', example: 'llama.cpp' }),
@@ -243,6 +243,16 @@ export interface EngineView {
     models: EngineModelInfo[];
 }
 
+/** The gateway while it listens (docs/engines.md, The gateway). */
+export interface GatewayView {
+    /** Its base URL: an engine's is this with `/<engine id>` after it. */
+    url: string;
+    /** Open to the local network, not only this machine. */
+    network: boolean;
+    /** A client must send one of the keys in `ai.gateway.keys`. */
+    keyRequired: boolean;
+}
+
 /** `GET /ai/engine`: the config file the engines are in, their problems, and every engine. */
 export interface EngineListView {
     /** The config file (`ai.engines` in it); empty when the configuration was built in code. */
@@ -251,6 +261,8 @@ export interface EngineListView {
     defaultModel: string | null;
     /** The speech models (`ai.voice`): null when not set. */
     voice: { stt: string | null; tts: string | null };
+    /** The gateway, when it listens; null when it is off (or could not listen). */
+    gateway: GatewayView | null;
     engines: EngineView[];
 }
 

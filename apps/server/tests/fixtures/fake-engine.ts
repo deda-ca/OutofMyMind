@@ -19,6 +19,7 @@
 // input's length. It prints `speech <voice>: <input>`.
 //   --need-voice          refuses a request with no `voice`, as Qwen3-TTS Base does
 //   --speech-delay <ms>   the wait before answering
+// `/echo…` (any method) answers with what it was sent: `{ method, url, headers, body }`.
 // It prints `chat <model>: <n> messages` for each chat request, and `chat cancelled` when one is cut off.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -141,6 +142,13 @@ http.createServer((request, response) => {
     };
     if (request.method === 'POST' && request.url === '/v1/chat/completions') return void chat(request, response);
     if (request.method === 'POST' && request.url === '/v1/audio/speech') return void speech(request, response);
+    // What it was sent, for the gateway's tests: the method, the path, the headers and the body.
+    if (request.url?.startsWith('/echo')) {
+        let raw = '';
+        request.on('data', (chunk) => (raw += String(chunk)));
+        request.on('end', () => send(200, { method: request.method, url: request.url, headers: request.headers, body: raw }));
+        return;
+    }
     if (request.url?.startsWith('/props')) return send(200, { default_generation_settings: { n_ctx: contextSize } });
     if (request.url === '/health') return Date.now() - started < healthDelay ? send(503, { status: 'loading' }) : send(200, { status: 'ok' });
     if (request.url === '/v1/models') {

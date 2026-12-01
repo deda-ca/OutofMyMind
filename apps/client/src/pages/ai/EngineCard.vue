@@ -209,7 +209,7 @@ onUnmounted(() => {
                     </tr>
                     <tr v-for="api in (['openai', 'anthropic'] as const).filter((name) => engine.urls[name])" :key="api">
                         <th scope="row" class="text-nowrap">{{ t(`ai.engine.${api}`) }}</th>
-                        <td class="d-flex align-items-center gap-2">
+                        <td class="d-flex flex-wrap align-items-center gap-2">
                             <a :href="engine.urls[api]!" target="_blank" rel="noopener noreferrer" class="font-monospace text-sm text-break" :title="t('ai.engine.openUrl')">{{ engine.urls[api] }}</a>
                             <button
                                 type="button"
@@ -220,6 +220,9 @@ onUnmounted(() => {
                             >
                                 <i class="fa-solid" :class="copied === engine.urls[api] ? 'fa-check fg-success' : 'fa-copy'" aria-hidden="true"></i>
                             </button>
+                            <span v-if="engine.directUrls[api] && engine.directUrls[api] !== engine.urls[api]" class="fg-2 text-sm text-break" :title="t('ai.engine.directHint')">
+                                {{ t('ai.engine.direct') }} <span class="font-monospace">{{ engine.directUrls[api] }}</span>
+                            </span>
                         </td>
                     </tr>
                 </tbody>

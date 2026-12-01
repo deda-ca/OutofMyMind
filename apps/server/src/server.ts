@@ -142,6 +142,8 @@ export class Server {
         this.model.reading.start();
         await this.model.attachment.start();
         await this.model.dictation.start();
+        // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
+        await this.model.gateway.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -179,6 +181,7 @@ export class Server {
         // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
         await this.model.dictation.stop();
         await this.closeHttpServer();
+        await this.model.gateway.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
         this.model.attachment.stop();

@@ -36,7 +36,8 @@ export const LOG_MODULES = [
     'Voice',
     'Reading',
     'Attachment',
-    'Dictation'
+    'Dictation',
+    'Gateway'
 ] as const;
 
 /** One of `LOG_MODULES`. */

@@ -16,6 +16,7 @@ import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
+import { GatewayModel } from './gateway.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -32,6 +33,7 @@ export * from './voice.ts';
 export * from './reading.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
+export * from './gateway.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -62,6 +64,8 @@ export interface Model {
     attachment: AttachmentModel;
     /** The microphone in the message box: speech typed as it is said, and kept as recordings (docs/dictation.md). */
     dictation: DictationModel;
+    /** One entry point to the engines for other programs, by path, on its own port (docs/engines.md, The gateway). */
+    gateway: GatewayModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -107,6 +111,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         reading: new ReadingModel({ logger: log('Reading'), db }),
         attachment,
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
-        dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice })
+        dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
+        gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') })
     };
 }

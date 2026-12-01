@@ -53,6 +53,7 @@ import type {
     EngineRun,
     EngineStatus,
     EngineView,
+    GatewayView,
     LlamaModelToggled,
     LlamaPreset,
     LlamaPresetSaved,
@@ -89,7 +90,7 @@ export interface ChatMessage {
 /** What the engine model receives. */
 export interface EngineContext {
     /** The `ai` section of the configuration, as the server started with it. */
-    config: Config['ai'];
+    config: Omit<Config['ai'], 'gateway'>;
     /** The config file, which the engines are read from again on Reload and when the config editor saves it; null when the configuration was built in code. */
     file: string | null;
     db: JsonDB;
@@ -149,7 +150,7 @@ function newRuntime(): Runtime {
  * later Jarvis (after a restart or a crash) takes it back. Stopping Jarvis stops them only when `stopOnExit` is on.
  */
 export class EngineModel {
-    private readonly config: Config['ai'];
+    private readonly config: Omit<Config['ai'], 'gateway'>;
     private readonly configFile: string | null;
     private readonly db: JsonDB;
     private readonly logger: Logger;
@@ -168,6 +169,8 @@ export class EngineModel {
     private readonly audioPresets = new Map<string, AudioPreset>();
     private timer: ReturnType<typeof setInterval> | null = null;
     private ticking = false;
+    /** The gateway while it listens: set by the gateway model. The engines' URLs go through it then. */
+    public gateway: GatewayView | null = null;
 
     constructor(ctx: EngineContext) {
         this.config = ctx.config;
@@ -212,6 +215,7 @@ export class EngineModel {
             issues: this.issues.map((issue) => ({ ...issue })),
             defaultModel: this.ai.defaultModel ?? null,
             voice: this.voice(),
+            gateway: this.gateway ? { ...this.gateway } : null,
             engines: this.ai.engines.map((engine) => this.view(engine))
         };
     }
@@ -679,7 +683,7 @@ export class EngineModel {
     /** One engine as the screen sees it. */
     private view(engine: EngineEntry): EngineView {
         const runtime = this.runtime(engine.id);
-        const urls = engineUrls(engine.url, engineApis(engine));
+        const directUrls = engineUrls(engine.url, engineApis(engine));
         return {
             id: engine.id,
             name: engine.name,
@@ -694,8 +698,8 @@ export class EngineModel {
             startedAt: runtime.startedAt,
             error: runtime.error,
             exitCode: runtime.exitCode,
-            urls,
-            directUrls: { ...urls },
+            urls: this.gatewayUrls(engine) ?? directUrls,
+            directUrls,
             models: this.models(engine, runtime)
         };
     }
@@ -998,6 +1002,34 @@ export class EngineModel {
     }
 
     /** The engine in the config, or `api.engine.notFound`. */
+    /** The engine's URLs through the gateway; null when the gateway isn't listening or the engine isn't offered there. */
+    private gatewayUrls(engine: EngineEntry): EngineView['urls'] | null {
+        return this.gateway && engine.gateway ? engineUrls(`${this.gateway.url}/${engine.id}`, engineApis(engine)) : null;
+    }
+
+    /**
+     * What the gateway forwards `/<id>/…` to: the engine, and its status as far as Jarvis knows (to say why it can't be
+     * reached). Null for an engine that isn't in the settings, or is kept out of the gateway (`gateway: false`).
+     */
+    public gatewayTarget(id: string): { engine: EngineEntry; status: EngineStatus } | null {
+        const engine = this.ai.engines.find((item) => item.id === id);
+        if (!engine || !engine.gateway) return null;
+        return { engine, status: this.runtime(id).status };
+    }
+
+    /** The engines the gateway offers, for its root (`GET /`): their status as last seen, and their URLs through it. */
+    public gatewayEngines(): { id: string; name: string; kind: EngineEntry['kind']; status: EngineStatus; urls: EngineView['urls'] }[] {
+        return this.ai.engines
+            .filter((engine) => engine.gateway)
+            .map((engine) => ({
+                id: engine.id,
+                name: engine.name,
+                kind: engine.kind,
+                status: this.runtime(engine.id).status,
+                urls: this.gatewayUrls(engine) ?? engineUrls(engine.url, engineApis(engine))
+            }));
+    }
+
     private entry(id: string): EngineEntry {
         const engine = this.ai.engines.find((item) => item.id === id);
         if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
