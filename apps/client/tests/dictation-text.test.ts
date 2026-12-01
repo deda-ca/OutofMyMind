@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addText, caret, edited, moveCursor, setPartial, startDictation, type DictationText } from '../src/pages/assistant/common/dictation-text.ts';
+import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from '../src/pages/assistant/common/dictation-text.ts';
 
 // Where dictated words go (docs/dictation.md, Using it).
 
@@ -132,5 +132,26 @@ describe('typing while it listens', () => {
         expect(edited(state, 'One two ', 8)).toMatchObject({ text: 'One two ', at: 8 });
         expect(edited(state, state.text, 3)).toBe(state);
         expect(shown(say(edited(state, '', 0), 'Fresh start'))).toBe('Fresh start|');
+    });
+});
+
+describe('placeCaret', () => {
+    const box = (value: string) => {
+        const calls: number[] = [];
+        return { value, scrollTop: 0, scrollHeight: 400, setSelectionRange: (start: number) => calls.push(start), calls };
+    };
+
+    it('scrolls to the end when the cursor is at the end, so new words stay in view', () => {
+        const element = box('One two three');
+        placeCaret(element, 13);
+        expect(element.calls).toEqual([13]);
+        expect(element.scrollTop).toBe(400);
+    });
+
+    it('leaves the box where it is when the cursor is in the middle', () => {
+        const element = box('One two three');
+        placeCaret(element, 4);
+        expect(element.calls).toEqual([4]);
+        expect(element.scrollTop).toBe(0);
     });
 });

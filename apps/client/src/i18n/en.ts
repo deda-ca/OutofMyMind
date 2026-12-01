@@ -483,6 +483,15 @@ export default {
             contextPartReplies: 'Jarvis’s replies',
             contextPartToolCalls: 'Tool calls and results'
         },
+        microphone: {
+            title: 'Choose the microphone to listen with',
+            label: 'Microphone to listen with',
+            heading: 'Microphone',
+            default: 'The system’s default',
+            unnamed: 'Microphone {number}',
+            none: 'This browser lists no microphones.',
+            showNames: 'Show the microphones’ names (asks to use the microphone)'
+        },
         dictation: {
             label: 'Microphone',
             startTitle: 'Speak: what you say is typed at the cursor as you say it (press again, or Esc, to stop; Enter sends)',
@@ -491,6 +500,7 @@ export default {
             proofread: 'Hear your message read back, to proofread it before you send it',
             proofreadStop: 'Stop reading it back',
             proofreadListening: 'Stop listening first to hear it read back',
+            proofreadEmpty: 'Write a message to hear it read back',
             micDenied: 'The microphone wasn’t allowed: allow it for this site in the browser, then try again.',
             noMic: 'No microphone was found.',
             micFailed: 'The microphone couldn’t be opened: {reason}',
@@ -1036,6 +1046,10 @@ export default {
             previous: 'Previous sentence (←)',
             next: 'Next sentence (→)',
             size: 'Text size',
+            paste: 'Paste',
+            pasteTitle: 'Read what is on the clipboard as a new text (the same as pressing Ctrl+V on this page)',
+            pasteRefused: 'The browser did not let Jarvis read the clipboard. Allow it, or press Ctrl+V.',
+            pasteEmpty: 'There is no text on the clipboard.',
             smaller: 'Smaller text (−)',
             bigger: 'Bigger text (+)',
             noSpeech: 'There is no speech model to read with: choose one in AI → Voices, or set ai.voice.tts.',
@@ -1068,6 +1082,13 @@ export default {
             none: 'no model chosen',
             empty: 'No model that can listen is running. Start one on AI → Engines.',
             library: 'Voices and models'
+        },
+        modelButton: {
+            title: 'Model, effort and temperature: {summary}',
+            summary: '{model} · {effort} · {temperature}',
+            effortDefault: 'Default',
+            temperature: 'Temp {value}',
+            temperatureDefault: 'Default temp'
         },
         voiceButton: {
             title: 'Voice, speed, and the models that speak and listen',

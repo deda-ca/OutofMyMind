@@ -7,6 +7,11 @@ export { EFFORTS };
 /** The temperatures the conversation's picker offers. */
 export const TEMPERATURE_STEPS = [0, 0.2, 0.4, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2];
 
+/** The temperatures a picker offers: the steps, and `own` (the one set) in its place when it is another. */
+export function temperatureChoices(own: number | null): number[] {
+    return own === null || TEMPERATURE_STEPS.includes(own) ? TEMPERATURE_STEPS : [...TEMPERATURE_STEPS, own].sort((a, b) => a - b);
+}
+
 /** The i18n key of each effort level's name. */
 const EFFORT_KEYS = {
     off: 'assistant.tuning.levelOff',

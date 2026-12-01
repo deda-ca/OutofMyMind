@@ -105,7 +105,7 @@ All optional, so existing data loads unchanged. **Models without a preset** (Bas
 
 ## Client
 
-- **Two pickers** beside the agent and model pickers under the message box: **Effort** (_Default_, Off, Low, Medium, High, Max) and **Temperature** (_Default_, then 0 to 2). _Default_ says what it comes to and from where: "Effort: High (Coder)", "Effort: Medium (model)".
+- **One button for the model, effort and temperature** under the message box, beside the agent picker: it shows all three ("Qwen3 30B · High": the model, and muted the effort the next reply gets, whatever it comes from; the temperature is in the bubble and the tooltip), and its bubble, above it, has the three pickers: **Model**, **Effort** (_Default_, Off, Low, Medium, High, Max) and **Temperature** (_Default_, then 0 to 2). _Default_ says what it comes to and from where: "Effort: High (Coder)", "Effort: Medium (model)". It is `ModelButton.vue` (`apps/client/src/pages/ai/`): it takes the models and the settings and emits what was picked, knowing nothing of where they are kept, so it can go wherever a chat model is chosen.
 - **The line under a reply** shows its effort and temperature after the model.
 - **The agent dialog**: Effort and Temperature under Model, each with "The model's default" first.
 - **The preset dialog** (AI → Engines → Models): Effort beside the model's file, marked as Jarvis's setting, not llama.cpp's.

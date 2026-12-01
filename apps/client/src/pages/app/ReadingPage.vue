@@ -228,6 +228,11 @@ async function onPagePaste(event: ClipboardEvent): Promise<void> {
     const text = (event.clipboardData?.getData('text/plain') ?? '').slice(0, READING_TEXT_MAX);
     if (!text.trim()) return;
     event.preventDefault();
+    await readNewText(text);
+}
+
+/** A text made of `text` (a paste, or the Paste button), saved and read from the top. */
+async function readNewText(text: string): Promise<void> {
     reader.unlock();
     stopReading();
     failed.value = null;
@@ -239,6 +244,29 @@ async function onPagePaste(event: ClipboardEvent): Promise<void> {
     editing.value = false;
     await nextTick();
     if (canSpeak.value) play();
+}
+
+/** Why the Paste button could not paste ('' for nothing wrong). */
+const pasteError = ref('');
+
+/**
+ * The Paste button: what is on the clipboard, as a paste anywhere on the page does it, for when Ctrl+V isn't at hand. The
+ * browser asks once to read the clipboard; a refusal or an empty clipboard says so.
+ */
+async function pasteClipboard(): Promise<void> {
+    pasteError.value = '';
+    let text: string;
+    try {
+        text = (await navigator.clipboard.readText()).slice(0, READING_TEXT_MAX);
+    } catch {
+        pasteError.value = t('app.reading.pasteRefused');
+        return;
+    }
+    if (!text.trim()) {
+        pasteError.value = t('app.reading.pasteEmpty');
+        return;
+    }
+    await readNewText(text);
 }
 onMounted(() => window.addEventListener('paste', onPagePaste));
 onUnmounted(() => window.removeEventListener('paste', onPagePaste));
@@ -385,6 +413,9 @@ async function remove(): Promise<void> {
             <span class="text-sm fg-2" role="status">{{ statsText }}</span>
             <span class="flex-grow-1"></span>
             <VoiceButton id-prefix="reading" placement="bottom-end" />
+            <button type="button" class="btn-outline theme-secondary btn-sm" :title="t('app.reading.pasteTitle')" @click="pasteClipboard">
+                <i class="fa-solid fa-paste me-1" aria-hidden="true"></i>{{ t('app.reading.paste') }}
+            </button>
             <div class="btn-group" role="group" :aria-label="t('app.reading.size')">
                 <button
                     type="button"
@@ -415,6 +446,7 @@ async function remove(): Promise<void> {
             </button>
         </div>
 
+        <div v-if="pasteError" class="alert theme-warning py-2 mt-2 mb-0" role="status">{{ pasteError }}</div>
         <div v-if="state.error" class="alert theme-danger py-2 mt-2 mb-0" role="alert">{{ state.error }}</div>
         <div v-if="speechError || voice.state.error" class="alert theme-warning py-2 mt-2 mb-0" role="status">
             <i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ speechError || voice.state.error }}

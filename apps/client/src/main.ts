@@ -6,6 +6,7 @@ import { api } from './api/index.ts';
 import { restoreLocale } from './i18n/index.ts';
 import { router } from './router.ts';
 import { restoreTheme } from './theme.ts';
+import { watchMicrophones } from './components/microphones.ts';
 
 import 'bootstrap/dist/css/bootstrap.min.css';
 import '@fortawesome/fontawesome-free/css/all.min.css';
@@ -13,6 +14,7 @@ import 'bootstrap/dist/js/bootstrap.bundle.min.js';
 
 restoreLocale();
 restoreTheme();
+watchMicrophones();
 // The server no longer knows the session (it restarted, or the session ended): go to sign-in, and come back here after.
 api.on(Events.loggedOut, () => {
     const current = router.currentRoute.value;

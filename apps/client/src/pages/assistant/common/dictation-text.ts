@@ -138,3 +138,21 @@ export function caret(state: DictationText): number {
     if (state.next === null) return state.at + state.partial;
     return state.next > state.at ? state.next + state.partial : state.next;
 }
+
+/** What `placeCaret` needs of a text box. */
+export interface CaretBox {
+    value: string;
+    scrollTop: number;
+    readonly scrollHeight: number;
+    setSelectionRange(start: number, end: number): void;
+}
+
+/**
+ * Puts the cursor at `at` after the box's text changed, and scrolls the box to its end when the cursor is at the end, so the
+ * words being said stay in view as they pass the box's bottom. (A browser doesn't scroll for a cursor set in code; with the
+ * cursor moved into the middle, the box stays where it is.)
+ */
+export function placeCaret(box: CaretBox, at: number): void {
+    box.setSelectionRange(at, at);
+    if (at >= box.value.length) box.scrollTop = box.scrollHeight;
+}

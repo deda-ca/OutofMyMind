@@ -14,7 +14,7 @@ import { t } from '../i18n/index.ts';
 import { currentScreen, screenLine } from '../screen.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
-import { addText, caret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
+import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
 
 /**
  * The Jarvis bubble (docs/bubble.md): one round button over every screen, dragged anywhere and kept there on this device.
@@ -201,7 +201,7 @@ function showDictated(next: DictationText): void {
     draft.value = next.text;
     void nextTick(() => {
         const at = caret(next);
-        box.value?.setSelectionRange(at, at);
+        if (box.value) placeCaret(box.value, at);
     });
 }
 
@@ -416,7 +416,7 @@ onUnmounted(() => {
         <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt }]" :style="bubbleStyle">
             <button
                 type="button"
-                class="bubble-main rounded-circle shadow-lg"
+                class="bubble-main rounded-circle"
                 :title="PHASE_LABEL"
                 :aria-label="PHASE_LABEL"
                 :aria-pressed="listening"
@@ -535,6 +535,9 @@ onUnmounted(() => {
     font-size: 1.35rem;
     cursor: grab;
     transition: transform 0.15s;
+    /* A shadow all the way round (no offset, so it is a circle) and a soft glow in its colour, to lift it off the page. */
+    --halo: 0 0 0 1px color-mix(in srgb, var(--pulse) 40%, transparent), 0 0 14px 2px rgb(0 0 0 / 0.35), 0 0 26px 6px color-mix(in srgb, var(--pulse) 45%, transparent);
+    box-shadow: var(--halo);
 }
 
 .is-dragging .bubble-main {
@@ -557,7 +560,9 @@ onUnmounted(() => {
 
 @keyframes bubble-pulse {
     50% {
-        box-shadow: 0 0 0 10px color-mix(in srgb, var(--pulse) 30%, transparent);
+        box-shadow:
+            var(--halo),
+            0 0 0 10px color-mix(in srgb, var(--pulse) 30%, transparent);
     }
 }
 

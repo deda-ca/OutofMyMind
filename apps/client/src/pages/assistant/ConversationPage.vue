@@ -31,18 +31,18 @@ import ConversationTranscript from './ConversationTranscript.vue';
 import ContextMeter from './ContextMeter.vue';
 import type { ReadSource } from '../../components/read-aloud.ts';
 import { errorMessage } from '../../api/errors.ts';
-import { STATUS_LABELS } from '../ai/common/engine.ts';
-import type { ModelGroup, ShownMessage } from './common/conversation.ts';
+import type { ShownMessage } from './common/conversation.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
 import ListenButton from '../ai/ListenButton.vue';
+import ModelButton from '../ai/ModelButton.vue';
+import MicrophoneButton from './MicrophoneButton.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
-import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
-import { EFFORTS, TEMPERATURE_STEPS, effortKey, formatTemperature, isEffort } from './common/tuning.ts';
+import { contextUse, conversationLabel } from './common/conversation-format.ts';
 import { createDraftFiles } from './common/draft-files.ts';
 import { createImageCache } from './common/attachment-images.ts';
 import AttachmentChip from './AttachmentChip.vue';
 import { Dictation } from '../../components/dictation.ts';
-import { addText, caret, edited, moveCursor, setPartial, startDictation, type DictationText } from './common/dictation-text.ts';
+import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './common/dictation-text.ts';
 import { plainSpokenWords } from '../../components/spoken-words.ts';
 
 /**
@@ -164,55 +164,13 @@ watch(
     (sending) => !sending && void store.loadModels()
 );
 
-// The model picker: the chat models by engine, and the current one even when no engine lists it (its engine is stopped).
+// The model, effort and temperature of the next reply, in one button (ModelButton; docs/effort-and-sampling.md).
 const currentModel = computed(() => store.currentModel());
 const currentAgent = computed(() => store.currentAgent());
-const listed = computed(() => state.models.some((group) => group.models.some((model) => model.ref === currentModel.value)));
 const context = computed(() => contextUse(state.messages, currentModel.value));
-
-function groupLabel(group: ModelGroup): string {
-    return group.status === 'running' ? group.name : t('assistant.conversation.modelEngineStatus', { name: group.name, status: t(STATUS_LABELS[group.status]) });
-}
 
 function chooseAgent(event: Event): void {
     void store.chooseAgent(Number((event.target as HTMLSelectElement).value));
-}
-
-function chooseModel(event: Event): void {
-    void store.chooseModel((event.target as HTMLSelectElement).value);
-}
-
-// Effort and temperature (docs/effort-and-sampling.md): the conversation's own, or '' for the default, which says what it comes to.
-const effort = computed(() => store.currentEffort());
-const temperature = computed(() => store.currentTemperature());
-/** Where a default comes from: the agent's name, or "model". */
-function fromLabel(from: 'agent' | 'model' | 'conversation' | null): string {
-    return from === 'agent' ? (currentAgent.value?.name ?? '') : t('assistant.tuning.fromModel');
-}
-const effortDefaultLabel = computed(() =>
-    effort.value.from && effort.value.from !== 'conversation' && effort.value.value
-        ? t('assistant.tuning.effortFrom', { level: t(effortKey(effort.value.value)), from: fromLabel(effort.value.from) })
-        : t('assistant.tuning.effortDefault')
-);
-const temperatureDefaultLabel = computed(() =>
-    temperature.value.from === 'agent' && temperature.value.value !== null
-        ? t('assistant.tuning.temperatureFrom', { value: formatTemperature(temperature.value.value), from: fromLabel('agent') })
-        : t('assistant.tuning.temperatureDefault')
-);
-/** The temperatures offered: the steps, and the conversation's own when it is another. */
-const temperatureSteps = computed(() => {
-    const own = temperature.value.from === 'conversation' ? temperature.value.value : null;
-    return own === null || TEMPERATURE_STEPS.includes(own) ? TEMPERATURE_STEPS : [...TEMPERATURE_STEPS, own].sort((a, b) => a - b);
-});
-
-function chooseEffort(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    void store.chooseEffort(isEffort(value) ? value : null);
-}
-
-function chooseTemperature(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    void store.chooseTemperature(value === '' ? null : Number(value));
 }
 
 /** The header: the conversation's name (as in the list), or "New conversation". */
@@ -347,9 +305,6 @@ const dictation = new Dictation(
 );
 const listening = computed(() => dictation.state.value !== 'idle');
 
-/** The buttons on the box's right: the microphone and the play button. With both, the box is three lines high so they have room. */
-const endToolCount = computed(() => (canListen.value || listening.value ? 1 : 0) + (canSpeak.value ? 1 : 0));
-watch(endToolCount, () => void nextTick(fit));
 onUnmounted(() => dictation.cancel());
 
 /** The box with the dictated words, and the cursor after them (or where it was moved to). */
@@ -357,15 +312,13 @@ function showDictated(next: DictationText): void {
     dictated = next;
     draft.value = next.text;
     void nextTick(() => {
-        fit();
         const at = caret(next);
-        composer.value?.setSelectionRange(at, at);
+        if (composer.value) placeCaret(composer.value, at);
     });
 }
 
 /** The message box as it is typed in: while it listens too, what is said next goes at the cursor (`edited`). */
 function onInput(): void {
-    fit();
     stopDraft();
     const element = composer.value;
     if (!dictated || !element) return;
@@ -381,6 +334,16 @@ function onInput(): void {
 // key, so it isn't the Stop button's business: the button that started it stops it.
 const DRAFT: ReadKey = 'composer:draft';
 const readingDraft = computed(() => reader.key.value === DRAFT);
+/** What the play button says it does, or why it can't. */
+const proofreadTitle = computed(() =>
+    readingDraft.value
+        ? t('assistant.dictation.proofreadStop')
+        : listening.value
+          ? t('assistant.dictation.proofreadListening')
+          : draft.value.trim() === ''
+            ? t('assistant.dictation.proofreadEmpty')
+            : t('assistant.dictation.proofread')
+);
 
 function stopDraft(): void {
     if (readingDraft.value) reader.stop();
@@ -470,19 +433,6 @@ function onCursor(): void {
     if (dictated && composer.value) dictated = moveCursor(dictated, composer.value.selectionStart);
 }
 
-/** The box's height with its two lines: what the Send button is as high as, however far the box grows. */
-const rowsHeight = ref(0);
-
-function fit(): void {
-    const element = composer.value;
-    if (!element) return;
-    element.style.height = 'auto';
-    // A textarea of `auto` height is `rows` high whatever its text.
-    rowsHeight.value = element.offsetHeight;
-    element.style.height = `${element.scrollHeight + 2}px`;
-}
-onMounted(() => void nextTick(fit));
-
 async function send(): Promise<void> {
     const text = draft.value;
     if (!canSend.value || state.sending) return;
@@ -495,7 +445,6 @@ async function send(): Promise<void> {
     draftDictations = [];
     // Send is a click or a key: the moment the browser allows sound to start. A reply still being said stops.
     const feed = startReply();
-    await nextTick(fit);
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
     // Not when another page is open by then: the reply goes on there.
     const result = await store.send(text, {
@@ -512,7 +461,6 @@ async function send(): Promise<void> {
         files.restore(attachments);
         draftDictations = [...dictations, ...draftDictations];
     }
-    await nextTick(fit);
     composer.value?.focus();
 }
 
@@ -567,15 +515,14 @@ function onKeydown(event: KeyboardEvent): void {
                         <AttachmentChip :name="file.name" :size="file.size" :kind="file.attachment?.kind" :pages="file.attachment?.pages" removable @remove="files.remove(file.key)" />
                     </li>
                 </ul>
-                <div class="d-flex gap-2 align-items-start">
-                    <div class="composer-field flex-grow-1 min-w-0">
+                <div class="d-flex gap-2">
+                    <div class="form-control composer-box flex-grow-1 min-w-0" :class="{ 'is-listening': listening }">
                         <textarea
                             id="composer"
                             ref="composer"
                             v-model="draft"
-                            class="form-control composer"
-                            :class="{ 'with-tools-end': endToolCount > 0, 'is-listening': listening }"
-                            :rows="endToolCount === 2 ? 3 : 2"
+                            class="composer"
+                            rows="2"
                             maxlength="32000"
                             :placeholder="listening ? t('assistant.dictation.listening') : t('assistant.conversation.placeholder')"
                             @input="onInput"
@@ -584,62 +531,49 @@ function onKeydown(event: KeyboardEvent): void {
                             @pointerup="onCursor"
                             @paste="onPaste"
                         ></textarea>
-                        <button
-                            type="button"
-                            class="btn-text btn-icon btn-sm composer-tool at-start"
-                            :title="t('assistant.attachment.attachTitle')"
-                            :aria-label="t('assistant.attachment.attach')"
-                            @click="filePicker?.click()"
-                        >
-                            <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
-                        </button>
-                        <button
-                            v-if="canListen || listening"
-                            type="button"
-                            class="btn-icon btn-sm composer-tool at-end"
-                            :class="listening ? 'btn-solid theme-danger mic-on' : 'btn-text'"
-                            :aria-pressed="listening"
-                            :title="listening ? t('assistant.dictation.stopTitle') : t('assistant.dictation.startTitle')"
-                            :aria-label="t('assistant.dictation.label')"
-                            @click="toggleMic"
-                        >
-                            <i class="fa-solid" :class="dictation.state.value === 'starting' || dictation.state.value === 'finishing' ? 'fa-spinner fa-spin' : 'fa-microphone'" aria-hidden="true"></i>
-                        </button>
-                        <button
-                            v-if="canSpeak"
-                            type="button"
-                            class="btn-text btn-icon btn-sm composer-tool at-end low"
-                            :class="{ 'fg-primary': readingDraft }"
-                            :disabled="!readingDraft && (listening || draft.trim() === '')"
-                            :aria-pressed="readingDraft"
-                            :title="readingDraft ? t('assistant.dictation.proofreadStop') : listening ? t('assistant.dictation.proofreadListening') : t('assistant.dictation.proofread')"
-                            :aria-label="readingDraft ? t('assistant.dictation.proofreadStop') : t('assistant.dictation.proofread')"
-                            @click="proofread"
-                        >
-                            <i class="fa-solid" :class="readingDraft ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
-                        </button>
+                        <div class="composer-tools d-flex align-items-center gap-1">
+                            <button
+                                type="button"
+                                class="btn-text btn-icon btn-sm"
+                                :title="t('assistant.attachment.attachTitle')"
+                                :aria-label="t('assistant.attachment.attach')"
+                                @click="filePicker?.click()"
+                            >
+                                <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
+                            </button>
+                            <span class="flex-grow-1"></span>
+                            <MicrophoneButton
+                                v-if="canListen || listening"
+                                :listening="listening"
+                                :busy="dictation.state.value === 'starting' || dictation.state.value === 'finishing'"
+                                @toggle="toggleMic"
+                            />
+                            <!-- The tooltip is on a wrapper: a disabled button shows none, and this one is disabled while there is nothing to read or the microphone is on. -->
+                            <span v-if="canSpeak" class="d-inline-flex" :title="proofreadTitle">
+                                <button
+                                    type="button"
+                                    class="btn-text btn-icon btn-sm"
+                                    :class="{ 'fg-primary': readingDraft }"
+                                    :disabled="!readingDraft && (listening || draft.trim() === '')"
+                                    :aria-pressed="readingDraft"
+                                    :aria-label="readingDraft ? t('assistant.dictation.proofreadStop') : t('assistant.dictation.proofread')"
+                                    @click="proofread"
+                                >
+                                    <i class="fa-solid" :class="readingDraft ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                                </button>
+                            </span>
+                        </div>
                     </div>
                     <input ref="filePicker" type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" @change="onPicked" />
                     <button
                         v-if="state.sending || reading"
                         type="button"
-                        class="btn-outline theme-danger composer-send"
-                        :style="rowsHeight ? { height: `${rowsHeight}px` } : undefined"
+                        class="btn-outline theme-danger composer-stop"
                         :disabled="state.sending && (!state.conversation || state.stopping)"
                         :title="t('assistant.conversation.stopTitle')"
                         @click="stopAll"
                     >
                         <i class="fa-solid fa-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.stop') }}
-                    </button>
-                    <button
-                        v-else
-                        type="submit"
-                        class="btn-solid theme-primary composer-send"
-                        :style="rowsHeight ? { height: `${rowsHeight}px` } : undefined"
-                        :disabled="!canSend"
-                        :title="files.uploading() ? t('assistant.attachment.waiting') : undefined"
-                    >
-                        <i class="fa-solid fa-paper-plane me-1" aria-hidden="true"></i>{{ t('assistant.conversation.send') }}
                     </button>
                 </div>
                 <div v-if="dragging" class="drop-hint rounded-2 d-flex align-items-center justify-content-center fg-emphasis-primary" aria-hidden="true">
@@ -660,47 +594,20 @@ function onKeydown(event: KeyboardEvent): void {
                         <option v-for="agent in state.agents" :key="agent._id" :value="agent._id">{{ agent.icon ? `${agent.icon} ${agent.name}` : agent.name }}</option>
                     </select>
                 </template>
-                <label for="conversation-model" class="visually-hidden">{{ t('assistant.conversation.modelLabel') }}</label>
-                <select
-                    id="conversation-model"
-                    class="form-control form-control-sm model-picker"
-                    :value="currentModel ?? ''"
+                <ModelButton
+                    id-prefix="conversation"
+                    :models="state.models"
+                    :model="currentModel"
+                    :effort="store.currentEffort()"
+                    :temperature="store.currentTemperature()"
+                    :agent-name="currentAgent?.name"
+                    :error="state.modelsError"
                     :disabled="state.sending"
-                    :title="state.modelsError || t('assistant.conversation.modelTitle')"
-                    @change="chooseModel"
-                >
-                    <option v-if="!currentModel" value="" disabled>{{ t('assistant.conversation.modelNone') }}</option>
-                    <option v-else-if="!listed" :value="currentModel">{{ t('assistant.conversation.modelUnlisted', { name: modelName(currentModel) }) }}</option>
-                    <optgroup v-for="group in state.models" :key="group.engine" :label="groupLabel(group)">
-                        <option v-for="model in group.models" :key="model.ref" :value="model.ref">
-                            {{ model.state === 'loaded' ? t('assistant.conversation.modelLoaded', { name: model.name }) : model.name }}
-                        </option>
-                    </optgroup>
-                </select>
-                <label for="conversation-effort" class="visually-hidden">{{ t('assistant.tuning.effortLabel') }}</label>
-                <select
-                    id="conversation-effort"
-                    class="form-control form-control-sm tuning-picker"
-                    :value="effort.from === 'conversation' ? (effort.value ?? '') : ''"
-                    :disabled="state.sending"
-                    :title="t('assistant.tuning.effortTitle')"
-                    @change="chooseEffort"
-                >
-                    <option value="">{{ effortDefaultLabel }}</option>
-                    <option v-for="level in EFFORTS" :key="level" :value="level">{{ t('assistant.tuning.effortOption', { level: t(effortKey(level)) }) }}</option>
-                </select>
-                <label for="conversation-temperature" class="visually-hidden">{{ t('assistant.tuning.temperatureLabel') }}</label>
-                <select
-                    id="conversation-temperature"
-                    class="form-control form-control-sm tuning-picker"
-                    :value="temperature.from === 'conversation' && temperature.value !== null ? String(temperature.value) : ''"
-                    :disabled="state.sending"
-                    :title="t('assistant.tuning.temperatureTitle')"
-                    @change="chooseTemperature"
-                >
-                    <option value="">{{ temperatureDefaultLabel }}</option>
-                    <option v-for="step in temperatureSteps" :key="step" :value="String(step)">{{ t('assistant.tuning.temperatureOption', { value: formatTemperature(step) }) }}</option>
-                </select>
+                    @open="store.loadModels()"
+                    @model="store.chooseModel"
+                    @effort="store.chooseEffort"
+                    @temperature="store.chooseTemperature"
+                />
                 <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button
@@ -732,67 +639,45 @@ function onKeydown(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.composer {
-    resize: none;
-    max-height: 12rem;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    /* Room for the paperclip on the left, and the microphone and the play button on the right. */
-    padding-inline-start: 2.5rem;
+/* The rounded box: the text on top, a row of buttons along the bottom (the paperclip at the start; the microphone, its inputs and the play button at the end). It is a form-control for the border, the radius and the focus ring. */
+.composer-box {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
 }
 
-.composer.with-tools-end {
-    padding-inline-end: 2.5rem;
-}
-
-.composer.is-listening {
+.composer-box.is-listening {
     border-color: var(--bs-danger-border);
 }
 
-/* The paperclip and the microphone sit inside the box, at its top corners; the play button under the microphone. */
-.composer-field {
-    position: relative;
+/* Two lines, whatever is written: more scrolls. */
+.composer {
+    resize: none;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    width: 100%;
+    padding: 0.5rem 0.75rem 0.25rem;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
 }
 
-.composer-tool {
-    position: absolute;
-    top: 0.375rem;
+.composer::placeholder {
+    color: var(--bs-control-placeholder-color);
+    opacity: 1;
 }
 
-.composer-tool.low {
-    top: auto;
-    bottom: 0.375rem;
+.composer-tools {
+    flex: none;
+    padding: 0.125rem 0.375rem 0.25rem;
 }
 
-.composer-tool.at-start {
-    inset-inline-start: 0.375rem;
-}
-
-.composer-tool.at-end {
-    inset-inline-end: 0.75rem;
-}
-
-/* Send (or Stop) is at the top, as high as the box's two lines, and doesn't grow with its text. */
-.composer-send {
+/* Stop (while a reply is written or read) is as high as the box, beside it. Enter sends, so there is no Send button. */
+.composer-stop {
     flex: none;
     white-space: nowrap;
-}
-
-/* Listening: the red microphone breathes. */
-.mic-on {
-    animation: mic-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes mic-pulse {
-    50% {
-        box-shadow: 0 0 0 0.2rem color-mix(in oklch, var(--bs-danger-base) 30%, transparent);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .mic-on {
-        animation: none;
-    }
 }
 
 .drop-zone {
@@ -808,9 +693,7 @@ function onKeydown(event: KeyboardEvent): void {
     pointer-events: none;
 }
 
-.model-picker,
-.agent-picker,
-.tuning-picker {
+.agent-picker {
     width: auto;
     max-width: min(22rem, 100%);
 }

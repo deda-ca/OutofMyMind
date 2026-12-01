@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue';
 import type { DictationMessage, Id } from '@jarvis/api';
 import { has, t } from '../i18n/index.ts';
+import { audioConstraints } from './microphones.ts';
 
 // The microphone (docs/dictation.md, In the browser): its sound, down-sampled to 16 kHz mono 16-bit by an AudioWorklet and
 // sent 100 ms at a time over the dictation socket, and the words that come back. Jarvis passes the audio to the
@@ -130,7 +131,7 @@ export class Dictation {
         this.told = false;
         try {
             this.stream = await (this.deps.microphone?.() ??
-                navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
+                navigator.mediaDevices.getUserMedia({ audio: audioConstraints() }));
         } catch (error) {
             if (run === this.run) this.finish(microphoneError(error));
             return;
