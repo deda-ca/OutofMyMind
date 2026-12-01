@@ -1,0 +1,252 @@
+import type { JsonDB } from '../db/index.ts';
+import type { AcknowledgeHandler, NotificationChannel } from '../channels/channel.ts';
+import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
+import type { Id, Notification, NotificationListView, NotificationRepeat, NotificationSend, NotificationSource } from '../types/index.ts';
+
+/** The most notifications kept; older ones that are done are removed. */
+export const MAX_NOTIFICATIONS = 200;
+/** The most sends an hour from the model's tool, so a model in a loop can't flood the phone. */
+export const TOOL_SENDS_PER_HOUR = 20;
+/** The repeat timer never sleeps longer than this, so a clock change or a sleeping machine doesn't hold it up long. */
+const MAX_SLEEP_MS = 60_000;
+
+/** What the notification model receives. `now` is for tests. */
+export interface NotificationContext {
+    logger: Logger;
+    db: JsonDB;
+    /** The channels set up in the config file: Telegram, or none. */
+    channels: NotificationChannel[];
+    /** The repeat of a notification that waits for an acknowledgement and doesn't say: `every` in ms. */
+    repeat: NotificationRepeat;
+    now?: () => Date;
+}
+
+/**
+ * Notifications (docs/notifications.md): sends them on the channels, sends one again every `repeat.every` until the owner
+ * acknowledges it (or `repeat.times` sends), and takes the acknowledgement from any channel, the API or the model. Kept
+ * in db.json, so a waiting notification goes on repeating after a restart.
+ */
+export class NotificationModel {
+    private readonly logger: Logger;
+    private readonly db: JsonDB;
+    private readonly channels: NotificationChannel[];
+    private readonly defaults: NotificationRepeat;
+    private readonly now: () => Date;
+    private timer: ReturnType<typeof setTimeout> | null = null;
+    /** The repeats being sent now, if any. */
+    private running: Promise<void> = Promise.resolve();
+    /** Notifications being sent now, so a repeat never overlaps a send of the same one. */
+    private readonly busy = new Set<Id>();
+    /** When the model's tool sent, in the last hour. */
+    private toolSends: number[] = [];
+    private stopped = false;
+
+    constructor(ctx: NotificationContext) {
+        this.logger = ctx.logger;
+        this.db = ctx.db;
+        this.channels = ctx.channels;
+        this.defaults = ctx.repeat;
+        this.now = ctx.now ?? (() => new Date());
+    }
+
+    /** Starts the channels, sends again what was being sent when the server stopped, and schedules the repeats. */
+    public async start(): Promise<void> {
+        this.stopped = false;
+        const onAcknowledge: AcknowledgeHandler = (id, via) => this.acknowledgeOne(id, via);
+        for (const channel of this.channels) channel.start(onAcknowledge);
+        const unsent = (await this.db.assistant.notification.findAll()).filter((notification) => notification.status === 'sending');
+        this.running = Promise.all(unsent.map((notification) => this.deliver(notification._id))).then(() => undefined);
+        await this.schedule();
+        this.logger.debug({ channels: this.channels.map((channel) => channel.id) }, 'Notification model started.');
+    }
+
+    public async stop(): Promise<void> {
+        this.stopped = true;
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        await this.running;
+        await Promise.all(this.channels.map((channel) => channel.stop()));
+    }
+
+    /** The notifications, newest first; how many wait for an acknowledgement; and each channel. */
+    public async list(): Promise<NotificationListView> {
+        const all = (await this.db.assistant.notification.findAll()).reverse();
+        return { notifications: all, waiting: all.filter((item) => item.status === 'waiting').length, channels: this.channels.map((channel) => channel.view()) };
+    }
+
+    /** Resolves once the repeats being sent now are sent (tests, and `stop`). */
+    public settled(): Promise<void> {
+        return this.running;
+    }
+
+    public async get(id: Id): Promise<Notification> {
+        return this.require(id);
+    }
+
+    /**
+     * Sends a notification now, and returns it as it is after the first send. Throws `api.notification.noChannel` when no
+     * channel is set up, and `api.notification.tooMany` past the tool's hourly limit.
+     */
+    public async send(input: NotificationSend, source: NotificationSource): Promise<Notification> {
+        if (this.channels.length === 0) throw new AppError(StatusCode.Conflict, 'api.notification.noChannel');
+        if (source.kind === 'conversation') this.countToolSend();
+        const repeats = input.untilAcknowledged === true || input.every !== undefined || input.times !== undefined;
+        const notification: Notification = {
+            _id: generateId(),
+            createdAt: this.now(),
+            title: input.title ?? '',
+            text: input.text,
+            repeat: repeats && input.untilAcknowledged !== false ? { every: input.every ?? this.defaults.every, times: input.times ?? this.defaults.times } : null,
+            source,
+            status: 'sending',
+            sends: [],
+            nextAt: null,
+            endedAt: null,
+            acknowledgedVia: null
+        };
+        await this.db.assistant.notification.insertOne(notification, MAX_NOTIFICATIONS);
+        this.logger.info({ notificationId: notification._id, source: source.kind, repeat: notification.repeat }, 'Notification sent.');
+        await this.deliver(notification._id);
+        return this.require(notification._id);
+    }
+
+    /** A test on the channels: it waits for ✓ Got it, and is sent twice, a minute apart. */
+    public test(): Promise<Notification> {
+        return this.send({ title: 'Test', text: 'A test from Jarvis. Press ✓ Got it to stop it; otherwise it comes once more in a minute.', every: 60_000, times: 2 }, { kind: 'test' });
+    }
+
+    /**
+     * Acknowledges one notification, or (no id) every waiting one; returns the ones acknowledged. Throws
+     * `api.notification.notFound` for an id that doesn't exist. One already ended is left as it is.
+     */
+    public async acknowledge(id: Id | undefined, via: string): Promise<Notification[]> {
+        if (id !== undefined) {
+            await this.require(id);
+            return (await this.acknowledgeOne(id, via)) ? [await this.require(id)] : [];
+        }
+        const done: Notification[] = [];
+        for (const item of await this.db.assistant.notification.findAll()) {
+            if (item.status === 'waiting' && (await this.acknowledgeOne(item._id, via))) done.push(await this.require(item._id));
+        }
+        return done;
+    }
+
+    /** Stops a waiting notification without acknowledging it. Throws `api.notification.notFound`; one already ended stays. */
+    public async cancel(id: Id): Promise<boolean> {
+        const notification = await this.require(id);
+        if (notification.status !== 'waiting' && notification.status !== 'sending') return false;
+        await this.end(notification, 'cancelled', null);
+        return true;
+    }
+
+    /** Ends a waiting notification as acknowledged; `false` when it isn't one (unknown, or ended already). */
+    private async acknowledgeOne(id: Id, via: string): Promise<boolean> {
+        const notification = await this.db.assistant.notification.findOne(id);
+        if (!notification || (notification.status !== 'waiting' && notification.status !== 'sending')) return false;
+        await this.end(notification, 'acknowledged', via);
+        return true;
+    }
+
+    private async end(notification: Notification, status: 'acknowledged' | 'cancelled' | 'expired', via: string | null): Promise<void> {
+        const ended: Notification = { ...notification, status, nextAt: null, endedAt: this.now(), acknowledgedVia: via };
+        await this.db.assistant.notification.replaceOne(ended);
+        this.logger.info({ notificationId: ended._id, status, via }, `Notification ${status}.`);
+        await Promise.all(this.channels.map((channel) => channel.ended(ended)));
+        await this.schedule();
+    }
+
+    /** Sends a notification once on every channel (its first send, or a repeat), and records what happened. */
+    private async deliver(id: Id): Promise<void> {
+        if (this.busy.has(id)) return;
+        this.busy.add(id);
+        try {
+            const before = await this.db.assistant.notification.findOne(id);
+            if (!before) return;
+            const sendNo = this.sendCount(before) + 1;
+            const records = [];
+            for (const channel of this.channels) {
+                const at = this.now();
+                try {
+                    const refs = await channel.send(before, sendNo);
+                    records.push({ at, channel: channel.id, ok: true, ...(refs.length ? { refs } : {}) });
+                } catch (error) {
+                    const message = (error as Error).message.slice(0, 500);
+                    records.push({ at, channel: channel.id, ok: false, error: message });
+                    this.logger.warn({ notificationId: id, channel: channel.id, error: message }, 'A notification could not be sent.');
+                }
+            }
+            // It may have been acknowledged or cancelled while it was being sent: keep that, add the sends.
+            const now = (await this.db.assistant.notification.findOne(id)) ?? before;
+            const sends = [...now.sends, ...records];
+            const delivered = records.some((record) => record.ok);
+            const next: Notification = { ...now, sends };
+            if (now.status === 'sending' || now.status === 'waiting') {
+                if (!now.repeat) next.status = delivered ? 'delivered' : 'failed';
+                else {
+                    // After the last send it still waits one interval for the button, then expires (`repeatDue`).
+                    next.status = 'waiting';
+                    next.nextAt = new Date(this.now().getTime() + now.repeat.every);
+                }
+            }
+            await this.db.assistant.notification.replaceOne(next);
+            if (next.status === 'acknowledged' || next.status === 'cancelled') {
+                // Ended during the send: the message just sent says so too.
+                await Promise.all(this.channels.map((channel) => channel.ended(next)));
+            }
+        } finally {
+            this.busy.delete(id);
+        }
+        await this.schedule();
+    }
+
+    /** Sets the timer for the next repeat due. */
+    private async schedule(): Promise<void> {
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        if (this.stopped) return;
+        const due = (await this.db.assistant.notification.findAll()).filter((item) => item.status === 'waiting' && item.nextAt).map((item) => item.nextAt!.getTime());
+        if (due.length === 0) return;
+        const wait = Math.max(0, Math.min(Math.min(...due) - this.now().getTime(), MAX_SLEEP_MS));
+        this.timer = setTimeout(() => {
+            this.running = this.repeatDue();
+        }, wait);
+        this.timer.unref?.();
+    }
+
+    /** Sends again every waiting notification whose time has come. */
+    private async repeatDue(): Promise<void> {
+        this.timer = null;
+        const now = this.now().getTime();
+        const due = (await this.db.assistant.notification.findAll()).filter((item) => item.status === 'waiting' && item.nextAt && item.nextAt.getTime() <= now);
+        for (const item of due) {
+            try {
+                if (item.repeat && this.sendCount(item) >= item.repeat.times) {
+                    await this.end(item, 'expired', null);
+                    this.logger.info({ notificationId: item._id }, 'Notification expired: never acknowledged.');
+                } else await this.deliver(item._id);
+            } catch (error) {
+                this.logger.error({ err: error, notificationId: item._id }, 'A repeat failed.');
+            }
+        }
+        await this.schedule();
+    }
+
+    /** How many times it has been sent: the sends on its first channel (one record each). */
+    private sendCount(notification: Notification): number {
+        const first = this.channels[0]?.id;
+        return notification.sends.filter((send) => send.channel === first).length;
+    }
+
+    private countToolSend(): void {
+        const now = this.now().getTime();
+        this.toolSends = this.toolSends.filter((at) => now - at < 3_600_000);
+        if (this.toolSends.length >= TOOL_SENDS_PER_HOUR) throw new AppError(StatusCode.TooManyRequests, 'api.notification.tooMany', { params: { count: TOOL_SENDS_PER_HOUR } });
+        this.toolSends.push(now);
+    }
+
+    private async require(id: Id): Promise<Notification> {
+        const notification = await this.db.assistant.notification.findOne(id);
+        if (!notification) throw new AppError(StatusCode.NotFound, 'api.notification.notFound');
+        return notification;
+    }
+}

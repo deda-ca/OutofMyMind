@@ -58,7 +58,7 @@ describe('the file', () => {
             keys: [],
             sessions: [],
             ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-            assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { read: true, write: true, destructive: true, external: true } }
+            assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { read: true, write: true, destructive: true, external: true }, notifications: [] }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });

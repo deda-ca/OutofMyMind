@@ -199,6 +199,25 @@
         }
     },
 
+    // Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md).
+    // Applies at the next start.
+    "notification": {
+        // The channels notifications go out on: each key is one added. For now, Telegram.
+        "channels": {
+            // Telegram: notifications to your phone, with a ✓ Got it button: { "botToken":
+            // "${JARVIS_TELEGRAM_BOT_TOKEN}" (from @BotFather, in .env), "chatId": "<your chat with the bot>",
+            // "enabled": true }. Leave it out for none.
+            // "telegram": {"botToken":"${JARVIS_TELEGRAM_BOT_TOKEN}","chatId":"123456789"}
+        },
+        // The defaults for a notification that repeats until acknowledged.
+        "repeat": {
+            // How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).
+            "every": "5min",
+            // How many times in all it is sent, the first included, when it doesn’t say.
+            "times": 12
+        }
+    },
+
     // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
     // <dataDir>/plugins (docs/tools.md). Applied on save.
     "tools": {

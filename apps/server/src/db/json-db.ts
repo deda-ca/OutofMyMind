@@ -9,6 +9,7 @@ import {
     CryptoKeySchema,
     EngineRunSchema,
     LlamaPresetStoredSchema,
+    NotificationSchema,
     ReadingSchema,
     SessionSchema,
     SkillSchema,
@@ -28,6 +29,7 @@ import {
     type CryptoKey,
     type EngineRun,
     type LlamaPreset,
+    type Notification,
     normalizePreset,
     type Id,
     type Reading,
@@ -79,9 +81,11 @@ const DbDataSchema = z.object({
             sharedPrompt: z.string().nullable(),
             skills: z.array(SkillSchema).default([]),
             toolStates: z.array(ToolStateSchema).default([]),
-            toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS })
+            toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS }),
+            /** The notifications sent to the owner, the most recent (docs/notifications.md). */
+            notifications: z.array(NotificationSchema).default([])
         })
-        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS } })
+        .default({ agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [] })
 });
 
 /** The data in memory: dates are `Date`s. */
@@ -95,7 +99,7 @@ function emptyDb(): DbData {
         keys: [],
         sessions: [],
         ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS } }
+        assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { ...DEFAULT_TOOL_EFFECTS }, notifications: [] }
     };
 }
 
@@ -419,6 +423,40 @@ export class JsonDB {
                 const now = this.current.assistant.toolEffects;
                 if (now.read === effects.read && now.write === effects.write && now.destructive === effects.destructive && now.external === effects.external) return;
                 await this.update((data) => void (data.assistant.toolEffects = { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external }));
+            }
+        },
+
+        /** The notifications sent to the owner (docs/notifications.md). */
+        notification: {
+            /** Every notification, in the order they were added. */
+            findAll: async (): Promise<Notification[]> => copy(this.current.assistant.notifications),
+
+            findOne: async (id: Id): Promise<Notification | null> => copy(this.current.assistant.notifications.find((item) => item._id === id) ?? null),
+
+            /** Adds one; then, past `max`, removes the oldest that are done (never one still sending or waiting). */
+            insertOne: async (notification: Notification, max: number): Promise<Id> => {
+                if (this.current.assistant.notifications.some((item) => item._id === notification._id)) throw new Error(`There is a notification ${notification._id} already.`);
+                await this.update((data) => {
+                    const list = [...data.assistant.notifications, copy(notification)];
+                    let extra = list.length - max;
+                    data.assistant.notifications = list.filter((item) => {
+                        if (extra <= 0 || item.status === 'sending' || item.status === 'waiting') return true;
+                        extra--;
+                        return false;
+                    });
+                });
+                return notification._id;
+            },
+
+            /** Replaces every field except `_id` and `createdAt`; `false` when there is no such notification. */
+            replaceOne: async (notification: Notification): Promise<boolean> => {
+                const at = this.current.assistant.notifications.findIndex((item) => item._id === notification._id);
+                if (at < 0) return false;
+                await this.update((data) => {
+                    const stored = data.assistant.notifications[at]!;
+                    data.assistant.notifications[at] = { ...copy(notification), _id: stored._id, createdAt: stored.createdAt };
+                });
+                return true;
             }
         },
 

@@ -1,7 +1,7 @@
 import { formatPath, readConfigFile } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { McpProvider, Toolset, builtInProviders, findPlugins, moveNotesFolder, toolName, type ToolProvider, type Tool, type FoundPlugin } from '../tools/index.ts';
+import { McpProvider, Toolset, type NotifyBackend, builtInProviders, findPlugins, moveNotesFolder, toolName, type ToolProvider, type Tool, type FoundPlugin } from '../tools/index.ts';
 import {
     ToolsSchema,
     type Id,
@@ -34,6 +34,8 @@ export interface ToolContext {
     env?: NodeJS.ProcessEnv;
     /** The skills, by id: an agent's are put in its toolset (docs/skills.md). */
     skills: () => Promise<Skill[]>;
+    /** The notifications, for the Notify tools (docs/notifications.md). */
+    notify?: NotifyBackend;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -76,7 +78,7 @@ export class ToolModel {
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
-        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir });
+        this.builtIn = ctx.builtIn ?? builtInProviders({ filesDir: ctx.filesDir, ...(ctx.notify ? { notify: ctx.notify } : {}) });
         this.mcpEntries = ctx.mcp;
     }
 
@@ -160,7 +162,7 @@ export class ToolModel {
      * The tools a reply as this agent may call (docs/tools.md): the ones it lists that are on, with their effect on; and
      * its skills (docs/skills.md). `fill` fills placeholders in a skill's text.
      */
-    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string): Promise<Toolset> {
+    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
         const effects = await this.db.assistant.toolEffects.get();
@@ -176,7 +178,7 @@ export class ToolModel {
         );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
-        return new Toolset({ tools, skills, providers, fill });
+        return new Toolset({ tools, skills, providers, fill, conversationId });
     }
 
     private all(): ToolProvider[] {

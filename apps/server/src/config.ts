@@ -217,6 +217,54 @@ const BackupSchema = z
     })
     .strict();
 
+/** Telegram (docs/notifications.md, Telegram): the owner's own bot. */
+const TelegramSchema = z
+    .object({
+        enabled: Bool.default(true).meta({ description: 'Start the Telegram channel. Off: kept in the file, but not started.' }),
+        botToken: Text.meta({
+            description: 'The bot’s token, from @BotFather: write it as ${JARVIS_TELEGRAM_BOT_TOKEN} and put the token in .env. Jarvis’s alone: only one program can receive a bot’s updates.',
+            example: '${JARVIS_TELEGRAM_BOT_TOKEN}'
+        }),
+        chatId: z
+            .union([
+                z.int(),
+                z
+                    .string()
+                    .trim()
+                    .regex(/^-?\d{1,20}$/, 'Expected a chat id: digits, e.g. "123456789"')
+            ])
+            .transform((value) => String(value))
+            .meta({ kind: 'text', description: 'Your chat with the bot: send it /start, and Assistant → Notifications shows the id.', example: '123456789' })
+    })
+    .strict();
+
+/** Notifications (docs/notifications.md): the channels they go out on, and the default repeat until acknowledged. */
+const NotificationSettingsSchema = z
+    .object({
+        channels: z
+            .object({
+                telegram: TelegramSchema.optional().meta({
+                    kind: 'json',
+                    description:
+                        'Telegram: notifications to your phone, with a ✓ Got it button: { "botToken": "${JARVIS_TELEGRAM_BOT_TOKEN}" (from @BotFather, in .env), "chatId": "<your chat with the bot>", "enabled": true }. Leave it out for none.',
+                    example: { botToken: '${JARVIS_TELEGRAM_BOT_TOKEN}', chatId: '123456789' }
+                })
+            })
+            .strict()
+            .prefault({})
+            .meta({ description: 'The channels notifications go out on: each key is one added. For now, Telegram.' }),
+        repeat: z
+            .object({
+                every: duration('5min').meta({ description: 'How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).' }),
+                times: int(2, 100).default(12).meta({ description: 'How many times in all it is sent, the first included, when it doesn’t say.' })
+            })
+            .strict()
+            .prefault({})
+            .refine((repeat) => repeat.every >= 60_000 && repeat.every <= 86_400_000, { message: 'every must be from 1min to 1d', path: ['every'] })
+            .meta({ description: 'The defaults for a notification that repeats until acknowledged.' })
+    })
+    .strict();
+
 /** The host names that only this machine can reach. */
 export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
 
@@ -324,6 +372,9 @@ export const ConfigFileSchema = z
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
         ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
+        notification: NotificationSettingsSchema.prefault({}).meta({
+            description: 'Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md). Applies at the next start.'
+        }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
         })
@@ -667,6 +718,11 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
+        /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
+        notification: Object.freeze({
+            telegram: e.notification.channels.telegram ? Object.freeze({ ...e.notification.channels.telegram }) : null,
+            repeat: Object.freeze({ ...e.notification.repeat })
+        }),
         /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
         tools: Object.freeze({ mcp: e.tools.mcp }),
         ai: Object.freeze({

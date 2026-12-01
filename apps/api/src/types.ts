@@ -646,6 +646,65 @@ export interface SkillTemplate {
     content: string;
 }
 
+/** Where a notification came from (docs/notifications.md). */
+export interface NotificationSource {
+    kind: 'conversation' | 'schedule' | 'test' | 'system';
+    id?: Id;
+}
+
+/** One send of a notification on a channel: the first, or a repeat. */
+export interface NotificationSendRecord {
+    at: string;
+    channel: string;
+    ok: boolean;
+    error?: string;
+    refs?: string[];
+}
+
+export type NotificationStatus = 'sending' | 'delivered' | 'failed' | 'waiting' | 'acknowledged' | 'expired' | 'cancelled';
+
+/** A notification to the owner (docs/notifications.md). Dates are ISO strings; `repeat.every` is in ms. */
+export interface Notification {
+    _id: Id;
+    createdAt: string;
+    title: string;
+    text: string;
+    repeat: { every: number; times: number } | null;
+    source: NotificationSource;
+    status: NotificationStatus;
+    sends: NotificationSendRecord[];
+    nextAt: string | null;
+    endedAt: string | null;
+    acknowledgedVia: string | null;
+}
+
+/** A channel notifications go out on (Telegram), as the screen shows it. */
+export interface NotificationChannelView {
+    id: string;
+    name: string;
+    icon: string;
+    status: 'ready' | 'off' | 'failed';
+    error: string | null;
+    target: string | null;
+    lastStranger: { chatId: string; name: string; at: string } | null;
+}
+
+/** GET /assistant/notification. */
+export interface NotificationListView {
+    notifications: Notification[];
+    waiting: number;
+    channels: NotificationChannelView[];
+}
+
+/** POST /assistant/notification. `every` is a duration ("5min") or ms; `every` or `times` alone imply `untilAcknowledged`. */
+export interface NotificationSend {
+    text: string;
+    title?: string;
+    untilAcknowledged?: boolean;
+    every?: string | number;
+    times?: number;
+}
+
 /** A skill: how to do a task (docs/skills.md). Dates are ISO strings. */
 export interface Skill {
     _id: Id;

@@ -1,6 +1,6 @@
 # Tools and tool calling
 
-> **Status: built.** Built-in tools (Files, Calculator, Clock), plugins (MCP servers, from the plugins folder or the config file), each tool's effect, the global switches, a tool list per agent, and the tool loop in Conversations. [Later](#later) lists what is designed but not built yet.
+> **Status: built.** Built-in tools (Files, Calculator, Clock, Notify), plugins (MCP servers, from the plugins folder or the config file), each tool's effect, the global switches, a tool list per agent, and the tool loop in Conversations. [Later](#later) lists what is designed but not built yet.
 
 A **tool** is one thing Jarvis can **do** while it replies: read a file, work out a sum, check the weather. The model asks for a tool, Jarvis runs it and gives back the result, and the model goes on with its reply. That loop is **tool calling**.
 
@@ -112,6 +112,7 @@ External is separate from the other three because it says something different: f
 | 📁 Files      | `list`, `read`, `search` (read); `write`, `append` (write); `delete` (destructive) | Text files in `<dataDir>/files/` (folders are fine: `recipes/soup.md`). Paths can't leave the folder. A name without an extension gets `.md`. 256 KB a file; only text (UTF-8). In the backup, being in the data folder. |
 | 🕰️ Clock      | `now` (optional `timeZone`), `days_between` (read)                                 | The date is in the system prompt already; the time there is the message's. This gives the exact time, other time zones, and date arithmetic, which small models get wrong.                                               |
 | 🧮 Calculator | `calculate` (`expression`, read)                                                   | A parser of its own (no `eval`): `+ - * / % ^`, brackets, `sqrt`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `pi`, `e`. Small models get arithmetic wrong.                                                           |
+| 🔔 Notify     | `send` (write, external); `list` (read); `acknowledge`, `cancel` (write)           | A notification to the owner on Telegram, repeated until they press ✓ Got it when asked; see [Notifications](notifications.md#the-tools). At most 20 sends an hour from conversations.                                    |
 
 Files replaces the first version's Notes: same folder rules, any text file rather than only Markdown, and `delete`. On the first start, an existing `notes/` folder is renamed to `files/`.
 

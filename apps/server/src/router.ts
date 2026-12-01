@@ -14,6 +14,7 @@ import {
     SharedPromptSchema,
     SkillCreateSchema,
     SkillUpdateSchema,
+    NotificationSendSchema,
     ToolEffectsUpdateSchema,
     ToolNameSchema,
     ToolUpdateSchema,
@@ -145,6 +146,12 @@ export class Routes {
         authed.put('/assistant/tool/effects', this.tool.setEffects);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
+        // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
+        authed.get('/assistant/notification', this.notification.list);
+        authed.post('/assistant/notification', this.notification.send);
+        authed.post('/assistant/notification/test', this.notification.test);
+        authed.post('/assistant/notification/:id/acknowledge', this.notification.acknowledge);
+        authed.post('/assistant/notification/:id/cancel', this.notification.cancel);
         // Skills (docs/skills.md).
         authed.get('/assistant/skill', this.skill.list);
         authed.post('/assistant/skill', this.skill.create);
@@ -415,6 +422,38 @@ export class Routes {
         /** DELETE /assistant/skill/:id: also takes it off the agents that have it. */
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.skill.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        }
+    };
+
+    /** The notifications' handlers (docs/notifications.md). */
+    private readonly notification = {
+        /** GET /assistant/notification: `{ notifications, waiting, channels }`, newest first. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.notification.list());
+        },
+
+        /** POST /assistant/notification: `{ text, title?, untilAcknowledged?, every?, times? }`. `409 api.notification.noChannel`. */
+        send: async (request: Request, response: Response): Promise<void> => {
+            const notification = await this.model.notification.send(NotificationSendSchema.parse(request.body), { kind: 'system' });
+            response.status(StatusCode.Created).json({ success: true, _id: notification._id });
+        },
+
+        /** POST /assistant/notification/test: a test that waits for ✓ Got it, sent twice a minute apart. */
+        test: async (_request: Request, response: Response): Promise<void> => {
+            const notification = await this.model.notification.test();
+            response.status(StatusCode.Created).json({ success: true, _id: notification._id });
+        },
+
+        /** POST /assistant/notification/:id/acknowledge. `404 api.notification.notFound`. */
+        acknowledge: async (request: Request, response: Response): Promise<void> => {
+            await this.model.notification.acknowledge(IdParamSchema.parse(request.params.id), 'screen');
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/notification/:id/cancel: stops it repeating. `404 api.notification.notFound`. */
+        cancel: async (request: Request, response: Response): Promise<void> => {
+            await this.model.notification.cancel(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
         }
     };

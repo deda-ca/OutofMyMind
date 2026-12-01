@@ -38,6 +38,8 @@ import {
     type ReplyEnd,
     type ReplyHandlers,
     type SkillCreate,
+    type NotificationListView,
+    type NotificationSend,
     type SkillListView,
     type SkillUpdate,
     type ToolCallView,
@@ -347,6 +349,20 @@ export default class ApiClient {
         setEffects: (effects: Partial<ToolEffects>): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/tool/effects', effects),
         /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
         reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
+    };
+
+    /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
+    notification = {
+        /** The notifications, newest first; how many wait for ✓ Got it; the channels. */
+        list: (): Promise<NotificationListView> => this.fetch<NotificationListView>('GET', '/assistant/notification'),
+        /** Sends one now. `409 api.notification.noChannel`. */
+        send: (input: NotificationSend): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/notification', input),
+        /** Sends a test that waits for ✓ Got it. `409 api.notification.noChannel`. */
+        test: (): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/notification/test'),
+        /** As if ✓ Got it was pressed. `404 api.notification.notFound`. */
+        acknowledge: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/acknowledge`),
+        /** Stops it repeating, without it being acknowledged. `404 api.notification.notFound`. */
+        cancel: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/notification/${id}/cancel`)
     };
 
     /** How to do a task: instructions, templates and the tools it needs (docs/skills.md). */

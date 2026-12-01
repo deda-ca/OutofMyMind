@@ -43,6 +43,11 @@ export default {
             notFound: 'That skill no longer exists.',
             nameTaken: 'There is already a skill named “{name}”.'
         },
+        notification: {
+            noChannel: 'No notification channel is set up: add Telegram under notification.channels in the configuration.',
+            tooMany: 'Too many notifications from conversations this hour (at most {count}).',
+            notFound: 'That notification no longer exists.'
+        },
         tool: {
             notFound: 'There is no tool “{name}”. Reload the Tools screen.',
             builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.'
@@ -125,7 +130,8 @@ export default {
             maintenance: 'Maintenance',
             engine: 'Engines',
             voice: 'Voices',
-            reading: 'Read aloud'
+            reading: 'Read aloud',
+            notification: 'Notifications'
         },
         card: {
             conversation: 'What was said, and what Jarvis did about it.',
@@ -139,7 +145,8 @@ export default {
             maintenance: 'Backups, the server, and its storage.',
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
-            reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.'
+            reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
+            notification: 'What Jarvis sent to your phone, and whether you got it.'
         }
     },
     ui: {
@@ -502,6 +509,47 @@ export default {
             skillsEmpty: 'No skills yet: add them under Assistant → Skills.',
             skillsCount: '{count} skills',
             skillMissing: 'Needs {tools}, which this agent doesn’t have: it can do only part of the task.'
+        },
+        notification: {
+            intro: 'What Jarvis sent you on Telegram. Ask Jarvis in a conversation to message you, and to keep at it until you press ✓ Got it.',
+            settings: 'Settings',
+            settingsTitle: 'The notification settings in the configuration',
+            test: 'Send a test',
+            testTitle: 'Sends a test that waits for ✓ Got it, and comes once more a minute later',
+            testSent: 'Test sent: check your phone.',
+            loading: 'Loading…',
+            empty: 'No notifications yet.',
+            channels: 'Channels',
+            noChannel:
+                'No channel is set up. To add Telegram: make a bot with @BotFather, put its token in .env as JARVIS_TELEGRAM_BOT_TOKEN, and add notification.channels.telegram in the configuration with your chat id.',
+            ready: 'Ready',
+            failed: 'Failed',
+            off: 'Off',
+            stranger: '{name} (chat {chatId}) wrote to the bot at {at}: if that’s you, put {chatId} in chatId.',
+            copy: 'Copy',
+            history: 'Sent',
+            acknowledge: 'Got it',
+            cancel: 'Stop',
+            cancelTitle: 'Stop repeating it, without it being acknowledged',
+            sends: 'Sends',
+            sendOk: 'Sent',
+            sendFailed: 'Failed: {error}',
+            repeat: 'Every {every}, {times} times, until ✓ Got it',
+            once: 'Once',
+            sentCount: '{count} of {times}',
+            fromConversation: 'From a conversation',
+            fromSchedule: 'From a reminder',
+            fromTest: 'A test',
+            fromSystem: 'From Jarvis',
+            openConversation: 'Open the conversation',
+            statusSending: 'Sending',
+            statusDelivered: 'Delivered',
+            statusFailed: 'Failed',
+            statusWaiting: 'Waiting for ✓ Got it',
+            statusAcknowledged: 'Got it',
+            statusExpired: 'Never acknowledged',
+            statusCancelled: 'Stopped',
+            via: 'Acknowledged on {via} at {at}'
         },
         skill: {
             new: 'New skill',

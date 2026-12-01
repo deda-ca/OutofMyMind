@@ -16,3 +16,4 @@ export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './tool.ts';
 export * from './skill.ts';
+export * from './notification.ts';

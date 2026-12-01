@@ -146,6 +146,8 @@ export class Server {
         await this.model.dictation.start();
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
         await this.model.gateway.start();
+        // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.
+        await this.model.notification.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -184,6 +186,7 @@ export class Server {
         await this.model.dictation.stop();
         await this.closeHttpServer();
         await this.model.gateway.stop();
+        await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
         this.model.attachment.stop();

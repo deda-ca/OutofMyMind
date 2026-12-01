@@ -79,7 +79,7 @@ export interface ReplyAgents {
 
 /** What the engine responder needs from the tools: the tools and skills a reply as an agent has (docs/tools.md, docs/skills.md). */
 export interface ReplyTools {
-    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string): Promise<Toolset>;
+    toolset(agent: Pick<Agent, 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id): Promise<Toolset>;
 }
 
 /** What the engine responder needs from the files: one as the model is given it (throws `api.attachment.notFound`). */
@@ -117,7 +117,7 @@ export class EngineResponder implements ConversationResponder {
         yield { model: ref, ...tuning };
         // The tools and skills its agent has, and the lines about them in the system prompt (docs/tools.md, docs/skills.md).
         const now = new Date();
-        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now)) : null;
+        const toolset = this.tools ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id) : null;
         const system = await this.agents.systemPrompt(agent, now, toolset?.prompt() ?? '');
         // A reply stopped before its first word was never saved; one with text or tool calls, stopped or not, is part of
         // the conversation, with its calls (so the model sees what it really did). A message of the user's may be only files.

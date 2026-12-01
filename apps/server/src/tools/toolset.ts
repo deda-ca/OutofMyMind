@@ -54,6 +54,8 @@ export interface ToolsetParts {
     providers?: ToolProvider[];
     /** Fills placeholders (`{{user}}`) in a skill's text, as the system prompt's are. */
     fill?: (text: string) => string;
+    /** The conversation the reply is in, given to every tool's run. */
+    conversationId?: number;
 }
 
 /**
@@ -66,11 +68,13 @@ export class Toolset {
     private readonly byName = new Map<string, OfferedTool>();
     private readonly providers: ToolProvider[];
     private readonly fill: (text: string) => string;
+    private readonly conversationId: number | undefined;
 
     constructor(parts: ToolsetParts) {
         this.skills = parts.skills ?? [];
         this.providers = parts.providers ?? [...new Set(parts.tools.map((item) => item.provider))];
         this.fill = parts.fill ?? ((text) => text);
+        this.conversationId = parts.conversationId;
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 
@@ -162,7 +166,7 @@ export class Toolset {
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { provider, tool, result: 'The arguments must be a JSON object. Nothing was done.', isError: true };
         if (!found) return { provider, tool, ...this.loadSkill(parsed as Record<string, unknown>) };
         try {
-            const outcome = await found.tool.run(parsed as Record<string, unknown>, { signal });
+            const outcome = await found.tool.run(parsed as Record<string, unknown>, { signal, ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}) });
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {
             if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };

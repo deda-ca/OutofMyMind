@@ -16,6 +16,8 @@ export interface ToolOutcome {
 export interface ToolContext {
     /** Aborted when the reply is stopped: a long tool should stop too. */
     signal: AbortSignal;
+    /** The conversation the reply is in, when there is one: a notification sent from it says so. */
+    conversationId?: number;
 }
 
 /** One tool, as the model is offered it. */

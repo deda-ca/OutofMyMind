@@ -19,6 +19,9 @@ import { DictationModel } from './dictation.ts';
 import { GatewayModel } from './gateway.ts';
 import { SkillModel } from './skill.ts';
 import { ToolModel } from './tool.ts';
+import { NotificationModel } from './notification.ts';
+import { TelegramChannel } from '../channels/telegram.ts';
+import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -39,6 +42,7 @@ export * from './gateway.ts';
 export * from './skill.ts';
 export * from './tool.ts';
 export * from './tool-loop.ts';
+export * from './notification.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -75,6 +79,8 @@ export interface Model {
     tool: ToolModel;
     /** How to do a task: instructions, templates and the tools it needs, given to agents (docs/skills.md). */
     skill: SkillModel;
+    /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
+    notification: NotificationModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -85,6 +91,11 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Built first: the config model tells it when the config file is saved.
     const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
     const skill = new SkillModel({ logger: log('Skill'), db });
+    // The channels set up in the config file: Telegram, for now.
+    const channels: NotificationChannel[] = [];
+    const telegram = config.notification.telegram;
+    if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
+    const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
     // The tools replies may call: built in, and the plugins (the plugins folder and the config file).
     const tool = new ToolModel({
         logger: log('Tool'),
@@ -94,7 +105,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,
         file: config.file,
-        skills: () => skill.all()
+        skills: () => skill.all(),
+        notify: notification
     });
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName, builtInTools: () => tool.builtInToolNames() });
     // Every sentence is spoken through it, with the chosen model and voice.
@@ -144,6 +156,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
         gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
         tool,
-        skill
+        skill,
+        notification
     };
 }

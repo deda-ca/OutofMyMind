@@ -482,6 +482,27 @@ describe('skill', () => {
     });
 });
 
+describe('notification', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body', async () => {
+        const seen = withToken(() => json({ success: true, _id: 7 }));
+        const api = client();
+        await api.notification.list();
+        await api.notification.send({ text: 'Hello', every: '2min', times: 5 });
+        await api.notification.test();
+        await api.notification.acknowledge(7);
+        await api.notification.cancel(7);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/notification`, undefined],
+            ['POST', `${BASE}/assistant/notification`, JSON.stringify({ text: 'Hello', every: '2min', times: 5 })],
+            ['POST', `${BASE}/assistant/notification/test`, undefined],
+            ['POST', `${BASE}/assistant/notification/7/acknowledge`, undefined],
+            ['POST', `${BASE}/assistant/notification/7/cancel`, undefined]
+        ]);
+    });
+});
+
 describe('agent', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
 
