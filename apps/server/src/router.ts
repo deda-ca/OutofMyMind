@@ -109,6 +109,8 @@ export class Routes {
         // The log viewer (docs/logger.md, Log viewer): the latest records or older ones from the files, and live records.
         authed.get('/system/log', this.log.list);
         authed.get('/system/log/stream', this.log.stream);
+        // The app-wide event stream (docs/notifications.md, The Jarvis screen): one per open screen.
+        authed.get('/system/event', this.event.stream);
         // The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now".
         authed.get('/system/maintenance', this.maintenance.get);
         authed.post('/system/maintenance/backup', this.maintenance.backup);
@@ -740,6 +742,43 @@ export class Routes {
             });
             // The viewer left while the buffer was being refilled.
             if (ended) close();
+        }
+    };
+
+    /** The app-wide event stream's handler (docs/notifications.md, The Jarvis screen). */
+    private readonly event = {
+        /**
+         * GET /system/event: Server-Sent Events for one open screen. First what is still ringing or waiting (a
+         * `notification` each), then each `notification` and `schedule` as it happens. It ends when the access token
+         * expires; the screen reconnects. `429 api.event.tooMany` past MAX_SCREENS.
+         */
+        stream: async (request: Request, response: Response): Promise<void> => {
+            let ended = false;
+            const write = (name: string, data: unknown) => {
+                if (!ended) response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+            };
+            let keepalive: ReturnType<typeof setInterval> | undefined;
+            let expiry: ReturnType<typeof setTimeout> | undefined;
+            let close: (() => void) | null = null;
+            const end = () => {
+                if (ended) return;
+                ended = true;
+                close?.();
+                clearInterval(keepalive);
+                clearTimeout(expiry);
+                response.end();
+            };
+            close = this.model.event.connect((event) => {
+                const { type, ...data } = event;
+                write(type, data);
+            }, end);
+            if (!close) throw new AppError(StatusCode.TooManyRequests, 'api.event.tooMany');
+            response.writeHead(StatusCode.OK, SSE_HEADERS);
+            keepalive = setInterval(() => response.write(': keepalive\n\n'), LOG_STREAM_KEEPALIVE_MS);
+            expiry = setTimeout(end, Math.max(0, request.ctx!.expireAt.getTime() - Date.now()));
+            request.on('close', end);
+            write('ready', {});
+            for (const notification of await this.model.notification.open()) write('notification', { notification });
         }
     };
 

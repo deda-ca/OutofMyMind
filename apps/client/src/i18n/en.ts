@@ -43,6 +43,9 @@ export default {
             notFound: 'That skill no longer exists.',
             nameTaken: 'There is already a skill named “{name}”.'
         },
+        event: {
+            tooMany: 'Too many Jarvis screens are open: close some.'
+        },
         schedule: {
             notFound: 'That timer, alarm, reminder or task no longer exists.',
             notTimer: 'Only a timer can be paused, resumed or given more time.'
@@ -573,6 +576,8 @@ export default {
             history: 'Sent',
             acknowledge: 'Got it',
             stop: 'Stop',
+            close: 'Close',
+            soundBlocked: 'Click here to let this screen beep',
             snooze: 'Snooze {minutes} min',
             snoozedUntil: 'until {at}',
             cancel: 'Dismiss',

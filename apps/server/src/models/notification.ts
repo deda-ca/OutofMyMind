@@ -272,6 +272,11 @@ export class NotificationModel {
         this.toolSends.push(now);
     }
 
+    /** The notifications still open (being sent, waiting for ✓ Got it, snoozed): what a screen that opens is shown. */
+    public async open(): Promise<Notification[]> {
+        return (await this.db.assistant.notification.findAll()).filter(isOpen);
+    }
+
     /** Its notifications from one source (a schedule's), newest first. */
     public async fromSource(kind: NotificationSource['kind'], id: Id): Promise<Notification[]> {
         return (await this.db.assistant.notification.findAll()).filter((item) => item.source.kind === kind && item.source.id === id).reverse();

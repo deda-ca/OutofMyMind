@@ -147,6 +147,7 @@ export class Server {
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
         await this.model.gateway.start();
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.
+        this.model.event.start();
         await this.model.notification.start();
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
         await this.model.schedule.start();
@@ -184,6 +185,8 @@ export class Server {
     async destroy() {
         // Live log streams never end on their own: end them, or closing the HTTP server waits on them.
         this.logger.endStreams();
+        // The screens' event streams too.
+        this.model.event.stop();
         // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
         await this.model.dictation.stop();
         await this.closeHttpServer();

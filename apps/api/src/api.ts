@@ -42,6 +42,8 @@ import {
     type NotificationSend,
     type ScheduleListView,
     type ScheduleUpdate,
+    type ScreenEventHandlers,
+    type Notification,
     type SkillListView,
     type SkillUpdate,
     type ToolCallView,
@@ -256,7 +258,36 @@ export default class ApiClient {
 
     system = {
         /** The server's name, version, environment and uptime. */
-        info: (): Promise<SystemInfo> => this.fetch<SystemInfo>('GET', '/system/info')
+        info: (): Promise<SystemInfo> => this.fetch<SystemInfo>('GET', '/system/info'),
+        /**
+         * The app-wide event stream for this screen (Server-Sent Events): `ready`, then what is still ringing or waiting,
+         * then each notification and schedule change. Resolves when it ends (the access token expired, or `signal`
+         * aborted): call again to reconnect. A failed connection is thrown as an {@link ApiError}.
+         */
+        events: async (handlers: ScreenEventHandlers, signal: AbortSignal, retried = false): Promise<void> => {
+            const headers = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
+            let response: Response;
+            try {
+                response = await fetch(this.options.baseUrl + '/system/event', { headers, credentials: 'include', signal });
+            } catch {
+                if (signal.aborted) return;
+                throw new ApiError(0, 'api.error.network');
+            }
+            if (response.status === 401 && !retried) {
+                this.token = null;
+                return this.system.events(handlers, signal, true);
+            }
+            if (!response.ok || !response.body) {
+                const body = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
+                throw new ApiError(body?.statusCode ?? response.status, body?.key ?? 'api.error.network', body ?? {});
+            }
+            await readEventStream(response.body, signal, (name, data) => {
+                const json = JSON.parse(data) as Record<string, unknown>;
+                if (name === 'ready') handlers.ready?.();
+                else if (name === 'notification') handlers.notification?.(json.notification as Notification);
+                else if (name === 'schedule') handlers.schedule?.();
+            });
+        }
     };
 
     /** The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now". */

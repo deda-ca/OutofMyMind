@@ -1,0 +1,73 @@
+import type { Logger } from '../utility/index.ts';
+
+// The app-wide event stream (docs/notifications.md, The Jarvis screen): every open Jarvis screen keeps one, and is told
+// at once when something happens (a notification to show or stop, the schedules changed).
+
+/** What a screen is told: an event's name and its data (JSON). */
+export type ScreenEvent = { type: 'notification'; notification: unknown } | { type: 'schedule' };
+
+/** Sends one event to one screen. */
+export type ScreenSend = (event: ScreenEvent) => void;
+
+/** At most this many screens at once: a tab left open in many places shouldn't hold the server. */
+export const MAX_SCREENS = 20;
+
+/** What the event model receives. */
+export interface EventContext {
+    logger: Logger;
+}
+
+/**
+ * The open screens and what they are told (domain `event`, area `system`). The route opens one per screen; the screen
+ * channel and the schedules publish to all of them.
+ */
+export class EventModel {
+    private readonly logger: Logger;
+    private readonly screens = new Map<number, { send: ScreenSend; end: () => void }>();
+    private nextId = 1;
+
+    constructor(ctx: EventContext) {
+        this.logger = ctx.logger;
+    }
+
+    public start(): void {
+        this.logger.debug('Event model started.');
+    }
+
+    /** Ends every screen's stream: they never end on their own, and the server waits for open requests when it stops. */
+    public stop(): void {
+        const all = [...this.screens.values()];
+        this.screens.clear();
+        for (const screen of all) screen.end();
+    }
+
+    /** How many screens are open. */
+    public get count(): number {
+        return this.screens.size;
+    }
+
+    /** A screen opened: `send` tells it, `end` ends its stream. Returns how to close it; `null` when there are too many already. */
+    public connect(send: ScreenSend, end: () => void): (() => void) | null {
+        if (this.screens.size >= MAX_SCREENS) return null;
+        const id = this.nextId++;
+        this.screens.set(id, { send, end });
+        this.logger.debug({ screens: this.screens.size }, 'A screen connected.');
+        return () => {
+            if (this.screens.delete(id)) this.logger.debug({ screens: this.screens.size }, 'A screen disconnected.');
+        };
+    }
+
+    /** Tells every screen; a screen that fails is dropped. Returns how many were told. */
+    public publish(event: ScreenEvent): number {
+        let told = 0;
+        for (const [id, screen] of this.screens) {
+            try {
+                screen.send(event);
+                told++;
+            } catch {
+                this.screens.delete(id);
+            }
+        }
+        return told;
+    }
+}

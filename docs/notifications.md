@@ -1,6 +1,6 @@
 # Notifications and Telegram
 
-> **Status: built (2026-12-01).** This release: Jarvis sends the owner **notifications on Telegram**, and can **repeat one until the owner presses ✓ Got it**, all set up by talking to Jarvis. Reminders, alarms, schedules and tasks come next, in their own spec, built on this one. More channels and the rules between them are designed for, not built: see [Later](#later).
+> **Status: built (2026-12-01).** Jarvis sends the owner **notifications on Telegram and on every open Jarvis screen** (a pop-up; a ringing timer or alarm beeps there until stopped), and can **repeat one until the owner presses ✓ Got it**, all set up by talking to Jarvis. Timers, alarms, reminders and tasks are built on this: see [Schedules](schedules.md). More channels and the rules between them are designed for, not built: see [Later](#later).
 
 A **notification** is a short message to the owner: "Take the chicken out of the oven", "The download finished". Jarvis sends it on a **channel**; this release has one, **Telegram**. A notification can ask to be **acknowledged**: until the owner presses **✓ Got it** on it, it is sent again every few minutes.
 
@@ -104,6 +104,18 @@ With a webhook, Telegram calls Jarvis instead (`setWebhook`), so no request is h
 - **Only the owner.** Jarvis sends only to `chatId`, and nothing a model writes can change that: the tool has no "to". Telegram's user ids can't be faked, so a press from the owner's chat is the owner.
 - The token is in every Bot API address, so it never goes into a log line, an error message or an API answer. Errors from `fetch` are rewritten without the URL.
 
+## The Jarvis screen
+
+The second channel, `screen` (`channels/screen.ts`), on unless `notification.channels.screen.enabled` is false. Every channel is sent on together, so a notification goes to Telegram **and** pops up on every open Jarvis screen.
+
+- **The event stream.** Every signed-in Jarvis tab keeps one Server-Sent Events stream open, `GET /api/v1/system/event` (`EventModel`, at most 20 screens). It starts with `ready`, then each notification still ringing or waiting (so a tablet opened after an alarm went off shows it), then each `notification` and `schedule` change as it happens. It ends when the access token expires and the screen reconnects (after 1 s, longer after failures). The Notifications and Schedules screens reload when it says so.
+- **A send** publishes the notification to the open screens; with none open it fails ("No Jarvis screen is open"), which the other channels make up for. Each repeat is published again; acknowledging, snoozing or stopping it (on any screen or channel) publishes it once more, ended, and every screen takes it down.
+- **On the screen** (`AlertStack.vue`, `alerts.ts`):
+    - A **ringing** one (a timer, an alarm) covers the middle of the screen, the bell shaking, with **⏹ Stop** and **💤 Snooze**, and **beeps without a break** (four short beeps, a pause) until it is stopped or snoozed here or anywhere else.
+    - Any other notification pops up in the corner with a two-note chime (again at each repeat): **✓ Got it** and **Snooze** when it waits for one, **✕** to close a one-off on this screen.
+    - The menu's Notifications item shows how many are waiting.
+- **Sound** is made with Web Audio (no sound files, nothing from elsewhere). Browsers keep a page silent until it is clicked or typed in: until then a ringing pop-up shows "Click here to let this screen beep"; any click on the page turns sound on for as long as it stays open.
+
 ## Settings
 
 In `config.jsonc`, section `notification`. **`channels` is where a channel is added**: each key there is one, so the file shows what Jarvis can reach the owner on, and the config editor lists the ones it knows (just `telegram`, for now) with their fields.
@@ -166,7 +178,7 @@ A built-in provider, **🔔 Notify** (`notify`). This is how notifications are u
 - **Test**: sends a test that repeats twice a minute apart, so the button can be tried.
 - **The list**, newest first. A row opens its details below it: where it came from (a link to the conversation), how it repeats, and every send. Waiting ones have **Got it** and **Stop**.
 - **Settings** opens the config editor at `notification`.
-- While open, the screen reloads its list every 10 seconds. An app-wide event stream (wanted for alarms on screens) will replace that.
+- It reloads when the event stream says a notification changed (and every 10 seconds, in case the stream was down).
 
 ## Code
 
@@ -210,13 +222,13 @@ In order, each step tested before the next:
 
 Designed for, built when needed:
 
-- **Next: the Jarvis screen** (important): notifications pop up on every open Jarvis screen, are spoken, and ringing ones (timers, alarms) beep until stopped. See [Schedules → Later](schedules.md#later).
+- **Speaking** a notification on the screen in Jarvis's voice, and stopping or snoozing by voice ("stop", "snooze").
+- **Missed while no screen was open**: a one-off shown when a screen next opens ("while you were away").
 - **More channels**: the phone app (push), SMS, email. Each is a class with the channel interface, and a key under `notification.channels`.
 - **Rules between channels**: a notification or a reminder names a **route**, a list of steps, each a list of channels sent together (`[["telegram", "screen"]]`), the next step tried when one fails (`[["push"], ["sms"]]`); **escalation** to the next step when nobody acknowledges; **quiet hours**.
 - **The webhook** for Telegram, when Jarvis is reachable from outside ([above](#webhook-later)).
 - **Chatting over Telegram** (v1's channel): text and voice notes into the active conversation, replies as text and voice, files into the workspace.
 - **Acknowledging by reply** ("ok") as well as the button, once Telegram messages are read as chat.
-- **A badge** on the menu item with how many are waiting, once an app-wide event stream can keep it current.
 
 ## Tests
 

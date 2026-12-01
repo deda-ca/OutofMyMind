@@ -21,6 +21,8 @@ import { SkillModel } from './skill.ts';
 import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
+import { EventModel } from './event.ts';
+import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
@@ -45,6 +47,7 @@ export * from './tool.ts';
 export * from './tool-loop.ts';
 export * from './notification.ts';
 export * from './schedule.ts';
+export * from './event.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -85,6 +88,8 @@ export interface Model {
     notification: NotificationModel;
     /** Timers, alarms, reminders and tasks (docs/schedules.md). */
     schedule: ScheduleModel;
+    /** The open Jarvis screens and what they are told (the app-wide event stream). */
+    event: EventModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -95,8 +100,10 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Built first: the config model tells it when the config file is saved.
     const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
     const skill = new SkillModel({ logger: log('Skill'), db });
-    // The channels set up in the config file: Telegram, for now.
+    // The channels set up in the config file, sent on together: the Jarvis screens, and Telegram.
+    const event = new EventModel({ logger: log('Event') });
     const channels: NotificationChannel[] = [];
+    if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
     const telegram = config.notification.telegram;
     if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
     const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
@@ -136,7 +143,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         attachments: attachment
     });
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
-    const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule });
+    const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
     return {
         system,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
@@ -167,6 +174,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         tool,
         skill,
         notification,
-        schedule
+        schedule,
+        event
     };
 }

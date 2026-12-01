@@ -51,7 +51,7 @@ export class NotifyProvider extends BuiltInProvider {
                 name: 'send',
                 effect: 'write',
                 external: true,
-                description: 'Sends the user a notification on their phone (Telegram) now. Only to them: there is no other recipient.',
+                description: 'Sends the user a notification now: on their phone (Telegram) and on any open Jarvis screen. Only to them: there is no other recipient.',
                 args: z.object({
                     text: z.string().max(NOTIFICATION_TEXT_MAX).describe('The message, plain text, as you’d say it.'),
                     title: z.string().max(NOTIFICATION_TITLE_MAX).optional().describe('A few words shown bold above it, e.g. "Reminder".'),
@@ -143,14 +143,23 @@ function minutes(ms: number): string {
 
 /** What the model is told after a send. */
 function describeSend(notification: Notification): string {
-    const last = notification.sends.at(-1);
-    if (!last?.ok) {
-        const why = last?.error ?? 'it could not be sent';
+    // Right after `send`, every send is the first one: one per channel.
+    const ok = notification.sends.filter((send) => send.ok).map((send) => CHANNEL_NAMES[send.channel] ?? send.channel);
+    if (ok.length === 0) {
+        const why =
+            notification.sends
+                .map((send) => send.error)
+                .filter(Boolean)
+                .join('; ') || 'it could not be sent';
         return notification.repeat ? `Not delivered yet (${why}); it will be tried again in ${minutes(notification.repeat.every)}. Id ${notification._id}.` : `Not sent: ${why}`;
     }
-    if (!notification.repeat) return `Sent on Telegram (id ${notification._id}).`;
-    return `Sent on Telegram (id ${notification._id}); it repeats every ${minutes(notification.repeat.every)}, ${notification.repeat.times} times in all, until the user presses ✓ Got it.`;
+    const where = `Sent ${ok.length > 1 ? `on ${ok.slice(0, -1).join(', ')} and ${ok.at(-1)}` : `on ${ok[0]}`} (id ${notification._id})`;
+    if (!notification.repeat) return `${where}.`;
+    return `${where}; it repeats every ${minutes(notification.repeat.every)}, ${notification.repeat.times} times in all, until the user presses ✓ Got it.`;
 }
+
+/** How a channel is named to the model. */
+const CHANNEL_NAMES: Record<string, string> = { telegram: 'Telegram', screen: 'the Jarvis screen' };
 
 function describeItem(notification: Notification): string {
     const sent = notification.sends.filter((send) => send.ok).length;

@@ -1,4 +1,5 @@
 import type { TranslationKey } from '../i18n/index.ts';
+import { waitingCount } from '../alerts.ts';
 import type { Ref } from 'vue';
 import { ICONS } from '../icons.ts';
 
@@ -38,7 +39,7 @@ export const SECTIONS: AppSection[] = [
         { domain: 'conversation', label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
         { domain: 'reading', label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' },
         { domain: 'schedule', label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
-        { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification' },
+        { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount },
         { domain: 'device', label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' }
     ]),
     section('ai', 'menu.area.ai', [

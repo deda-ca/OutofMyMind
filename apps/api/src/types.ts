@@ -337,6 +337,16 @@ export interface LogStreamHandlers {
     record(record: LogStreamRecord, seq: number | null): void;
 }
 
+/** What an open screen is told on the app-wide event stream (docs/notifications.md, The Jarvis screen). */
+export interface ScreenEventHandlers {
+    /** Connected: what is still ringing or waiting follows as `notification`s. */
+    ready?(): void;
+    /** A notification to show, or one that changed (stopped, snoozed, sent again). */
+    notification?(notification: Notification): void;
+    /** The timers, alarms, reminders or tasks changed. */
+    schedule?(): void;
+}
+
 /** The body of an error response, as the server sends it. */
 export interface ApiErrorBody {
     statusCode: number;

@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Id, Schedule, ScheduleListView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
+import { onScreenEvent } from '../../alerts.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
@@ -24,6 +25,7 @@ const now = ref(Date.now());
 const open = ref(new Set<Id>());
 let reload: ReturnType<typeof setInterval> | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
+const offs: (() => void)[] = [];
 
 async function load(): Promise<void> {
     try {
@@ -38,8 +40,14 @@ onMounted(() => {
     void load();
     reload = setInterval(() => void load(), RELOAD_MS);
     ticker = setInterval(() => (now.value = Date.now()), 1000);
+    // Told by the event stream: a schedule set in a conversation, gone off, stopped or snoozed shows at once.
+    offs.push(
+        onScreenEvent('schedule', () => void load()),
+        onScreenEvent('notification', () => void load())
+    );
 });
 onUnmounted(() => {
+    for (const off of offs) off();
     if (reload) clearInterval(reload);
     if (ticker) clearInterval(ticker);
 });

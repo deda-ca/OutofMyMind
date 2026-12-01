@@ -202,8 +202,13 @@
     // Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md).
     // Applies at the next start.
     "notification": {
-        // The channels notifications go out on: each key is one added. For now, Telegram.
+        // The channels notifications go out on, together: the Jarvis screens (on by default) and Telegram (once added).
         "channels": {
+            // The Jarvis screens: on unless turned off.
+            "screen": {
+                // Pop notifications up on open Jarvis screens; timers and alarms beep there until stopped.
+                "enabled": true
+            }
             // Telegram: notifications to your phone, with a ✓ Got it button: { "botToken":
             // "${JARVIS_TELEGRAM_BOT_TOKEN}" (from @BotFather, in .env), "chatId": "<your chat with the bot>",
             // "enabled": true }. Leave it out for none.

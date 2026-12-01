@@ -53,6 +53,8 @@ export interface ScheduleContext {
     tasks: TaskRunner | null;
     /** How timers and alarms ring, and the default Snooze (ms). */
     settings: { ring: { every: number; times: number }; snooze: number };
+    /** Called when the schedules change (set, changed, gone off, deleted): the open screens are told. */
+    onChange?: () => void;
     now?: () => Date;
 }
 
@@ -69,6 +71,7 @@ export class ScheduleModel {
     private readonly tasks: TaskRunner | null;
     private readonly settings: ScheduleContext['settings'];
     private readonly now: () => Date;
+    private readonly onChange: () => void;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private stopped = true;
     /** The schedules going off now, so the clock doesn't fire one twice. */
@@ -86,6 +89,7 @@ export class ScheduleModel {
         this.tasks = ctx.tasks;
         this.settings = ctx.settings;
         this.now = ctx.now ?? (() => new Date());
+        this.onChange = ctx.onChange ?? (() => undefined);
     }
 
     /** Starts the clock: anything missed while Jarvis was off goes off now (or is skipped, by the rules above). */
@@ -246,6 +250,7 @@ export class ScheduleModel {
 
     /** Fires what is due, removes old done one-offs, and sleeps until the next. One at a time. */
     private tick(): Promise<void> {
+        this.onChange();
         this.ticking = this.ticking.then(() => this.tickOnce()).catch((error: unknown) => this.logger.error({ err: error }, 'The schedule clock failed.'));
         return this.ticking;
     }
@@ -330,6 +335,7 @@ export class ScheduleModel {
         }
         const current = await this.db.assistant.schedule.findOne(schedule._id);
         if (current) await this.db.assistant.schedule.replaceOne({ ...current, last, conversationId });
+        this.onChange();
         this.logger.info({ scheduleId: schedule._id, kind: schedule.kind, result: last.result }, 'Schedule went off.');
     }
 

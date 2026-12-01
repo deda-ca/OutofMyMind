@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Id, Notification, NotificationListView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
+import { onScreenEvent } from '../../alerts.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
@@ -22,6 +23,7 @@ const note = ref('');
 const busy = ref(false);
 const open = ref(new Set<Id>());
 let timer: ReturnType<typeof setInterval> | null = null;
+let off: (() => void) | null = null;
 
 async function load(): Promise<void> {
     try {
@@ -35,9 +37,12 @@ async function load(): Promise<void> {
 onMounted(() => {
     void load();
     timer = setInterval(() => void load(), RELOAD_MS);
+    // Told by the event stream: shown at once.
+    off = onScreenEvent('notification', () => void load());
 });
 onUnmounted(() => {
     if (timer) clearInterval(timer);
+    off?.();
 });
 
 /** Runs an action, then reloads; its error is shown. */

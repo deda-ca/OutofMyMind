@@ -36,6 +36,7 @@ export type {
     ScheduleKind,
     ScheduleListView,
     ScheduleUpdate,
+    ScreenEventHandlers,
     ToolCallRecord,
     ToolCallView,
     ToolEffect,

@@ -25,7 +25,7 @@ async function signedIn(settings: Record<string, unknown> = {}): Promise<{ t: Te
 
 describe('Notification routes', () => {
     it('lists none, with no channel, and refuses to send or test without one', async () => {
-        const { t, jwt } = await signedIn();
+        const { t, jwt } = await signedIn({ notification: { channels: { screen: { enabled: false } } } });
         const headers = { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' };
         const list = (await (await fetch(`${t.url}/assistant/notification`, { headers })).json()) as NotificationListView;
         expect(list).toEqual({ notifications: [], waiting: 0, channels: [] });
@@ -47,9 +47,9 @@ describe('Notification routes', () => {
 
     it('shows a Telegram channel set up in the config file', async () => {
         const { t, jwt } = await signedIn({ notification: { channels: { telegram: { enabled: false, botToken: 'x:y', chatId: 123 } } } });
-        // Turned off: not started, so there is no channel.
+        // Turned off: not started, so only the screens (on by default) are a channel.
         const list = (await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView;
-        expect(list.channels).toEqual([]);
+        expect(list.channels.map((channel) => [channel.id, channel.target])).toEqual([['screen', '0 open']]);
         expect(t.server.config.notification.telegram).toMatchObject({ chatId: '123', enabled: false });
     });
 });

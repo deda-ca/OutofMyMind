@@ -243,6 +243,11 @@ const NotificationSettingsSchema = z
     .object({
         channels: z
             .object({
+                screen: z
+                    .object({ enabled: Bool.default(true).meta({ description: 'Pop notifications up on open Jarvis screens; timers and alarms beep there until stopped.' }) })
+                    .strict()
+                    .prefault({})
+                    .meta({ description: 'The Jarvis screens: on unless turned off.' }),
                 telegram: TelegramSchema.optional().meta({
                     kind: 'json',
                     description:
@@ -252,7 +257,7 @@ const NotificationSettingsSchema = z
             })
             .strict()
             .prefault({})
-            .meta({ description: 'The channels notifications go out on: each key is one added. For now, Telegram.' }),
+            .meta({ description: 'The channels notifications go out on, together: the Jarvis screens (on by default) and Telegram (once added).' }),
         repeat: z
             .object({
                 every: duration('5min').meta({ description: 'How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).' }),
@@ -742,6 +747,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
         /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
         notification: Object.freeze({
+            screen: Object.freeze({ ...e.notification.channels.screen }),
             telegram: e.notification.channels.telegram ? Object.freeze({ ...e.notification.channels.telegram }) : null,
             repeat: Object.freeze({ ...e.notification.repeat })
         }),

@@ -216,6 +216,17 @@ describe('log', () => {
         ]);
     });
 
+    it('reads the screen’s event stream: ready, notifications and schedule changes', async () => {
+        const notification = { _id: 4, status: 'waiting', ring: true };
+        const seen = withToken(() => events(`event: ready\ndata: {}\n\nevent: notification\ndata: ${JSON.stringify({ notification })}\n\nevent: schedule\ndata: {}\n\n`));
+        const handlers = { ready: vi.fn(), notification: vi.fn(), schedule: vi.fn() };
+        await client().system.events(handlers, new AbortController().signal);
+        expect(seen[1]!.url).toBe(`${BASE}/system/event`);
+        expect(handlers.ready).toHaveBeenCalledOnce();
+        expect(handlers.notification).toHaveBeenCalledWith(notification);
+        expect(handlers.schedule).toHaveBeenCalledOnce();
+    });
+
     it('throws the server error when the stream is refused', async () => {
         withToken(() => json({ statusCode: 429, key: 'api.log.streamBusy' }, 429));
         await expect(client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, new AbortController().signal)).rejects.toMatchObject({
