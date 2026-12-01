@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import type {
     Agent,
     ApiClient,
+    Attachment,
     Conversation,
     ConversationMessage,
     ConversationSummary,
@@ -91,6 +92,8 @@ export interface SendResult {
 export interface SendOptions {
     /** A new conversation was saved with this message: called as soon as its id is known, so the page can show it in the URL. */
     onCreated?(id: Id): void;
+    /** The files sent with it, already kept on the server (docs/attachments.md). */
+    attachments?: Attachment[];
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -427,11 +430,19 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
      */
     async function send(text: string, options: SendOptions = {}): Promise<SendResult> {
         const trimmed = text.trim();
-        if (!trimmed || state.sending) return { sent: false };
+        const attachments = options.attachments ?? [];
+        if ((!trimmed && !attachments.length) || state.sending) return { sent: false };
         const token = openToken;
         const mine = ++replyToken;
         stopReplay();
-        const pending: ShownMessage = { _id: pendingId--, role: 'user', text: trimmed, createdAt: new Date().toISOString(), pending: true };
+        const pending: ShownMessage = {
+            _id: pendingId--,
+            role: 'user',
+            text: trimmed,
+            createdAt: new Date().toISOString(),
+            pending: true,
+            ...(attachments.length ? { attachments } : {})
+        };
         state.sending = true;
         state.streaming = '';
         state.error = '';
@@ -468,9 +479,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const model = state.newModel;
             const agent = state.newAgent;
             const speak = speaking() ? { speak: true } : {};
+            const files = attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {};
             const end = conversation
-                ? await api.send(conversation._id, { text: trimmed, ...speak }, handlers)
-                : await api.create({ text: trimmed, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...speak }, handlers);
+                ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)
+                : await api.create({ text: trimmed, ...files, ...(model ? { model } : {}), ...(agent !== null ? { agent } : {}), ...speak }, handlers);
             void loadList();
             // Another conversation was opened meanwhile: this one's reply isn't on screen.
             if (token === openToken) ended(end);

@@ -181,6 +181,28 @@ describe('conversation store', () => {
         expect(store.state.streaming).toBe('');
     });
 
+    it('sends the files with the message, which may have no text', async () => {
+        const file = { _id: 8, name: 'notes.md', type: 'text/markdown', size: 6, kind: 'text' as const, createdAt: at(0) };
+        const shown: unknown[] = [];
+        const sendApi = fakeApi({
+            send: vi.fn(async (id, { text }, handlers) => {
+                shown.push(store.state.messages[0]);
+                return replied(handlers, message(61, 'user', text), id, ['ok'], { message: message(62, 'assistant', 'ok') });
+            })
+        });
+        const store = createConversationStore(sendApi);
+        expect(await store.send('   ')).toEqual({ sent: false });
+        await store.open(9);
+        expect(await store.send('  ', { attachments: [file] })).toEqual({ sent: true, createdId: undefined });
+        expect(shown).toEqual([expect.objectContaining({ text: '', pending: true, attachments: [file] })]);
+        expect(sendApi.send).toHaveBeenCalledWith(9, { text: '', attachments: [8] }, expect.anything());
+        expect(store.state.messages.map((m) => m._id)).toEqual([61, 62]);
+        const api = fakeApi();
+        const other = createConversationStore(api);
+        await other.send('Read this', { attachments: [file] });
+        expect(api.create).toHaveBeenCalledWith({ text: 'Read this', attachments: [8] }, expect.anything());
+    });
+
     it('takes back a message that was not saved, and shows why', async () => {
         const api = fakeApi({ create: vi.fn(async () => Promise.reject(new ApiError(0, 'api.error.network'))) });
         const store = createConversationStore(api);

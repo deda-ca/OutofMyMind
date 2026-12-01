@@ -12,3 +12,4 @@ export * from './engine.ts';
 export * from './audio.ts';
 export * from './voice.ts';
 export * from './reading.ts';
+export * from './attachment.ts';

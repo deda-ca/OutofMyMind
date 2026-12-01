@@ -2,6 +2,7 @@ import z from 'zod';
 import { IdSchema, IsoDate, type Id } from './common.ts';
 import { ModelRefSchema } from './engine.ts';
 import { ReplyAgentSchema } from './agent.ts';
+import { AttachmentSchema, MESSAGE_ATTACHMENTS_MAX } from './attachment.ts';
 
 // A conversation with Jarvis (docs/conversations.md). Each is kept in its own file, `<data>/conversations/<id>.json`,
 // through these schemas: dates are `Date`s in memory and ISO strings in the file.
@@ -54,7 +55,9 @@ export const ConversationMessageSchema = z.object({
     /** A reply cut short: stopped by the user, or the model failed part-way. */
     stopped: z.boolean().optional(),
     /** A reply: its timing and token counts. */
-    stats: ReplyStatsSchema.optional()
+    stats: ReplyStatsSchema.optional(),
+    /** The user's: the files sent with it (docs/attachments.md), as they were then. */
+    attachments: z.array(AttachmentSchema).max(MESSAGE_ATTACHMENTS_MAX).optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -101,7 +104,9 @@ export interface ConversationChange {
 
 /** The summary of a conversation, for the list. */
 export function summarizeConversation(conversation: Conversation): ConversationSummary {
-    const first = conversation.messages.find((message) => message.role === 'user')?.text ?? '';
+    const message = conversation.messages.find((item) => item.role === 'user');
+    // Only files: their names.
+    const first = message?.text || (message?.attachments ?? []).map((attachment) => attachment.name).join(', ');
     const flat = first.replace(/\s+/g, ' ').trim();
     return {
         _id: conversation._id,
@@ -116,8 +121,15 @@ export function summarizeConversation(conversation: Conversation): ConversationS
 
 // Request bodies.
 
-/** Sending to a conversation: the message, and whether to speak the reply. */
-export const ConversationMessageCreateSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX), speak: z.boolean().optional() });
+/**
+ * Sending to a conversation: the message, the files that go with it (uploaded first, by id), and whether to speak the
+ * reply. The text may be empty when there are files (the model checks: `api.conversation.emptyMessage`).
+ */
+export const ConversationMessageCreateSchema = z.object({
+    text: z.string().trim().max(MESSAGE_MAX),
+    attachments: z.array(IdSchema).max(MESSAGE_ATTACHMENTS_MAX).optional(),
+    speak: z.boolean().optional()
+});
 
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
 

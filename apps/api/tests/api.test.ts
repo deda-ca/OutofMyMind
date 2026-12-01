@@ -546,3 +546,40 @@ describe('reading', () => {
         ]);
     });
 });
+
+describe('attachment', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+    const file = { _id: 4, name: 'notes 1.md', type: 'text/markdown', size: 6, kind: 'text', createdAt: '2026-11-30T12:00:00.000Z' };
+
+    it('sends the file as it is, with its type and name', async () => {
+        const bodies: unknown[] = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+                if (String(input).endsWith('/auth/refresh')) return json({ success: true, jwt: jwt(10 * 60_000) });
+                bodies.push({ url: String(input), method: init.method, type: new Headers(init.headers).get('content-type'), body: init.body });
+                return json({ success: true, attachment: file }, 201);
+            })
+        );
+        const blob = new Blob(['# Plan'], { type: 'text/markdown' });
+        expect(await client().attachment.add(blob, 'notes 1.md')).toEqual(file);
+        expect(bodies).toEqual([{ url: `${BASE}/assistant/attachment?name=notes%201.md`, method: 'POST', type: 'text/markdown', body: blob }]);
+        await client().attachment.add(new Blob([new Uint8Array([1])]), 'a.bin');
+        expect((bodies[1] as { type: string }).type).toBe('application/octet-stream');
+    });
+
+    it('reads, downloads and deletes a file, and throws a refused one as its key', async () => {
+        const seen = withToken((call) => (call.url.endsWith('/content') ? new Response(new Uint8Array([1, 2])) : call.method === 'DELETE' ? json({ success: true }) : json(file)));
+        const api = client();
+        expect(await api.attachment.get(4)).toEqual(file);
+        expect(new Uint8Array(await api.attachment.content(4))).toEqual(new Uint8Array([1, 2]));
+        await api.attachment.delete(4);
+        expect(seen.slice(1).map((call) => [call.method, call.url])).toEqual([
+            ['GET', `${BASE}/assistant/attachment/4`],
+            ['GET', `${BASE}/assistant/attachment/4/content`],
+            ['DELETE', `${BASE}/assistant/attachment/4`]
+        ]);
+        withToken(() => json({ statusCode: 413, key: 'api.attachment.tooLarge', params: { size: '20' } }, 413));
+        await expect(client().attachment.add(new Blob(['x']), 'big.bin')).rejects.toMatchObject({ statusCode: 413, key: 'api.attachment.tooLarge' });
+    });
+});

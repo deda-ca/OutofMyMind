@@ -230,6 +230,16 @@ describe('/assistant/conversation', () => {
         expect(((await (await call(`/${_id}`)).json()) as { messages: unknown[] }).messages).toHaveLength(1);
     });
 
+    it('says a reply was cut off when the stream ends before it does (the model crashed), and keeps what was written', async () => {
+        await setup({ engine: ['--cut', '--reply', 'Hello there.'] });
+        const created = await events(await call('', { method: 'POST', body: { text: 'Hello' } }));
+        expect(deltas(created).join('')).toBe('Hello there.');
+        expect(created.at(-1)).toEqual({
+            event: 'error',
+            data: expect.objectContaining({ statusCode: 502, key: 'api.engine.replyCut', params: { name: 'Fake' }, message: expect.objectContaining({ text: 'Hello there.', stopped: true }) })
+        });
+    });
+
     it("passes on the engine's refusal", async () => {
         await setup();
         const created = await events(await call('', { method: 'POST', body: { text: 'Hello', model: 'fake/missing' } }));
@@ -286,14 +296,100 @@ describe('/assistant/conversation', () => {
 
     it('refuses an empty or too long message, a bad model, and a bad id', async () => {
         await setup({ engine: false });
-        for (const body of [{ text: '' }, { text: '   ' }, { text: 'x'.repeat(32_001) }, { text: 'hi', model: 'no-slash' }]) {
+        // No text and no files: refused by the model, with its own message.
+        for (const body of [{ text: '' }, { text: '   ' }, { text: '', attachments: [] }]) {
+            const response = await call('', { method: 'POST', body });
+            expect(response.status).toBe(422);
+            expect(((await response.json()) as { key: string }).key).toBe('api.conversation.emptyMessage');
+        }
+        for (const body of [{ text: 'x'.repeat(32_001) }, { text: 'hi', model: 'no-slash' }, { text: 'hi', attachments: Array.from({ length: 11 }, (_, i) => i + 1) }]) {
             const response = await call('', { method: 'POST', body });
             expect(response.status).toBe(400);
             expect(((await response.json()) as { key: string }).key).toBe('api.error.validation');
         }
+        // A file that isn't kept.
+        const missing = await call('', { method: 'POST', body: { text: 'hi', attachments: [123] } });
+        expect(missing.status).toBe(404);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.attachment.notFound');
         expect((await call('/abc')).status).toBe(400);
         expect((await call('/1', { method: 'PUT', body: { title: 'x'.repeat(121) } })).status).toBe(400);
         expect((await call('/1', { method: 'PUT', body: { model: 'Bad Engine/x' } })).status).toBe(400);
         expect((await call('')).status).toBe(200);
+    });
+});
+
+describe('/assistant/attachment', () => {
+    const upload = (name: string, body: Uint8Array | string, type = 'application/octet-stream', token = true) =>
+        fetch(`${t.url}/assistant/attachment?name=${encodeURIComponent(name)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': type, ...(token ? { authorization: `Bearer ${jwt}` } : {}) },
+            body
+        });
+    const file = (path: string, method = 'GET') => fetch(`${t.url}/assistant/attachment${path}`, { method, headers: { authorization: `Bearer ${jwt}` } });
+    const added = async (response: Response) => {
+        expect(response.status).toBe(201);
+        return ((await response.json()) as { attachment: { _id: number; name: string; kind: string; type: string; size: number } }).attachment;
+    };
+    /** The reply's text: the fake engine's `--reply-last` gives back the last message's content, as JSON. */
+    const replied = (list: Event[]) => JSON.parse(deltas(list).join('')) as unknown;
+
+    it('needs the access token', async () => {
+        await setup({ engine: false });
+        expect((await upload('a.txt', 'a', 'text/plain', false)).status).toBe(401);
+        for (const [path, method] of [
+            ['/1', 'GET'],
+            ['/1/content', 'GET'],
+            ['/1', 'DELETE']
+        ] as const) {
+            expect((await fetch(`${t.url}/assistant/attachment${path}`, { method })).status).toBe(401);
+        }
+    });
+
+    it('keeps a file, sends it to the model with the message, and deletes it with its conversation', async () => {
+        await setup({ engine: ['--reply-last'] });
+        const notes = await added(await upload('notes.md', '# Plan\nShip it.', 'text/markdown'));
+        expect(notes).toMatchObject({ name: 'notes.md', kind: 'text', type: 'text/markdown', size: 15 });
+        expect(await (await file(`/${notes._id}`)).json()).toMatchObject({ _id: notes._id, name: 'notes.md' });
+        const download = await file(`/${notes._id}/content`);
+        expect(download.headers.get('content-disposition')).toBe('attachment; filename=notes.md');
+        expect(download.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(await download.text()).toBe('# Plan\nShip it.');
+
+        const created = await events(await call('', { method: 'POST', body: { text: 'Summarize.', attachments: [notes._id] } }));
+        const saved = created.find((item) => item.event === 'message')!.data;
+        expect(saved.message).toMatchObject({ role: 'user', text: 'Summarize.', attachments: [{ _id: notes._id, name: 'notes.md', kind: 'text' }] });
+        expect(replied(created)).toBe(`<file id="${notes._id}" name="notes.md" type="text/markdown" size="15 bytes">\n# Plan\nShip it.\n</file>\n\nSummarize.`);
+
+        // Only an image: the text is the file's note, and the image goes as an image part.
+        const id = saved.conversationId as number;
+        const png = await added(await upload('photo.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])));
+        expect(png).toMatchObject({ kind: 'image', type: 'image/png' });
+        const sent = await events(await call(`/${id}/message`, { method: 'POST', body: { text: '', attachments: [png._id] } }));
+        expect(replied(sent)).toEqual([
+            { type: 'text', text: `<file id="${png._id}" name="photo.png" type="image/png" size="9 bytes">\n[An image: it is sent with this message.]\n</file>` },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgoA' } }
+        ]);
+        const list = (await (await call('')).json()) as { preview: string }[];
+        expect(list[0]!.preview).toBe('Summarize.');
+
+        expect((await call(`/${id}`, { method: 'DELETE' })).status).toBe(200);
+        for (const attachment of [notes, png]) expect((await file(`/${attachment._id}`)).status).toBe(404);
+    });
+
+    it('refuses an empty or too large file, and deletes one not sent', async () => {
+        await setup({ engine: false });
+        const empty = await upload('a.txt', '');
+        expect(empty.status).toBe(422);
+        expect(((await empty.json()) as { key: string }).key).toBe('api.attachment.empty');
+        const large = await upload('big.bin', new Uint8Array(20 * 1024 * 1024 + 1));
+        expect(large.status).toBe(413);
+        expect(((await large.json()) as { key: string }).key).toBe('api.attachment.tooLarge');
+        expect((await upload('', 'a')).status).toBe(400);
+
+        const kept = await added(await upload('a.zip', new Uint8Array([0x50, 0x4b, 3, 4, 0])));
+        expect(kept.kind).toBe('other');
+        expect((await file(`/${kept._id}`, 'DELETE')).status).toBe(200);
+        expect((await file(`/${kept._id}`)).status).toBe(404);
+        expect((await file('/abc')).status).toBe(400);
     });
 });

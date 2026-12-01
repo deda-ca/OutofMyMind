@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
-import type { Id } from '@jarvis/api';
+import type { Attachment, Id } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
+import AttachmentChip from './AttachmentChip.vue';
+import AttachmentImage from './AttachmentImage.vue';
+import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
 import { t } from '../../i18n/index.ts';
@@ -21,8 +24,10 @@ const props = defineProps<{
     reader: ReadAloud;
     /** The reply being written, to the reader. */
     liveKey: ReadKey;
+    /** The images messages carry, fetched once for their thumbnails. */
+    images: ImageCache;
 }>();
-const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: [] }>();
+const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: []; saveFile: [attachment: Attachment] }>();
 
 /** The reply being said: its play button is a stop button. */
 const readingId = computed(() => props.reader.key.value);
@@ -33,6 +38,15 @@ const scroller = useTemplateRef<HTMLDivElement>('scroller');
 const following = ref(true);
 
 const dividers = computed(() => timeDividers(state.value.messages));
+
+/** A message's images, shown as thumbnails; its other files, as chips. */
+function imagesOf(message: ShownMessage): Attachment[] {
+    return (message.attachments ?? []).filter((attachment) => attachment.kind === 'image');
+}
+
+function filesOf(message: ShownMessage): Attachment[] {
+    return (message.attachments ?? []).filter((attachment) => attachment.kind !== 'image');
+}
 
 function onScroll(): void {
     const element = scroller.value;
@@ -88,7 +102,24 @@ function statsTitle(message: ShownMessage): string {
                         :title="message.pending ? t('assistant.conversation.sending') : time(message.createdAt)"
                     >
                         <span class="visually-hidden">{{ t('assistant.conversation.you') }}:</span>
-                        <MarkdownText :text="message.text" />
+                        <ul v-if="imagesOf(message).length" class="list-unstyled d-flex flex-wrap gap-2 mb-1" :aria-label="t('assistant.attachment.imagesLabel')">
+                            <li v-for="attachment in imagesOf(message)" :key="attachment._id">
+                                <AttachmentImage :attachment="attachment" :images="images" />
+                            </li>
+                        </ul>
+                        <ul v-if="filesOf(message).length" class="list-unstyled d-flex flex-wrap gap-1 mb-1" :aria-label="t('assistant.attachment.listLabel')">
+                            <li v-for="attachment in filesOf(message)" :key="attachment._id" class="min-w-0">
+                                <AttachmentChip
+                                    :name="attachment.name"
+                                    :size="attachment.size"
+                                    :kind="attachment.kind"
+                                    :pages="attachment.pages"
+                                    :openable="!message.pending"
+                                    @open="emit('saveFile', attachment)"
+                                />
+                            </li>
+                        </ul>
+                        <MarkdownText v-if="message.text" :text="message.text" />
                     </div>
                 </div>
                 <div v-else class="mb-3">

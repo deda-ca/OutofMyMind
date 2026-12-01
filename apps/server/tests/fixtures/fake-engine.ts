@@ -13,6 +13,8 @@
 //   --no-timings          the last chunk has `usage` but not llama.cpp's `timings`
 //   --ctx <n>             the context size /props reports (default 8192)
 //   --reply-system        replies with the system message it was sent ("(no system message)" without one)
+//   --cut                 ends the stream after the words, with no finish and no [DONE], as a crashed model does
+//   --reply-last          replies with the last message's content, as JSON (to see files and images as sent)
 // Speech (`POST /v1/audio/speech`): a WAV of 16-bit PCM at 24 kHz, one sample per character of `input`, each the
 // input's length. It prints `speech <voice>: <input>`.
 //   --need-voice          refuses a request with no `voice`, as Qwen3-TTS Base does
@@ -57,7 +59,7 @@ const contextSize = Number(option('ctx', '8192'));
 async function chat(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     let raw = '';
     for await (const chunk of request) raw += String(chunk);
-    const body = JSON.parse(raw) as { model: string; messages: { role: string; content: string }[]; stream?: boolean };
+    const body = JSON.parse(raw) as { model: string; messages: { role: string; content: unknown }[]; stream?: boolean };
     console.log(`chat ${body.model}: ${body.messages.length} messages`);
     if (body.model === 'missing') {
         response.writeHead(404, { 'Content-Type': 'application/json' });
@@ -71,7 +73,11 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
         }
     });
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const text = flag('reply-system') ? (body.messages.find((message) => message.role === 'system')?.content ?? '(no system message)') : reply;
+    const text = flag('reply-system')
+        ? String(body.messages.find((message) => message.role === 'system')?.content ?? '(no system message)')
+        : flag('reply-last')
+          ? JSON.stringify(body.messages.at(-1)?.content)
+          : reply;
     const words = text.split(/(?<= )/);
     const event = (data: unknown) => response.write(`data: ${JSON.stringify(data)}\n\n`);
     for (const word of words) {
@@ -79,6 +85,7 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
         if (cancelled) return;
         event({ choices: [{ index: 0, delta: { content: word }, finish_reason: null }], object: 'chat.completion.chunk' });
     }
+    if (flag('cut')) return void response.end();
     event({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], object: 'chat.completion.chunk' });
     event({
         choices: [],

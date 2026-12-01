@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Id } from '@jarvis/api';
+import type { Attachment, Id } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
@@ -19,6 +19,9 @@ import { createConversationStore, type ModelGroup } from './common/conversation.
 import VoicePickers from '../ai/VoicePickers.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
+import { createDraftFiles } from './common/draft-files.ts';
+import { createImageCache } from './common/attachment-images.ts';
+import AttachmentChip from './AttachmentChip.vue';
 
 /**
  * Assistant → Conversations (docs/conversations.md): the open conversation and the message box, with the model picker
@@ -202,9 +205,82 @@ async function remove(): Promise<void> {
     if (await store.remove(conversation._id)) void router.replace({ name: 'assistant-conversation' });
 }
 
-// The message box: Enter sends, Shift+Enter adds a line; it grows with its text, up to a point.
+// The message box: Enter sends, Shift+Enter adds a line; it starts two lines high and grows with its text, up to a
+// point. Files dropped on it, pasted into it or chosen with the paperclip go with the message (docs/attachments.md).
 const draft = ref('');
 const composer = useTemplateRef<HTMLTextAreaElement>('composer');
+const files = createDraftFiles(api.attachment);
+// The images in the transcript, fetched once each for their thumbnails, and freed when the page closes.
+const images = createImageCache((id) => api.attachment.content(id));
+onUnmounted(() => images.clear());
+const filePicker = useTemplateRef<HTMLInputElement>('filePicker');
+/** Something can be sent: text or files, and no file still being added. */
+const canSend = computed(() => (draft.value.trim() !== '' || files.state.files.length > 0) && !files.uploading());
+
+/** Files are being dragged over the box: it shows where to drop them. Counted, as entering a child leaves the parent. */
+const dragDepth = ref(0);
+const dragging = computed(() => dragDepth.value > 0);
+
+/** Only a drag that carries files is taken; dragged text goes to the box as usual. */
+function carriesFiles(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes('Files') ?? false;
+}
+
+function onDragEnter(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    dragDepth.value++;
+}
+
+function onDragOver(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+}
+
+function onDragLeave(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    dragDepth.value = Math.max(0, dragDepth.value - 1);
+}
+
+function onDrop(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    dragDepth.value = 0;
+    void files.add(event.dataTransfer?.files ?? []);
+    composer.value?.focus();
+}
+
+/** Pasting a file (a screenshot, a copied file) adds it; pasted text is typed in as usual. */
+function onPaste(event: ClipboardEvent): void {
+    const pasted = event.clipboardData?.files;
+    if (!pasted?.length) return;
+    event.preventDefault();
+    void files.add(pasted);
+}
+
+function onPicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    void files.add(input.files ?? []);
+    // The same file can be chosen again.
+    input.value = '';
+    composer.value?.focus();
+}
+
+/** A file in the transcript, saved to the computer. */
+async function saveFile(attachment: Attachment): Promise<void> {
+    try {
+        const bytes = await api.attachment.content(attachment._id);
+        const url = URL.createObjectURL(new Blob([bytes], { type: attachment.type }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = attachment.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (error) {
+        state.error = errorMessage(error);
+    }
+}
 
 function fit(): void {
     const element = composer.value;
@@ -215,16 +291,20 @@ function fit(): void {
 
 async function send(): Promise<void> {
     const text = draft.value;
-    if (!text.trim() || state.sending) return;
+    if (!canSend.value || state.sending) return;
     draft.value = '';
+    const attachments = files.take();
     // Send is a click or a key: the moment the browser allows sound to start. A reply still being said stops.
     const feed = startReply();
     await nextTick(fit);
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
-    const result = await store.send(text, { onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
+    const result = await store.send(text, { attachments, onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
     feed?.end();
-    // Not saved: the text goes back in the box, so nothing is lost.
-    if (!result.sent && !draft.value) draft.value = text;
+    // Not saved: the text and the files go back on the box, so nothing is lost.
+    if (!result.sent) {
+        if (!draft.value) draft.value = text;
+        files.restore(attachments);
+    }
     await nextTick(fit);
     composer.value?.focus();
 }
@@ -250,23 +330,41 @@ function onKeydown(event: KeyboardEvent): void {
             </template>
         </PageHeader>
 
-        <ConversationTranscript :store="store" :reader="reader" :live-key="LIVE" @play="play" @read="readFrom" @retry="retry" />
+        <ConversationTranscript :store="store" :reader="reader" :live-key="LIVE" :images="images" @play="play" @read="readFrom" @retry="retry" @save-file="saveFile" />
 
         <form class="pt-2 border-top" @submit.prevent="send">
             <div v-if="state.error" class="alert theme-danger py-2 mb-2" role="alert">{{ state.error }}</div>
+            <div v-if="files.state.errors.length" class="alert theme-warning py-2 mb-2" role="alert">
+                <div v-for="(error, index) in files.state.errors" :key="index">{{ error }}</div>
+            </div>
             <label for="composer" class="visually-hidden">{{ t('assistant.conversation.messageLabel') }}</label>
             <div class="d-flex gap-2 align-items-end">
-                <textarea
-                    id="composer"
-                    ref="composer"
-                    v-model="draft"
-                    class="form-control composer"
-                    rows="1"
-                    maxlength="32000"
-                    :placeholder="t('assistant.conversation.placeholder')"
-                    @input="fit"
-                    @keydown="onKeydown"
-                ></textarea>
+                <div class="drop-zone flex-grow-1 min-w-0 rounded-2" :class="{ 'is-dragging': dragging }" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+                    <ul v-if="files.state.files.length" class="list-unstyled d-flex flex-wrap gap-1 mb-1" :aria-label="t('assistant.attachment.listLabel')">
+                        <li v-for="file in files.state.files" :key="file.key" class="min-w-0">
+                            <AttachmentChip :name="file.name" :size="file.size" :kind="file.attachment?.kind" :pages="file.attachment?.pages" removable @remove="files.remove(file.key)" />
+                        </li>
+                    </ul>
+                    <textarea
+                        id="composer"
+                        ref="composer"
+                        v-model="draft"
+                        class="form-control composer"
+                        rows="2"
+                        maxlength="32000"
+                        :placeholder="t('assistant.conversation.placeholder')"
+                        @input="fit"
+                        @keydown="onKeydown"
+                        @paste="onPaste"
+                    ></textarea>
+                    <div v-if="dragging" class="drop-hint rounded-2 d-flex align-items-center justify-content-center fg-emphasis-primary" aria-hidden="true">
+                        <i class="fa-solid fa-file-circle-plus me-2"></i>{{ t('assistant.attachment.dropHere') }}
+                    </div>
+                </div>
+                <input ref="filePicker" type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" @change="onPicked" />
+                <button type="button" class="btn-text btn-icon" :title="t('assistant.attachment.attachTitle')" :aria-label="t('assistant.attachment.attach')" @click="filePicker?.click()">
+                    <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
+                </button>
                 <button
                     v-if="state.sending || reading"
                     type="button"
@@ -277,7 +375,7 @@ function onKeydown(event: KeyboardEvent): void {
                 >
                     <i class="fa-solid fa-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.stop') }}
                 </button>
-                <button v-else type="submit" class="btn-solid theme-primary" :disabled="!draft.trim()">
+                <button v-else type="submit" class="btn-solid theme-primary" :disabled="!canSend" :title="files.uploading() ? t('assistant.attachment.waiting') : undefined">
                     <i class="fa-solid fa-paper-plane me-1" aria-hidden="true"></i>{{ t('assistant.conversation.send') }}
                 </button>
             </div>
@@ -353,6 +451,19 @@ function onKeydown(event: KeyboardEvent): void {
     resize: none;
     max-height: 12rem;
     overflow-y: auto;
+}
+
+.drop-zone {
+    position: relative;
+}
+
+/* Over the box while files are dragged on it: where they go. */
+.drop-hint {
+    position: absolute;
+    inset: 0;
+    border: 2px dashed var(--bs-primary-border);
+    background: color-mix(in oklch, var(--bs-primary-bg-subtle) 90%, transparent);
+    pointer-events: none;
 }
 
 .model-picker,

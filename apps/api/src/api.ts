@@ -10,6 +10,7 @@ import {
     type ConfigIssue,
     type ConfigSaved,
     type ConfigView,
+    type Attachment,
     type Conversation,
     type ConversationCreate,
     type ConversationMessage,
@@ -367,6 +368,22 @@ export default class ApiClient {
         delete: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/voice/${encodeURIComponent(name)}`)
     };
 
+    /** The files given to Jarvis in conversations (docs/attachments.md). */
+    attachment = {
+        /**
+         * Keeps a file, to send with a message (by its `_id`). `413 api.attachment.tooLarge` past 20 MB, `422
+         * api.attachment.empty`.
+         */
+        add: async (file: Blob, name: string, signal?: AbortSignal): Promise<Attachment> =>
+            (await this.fetch<{ success: true; attachment: Attachment }>('POST', '/assistant/attachment', file, { query: { name }, signal })).attachment,
+        /** What a file is. `404 api.attachment.notFound`. */
+        get: (id: Id): Promise<Attachment> => this.fetch<Attachment>('GET', `/assistant/attachment/${id}`),
+        /** The file's bytes, to save it. */
+        content: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/assistant/attachment/${id}/content`, undefined, { binary: true }),
+        /** Deletes a file taken off the message box before it was sent. */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/attachment/${id}`)
+    };
+
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading = {
         /** The summaries, the most recently changed first. */
@@ -476,17 +493,20 @@ export default class ApiClient {
 
     /**
      * Calls the API. Resolves with the JSON answer (or an ArrayBuffer with `options.binary`); a failed response is
-     * thrown as an {@link ApiError} with the server's status and key.
+     * thrown as an {@link ApiError} with the server's status and key. A `Blob` body (a file) is sent as it is, with its
+     * own type; any other is sent as JSON.
      */
     async fetch<T>(method: ApiMethod, path: string, body?: object, options: FetchOptions = {}, retried = false): Promise<T> {
         const url = this.options.baseUrl + path + queryString(options.query);
         const headers: Record<string, string> = { Accept: 'application/json' };
-        if (body != null) headers['Content-Type'] = 'application/json';
+        const file = typeof Blob !== 'undefined' && body instanceof Blob ? body : null;
+        if (file) headers['Content-Type'] = file.type || 'application/octet-stream';
+        else if (body != null) headers['Content-Type'] = 'application/json';
         if (options.bearerToken !== false) headers.Authorization = `Bearer ${await this.getAccessToken()}`;
 
         let response: Response;
         try {
-            response = await fetch(url, { method, credentials: 'include', headers, body: body != null ? JSON.stringify(body) : undefined, signal: options.signal });
+            response = await fetch(url, { method, credentials: 'include', headers, body: file ?? (body != null ? JSON.stringify(body) : undefined), signal: options.signal });
         } catch (error) {
             if (options.signal?.aborted) throw error;
             throw new ApiError(0, 'api.error.network');

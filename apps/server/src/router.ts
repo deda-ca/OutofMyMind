@@ -30,6 +30,7 @@ import {
     VoiceSpeakSchema,
     ReadingCreateSchema,
     ReadingUpdateSchema,
+    AttachmentUploadQuerySchema,
     LogStreamQuerySchema
 } from './types/index.ts';
 
@@ -106,6 +107,11 @@ export class Routes {
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
         authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
         authed.post('/assistant/conversation/:id/message/:messageId/speak', this.conversation.speak);
+        // The files given in conversations (docs/attachments.md).
+        authed.post('/assistant/attachment', this.attachment.add);
+        authed.get('/assistant/attachment/:id', this.attachment.get);
+        authed.get('/assistant/attachment/:id/content', this.attachment.content);
+        authed.delete('/assistant/attachment/:id', this.attachment.delete);
         // Agents (docs/agents.md). The shared instructions first, so `shared-prompt` isn't taken for an id.
         authed.get('/assistant/agent', this.agent.list);
         authed.post('/assistant/agent', this.agent.create);
@@ -362,6 +368,41 @@ export class Routes {
         stop: (request: Request, response: Response): void => {
             const stopped = this.model.conversation.stopReply(IdParamSchema.parse(request.params.id));
             response.json({ success: true, stopped });
+        }
+    };
+
+    /** The files given in conversations (docs/attachments.md). */
+    private readonly attachment = {
+        /**
+         * POST /assistant/attachment?name=…: the body is the file, its `Content-Type` the browser's type. Answers `201 {
+         * success, attachment }`; `413 api.attachment.tooLarge`, `422 api.attachment.empty`.
+         */
+        add: async (request: Request, response: Response): Promise<void> => {
+            const { name } = AttachmentUploadQuerySchema.parse(request.query);
+            const bytes = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
+            const attachment = await this.model.attachment.add(name, request.get('Content-Type') ?? '', bytes);
+            response.status(StatusCode.Created).json({ success: true, attachment });
+        },
+
+        /** GET /assistant/attachment/:id: what the file is. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.attachment.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** GET /assistant/attachment/:id/content: the file, as a download (never shown in place). */
+        content: async (request: Request, response: Response): Promise<void> => {
+            const { attachment, bytes } = await this.model.attachment.content(IdParamSchema.parse(request.params.id));
+            response.set('X-Content-Type-Options', 'nosniff');
+            response
+                .attachment(attachment.name)
+                .type(attachment.type || 'application/octet-stream')
+                .send(bytes);
+        },
+
+        /** DELETE /assistant/attachment/:id: a file taken off the message box before it was sent. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.attachment.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
         }
     };
 

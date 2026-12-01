@@ -45,7 +45,13 @@ export default {
             noModel: 'There is no model to reply with. Choose one below the message box, or set ai.defaultModel in the configuration.',
             emptyReply: 'The model replied with nothing. Try again, or choose another model.',
             speechFailed: 'Jarvis could not speak this reply.',
-            messageNotFound: 'That reply no longer exists.'
+            messageNotFound: 'That reply no longer exists.',
+            emptyMessage: 'Write a message or add a file first.'
+        },
+        attachment: {
+            notFound: 'That file is no longer kept. Remove it and add it again.',
+            tooLarge: 'That file is too large: a file can be up to {size} MB.',
+            empty: 'That file is empty.'
         },
         reading: {
             notFound: 'That text no longer exists.'
@@ -79,6 +85,7 @@ export default {
             unreachable: '{name} could not be reached at {url}.',
             noAnswer: '{name} stopped answering, so the reply was given up.',
             replyFailed: '{name} could not reply: {reason}',
+            replyCut: '{name} stopped part-way through the reply: the model may have crashed (out of memory, for example). Its log on AI → Engines says why.',
             noVoice: 'There is no voice to speak with: set ai.voice.tts in the configuration.',
             speechFailed: '{name} could not speak: {reason}'
         }
@@ -342,7 +349,7 @@ export default {
             playTitle: 'Say this reply aloud',
             playStop: 'Stop saying this reply',
             writing: 'Jarvis is writing…',
-            hint: 'Enter sends, Shift+Enter adds a line.',
+            hint: 'Enter sends, Shift+Enter adds a line. Drop files on the box to add them.',
             agentLabel: 'Agent',
             agentTitle: 'The agent that replies in this conversation; choosing one uses its own model',
             modelLabel: 'Model',
@@ -362,6 +369,25 @@ export default {
             contextLabel: 'Context used',
             contextShort: '{used} / {size}',
             contextTitle: 'Context: {used} of {size} tokens used ({percent}%), {left} left'
+        },
+        attachment: {
+            attach: 'Add files',
+            attachTitle: 'Add files to send with your message (or drop them on the box), up to 20 MB each',
+            dropHere: 'Drop files to add them to your message',
+            listLabel: 'Files',
+            imagesLabel: 'Images',
+            openImage: '{name}: click to open it full size',
+            uploading: 'Adding {name}…',
+            remove: 'Remove {name}',
+            save: 'Save {name}',
+            pdfDetails: '{size}, {pages} pages',
+            tooMany: 'A message can carry up to {count} files.',
+            failed: '{name}: {error}',
+            waiting: 'Wait for the files to be added',
+            kindText: 'Text: Jarvis reads it',
+            kindImage: 'Image: a vision model sees it',
+            kindPdf: 'PDF: Jarvis reads its text',
+            kindOther: 'File: kept, but Jarvis can’t read it'
         },
         agent: {
             new: 'New agent',

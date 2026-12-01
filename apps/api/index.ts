@@ -1,5 +1,5 @@
 export { default, default as ApiClient, Events } from './src/api.ts';
-export { ApiMethod, ApiError } from './src/types.ts';
+export { ApiMethod, ApiError, ATTACHMENT_MAX_BYTES, MESSAGE_ATTACHMENTS_MAX } from './src/types.ts';
 export type {
     AccessToken,
     Agent,
@@ -18,6 +18,8 @@ export type {
     ConfigSetting,
     ConfigSettingKind,
     ConfigView,
+    Attachment,
+    AttachmentKind,
     Conversation,
     ConversationCreate,
     ConversationMessage,

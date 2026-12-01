@@ -5,6 +5,8 @@ import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
 import { REPLY_MAX } from '../types/index.ts';
 import type {
     Agent,
+    Attachment,
+    AttachmentForModel,
     Conversation,
     ConversationCreate,
     ConversationRetry,
@@ -16,7 +18,7 @@ import type {
     ReplyAgent,
     ReplyStats
 } from '../types/index.ts';
-import type { ChatMessage } from './engine.ts';
+import type { ChatContentPart, ChatMessage } from './engine.ts';
 
 /** One piece of a reply, as a responder yields it: the agent and model writing it (first), some text, or what the engine said about it. */
 export type ReplyPiece = { agent: ReplyAgent } | { model: string } | ChatPiece;
@@ -54,6 +56,11 @@ export interface ReplyAgents {
     systemPrompt(agent: Agent): Promise<string>;
 }
 
+/** What the engine responder needs from the files: one as the model is given it (throws `api.attachment.notFound`). */
+export interface ReplyAttachments {
+    forModel(id: Id): Promise<AttachmentForModel>;
+}
+
 /**
  * Replies as the conversation's agent (docs/agents.md), with the conversation's model, else the agent's, else the default
  * one, on its engine (docs/engines.md, Talking to a model). The system message (the shared instructions and the agent's
@@ -62,10 +69,12 @@ export interface ReplyAgents {
 export class EngineResponder implements ConversationResponder {
     private readonly engines: ChatEngines;
     private readonly agents: ReplyAgents;
+    private readonly attachments: ReplyAttachments | null;
 
-    constructor(engines: ChatEngines, agents: ReplyAgents) {
+    constructor(engines: ChatEngines, agents: ReplyAgents, attachments?: ReplyAttachments) {
         this.engines = engines;
         this.agents = agents;
+        this.attachments = attachments ?? null;
     }
 
     async *reply(conversation: Conversation, signal: AbortSignal): AsyncIterable<ReplyPiece> {
@@ -76,9 +85,59 @@ export class EngineResponder implements ConversationResponder {
         yield { model: ref };
         const system = await this.agents.systemPrompt(agent);
         // A reply stopped before its first word was never saved; one with text, stopped or not, is part of the conversation.
-        const messages: ChatMessage[] = conversation.messages.filter((message) => message.text !== '').map(({ role, text }) => ({ role, content: text }));
+        // A message of the user's may be only files.
+        const messages: ChatMessage[] = [];
+        for (const message of conversation.messages) {
+            if (message.attachments?.length) messages.push({ role: message.role, content: messageContent(message.text, await this.files(message.attachments)) });
+            else if (message.text !== '') messages.push({ role: message.role, content: message.text });
+        }
         yield* this.engines.chat(ref, system ? [{ role: 'system', content: system }, ...messages] : messages, signal);
     }
+
+    /** A message's files as the model is given them; a file deleted since (or no files at all here) is only its name. */
+    private async files(attachments: Attachment[]): Promise<(AttachmentForModel | Attachment)[]> {
+        return Promise.all(
+            attachments.map(async (attachment) => {
+                if (!this.attachments) return attachment;
+                try {
+                    return await this.attachments.forModel(attachment._id);
+                } catch (error) {
+                    if (error instanceof AppError && error.statusCode === StatusCode.NotFound) return attachment;
+                    throw error;
+                }
+            })
+        );
+    }
+}
+
+/** A name or a type in a `<file>` tag's attribute. */
+function attribute(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/**
+ * A user's message with files, as the model reads it (docs/attachments.md, What the model is given): each file as a
+ * `<file>` block (its text, or a note saying what it is), then the message's text. Images go after the text, as image
+ * parts; with none, the content is plain text. A file given only as its `Attachment` is no longer kept.
+ */
+export function messageContent(text: string, files: (AttachmentForModel | Attachment)[]): ChatMessage['content'] {
+    const blocks: string[] = [];
+    const images: ChatContentPart[] = [];
+    for (const file of files) {
+        const attachment = 'attachment' in file ? file.attachment : file;
+        const open = `<file id="${attachment._id}" name="${attribute(attachment.name)}" type="${attribute(attachment.type)}" size="${attachment.size} bytes"${attachment.pages !== undefined ? ` pages="${attachment.pages}"` : ''}>`;
+        let body: string;
+        if (!('attachment' in file)) body = '[This file is no longer kept: only its name is known.]';
+        else if (file.dataUrl) {
+            body = '[An image: it is sent with this message.]';
+            images.push({ type: 'image_url', image_url: { url: file.dataUrl } });
+        } else if (file.text === undefined) body = '[Kept on the server; its content can’t be read as text.]';
+        else if (file.text === '') body = attachment.kind === 'pdf' ? '[No text could be read from this PDF: it may be scanned images.]' : '[The file is empty.]';
+        else body = file.fullLength ? `${file.text}\n[Cut: only the first ${file.text.length} of its ${file.fullLength} characters are shown.]` : file.text;
+        blocks.push(`${open}\n${body}\n</file>`);
+    }
+    const joined = text ? `${blocks.join('\n\n')}\n\n${text}` : blocks.join('\n\n');
+    return images.length ? [{ type: 'text', text: joined }, ...images] : joined;
 }
 
 /** A spoken sentence's audio, as the reply's stream carries it: 16-bit little-endian PCM, base64. */
@@ -180,6 +239,16 @@ export interface ConversationContext {
     checkAgent?: (id: Id) => Promise<unknown>;
     /** Speaks a reply's sentences when it is asked to. Absent: replies are never spoken. */
     speaker?: Speaker;
+    /** The files messages carry. Absent: messages can't carry files (tests). */
+    attachments?: ConversationAttachments;
+}
+
+/** What the conversation model needs from the files (`AttachmentModel`). */
+export interface ConversationAttachments {
+    /** The files, in order; throws `api.attachment.notFound` when one is missing. */
+    getMany(ids: Id[]): Promise<Attachment[]>;
+    /** Deletes files, some perhaps already gone. */
+    deleteMany(ids: Id[]): Promise<void>;
 }
 
 /**
@@ -197,6 +266,7 @@ export class ConversationModel {
     private readonly responder: ConversationResponder;
     private readonly checkAgent: (id: Id) => Promise<unknown>;
     private readonly speaker: Speaker | null;
+    private readonly attachments: ConversationAttachments | null;
     /** The send or retry under way per conversation: the next one waits for it. */
     private readonly busy = new Map<Id, Promise<unknown>>();
     /** The reply being written per conversation, to stop it. */
@@ -208,6 +278,7 @@ export class ConversationModel {
         this.responder = ctx.responder;
         this.checkAgent = ctx.checkAgent ?? (async () => undefined);
         this.speaker = ctx.speaker ?? null;
+        this.attachments = ctx.attachments ?? null;
     }
 
     /** Called when the server starts. The database has read the conversations by then. */
@@ -236,7 +307,7 @@ export class ConversationModel {
     /** A new conversation with its first message (and its agent and model, if chosen), then the reply. */
     public async create(input: ConversationCreate, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd & { _id: Id }> {
         if (input.agent !== undefined) await this.checkAgent(input.agent);
-        const message = this.userMessage(input.text);
+        const message = await this.userMessage(input);
         const _id = generateId();
         await this.db.assistant.conversation.insertOne({
             _id,
@@ -270,16 +341,19 @@ export class ConversationModel {
         if (!changed) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
     }
 
+    /** Deletes it, and the files its messages carried. */
     public async delete(id: Id): Promise<void> {
         this.writing.get(id)?.abort();
+        const files = (await this.db.assistant.conversation.findOne(id))?.messages.flatMap((message) => message.attachments ?? []).map((attachment) => attachment._id) ?? [];
         if (!(await this.db.assistant.conversation.deleteOne(id))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
         this.logger.info({ conversationId: id }, 'Conversation deleted.');
+        if (files.length) await this.attachments?.deleteMany(files);
     }
 
     /** Saves the user's message, then the reply. Throws only when the message can't be saved (`notFound`). */
     public async send(id: Id, input: ConversationMessageCreate, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+        const message = await this.userMessage(input);
         return this.exclusive(id, async () => {
-            const message = this.userMessage(input.text);
             if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
             events.saved?.(message, id);
             return this.answer(id, events, signal, input.speak ?? false);
@@ -407,8 +481,13 @@ export class ConversationModel {
         return error ? { message, error } : { message };
     }
 
-    private userMessage(text: string): ConversationMessage {
-        return { _id: generateId(), role: 'user', text, createdAt: new Date() };
+    /** The user's message, with its files (as they are now). `422 emptyMessage` with neither, `404 api.attachment.notFound` for a missing file. */
+    private async userMessage(input: ConversationMessageCreate): Promise<ConversationMessage> {
+        const ids = [...new Set(input.attachments ?? [])];
+        if (!input.text && !ids.length) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.emptyMessage');
+        if (ids.length && !this.attachments) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
+        const attachments = ids.length && this.attachments ? await this.attachments.getMany(ids) : [];
+        return { _id: generateId(), role: 'user', text: input.text, createdAt: new Date(), ...(attachments.length ? { attachments } : {}) };
     }
 
     /** Runs `task` after the send or retry under way on this conversation, so replies stay in order. */

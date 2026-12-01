@@ -443,6 +443,32 @@ export interface ReplyStats {
     contextSize?: number;
 }
 
+/**
+ * How the model reads a file: `text` (text and code, as it is), `image` (sent as an image: a vision model reads it),
+ * `pdf` (its text), `other` (kept; only its name, type and size are given).
+ */
+export type AttachmentKind = 'text' | 'image' | 'pdf' | 'other';
+
+/** The largest file, in bytes. */
+export const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+/** The most files one message can carry. */
+export const MESSAGE_ATTACHMENTS_MAX = 10;
+
+/** A file given to Jarvis in a conversation (docs/attachments.md). The time is an ISO string. */
+export interface Attachment {
+    _id: Id;
+    /** Its name, without folders. */
+    name: string;
+    /** Its media type. */
+    type: string;
+    /** In bytes. */
+    size: number;
+    kind: AttachmentKind;
+    createdAt: string;
+    /** A PDF: its page count. */
+    pages?: number;
+}
+
 /** One message: its text as written (Markdown). The time is an ISO string. */
 export interface ConversationMessage {
     _id: Id;
@@ -457,6 +483,8 @@ export interface ConversationMessage {
     stopped?: boolean;
     /** A reply: its timing and token counts. */
     stats?: ReplyStats;
+    /** The user's: the files sent with it, as they were then. */
+    attachments?: Attachment[];
 }
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
@@ -487,9 +515,13 @@ export interface ConversationSummary {
     preview: string;
 }
 
-/** Body of `POST /assistant/conversation/:id/message`: the message, and whether to speak the reply. */
+/**
+ * Body of `POST /assistant/conversation/:id/message`: the message, the files with it (added first, by id), and whether
+ * to speak the reply. The text may be empty when there are files.
+ */
 export interface ConversationMessageCreate {
     text: string;
+    attachments?: Id[];
     speak?: boolean;
 }
 

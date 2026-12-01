@@ -14,6 +14,7 @@ import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
 import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
+import { AttachmentModel } from './attachment.ts';
 import { hostAddress } from '../utility/backup.ts';
 
 export * from './system.ts';
@@ -28,6 +29,7 @@ export * from './engine.ts';
 export * from './agent.ts';
 export * from './voice.ts';
 export * from './reading.ts';
+export * from './attachment.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -54,6 +56,8 @@ export interface Model {
     voice: VoiceModel;
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading: ReadingModel;
+    /** The files given to Jarvis in conversations (docs/attachments.md). */
+    attachment: AttachmentModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -66,6 +70,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const agent = new AgentModel({ logger: log('Agent'), db, userName: config.auth.user.firstName });
     // Every sentence is spoken through it, with the chosen model and voice.
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
+    // The files messages carry: sent to the model with them, and deleted with their conversation.
+    const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -83,10 +89,18 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config'), onSaved: () => void engine.reload() }),
         // Replies come from the conversation's agent and model (or the defaults), on its engine.
-        conversation: new ConversationModel({ logger: log('Conversation'), db, responder: new EngineResponder(engine, agent), checkAgent: (id) => agent.get(id), speaker: voice }),
+        conversation: new ConversationModel({
+            logger: log('Conversation'),
+            db,
+            responder: new EngineResponder(engine, agent, attachment),
+            checkAgent: (id) => agent.get(id),
+            speaker: voice,
+            attachments: attachment
+        }),
         agent,
         engine,
         voice,
-        reading: new ReadingModel({ logger: log('Reading'), db })
+        reading: new ReadingModel({ logger: log('Reading'), db }),
+        attachment
     };
 }

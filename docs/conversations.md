@@ -21,37 +21,37 @@ The first version was **text only**, with an echo for a reply: it set up the str
 
 - Agents, a voice picker, a system prompt, the model's "thinking".
 - The microphone, wake word, speech and speaker badges.
-- Tool calls, files, drag and drop, the document viewer.
+- Tool calls, the document viewer. (Files and drag and drop are built: [Files in conversations](attachments.md).)
 - Automatic titles, search, live updates across devices.
 
 ## Naming
 
 The domain is **`conversation`**, used in every layer, as the [naming rules](architecture.md#naming-rules) require. v1 called these "sessions", but v2 uses "session" for sign-in sessions (`db.auth.session`), so they are **Conversations** here.
 
-| Layer         | Name                                                                 |
-| ------------- | -------------------------------------------------------------------- |
-| Types         | `apps/server/src/types/conversation.ts`: `ConversationSchema`, `ConversationMessageSchema` |
-| Data          | `db.assistant.conversation.*` (`JsonDB`), one file each through `JsonFile` (`db/json-file.ts`) |
-| Model         | `apps/server/src/models/conversation.ts`: `ConversationModel`        |
-| Log module    | `'Conversation'` in `LOG_MODULES`                                     |
-| Routes        | `/api/v1/assistant/conversation…`, handlers in `this.conversation`    |
-| Error keys    | `api.conversation.*`                                                  |
-| API client    | `api.conversation.*`                                                  |
-| Client        | `/assistant/conversation`, `pages/assistant/ConversationPage.vue`, `assistant.conversation.*` text |
+| Layer      | Name                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| Types      | `apps/server/src/types/conversation.ts`: `ConversationSchema`, `ConversationMessageSchema`         |
+| Data       | `db.assistant.conversation.*` (`JsonDB`), one file each through `JsonFile` (`db/json-file.ts`)     |
+| Model      | `apps/server/src/models/conversation.ts`: `ConversationModel`                                      |
+| Log module | `'Conversation'` in `LOG_MODULES`                                                                  |
+| Routes     | `/api/v1/assistant/conversation…`, handlers in `this.conversation`                                 |
+| Error keys | `api.conversation.*`                                                                               |
+| API client | `api.conversation.*`                                                                               |
+| Client     | `/assistant/conversation`, `pages/assistant/ConversationPage.vue`, `assistant.conversation.*` text |
 
 ### Paths follow the menu's areas
 
 Jarvis has one user and no admin, operator or user split, so nothing is under `/admin`. Instead, a path starts with its **area**, the group it sits under in the side menu, and then names its **domain**, in the singular. The client and the API use the same paths, so a screen and its data share a name:
 
-| Area          | Screen (client)                  | API (`/api/v1/…`)                                   |
-| ------------- | -------------------------------- | --------------------------------------------------- |
-| Assistant     | `/assistant/conversation`, `/assistant/conversation/:id` | `/assistant/conversation…`  |
-|               | `/assistant/skill`, `/assistant/device` (placeholders)    | later                       |
-| System        | `/system/overview` (today's home page: status and cards) | `/system/info`              |
-|               | `/system/log`                    | `/system/log`, `/system/log/stream`                 |
-|               | `/system/config`                 | `/system/config`, `/system/config/validate`         |
-|               | `/system/maintenance`            | `/system/maintenance`, `…/backup`, `…/restart`      |
-| Auth          | `/auth/sign-in`, `/auth/account` | `/auth/*` (unchanged)                               |
+| Area      | Screen (client)                                          | API (`/api/v1/…`)                              |
+| --------- | -------------------------------------------------------- | ---------------------------------------------- |
+| Assistant | `/assistant/conversation`, `/assistant/conversation/:id` | `/assistant/conversation…`                     |
+|           | `/assistant/skill`, `/assistant/device` (placeholders)   | later                                          |
+| System    | `/system/overview` (today's home page: status and cards) | `/system/info`                                 |
+|           | `/system/log`                                            | `/system/log`, `/system/log/stream`            |
+|           | `/system/config`                                         | `/system/config`, `/system/config/validate`    |
+|           | `/system/maintenance`                                    | `/system/maintenance`, `…/backup`, `…/restart` |
+| Auth      | `/auth/sign-in`, `/auth/account`                         | `/auth/*` (unchanged)                          |
 
 - **`/` opens `/assistant/conversation`**: talking to Jarvis is the main screen. `/health` stays at the API's top level.
 - **The area is in the paths only.** Code keeps naming things by domain, which is unique across the app: `ConversationModel`, `this.conversation` in the router, `api.conversation.*` in the API client, `api.conversation.notFound`, `'Conversation'` in `LOG_MODULES`. The database already groups by area (`db.auth.user`) and does the same here (`db.assistant.conversation`).
@@ -127,16 +127,16 @@ Each conversation is one JSON file, `<data>/conversations/<id>.json`: the whole 
 
 ### Model (`ConversationModel`)
 
-| Method                          | What it does                                                                         |
-| ------------------------------- | ------------------------------------------------------------------------------------ |
-| `list()`                        | Summaries: pinned first, then by `updatedAt`, newest first.                          |
-| `get(id)`                       | The conversation and its messages. Throws `api.conversation.notFound` if it is missing. |
-| `create(input, events, signal)` | A new conversation with its first message (and `model`, if chosen), then the reply, as `send`. Returns its `_id` with the end. There are no empty conversations. |
-| `update(id, input)`             | Rename, pin, or change the model. Renaming sets `updatedAt`; pinning and the model don't, so they don't move an item to the top of its group. |
-| `delete(id)`                    | Removes it (and stops a reply being written to it).                                  |
+| Method                            | What it does                                                                                                                                                                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list()`                          | Summaries: pinned first, then by `updatedAt`, newest first.                                                                                                                                                                                                         |
+| `get(id)`                         | The conversation and its messages. Throws `api.conversation.notFound` if it is missing.                                                                                                                                                                             |
+| `create(input, events, signal)`   | A new conversation with its first message (and `model`, if chosen), then the reply, as `send`. Returns its `_id` with the end. There are no empty conversations.                                                                                                    |
+| `update(id, input)`               | Rename, pin, or change the model. Renaming sets `updatedAt`; pinning and the model don't, so they don't move an item to the top of its group.                                                                                                                       |
+| `delete(id)`                      | Removes it (and stops a reply being written to it).                                                                                                                                                                                                                 |
 | `send(id, input, events, signal)` | Saves the user's message (`events.saved`), then streams the reply (`events.delta`) and saves it with its stats. Resolves with `{ message?, error? }`: a failed reply is returned, not thrown, since the message was saved. Throws only `api.conversation.notFound`. |
-| `retry(id, events, signal)`     | Streams the reply to the last message, when it is the user's and has none. Throws `api.conversation.nothingToRetry` otherwise. |
-| `stopReply(id)`                 | Stops the reply being written; it is saved as it is, marked `stopped`. False when none is. |
+| `retry(id, events, signal)`       | Streams the reply to the last message, when it is the user's and has none. Throws `api.conversation.nothingToRetry` otherwise.                                                                                                                                      |
+| `stopReply(id)`                   | Stops the reply being written; it is saved as it is, marked `stopped`. False when none is.                                                                                                                                                                          |
 
 The database builds the summaries when it connects, and waits for the writes in progress when it disconnects. Sends and retries to one conversation run one at a time, so each reply follows its own message. Aborting `signal` (the client went away) stops the reply as `stopReply` does.
 
@@ -164,14 +164,14 @@ export interface ConversationResponder {
 
 Each reply is saved with `stats`, so they show for old replies too:
 
-| Field            | From                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------ |
-| `durationMs`     | Jarvis: from sending the request to the last word. Always there.                                       |
-| `firstTokenMs`   | Jarvis: from sending the request to the first word (loading the model, reading the prompt).            |
-| `inputTokens`    | The engine's `usage.prompt_tokens` (asked for with `stream_options.include_usage`): the whole conversation read. |
-| `outputTokens`   | The engine's `usage.completion_tokens`: this reply.                                                    |
-| `tokensPerSecond`| llama.cpp's `timings.predicted_per_second`; else `outputTokens` over the time spent writing (`durationMs - firstTokenMs`). |
-| `contextSize`    | The model's context window: llama.cpp's `GET /props?model=…` (`n_ctx`), asked after the reply and kept for a minute. |
+| Field             | From                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `durationMs`      | Jarvis: from sending the request to the last word. Always there.                                                           |
+| `firstTokenMs`    | Jarvis: from sending the request to the first word (loading the model, reading the prompt).                                |
+| `inputTokens`     | The engine's `usage.prompt_tokens` (asked for with `stream_options.include_usage`): the whole conversation read.           |
+| `outputTokens`    | The engine's `usage.completion_tokens`: this reply.                                                                        |
+| `tokensPerSecond` | llama.cpp's `timings.predicted_per_second`; else `outputTokens` over the time spent writing (`durationMs - firstTokenMs`). |
+| `contextSize`     | The model's context window: llama.cpp's `GET /props?model=…` (`n_ctx`), asked after the reply and kept for a minute.       |
 
 All but `durationMs` are optional: an engine that doesn't report usage (Basalt, if it ignores `include_usage`) still shows the model and the time. Under each reply the transcript shows **Stopped** (when it was), the model, the tokens written, tokens per second and the time; the tooltip adds the tokens read and the wait for the first word.
 
@@ -179,17 +179,17 @@ All but `durationMs` are optional: an engine that doesn't report usage (Basalt, 
 
 ### Routes (on the `authed` router)
 
-| Method & path                         | Body                     | Answer                                              |
-| ------------------------------------- | ------------------------ | --------------------------------------------------- |
-| `GET /assistant/conversation`         |                          | `ConversationSummary[]`                             |
-| `POST /assistant/conversation`        | `{ text, model?, agent?, speak? }` | `201` [stream](#the-stream): a new conversation with its first message, then the reply |
-| `GET /assistant/conversation/:id`     |                          | `Conversation` (with messages)                      |
-| `PUT /assistant/conversation/:id`     | `{ title?, pinned?, model? }` | `{ success: true }`                            |
-| `DELETE /assistant/conversation/:id`  |                          | `{ success: true }`                                 |
-| `POST /assistant/conversation/:id/message` | `{ text, speak? }`  | `201` [stream](#the-stream): the message, then the reply |
-| `POST /assistant/conversation/:id/reply` | `{ speak? }`          | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply (`409 nothingToRetry` otherwise, as JSON) |
-| `POST /assistant/conversation/:id/stop` |                        | `{ success: true, stopped }`: stops the reply being written; its stream ends with `done` |
-| `POST /assistant/conversation/:id/message/:messageId/speak` |   | `201` [stream](#the-stream) of `audio` events, then `done` (`{ message: null }`) or `error`: says a reply again ([Voices](voices.md#saying-a-reply-again)). `404 messageNotFound` when it isn't a reply |
+| Method & path                                               | Body                               | Answer                                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /assistant/conversation`                               |                                    | `ConversationSummary[]`                                                                                                                                                                                 |
+| `POST /assistant/conversation`                              | `{ text, model?, agent?, speak? }` | `201` [stream](#the-stream): a new conversation with its first message, then the reply                                                                                                                  |
+| `GET /assistant/conversation/:id`                           |                                    | `Conversation` (with messages)                                                                                                                                                                          |
+| `PUT /assistant/conversation/:id`                           | `{ title?, pinned?, model? }`      | `{ success: true }`                                                                                                                                                                                     |
+| `DELETE /assistant/conversation/:id`                        |                                    | `{ success: true }`                                                                                                                                                                                     |
+| `POST /assistant/conversation/:id/message`                  | `{ text, speak? }`                 | `201` [stream](#the-stream): the message, then the reply                                                                                                                                                |
+| `POST /assistant/conversation/:id/reply`                    | `{ speak? }`                       | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply (`409 nothingToRetry` otherwise, as JSON)                                                                      |
+| `POST /assistant/conversation/:id/stop`                     |                                    | `{ success: true, stopped }`: stops the reply being written; its stream ends with `done`                                                                                                                |
+| `POST /assistant/conversation/:id/message/:messageId/speak` |                                    | `201` [stream](#the-stream) of `audio` events, then `done` (`{ message: null }`) or `error`: says a reply again ([Voices](voices.md#saying-a-reply-again)). `404 messageNotFound` when it isn't a reply |
 
 ### The stream
 
@@ -290,15 +290,15 @@ The [client doc](client.md#stack) lists them as the exception to its UI stack. `
 
 ### Files
 
-| File                                            | Role                                                          |
-| ----------------------------------------------- | ------------------------------------------------------------- |
-| `pages/assistant/ConversationPage.vue`          | The page: header, transcript, message box; puts the list in `<SidePanel>`. |
-| `pages/assistant/ConversationList.vue`          | The list and its item actions.                                |
-| `pages/assistant/ConversationTranscript.vue`    | The messages and their stats, the reply being written, scroll following, ↓ Latest. |
-| `pages/assistant/ContextMeter.vue`              | How full the context is: a ring and "used / size".            |
+| File                                            | Role                                                                                                                                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pages/assistant/ConversationPage.vue`          | The page: header, transcript, message box; puts the list in `<SidePanel>`.                                                                                                                                                            |
+| `pages/assistant/ConversationList.vue`          | The list and its item actions.                                                                                                                                                                                                        |
+| `pages/assistant/ConversationTranscript.vue`    | The messages and their stats, the reply being written, scroll following, ↓ Latest.                                                                                                                                                    |
+| `pages/assistant/ContextMeter.vue`              | How full the context is: a ring and "used / size".                                                                                                                                                                                    |
 | `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, models, send, retry, stop, rename, pin, delete): `createConversationStore(api.conversation, api.engine)`, made by the page when it opens. No components, so it is tested with a fake API. |
-| `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format, model names, short durations and counts, context use. Tested. |
-| `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache. |
+| `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format, model names, short durations and counts, context use. Tested.                                                                                         |
+| `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache.                                                                                                                                                                   |
 
 All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go under `api.conversation.*`.
 
@@ -323,5 +323,5 @@ Roughly in order, each one added on top of this structure:
 - **Automatic titles** from the first exchange.
 - **Agents and voice** per conversation (v1's pickers).
 - **Voice**: ✅ replies spoken, with ▶ to say one again and a voice and speech model picker ([Voices](voices.md)); then the microphone, transcription into the box or straight to Jarvis, wake word, speaker badges.
-- **Tool calls** shown in a reply (v1's `ToolCallLine`), **files** (attach, drop), the document viewer.
+- ✅ **Files** (drop, paste, attach), sent to the model with the message ([Files in conversations](attachments.md)). Next: **tool calls** shown in a reply (v1's `ToolCallLine`), the document viewer.
 - **Live updates** across devices and tabs, **search**, **export** as Markdown.

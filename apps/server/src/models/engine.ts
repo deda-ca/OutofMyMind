@@ -76,10 +76,13 @@ const LOG_CHUNK_BYTES = 256 * 1024;
 /** How long a reply may go without a word before it is given up: a first load or a model swap can take minutes. */
 const CHAT_IDLE_MS = 10 * 60_000;
 
-/** A message as a chat model reads it (OpenAI's chat completions). */
+/** A part of a message with images in it (OpenAI's content parts): text, or an image as a data URL. */
+export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+/** A message as a chat model reads it (OpenAI's chat completions): text, or parts when it carries images. */
 export interface ChatMessage {
     role: 'system' | 'user' | 'assistant';
-    content: string;
+    content: string | ChatContentPart[];
 }
 
 /** What the engine model receives. */
@@ -377,10 +380,16 @@ export class EngineModel {
             }
 
             let stats: ChatStats = {};
+            // The reply ended as a reply ends (`[DONE]`, or a `finish_reason`); a stream that just stops was cut off: the
+            // model's process died (out of memory, a crash) or the connection broke.
+            let finished = false;
             try {
                 for await (const data of sseData(response.body)) {
                     awake();
-                    if (data === '[DONE]') break;
+                    if (data === '[DONE]') {
+                        finished = true;
+                        break;
+                    }
                     let json: unknown;
                     try {
                         json = JSON.parse(data);
@@ -389,6 +398,7 @@ export class EngineModel {
                     }
                     const error = (json as { error?: unknown }).error;
                     if (error) throw failed(engineErrorText(JSON.stringify(json)));
+                    if ((json as { choices?: { finish_reason?: unknown }[] }).choices?.[0]?.finish_reason) finished = true;
                     const chunk = parseChatChunk(json);
                     if (chunk.text) yield { text: chunk.text };
                     if (chunk.stats) stats = { ...stats, ...chunk.stats };
@@ -400,6 +410,10 @@ export class EngineModel {
                 throw failed((error as Error).message);
             }
             if (signal.aborted) return;
+            if (!finished) {
+                this.logger.warn({ engine: id, model }, 'The reply stream ended before the reply did: the engine may have crashed.');
+                throw new AppError(StatusCode.BadGateway, 'api.engine.replyCut', { params: { name: engine.name } });
+            }
             const contextSize = await this.contextSize(engine, model);
             yield { stats: contextSize === null ? stats : { ...stats, contextSize } };
         } finally {
