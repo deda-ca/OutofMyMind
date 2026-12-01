@@ -9,7 +9,7 @@ export interface SkillContext {
 }
 
 /**
- * Skills (docs/skills.md): how to do a task. Instructions, templates and the tools it needs. Agents list the skills they
+ * Skills (docs/skills.md): how to do a task. Instructions (templates in them) and the tools it needs. Agents list the skills they
  * have; the tool model puts an agent's skills in its replies' toolset.
  */
 export class SkillModel {
@@ -49,7 +49,6 @@ export class SkillModel {
             icon: input.icon ?? '',
             description: input.description ?? '',
             instructions: input.instructions ?? '',
-            templates: input.templates ?? [],
             tools: [...new Set(input.tools ?? [])],
             alwaysLoad: input.alwaysLoad ?? false,
             createdAt: now,

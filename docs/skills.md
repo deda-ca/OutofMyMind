@@ -1,6 +1,6 @@
 # Skills
 
-> **Status: built.** Skills with instructions and templates, the tools each needs, loaded by the model when it needs one (or always), a skills list per agent. [Later](#later) lists what comes next.
+> **Status: built.** Skills with instructions (templates in them), the tools each needs, loaded by the model when it needs one (or always), a skills list per agent. [Later](#later) lists what comes next.
 
 A **skill** tells the model **how** to do something: the rules to follow, the templates to fill, and the tools it needs. "Shopping list": where the list is kept, how it is grouped, never to add an item twice. "Meeting notes": the template, what goes in each part, where the file goes.
 
@@ -10,15 +10,14 @@ Skills live under **AI → Skills**. An agent has the skills it lists ([Agents](
 
 ## What a skill is
 
-| Field          | Meaning                                                                                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`         | Unique (without case). What the model loads it by, and what the screens show.                                                                    |
-| `icon`         | An emoji.                                                                                                                                        |
-| `description`  | One line: what it is for. **The model sees this to decide when to load the skill**, so say when it applies ("Use for the shopping list").        |
-| `instructions` | The rules, in Markdown: how to do the task, step by step. `{{user}}`, `{{date}}` and the other [placeholders](agents.md#the-system-prompt) work. |
-| `templates`    | Named texts to fill in (`meeting.md`), each up to 20,000 characters, up to 10. Given to the model with the instructions.                         |
-| `tools`        | The tools it needs (full names: `files__read`, `files__write`).                                                                                  |
-| `alwaysLoad`   | Off: the model loads it when it needs it. On: its whole text is in the system prompt from the start.                                             |
+| Field          | Meaning                                                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | Unique (without case). What the model loads it by, and what the screens show.                                                                                                                               |
+| `icon`         | An emoji.                                                                                                                                                                                                   |
+| `description`  | One line: what it is for. **The model sees this to decide when to load the skill**, so say when it applies ("Use for the shopping list").                                                                   |
+| `instructions` | The rules, in Markdown: how to do the task, step by step, with any [templates](#templates). Up to 20,000 characters. `{{user}}`, `{{date}}` and the other [placeholders](agents.md#the-system-prompt) work. |
+| `tools`        | The tools it needs (full names: `files__read`, `files__write`).                                                                                                                                             |
+| `alwaysLoad`   | Off: the model loads it when it needs it. On: its whole text is in the system prompt from the start.                                                                                                        |
 
 ```markdown
 Shopping list 🛒
@@ -29,7 +28,28 @@ The list is the file `shopping.md`. Read it before changing it.
 Group items under these headings, in this order: Produce, Dairy, Pantry, Other.
 Never add an item twice: add to its quantity instead ("- eggs ×2").
 For a new list, start from the template "shopping.md".
+
+Template "shopping.md":
 ```
+
+# Shopping
+
+## Produce
+
+## Dairy
+
+## Pantry
+
+## Other
+
+````
+```
+
+## Templates
+
+A template (a text to fill in: the shopping list, the meeting notes) goes **in the instructions**: its name, then its text in a fenced block, as above. Use more backticks for the fence than any run in the text (four if the text has a code block). The dialog shows this under the instructions.
+
+Templates were a separate list until they were merged into the instructions: the model got them as one text anyway, right after the instructions, so keeping them apart changed nothing it saw. They would be worth splitting out again for something only a separate template can do: the model loading one by name only when it needs it, or a tool writing one to a file exactly. A file from before has its templates moved to the end of each skill's instructions when it loads (`JsonDB.connect()`), in the same form.
 
 ## Tools
 
@@ -53,7 +73,7 @@ Skills: before a task one of these covers, load it with skill__load and follow i
 - 📝 Meeting notes: Use when Ada asks to write up a meeting.
 ```
 
-and the model has one more tool, **`skill__load`** (`{ name }`), which answers with the skill's instructions, its templates and the tools it can't use. It is a call like any other: saved on the reply, shown in the transcript (📘 Skills · load), so the model sees it loaded the skill in the turns after. It is offered whenever the agent has skills, and isn't on the Tools screen: it reads only the agent's own skills.
+and the model has one more tool, **`skill__load`** (`{ name }`), which answers with the skill's instructions (templates in them) and the tools it can't use. It is a call like any other: saved on the reply, shown in the transcript (📘 Skills · load), so the model sees it loaded the skill in the turns after. It is offered whenever the agent has skills, and isn't on the Tools screen: it reads only the agent's own skills.
 
 A skill with **Always load** on is put whole in the system prompt instead, after the list: for a short skill the agent uses all the time, it saves a round.
 
@@ -67,7 +87,6 @@ export const SkillSchema = z.object({
     icon: z.string().trim().max(16),
     description: z.string().trim().max(300),
     instructions: z.string().max(20_000),
-    templates: z.array(z.object({ name: z.string().trim().min(1).max(100), content: z.string().max(20_000) })).max(10),
     tools: z.array(ToolNameSchema).max(100),
     alwaysLoad: z.boolean(),
     createdAt: IsoDate,
@@ -93,13 +112,13 @@ export const SkillSchema = z.object({
 | Method & path                 | Body                                                                            | Answer                                                              |
 | ----------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `GET /assistant/skill`        |                                                                                 | `{ skills: Skill[] }`, by name                                      |
-| `POST /assistant/skill`       | `{ name, icon?, description?, instructions?, templates?, tools?, alwaysLoad? }` | `201 { success, _id }`. `409 api.skill.nameTaken`.                  |
+| `POST /assistant/skill`       | `{ name, icon?, description?, instructions?, tools?, alwaysLoad? }` | `201 { success, _id }`. `409 api.skill.nameTaken`.                  |
 | `PUT /assistant/skill/:id`    | any of the above                                                                | `{ success }`. `404 api.skill.notFound`, `409 api.skill.nameTaken`. |
 | `DELETE /assistant/skill/:id` |                                                                                 | `{ success }`                                                       |
 
 ## Client
 
-**AI → Skills** (`/ai/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea), the templates (name and text each, **Add template**), the tools ([the tool picker](tools.md#the-tool-picker)), and **Always load**. **Delete** is in the dialog.
+**AI → Skills** (`/ai/skill`, `pages/assistant/SkillPage.vue`): a card per skill (icon, name, description, its tools as chips, a tool that is missing or off marked, the agents that have it, **Always load**), **New** and **Edit** opening `SkillDialog.vue`: icon, name, description, the instructions (a tall textarea, with how to write a template and an example under it), the tools ([the tool picker](tools.md#the-tool-picker)), and **Always load**. **Delete** is in the dialog.
 
 All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 
@@ -107,7 +126,7 @@ All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 
 | v1                                                                                                                               | v2                                                                                                                         |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Markdown files that governed workspace files (the to-do format), with a guard that refused writes until the rules had been read. | A skill is know-how for a task, not tied to a file: instructions, templates and the tools it needs, given to agents.       |
+| Markdown files that governed workspace files (the to-do format), with a guard that refused writes until the rules had been read. | A skill is know-how for a task, not tied to a file: instructions (templates in them) and the tools it needs, given to agents. |
 | Files in a folder, read again when they changed.                                                                                 | Records in `db.json`, edited on the Skills screen, as agents are.                                                          |
 | The rules were always loaded for the file they governed.                                                                         | Loaded by the model when it needs one (`skill__load`), or always; the agent's tools, not the skill, decide what it can do. |
 
@@ -120,5 +139,6 @@ All text goes in `en.ts` under `assistant.skill.*`, errors under `api.skill.*`.
 
 ## Later
 
-- **Import and export as `SKILL.md`** (frontmatter and Markdown, templates beside it), so skills can be shared and dropped in like plugins.
+- **Import and export as `SKILL.md`** (frontmatter and Markdown), so skills can be shared and dropped in like plugins.
 - **Asking before a destructive tool** comes with tools ([Tools → Later](tools.md#later)); a skill can't override it.
+````

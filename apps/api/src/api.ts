@@ -449,7 +449,7 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`)
     };
 
-    /** How to do a task: instructions, templates and the tools it needs (docs/skills.md). */
+    /** How to do a task: instructions (templates in them) and the tools it needs (docs/skills.md). */
     skill = {
         /** Every skill, by name. */
         list: (): Promise<SkillListView> => this.fetch<SkillListView>('GET', '/assistant/skill'),

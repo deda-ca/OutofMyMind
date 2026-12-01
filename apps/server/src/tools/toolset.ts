@@ -96,7 +96,7 @@ export class Toolset {
                 type: 'function',
                 function: {
                     name: SKILL_LOAD_TOOL,
-                    description: 'Reads one of your skills: its instructions, templates, and the tools you can’t use for it. Load a skill before a task it covers, then follow it.',
+                    description: 'Reads one of your skills: its instructions (with any templates), and the tools you can’t use for it. Load a skill before a task it covers, then follow it.',
                     parameters: { type: 'object', properties: { name: { type: 'string', description: 'The skill’s name, as listed.' } }, required: ['name'] }
                 }
             });
@@ -187,14 +187,10 @@ export class Toolset {
         return { result: cut(this.skillText(skill)), isError: false };
     }
 
-    /** A skill as the model reads it: its instructions, its templates, and the tools it can't use here. */
+    /** A skill as the model reads it: its instructions (templates in them), and the tools it can't use here. */
     private skillText(skill: Skill): string {
         const parts = [`# ${skill.icon ? `${skill.icon} ` : ''}${skill.name}`];
         if (skill.instructions.trim()) parts.push(skill.instructions.trim());
-        for (const template of skill.templates) {
-            const fence = '`'.repeat(Math.max(3, longestRun(template.content, '`') + 1));
-            parts.push(`Template "${template.name}":\n${fence}\n${template.content.replace(/\n$/, '')}\n${fence}`);
-        }
         const missing = this.missingFor(skill);
         if (missing.length > 0) parts.push(`You can't use these tools here: ${missing.join(', ')}. If the task needs them, tell {{user}} it can't be done in this conversation.`);
         return this.fill(parts.join('\n\n'));
@@ -205,15 +201,4 @@ export class Toolset {
 function cut(text: string): string {
     if (text.length <= TOOL_RESULT_MAX) return text;
     return `${text.slice(0, TOOL_RESULT_MAX)}\n[Cut: only the first ${TOOL_RESULT_MAX} of ${text.length} characters are shown.]`;
-}
-
-/** The longest run of a character in a text. */
-function longestRun(text: string, char: string): number {
-    let longest = 0;
-    let run = 0;
-    for (const at of text) {
-        run = at === char ? run + 1 : 0;
-        longest = Math.max(longest, run);
-    }
-    return longest;
 }

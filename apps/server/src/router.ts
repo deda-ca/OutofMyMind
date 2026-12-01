@@ -444,7 +444,7 @@ export class Routes {
             response.json(await this.model.skill.list());
         },
 
-        /** POST /assistant/skill: `{ name, icon?, description?, instructions?, templates?, tools?, alwaysLoad? }`. */
+        /** POST /assistant/skill: `{ name, icon?, description?, instructions?, tools?, alwaysLoad? }`. */
         create: async (request: Request, response: Response): Promise<void> => {
             const _id = await this.model.skill.create(SkillCreateSchema.parse(request.body));
             response.status(StatusCode.Created).json({ success: true, _id });

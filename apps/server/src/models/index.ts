@@ -84,7 +84,7 @@ export interface Model {
     gateway: GatewayModel;
     /** What Jarvis can do while it replies: the built-in tools and the plugins, their effects, and the tools a reply may call (docs/tools.md). */
     tool: ToolModel;
-    /** How to do a task: instructions, templates and the tools it needs, given to agents (docs/skills.md). */
+    /** How to do a task: instructions (templates in them) and the tools it needs, given to agents (docs/skills.md). */
     skill: SkillModel;
     /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
     notification: NotificationModel;

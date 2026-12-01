@@ -58,7 +58,18 @@ describe('the file', () => {
             keys: [],
             sessions: [],
             ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
-            assistant: { agents: [], sharedPrompt: null, skills: [], toolStates: [], toolEffects: { read: true, write: true, destructive: true, external: true }, toolProvidersOff: [], notifications: [], schedules: [], todoLists: [], todos: [] }
+            assistant: {
+                agents: [],
+                sharedPrompt: null,
+                skills: [],
+                toolStates: [],
+                toolEffects: { read: true, write: true, destructive: true, external: true },
+                toolProvidersOff: [],
+                notifications: [],
+                schedules: [],
+                todoLists: [],
+                todos: []
+            }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -68,6 +79,23 @@ describe('the file', () => {
         fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [] }));
         db = await open();
         expect(await db.auth.session.findAll()).toEqual([]);
+    });
+
+    it('moves the templates of a file from before they went into the instructions, and writes it', async () => {
+        await db.disconnect();
+        const at = '2026-01-01T00:00:00.000Z';
+        const skill = { _id: 1, name: 'Shopping', icon: '', description: '', tools: [], alwaysLoad: false, createdAt: at, updatedAt: at };
+        const skills = [
+            { ...skill, instructions: 'Keep the list.\n', templates: [{ name: 'list.md', content: '# List\n```\ncode\n```\n' }] },
+            { ...skill, _id: 2, name: 'Empty', instructions: '', templates: [{ name: 'a', content: 'b' }] },
+            { ...skill, _id: 3, name: 'None', instructions: 'As is.' }
+        ];
+        fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [], assistant: { agents: [], sharedPrompt: null, skills } }));
+        db = await open();
+        const found = await db.assistant.skill.findAll();
+        expect(found.map((item) => item.instructions)).toEqual(['Keep the list.\n\nTemplate "list.md":\n````\n# List\n```\ncode\n```\n````', 'Template "a":\n```\nb\n```', 'As is.']);
+        expect(found.every((item) => !('templates' in item))).toBe(true);
+        expect(fs.readFileSync(file, 'utf8')).not.toContain('templates');
     });
 
     it('is left alone when it is damaged or not valid', async () => {

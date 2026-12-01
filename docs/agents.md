@@ -62,7 +62,7 @@ The system message is never stored with the conversation: it is built for each r
 Three layers, each with its own screen ([Tools](tools.md), [Skills](skills.md)):
 
 - A **tool** is something Jarvis can **do**: a function the server runs when the model asks (write a file, work out a sum, check the weather). Each has an [effect](tools.md#effects), and can be switched off for every agent.
-- A **skill** says **how** to do a task: instructions, templates, and the tools it needs.
+- A **skill** says **how** to do a task: instructions (with any templates), and the tools it needs.
 - An **agent** says **who** replies, and **which tools and skills** it has.
 
 An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new plugin gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)).

@@ -683,12 +683,6 @@ export interface ToolReloaded {
     issues: ToolIssue[];
 }
 
-/** A named text to fill in, given to the model with a skill's instructions. */
-export interface SkillTemplate {
-    name: string;
-    content: string;
-}
-
 /** Where a notification came from (docs/notifications.md). */
 export interface NotificationSource {
     kind: 'conversation' | 'schedule' | 'test' | 'system';
@@ -914,9 +908,8 @@ export interface Skill {
     icon: string;
     /** What it is for: the model reads it to decide when to load the skill. */
     description: string;
-    /** The rules, in Markdown. */
+    /** The rules, in Markdown, with any templates in fenced blocks. */
     instructions: string;
-    templates: SkillTemplate[];
     /** The tools it needs, by full name. It gets only those its agent has. */
     tools: string[];
     /** Its whole text in the system prompt from the start, rather than loaded when needed. */
@@ -936,7 +929,6 @@ export interface SkillCreate {
     icon?: string;
     description?: string;
     instructions?: string;
-    templates?: SkillTemplate[];
     tools?: string[];
     alwaysLoad?: boolean;
 }
@@ -944,10 +936,8 @@ export interface SkillCreate {
 /** Body of `PUT /assistant/skill/:id`: any of the fields. */
 export type SkillUpdate = Partial<SkillCreate>;
 
-/** The longest instructions, and the longest template, in characters. */
+/** The longest instructions, in characters. */
 export const SKILL_TEXT_MAX = 20_000;
-/** The most templates a skill has. */
-export const SKILL_TEMPLATES_MAX = 10;
 
 /** A conversation with all its messages (`GET /assistant/conversation/:id`). */
 export interface Conversation {

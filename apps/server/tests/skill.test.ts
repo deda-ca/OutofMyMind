@@ -77,8 +77,7 @@ const SHOPPING = {
     name: 'Shopping list',
     icon: '🛒',
     description: 'Use for anything about the shopping list.',
-    instructions: 'The list is shopping.md. Never add an item twice, {{user}}.',
-    templates: [{ name: 'shopping.md', content: '# Shopping\n## Produce\n```\n' }],
+    instructions: 'The list is shopping.md. Never add an item twice, {{user}}.\n\nTemplate "shopping.md":\n```\n# Shopping\n## Produce\n```',
     tools: ['files__read', 'files__write']
 };
 
@@ -93,7 +92,7 @@ describe('/assistant/skill', () => {
 
         let skills = ((await (await api('/assistant/skill')).json()) as SkillListView).skills;
         expect(skills.map((skill) => skill.name)).toEqual(['Meeting notes', 'Shopping list']);
-        expect(skills[0]).toMatchObject({ icon: '', description: '', instructions: '', templates: [], tools: [], alwaysLoad: false });
+        expect(skills[0]).toMatchObject({ icon: '', description: '', instructions: '', tools: [], alwaysLoad: false });
         expect(skills[1]).toMatchObject({ ...SHOPPING, alwaysLoad: false });
 
         expect((await api(`/assistant/skill/${notes}`, 'PUT', { alwaysLoad: true, tools: ['files__append', 'files__append'] })).status).toBe(200);
@@ -130,7 +129,7 @@ describe('a reply with skills', () => {
         expect(system).toContain('# Tone\n\nCall Ada by name.');
     });
 
-    it('loads a skill: its instructions and templates, filled, and the tools this agent can’t use', async () => {
+    it('loads a skill: its instructions, filled, and the tools this agent can’t use', async () => {
         const url = await startEngine(['--tool-call', 'skill__load', '{"name":"shopping list"}']);
         await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
         const shopping = await created(await api('/assistant/skill', 'POST', SHOPPING));
@@ -143,8 +142,7 @@ describe('a reply with skills', () => {
         expect(call.result).toBe(
             [
                 '# 🛒 Shopping list',
-                'The list is shopping.md. Never add an item twice, Ada.',
-                'Template "shopping.md":\n````\n# Shopping\n## Produce\n```\n````',
+                'The list is shopping.md. Never add an item twice, Ada.\n\nTemplate "shopping.md":\n```\n# Shopping\n## Produce\n```',
                 "You can't use these tools here: files__write. If the task needs them, tell Ada it can't be done in this conversation."
             ].join('\n\n')
         );

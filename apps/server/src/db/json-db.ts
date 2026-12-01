@@ -51,6 +51,12 @@ import { JsonFile } from './json-file.ts';
 import { FileCollection } from './file-collection.ts';
 
 /**
+ * A skill as a file from before its templates went into its instructions holds it (docs/skills.md): `connect()` moves
+ * them in.
+ */
+const StoredSkillSchema = SkillSchema.extend({ templates: z.array(z.object({ name: z.string(), content: z.string() })).optional() });
+
+/**
  * Everything in `db.json`, built from the records' own schemas in `types/`. Those schemas do the conversions: an `IsoDate`
  * field is a `Date` in memory and an ISO string in the file, through `decode` on load and `encode` on write.
  *
@@ -85,7 +91,7 @@ const DbDataSchema = z.object({
         .object({
             agents: z.array(AgentSchema),
             sharedPrompt: z.string().nullable(),
-            skills: z.array(SkillSchema).default([]),
+            skills: z.array(StoredSkillSchema).default([]),
             toolStates: z.array(ToolStateSchema).default([]),
             toolEffects: ToolEffectsSchema.default({ ...DEFAULT_TOOL_EFFECTS }),
             /** The ids of the providers turned off as a whole (docs/tools.md, Data). */
@@ -203,6 +209,10 @@ export class JsonDB {
         } else {
             this.current = data;
             this.logger.debug({ file: this.file }, 'Database loaded.');
+            if (moveSkillTemplates(this.current)) {
+                this.logger.info({ file: this.file }, 'Moved the skills’ templates into their instructions.');
+                await this.save();
+            }
         }
         // Ids continue after the largest stored one, so a clock set back can't reissue one.
         initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load()));
@@ -729,4 +739,34 @@ export class JsonDB {
     private async save(): Promise<void> {
         await this.store.write(this.current);
     }
+}
+
+/**
+ * Moves each skill's templates, from a file written before they went into its instructions, to the end of its
+ * instructions, each in a fenced block under its name (docs/skills.md). `true` when one moved.
+ */
+function moveSkillTemplates(data: DbData): boolean {
+    let moved = false;
+    for (const skill of data.assistant.skills) {
+        if (!skill.templates) continue;
+        const blocks = skill.templates.map((template) => {
+            const fence = '`'.repeat(Math.max(3, longestRun(template.content, '`') + 1));
+            return `Template "${template.name}":\n${fence}\n${template.content.replace(/\n$/, '')}\n${fence}`;
+        });
+        skill.instructions = [skill.instructions.trimEnd(), ...blocks].filter((part) => part !== '').join('\n\n');
+        delete skill.templates;
+        moved = true;
+    }
+    return moved;
+}
+
+/** The longest run of a character in a text. */
+function longestRun(text: string, char: string): number {
+    let longest = 0;
+    let run = 0;
+    for (const at of text) {
+        run = at === char ? run + 1 : 0;
+        longest = Math.max(longest, run);
+    }
+    return longest;
 }

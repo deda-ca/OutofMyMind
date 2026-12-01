@@ -10,7 +10,6 @@ export {
     MESSAGE_ATTACHMENTS_MAX,
     SCREEN_SELECTED_MAX,
     SCREEN_VIEW_MAX,
-    SKILL_TEMPLATES_MAX,
     SKILL_TEXT_MAX,
     TOOL_EFFECTS
 } from './src/types.ts';
@@ -25,7 +24,6 @@ export type {
     Skill,
     SkillCreate,
     SkillListView,
-    SkillTemplate,
     SkillUpdate,
     Notification,
     NotificationChannelView,

@@ -9,7 +9,6 @@ const skill = (id: number, extra: Partial<Skill> = {}): Skill => ({
     icon: '',
     description: '',
     instructions: '',
-    templates: [],
     tools: [],
     alwaysLoad: false,
     createdAt: '2026-12-01T12:00:00.000Z',
@@ -64,38 +63,28 @@ function fakeApi(overrides: Partial<SkillScreenApi> = {}): SkillScreenApi {
 }
 
 describe('skill drafts', () => {
-    it('sends a skill trimmed, dropping empty templates and naming one that has text but no name', () => {
-        expect(skillDraft()).toEqual({ name: '', icon: '', description: '', instructions: '', templates: [], tools: [], alwaysLoad: false });
+    it('sends a skill trimmed, its instructions as typed', () => {
+        expect(skillDraft()).toEqual({ name: '', icon: '', description: '', instructions: '', tools: [], alwaysLoad: false });
         const draft = {
             ...skillDraft(skill(1, { tools: ['files__read'] })),
             name: ' Shopping list ',
-            instructions: '  keep spaces ',
-            templates: [
-                { name: ' list.md ', content: '# List' },
-                { name: '', content: '   ' },
-                { name: '', content: 'No name' }
-            ]
+            instructions: '  keep spaces '
         };
         expect(skillBody(draft)).toEqual({
             name: 'Shopping list',
             icon: '',
             description: '',
             instructions: '  keep spaces ',
-            templates: [
-                { name: 'list.md', content: '# List' },
-                { name: 'template-2', content: 'No name' }
-            ],
             tools: ['files__read'],
             alwaysLoad: false
         });
     });
 
     it('edits a copy: changing the draft leaves the skill as it was', () => {
-        const original = skill(1, { templates: [{ name: 'a', content: 'b' }], tools: ['files__read'] });
+        const original = skill(1, { tools: ['files__read'] });
         const draft = skillDraft(original);
-        draft.templates[0]!.content = 'changed';
         draft.tools.push('files__write');
-        expect(original).toMatchObject({ templates: [{ name: 'a', content: 'b' }], tools: ['files__read'] });
+        expect(original).toMatchObject({ tools: ['files__read'] });
     });
 });
 
@@ -106,7 +95,7 @@ describe('skill store', () => {
         await store.load();
         expect(store.state.skills.map((item) => item.name)).toEqual(['Shopping list']);
         expect(await store.save(null, { ...skillDraft(), name: 'Notes' })).toBe('');
-        expect(api.create).toHaveBeenCalledWith({ name: 'Notes', icon: '', description: '', instructions: '', templates: [], tools: [], alwaysLoad: false });
+        expect(api.create).toHaveBeenCalledWith({ name: 'Notes', icon: '', description: '', instructions: '', tools: [], alwaysLoad: false });
         expect(await store.save(1, skillDraft(skill(1)))).toBe('');
         expect(api.update).toHaveBeenCalledWith(1, expect.objectContaining({ name: 'Skill 1' }));
         expect(await store.remove(1)).toBe('');

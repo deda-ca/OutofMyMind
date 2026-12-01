@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue';
-import { SKILL_TEMPLATES_MAX, SKILL_TEXT_MAX, type Skill, type ToolListView } from '@jarvis/api';
+import { SKILL_TEXT_MAX, type Skill, type ToolListView } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
 import { skillDraft, type SkillDraft, type SkillStore } from './common/skill.ts';
 import ToolPicker from './ToolPicker.vue';
 
 /**
- * Adds or edits a skill (docs/skills.md, Client): its icon, name, when to use it, its instructions and templates, the
+ * Adds or edits a skill (docs/skills.md, Client): its icon, name, when to use it, its instructions (templates in them), the
  * tools it needs, and whether it is always loaded. Delete is here too.
  */
 const props = defineProps<{ store: SkillStore; tools: ToolListView | null }>();
@@ -23,10 +23,6 @@ const openCount = ref(0);
 
 const changed = computed(() => JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => draft.value.name.trim() !== '' && changed.value && !busy.value);
-
-function addTemplate(): void {
-    if (draft.value.templates.length < SKILL_TEMPLATES_MAX) draft.value.templates.push({ name: '', content: '' });
-}
 
 /** Opens the dialog on a skill, or on a new one. */
 function open(skill: Skill | null): void {
@@ -98,41 +94,11 @@ defineExpose({ open });
                     :maxlength="SKILL_TEXT_MAX"
                     :placeholder="t('assistant.skill.instructionsPlaceholder')"
                 ></textarea>
-                <div class="form-text text-xs">{{ t('assistant.skill.instructionsHint') }}</div>
+                <div class="form-text text-xs">
+                    {{ t('assistant.skill.instructionsHint') }} {{ t('assistant.skill.templateHint') }}
+                    <pre class="template-example font-monospace rounded-2 border p-2 mt-1 mb-0">{{ t('assistant.skill.templateExample') }}</pre>
+                </div>
             </div>
-
-            <fieldset class="d-grid gap-2">
-                <legend class="form-label text-sm mb-0">{{ t('assistant.skill.templates') }}</legend>
-                <div class="form-text text-xs mt-0">{{ t('assistant.skill.templatesHint') }}</div>
-                <div v-for="(template, index) in draft.templates" :key="index" class="template d-grid gap-2 rounded-2 border p-2">
-                    <div class="d-flex align-items-center gap-2">
-                        <label class="visually-hidden" :for="`template-name-${index}`">{{ t('assistant.skill.templateName') }}</label>
-                        <input
-                            :id="`template-name-${index}`"
-                            v-model="template.name"
-                            class="form-control form-control-sm font-monospace"
-                            maxlength="100"
-                            :placeholder="t('assistant.skill.templateNamePlaceholder')"
-                        />
-                        <button
-                            type="button"
-                            class="btn-outline theme-danger btn-sm"
-                            :aria-label="t('assistant.skill.removeTemplate', { name: template.name || index + 1 })"
-                            :title="t('assistant.skill.removeTemplate', { name: template.name || index + 1 })"
-                            @click="draft.templates.splice(index, 1)"
-                        >
-                            <i class="fa-solid fa-trash" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <label class="visually-hidden" :for="`template-content-${index}`">{{ t('assistant.skill.templateContent') }}</label>
-                    <textarea :id="`template-content-${index}`" v-model="template.content" class="form-control font-monospace text-sm" rows="5" :maxlength="SKILL_TEXT_MAX"></textarea>
-                </div>
-                <div>
-                    <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="draft.templates.length >= SKILL_TEMPLATES_MAX" @click="addTemplate">
-                        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('assistant.skill.addTemplate') }}
-                    </button>
-                </div>
-            </fieldset>
 
             <fieldset>
                 <legend class="form-label text-sm">{{ t('assistant.skill.tools') }}</legend>
@@ -165,6 +131,11 @@ defineExpose({ open });
 <style scoped>
 .icon-field {
     width: 5rem;
+}
+
+/* The template example under the instructions: a fenced block, as typed. */
+.template-example {
+    white-space: pre-wrap;
 }
 
 /* At the top of the screen, as the other dialogs. */
