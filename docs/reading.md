@@ -5,16 +5,17 @@
 ## On screen
 
 - **The text.** A new text (or an empty one) opens in a text box: paste or type, and it is saved as you go (0.8 s after the last keystroke). The first keystrokes create it, so New never leaves empty entries behind. **Pasting** into the box saves the text, shows it, and starts reading it from the top; typing stays in the box until **Done**. **Edit** goes back to the box, where pasting over the text replaces it (and reads the new one). **Pasting anywhere else on the page** (not in a box) makes a new text of what was pasted and reads it; the one that was open stays as it was, where it stopped. Changing the text starts reading again from the top.
-- **The player.** ⏮ previous sentence, **Play / Pause / Resume**, ⏹ stop (back to the top), ⏭ next sentence. Pause holds the sound where it is (the player's clock is suspended) and Resume goes on mid-word. Previous and next read from that sentence while playing, and just move the highlight otherwise. A **double click on a word** reads from there.
+- **The player.** ⏮ previous sentence, **Play / Pause / Resume**, ⏹ stop (back to the top), ⏭ next sentence. Pause holds the sound where it is (the player's clock is suspended) and Resume goes on mid-word. Previous and next read from that sentence while reading (staying paused when paused), and just move the highlight otherwise. A **double click on a word** reads from there.
+- **Leaving the page doesn't stop it.** The text is read by the app's reader ([Read aloud → One reader for the app](read-aloud.md#one-reader-for-the-app)), so it goes on while Conversations or any other page is open, and the [floating player](read-aloud.md#the-floating-player) shows it there. Coming back to the text shows it being read, highlight and all. Opening another text here, editing, deleting or Stop stops it; reading another text or message anywhere takes over (one voice at a time).
 - **Where it is.** "Sentence 12 of 140 · 8% · about 9 min left · 2,310 words", from the words on screen (`readingStats`, at 160 words a minute times the speed).
-- **The voice.** The voice, speed and speech model pickers (`VoicePickers.vue`, shared with Conversations). The choice is the app's one choice (`PUT /ai/voice/choice`), so changing it here changes it in Conversations too. With no speech model, Play is off and the page says where to set one.
+- **The voice.** The voice button (`VoiceButton.vue`, as in Conversations and the floating player): it shows the voice and the speed, and its bubble has the voice, speed and speech model pickers. The choice is the app's one choice (`PUT /ai/voice/choice`), so changing it here changes it everywhere. With no speech model, Play is off and the page says where to set one.
 - **The text size.** A− and A+ step through 85% to 280%, remembered in this browser (`localStorage`, `jarvis.reading.zoom`).
 - **Keys** (outside the text box): Space plays or pauses, ← and → move a sentence, + and − change the text size.
 - Coming back to the screen opens the last text, as Conversations does.
 
 ## Where reading stopped
 
-Each text keeps `sentence`: the sentence reading is at. It is saved 5 s after the highlight moves, and at once on Pause, Stop, ⏮ ⏭, reaching the end (back to 0), and opening another text. Opening a text highlights that sentence, and Play starts there. A sentence is counted on screen (`SpokenWords.starts`), so it is only as stable as the text: editing the text sets it back to 0.
+Each text keeps `sentence`: the sentence reading is at. It is saved 5 s after the highlight moves, and at once on Pause, Stop, ⏮ ⏭, reaching the end (back to 0), and opening another text. The reading tells its source where it is (`progress`), so this goes on after the page is left. The saves go through **one saver for the app** (`createSentenceSaver`, made in the page's module, not per visit): a page that comes back while the reading it started goes on makes a new store, and two stores saving on their own could land out of order. Opening a text highlights that sentence, and Play starts there. A sentence is counted on screen (`SpokenWords.starts`), so it is only as stable as the text: editing the text sets it back to 0.
 
 ## Storage
 
@@ -34,10 +35,10 @@ Moving through a text doesn't change its `updatedAt`, so the list order (most re
 
 ## The parts
 
-| File                                                                    | Role                                                                                               |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `apps/server/src/types/reading.ts`, `models/reading.ts`                 | The schema and the model (`ReadingModel`).                                                         |
-| `apps/client/src/pages/app/ReadingPage.vue`                             | The page: player, stats, pickers, text box or text.                                                |
-| `apps/client/src/pages/app/ReadingList.vue`                             | The list in the panel: rename and delete on hover.                                                 |
-| `apps/client/src/pages/app/common/reading.ts`                           | The store (open, edit, save in line, rename, delete) and the helpers (`readingStats`, `zoomStep`). |
-| `apps/client/src/pages/ai/common/voice-settings.ts`, `VoicePickers.vue` | The voice, speed and speech model, for any screen that speaks.                                     |
+| File                                                                   | Role                                                                                                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/types/reading.ts`, `models/reading.ts`                | The schema and the model (`ReadingModel`).                                                                                            |
+| `apps/client/src/pages/app/ReadingPage.vue`                            | The page: player, stats, voice button, text box or text. Reads under `reading:<id>`.                                                  |
+| `apps/client/src/pages/app/ReadingList.vue`                            | The list in the panel: rename and delete on hover.                                                                                    |
+| `apps/client/src/pages/app/common/reading.ts`                          | The store (open, edit, save in line, rename, delete), the sentence saver, and the helpers (`readingStats`, `zoomStep`, `readingKey`). |
+| `apps/client/src/pages/ai/common/voice-settings.ts`, `VoiceButton.vue` | The voice, speed and speech model, one for the app (`speech.ts`), for any screen that speaks.                                         |

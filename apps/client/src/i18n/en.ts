@@ -128,7 +128,21 @@ export default {
         sideNav: { expand: 'Show the menu labels', collapse: 'Show only the menu icons', version: 'Version' },
         sidePanel: { label: 'Panel', show: 'Show the panel', hide: 'Hide the panel', close: 'Close the panel' },
         placeholder: { lead: 'This screen is not built yet.' },
-        notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to Jarvis' }
+        notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to Jarvis' },
+        readAloudBar: {
+            label: 'Reading aloud',
+            untitled: 'Reading aloud',
+            position: 'Sentence {sentence} of {sentences}',
+            open: 'Go to “{title}”',
+            play: 'Go on reading',
+            pause: 'Pause',
+            previous: 'Previous sentence',
+            next: 'Next sentence',
+            stop: 'Stop reading (it goes on from here next time)',
+            fold: 'Make the player small',
+            unfold: 'Show the player: “{title}”',
+            close: 'Close'
+        }
     },
     auth: {
         signIn: { title: 'Sign in', welcome: 'Welcome back.', submit: 'Sign in' },
@@ -472,6 +486,11 @@ export default {
             ttsTitle: 'The model that speaks: which engine does the talking',
             ttsDefault: 'Default: {name}',
             engineStatus: '{name} ({status})'
+        },
+        voiceButton: {
+            title: 'Voice, speed and speech model',
+            label: 'Voice, speed and speech model: {summary}',
+            library: 'The voice library'
         },
         voice: {
             loading: 'Loading the voices…',

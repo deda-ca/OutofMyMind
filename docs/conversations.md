@@ -273,7 +273,7 @@ A **New** button, then the conversations, pinned first. **New** only clears the 
 3. The saved message replaces the temporary one, and the reply appears word by word. When it ends, the saved reply (with its stats) takes its place. The list moves the conversation to the top. **Stop** ends it early; what was written is kept.
 4. **If your message wasn't saved** (the server couldn't be reached, or refused it), the temporary messages are removed, your text goes back into the box, and `errorMessage(error)` shows above it. Nothing is lost.
 5. **If your message was saved but the reply failed**, your message stays in the transcript, and the error shows below it with a **Retry** button, which asks for the reply again. If it failed part-way, what was written stays, marked Stopped, with the error under it. A conversation opened later whose last message has no reply shows "This message has no reply yet." with Retry.
-6. While a reply is on its way, Enter does nothing; the text stays in the box. Opening another conversation leaves the reply to finish (and be saved) on the server.
+6. While a reply is on its way, Enter does nothing; the text stays in the box. Opening another conversation leaves the reply to finish (and be saved) on the server. **Opening another page** doesn't: the screen's store is one for the app, so the reply goes on being written and said there ([Read aloud → One reader for the app](read-aloud.md#one-reader-for-the-app)), and coming back shows it.
 
 ### Markdown
 

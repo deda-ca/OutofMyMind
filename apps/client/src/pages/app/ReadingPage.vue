@@ -1,52 +1,82 @@
+<script lang="ts">
+import { shallowRef } from 'vue';
+import type { Id } from '@jarvis/api';
+import { api } from '../../api/index.ts';
+import { createSentenceSaver, type ReadingStore } from './common/reading.ts';
+
+/** Where reading is in each text: one for the app, as a reading goes on after the page is left (docs/reading.md). */
+const sentences = createSentenceSaver(api.reading);
+/** The page's store while the page is open: a reading started on an earlier visit keeps it up to date. */
+let live: ReadingStore | null = null;
+/** A text whose reading stopped because a sentence couldn't be said, and why: shown when that text is open. */
+const failed = shallowRef<{ id: Id; message: string } | null>(null);
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Id } from '@jarvis/api';
-import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
-import { ReadAloud, type ReadKey } from '../../components/read-aloud.ts';
-import { SpeechPlayer } from '../../components/speech-player.ts';
+import type { ReadKey, ReadSource } from '../../components/read-aloud.ts';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import VoicePickers from '../ai/VoicePickers.vue';
-import { createVoiceSettings } from '../ai/common/voice-settings.ts';
+import { useSpeech } from '../../speech.ts';
+import VoiceButton from '../ai/VoiceButton.vue';
 import ReadingList from './ReadingList.vue';
-import { READING_TEXT_MAX, createReadingStore, readingLabel, readingStats, previewOf, zoomStep, ZOOMS } from './common/reading.ts';
+import { READING_TEXT_MAX, createReadingStore, readingKey, readingLabel, readingStats, previewOf, zoomStep, ZOOMS } from './common/reading.ts';
 
 /**
  * Applications → Read aloud (docs/reading.md): a text pasted in, read aloud sentence by sentence with the sentence and the
  * word being said highlighted, and the texts kept in the right-hand panel. `/app/reading` is a new text, saved with its
  * first keystrokes; `/app/reading/:id` opens one, where reading stopped.
+ *
+ * It reads with the app's reader (`speech.ts`), so leaving the page doesn't stop it: the floating player takes over,
+ * and coming back to the text shows it being read again.
  */
 const route = useRoute();
 const router = useRouter();
-const store = createReadingStore(api.reading, { created: (id) => void router.replace({ name: 'app-reading', params: { id } }) });
+const store = createReadingStore(api.reading, { created: (id) => void router.replace({ name: 'app-reading', params: { id } }) }, sentences);
 const state = store.state;
-const voice = createVoiceSettings({ voice: api.voice, engine: api.engine });
-const speechError = ref('');
-const reader = new ReadAloud({
-    player: new SpeechPlayer(),
-    // Each sentence is said with the voice, speed and model chosen (the pickers).
-    speak: (text, signal) => api.voice.speak(text, undefined, signal),
-    onError: (error) => (speechError.value = errorMessage(error)),
-    // Read to the end: next time, from the top.
-    onEnd: () => store.setSentence(0, true)
-});
+const { reader, voice } = useSpeech();
+const speechError = computed(() => (failed.value && failed.value.id === state.reading?._id ? failed.value.message : ''));
+live = store;
 onUnmounted(() => {
+    if (live === store) live = null;
     void store.flush();
-    reader.close();
 });
 
 /** The open text, to the reader: its id, or `new` before it is saved. */
-const key = computed<ReadKey>(() => state.reading?._id ?? 'new');
-/** Something is being read (or waiting for its first sound), paused or not. */
-const reading = computed(() => reader.key.value !== null);
+const key = computed<ReadKey>(() => readingKey(state.reading?._id ?? null));
+/** This text is being read (or waiting for its first sound), paused or not. */
+const reading = computed(() => reader.key.value === key.value);
+const paused = computed(() => reading.value && reader.paused.value);
 const playing = computed(() => reading.value && !reader.paused.value);
+/** Nothing at all is being read: this page may move the reader's mark. */
+const idle = computed(() => reader.key.value === null);
 const canSpeak = computed(() => voice.speaker() !== null);
+
+/**
+ * The open text as the reader takes it. Where reading is goes to the page's store while the page is open (so it shows),
+ * else straight to the server; read to the end, it starts from the top next time.
+ */
+function source(): ReadSource {
+    const id = state.reading!._id;
+    const at = (sentence: number, now: boolean): void => {
+        if (live?.state.reading?._id === id) live.setSentence(sentence, now);
+        else void sentences.set(id, sentence, now);
+    };
+    return {
+        key: readingKey(id),
+        title: title.value,
+        route: { name: 'app-reading', params: { id } },
+        progress: at,
+        end: () => at(0, true),
+        error: (error) => (failed.value = { id, message: errorMessage(error) })
+    };
+}
 
 // The text: edited in a box, or shown as Markdown with the reading highlighted. A text with nothing in it is edited.
 const editing = ref(false);
@@ -100,12 +130,6 @@ const statsText = computed(() => {
     ].join(' · ');
 });
 
-watch(reader.mark, (mark) => {
-    if (mark && mark.key === key.value) store.setSentence(mark.sentence);
-});
-// Paused: where it is is saved now.
-watch(reader.paused, (paused) => paused && store.setSentence(sentence.value, true));
-
 /** The first word of sentence `index`, within the text. */
 function sentenceStart(index: number): number {
     const starts = spoken.value?.starts ?? [];
@@ -115,7 +139,7 @@ function sentenceStart(index: number): number {
 // Opening a text shows where reading stopped, once its words are on screen.
 let cued: ReadKey | null = null;
 watch(spoken, (words) => {
-    if (!words?.starts.length || reading.value || cued === key.value) return;
+    if (!words?.starts.length || !idle.value || cued === key.value) return;
     cued = key.value;
     const at = state.reading?.sentence ?? 0;
     if (at > 0) reader.cue(key.value, sentenceStart(at));
@@ -123,42 +147,42 @@ watch(spoken, (words) => {
 
 /** Play, Pause, or go on. A click or a key: sound may start. */
 function play(): void {
-    if (!canSpeak.value || !spoken.value?.words.length) return;
-    if (reader.paused.value) return reader.resume();
+    if (!canSpeak.value || !spoken.value?.words.length || !state.reading) return;
+    if (paused.value) return reader.resume();
     if (reading.value) return reader.pause();
-    speechError.value = '';
-    void reader.readFrom(key.value, sentenceStart(sentence.value));
+    failed.value = null;
+    void reader.readFrom(source(), sentenceStart(sentence.value));
 }
 
-/** Stop: back to the top. */
+/** Stop: back to the top. Another text being read goes on. */
 function stop(): void {
-    reader.stop();
+    if (reading.value || idle.value) reader.stop();
     store.setSentence(0, true);
 }
 
-/** The sentence before or after (`delta` -1 or 1): read from there while playing, else moved to. */
+/** The sentence before or after (`delta` -1 or 1): read from there while reading (paused or not), else moved to. */
 function step(delta: number): void {
+    if (reading.value) return reader.step(delta);
     const count = spoken.value?.starts.length ?? 0;
     if (!count) return;
     const target = Math.max(0, Math.min(count - 1, sentence.value + delta));
-    const word = sentenceStart(target);
-    if (playing.value) {
-        speechError.value = '';
-        void reader.readFrom(key.value, word);
-    } else reader.cue(key.value, word);
+    if (idle.value) reader.cue(key.value, sentenceStart(target));
     store.setSentence(target, true);
 }
 
 /** A double click on a word: read from there. */
 function seek(word: number): void {
-    if (!canSpeak.value) return reader.cue(key.value, word);
-    speechError.value = '';
-    void reader.readFrom(key.value, word);
+    if (!canSpeak.value || !state.reading) {
+        if (idle.value) reader.cue(key.value, word);
+        return;
+    }
+    failed.value = null;
+    void reader.readFrom(source(), word);
 }
 
+/** This text stops being read (where it was is kept). Another text being read goes on. */
 function stopReading(): void {
-    if (reading.value) store.setSentence(sentence.value, true);
-    reader.stop();
+    if (reading.value) reader.stop();
 }
 
 // The text size: A− and A+, remembered in this browser.
@@ -206,7 +230,7 @@ async function onPagePaste(event: ClipboardEvent): Promise<void> {
     event.preventDefault();
     reader.unlock();
     stopReading();
-    speechError.value = '';
+    failed.value = null;
     await store.open(null);
     store.edit(text);
     // Saved first, so it is read under the id it keeps (the URL follows it).
@@ -227,7 +251,7 @@ watch(
         // The text just created here is already open.
         if (id !== null && id === state.reading?._id) return;
         stopReading();
-        speechError.value = '';
+        failed.value = null;
         await store.open(id);
         editing.value = !state.text.trim();
         if (editing.value) await startEditing();
@@ -293,7 +317,7 @@ async function rename(): Promise<void> {
 
 /** The open text was deleted from the list. */
 function onRemoved(): void {
-    reader.stop();
+    stopReading();
     void router.replace({ name: 'app-reading' });
 }
 
@@ -301,7 +325,7 @@ async function remove(): Promise<void> {
     const open = state.reading;
     if (!open || !window.confirm(t('app.reading.deleteConfirm', { name: title.value }))) return;
     if (await store.remove(open._id)) {
-        reader.stop();
+        stopReading();
         void router.replace({ name: 'app-reading' });
     }
 }
@@ -335,7 +359,7 @@ async function remove(): Promise<void> {
                 </button>
                 <button type="button" class="btn-solid theme-primary btn-sm play-button" :disabled="editing || !stats.sentences || !canSpeak" :title="t('app.reading.playTitle')" @click="play">
                     <i class="fa-solid me-1" :class="playing ? 'fa-pause' : 'fa-play'" aria-hidden="true"></i
-                    >{{ playing ? t('app.reading.pause') : reader.paused.value ? t('app.reading.resume') : t('app.reading.play') }}
+                    >{{ playing ? t('app.reading.pause') : paused ? t('app.reading.resume') : t('app.reading.play') }}
                 </button>
                 <button
                     type="button"
@@ -360,7 +384,7 @@ async function remove(): Promise<void> {
             </div>
             <span class="text-sm fg-2" role="status">{{ statsText }}</span>
             <span class="flex-grow-1"></span>
-            <VoicePickers :settings="voice.state" id-prefix="reading" @voice="voice.chooseVoice" @speed="voice.chooseSpeed" @tts="voice.chooseTts" />
+            <VoiceButton id-prefix="reading" placement="bottom-end" />
             <div class="btn-group" role="group" :aria-label="t('app.reading.size')">
                 <button
                     type="button"

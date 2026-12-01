@@ -9,7 +9,7 @@ import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
 import { t } from '../../i18n/index.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
-import type { ConversationStore, ShownMessage } from './common/conversation.ts';
+import { messageKey, type ConversationStore, type ShownMessage } from './common/conversation.ts';
 
 /**
  * The open conversation's messages: the user's on the right in a bubble, Jarvis's on the left at full width, both as
@@ -24,13 +24,15 @@ const props = defineProps<{
     reader: ReadAloud;
     /** The reply being written, to the reader. */
     liveKey: ReadKey;
+    /** There is a speech model: replies have a play button, and a double click reads from a word. */
+    canSpeak: boolean;
     /** The images messages carry, fetched once for their thumbnails. */
     images: ImageCache;
 }>();
 const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: []; saveFile: [attachment: Attachment] }>();
 
 /** The reply being said: its play button is a stop button. */
-const readingId = computed(() => props.reader.key.value);
+const readingKey = computed(() => props.reader.key.value);
 
 const state = computed(() => props.store.state);
 const scroller = useTemplateRef<HTMLDivElement>('scroller');
@@ -124,19 +126,19 @@ function statsTitle(message: ShownMessage): string {
                 </div>
                 <div v-else class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
-                    <ReadAloudText :text="message.text" :reader="reader" :read-key="message._id" :seekable="!!state.voiceTts" @seek="(word) => emit('read', message._id, word)" />
+                    <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
                     <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
                         <button
-                            v-if="state.voiceTts"
+                            v-if="canSpeak"
                             type="button"
                             class="btn-text btn-icon btn-sm play-button"
-                            :class="{ 'fg-primary': readingId === message._id }"
-                            :title="readingId === message._id ? t('assistant.conversation.playStop') : t('assistant.conversation.playTitle')"
-                            :aria-label="readingId === message._id ? t('assistant.conversation.playStop') : t('assistant.conversation.play')"
-                            :aria-pressed="readingId === message._id"
+                            :class="{ 'fg-primary': readingKey === messageKey(message._id) }"
+                            :title="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.playTitle')"
+                            :aria-label="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.play')"
+                            :aria-pressed="readingKey === messageKey(message._id)"
                             @click="emit('play', message._id)"
                         >
-                            <i class="fa-solid" :class="readingId === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                            <i class="fa-solid" :class="readingKey === messageKey(message._id) ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
                         </button>
                         <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
                         <span v-if="message.agent"
@@ -154,7 +156,7 @@ function statsTitle(message: ShownMessage): string {
             <template v-if="state.sending">
                 <div v-if="state.streaming" class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
-                    <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="!!state.voiceTts" @seek="(word) => emit('read', liveKey, word)" />
+                    <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />
                     <span class="spinner-grow spinner-sm fg-2" :title="t('assistant.conversation.writing')" aria-hidden="true"></span>
                 </div>
                 <p v-else class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>

@@ -13,8 +13,7 @@ import type {
     ModelTask,
     ReplyAudio,
     ReplyEnd,
-    ReplyHandlers,
-    VoiceInfo
+    ReplyHandlers
 } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { sortSummaries } from './conversation-format.ts';
@@ -44,8 +43,16 @@ export function speedLabel(speed: number): string {
     return `${speed}×`;
 }
 
-/** The voice calls the voice pickers make: `api.voice.list` and `choose`. */
-export type VoiceApi = Pick<ApiClient['voice'], 'list' | 'choose'>;
+/** What says whether replies can be spoken: the app's voice settings (`speech.ts`). */
+export interface Speaker {
+    /** The model that speaks; null: none, so nothing is spoken. */
+    speaker(): string | null;
+}
+
+/** A message, to the app's reader (`speech.ts`): by its id, or `live`, the reply being written. */
+export function messageKey(id: Id | 'live'): string {
+    return `message:${id}`;
+}
 
 /** A message on screen: saved, or `pending` (sent, not yet confirmed by the server). */
 export interface ShownMessage extends ConversationMessage {
@@ -105,8 +112,11 @@ export interface ConversationHooks {
 
 export type ConversationStore = ReturnType<typeof createConversationStore>;
 
-/** One screen's state. Made by the page when it opens, so leaving the page leaves nothing behind. */
-export function createConversationStore(api: ConversationApi, engines?: ModelApi, agentApi?: AgentApi, hooks: ConversationHooks = {}, voiceApi?: VoiceApi) {
+/**
+ * The screen's state and actions. The page makes one for the app (in its module), so a reply goes on being written and
+ * said while another page is open, and coming back finds it; a test makes its own.
+ */
+export function createConversationStore(api: ConversationApi, engines?: ModelApi, agentApi?: AgentApi, hooks: ConversationHooks = {}, voice?: Speaker) {
     const state = reactive({
         /** The list, pinned first. */
         list: [] as ConversationSummary[],
@@ -137,18 +147,6 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         newAgent: null as Id | null,
         /** Replies are spoken (the speaker button), when there is a voice model. */
         speak: true,
-        /** The text-to-speech model that speaks: the one chosen, else `ai.voice.tts`; null: none, so nothing is spoken and the speaker button is hidden. */
-        voiceTts: null as string | null,
-        /** The default text-to-speech model (`ai.voice.tts`), and the one chosen instead (null: the default). */
-        ttsDefault: null as string | null,
-        ttsChoice: null as string | null,
-        /** The text-to-speech models, by engine, for the speech model picker. */
-        ttsModels: [] as ModelGroup[],
-        /** The voice library, and the voice chosen (null: the engine's own). */
-        voices: [] as VoiceInfo[],
-        voice: null as string | null,
-        /** How fast Jarvis speaks: 1 as the model speaks. */
-        speed: 1,
         /** Speaking the last reply failed: why. */
         speechError: '',
         /** The reply being said again (its play button), while its audio streams in; null: none. */
@@ -163,11 +161,6 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     let replyToken = 0;
     /** Stops the reply being said again. */
     let replayController: AbortController | null = null;
-
-    /** The model that speaks: the one chosen, else the default. */
-    function refreshTts(): void {
-        state.voiceTts = state.ttsChoice ?? state.ttsDefault;
-    }
 
     function setConversation(conversation: Conversation | null): void {
         if (conversation) {
@@ -195,73 +188,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         try {
             const view = await engines.list();
             state.defaultModel = view.defaultModel;
-            state.ttsDefault = view.voice?.tts ?? null;
-            refreshTts();
             state.models = modelGroups(view);
-            state.ttsModels = modelGroups(view, 'tts');
             state.modelsError = '';
         } catch (error) {
             state.modelsError = errorMessage(error);
-        }
-    }
-
-    /** The voices, and the speech model and voice chosen, for their pickers. */
-    async function loadVoices(): Promise<void> {
-        if (!voiceApi) return;
-        try {
-            const view = await voiceApi.list();
-            state.voices = view.voices;
-            state.voice = view.voice;
-            state.speed = view.speed;
-            state.ttsChoice = view.model;
-            state.ttsDefault = view.defaultModel;
-            refreshTts();
-        } catch (error) {
-            state.speechError = errorMessage(error);
-        }
-    }
-
-    /** Chooses the voice (null: the engine's own), for every reply from now on, on every device. */
-    async function chooseVoice(name: string | null): Promise<void> {
-        if (!voiceApi) return;
-        const before = state.voice;
-        state.voice = name;
-        try {
-            await voiceApi.choose({ voice: name });
-            state.speechError = '';
-        } catch (error) {
-            state.voice = before;
-            state.speechError = errorMessage(error);
-        }
-    }
-
-    /** Chooses how fast Jarvis speaks, for every reply from now on. */
-    async function chooseSpeed(speed: number): Promise<void> {
-        if (!voiceApi) return;
-        const before = state.speed;
-        state.speed = speed;
-        try {
-            await voiceApi.choose({ speed });
-            state.speechError = '';
-        } catch (error) {
-            state.speed = before;
-            state.speechError = errorMessage(error);
-        }
-    }
-
-    /** Chooses the model that speaks (null: the default), for every reply from now on. */
-    async function chooseTts(ref: string | null): Promise<void> {
-        if (!voiceApi) return;
-        const before = state.ttsChoice;
-        state.ttsChoice = ref;
-        refreshTts();
-        try {
-            await voiceApi.choose({ model: ref });
-            state.speechError = '';
-        } catch (error) {
-            state.ttsChoice = before;
-            refreshTts();
-            state.speechError = errorMessage(error);
         }
     }
 
@@ -405,7 +335,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
 
     /** Whether the next reply is spoken: the speaker is on, and there is a voice model. */
     function speaking(): boolean {
-        return state.speak && state.voiceTts !== null;
+        return state.speak && (voice?.speaker() ?? null) !== null;
     }
 
     /** What a reply's pieces do on screen while `token` is still the open conversation: the text, and its audio to the page. */
@@ -593,14 +523,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         loadList,
         loadModels,
         loadAgents,
-        loadVoices,
         currentAgent,
         currentModel,
         chooseAgent,
         chooseModel,
-        chooseVoice,
-        chooseSpeed,
-        chooseTts,
         open,
         send,
         unanswered,

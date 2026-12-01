@@ -19,6 +19,11 @@ export const SENTENCE_SAVE_MS = 5000;
 /** Words a minute at speed 1, to tell how long a text takes to read. */
 export const WORDS_PER_MINUTE = 160;
 
+/** A text, to the app's reader: its id, or `new` before it is saved. */
+export function readingKey(id: Id | null): string {
+    return `reading:${id ?? 'new'}`;
+}
+
 /** The text sizes offered: A− and A+ step through them. */
 export const ZOOMS = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 2.8];
 
@@ -70,6 +75,52 @@ export function readingStats(spoken: SpokenWords | undefined, sentence: number, 
     };
 }
 
+/**
+ * Keeps where reading is in each text: a little later (`SENTENCE_SAVE_MS`), or at once with `now`, one save at a time
+ * and in order. One for the app (the page makes it in its module), because a reading goes on after the page is left and
+ * its store with it, and the page that comes back must not race it.
+ */
+export function createSentenceSaver(api: Pick<ReadingApi, 'update'>, hooks: { failed?(error: unknown): void } = {}) {
+    const pending = new Map<Id, number>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let saving: Promise<void> = Promise.resolve();
+
+    /** Reading is at sentence `sentence` of text `id`. */
+    function set(id: Id, sentence: number, now = false): Promise<void> {
+        pending.set(id, sentence);
+        if (now) return flush();
+        timer ??= setTimeout(() => void flush(), SENTENCE_SAVE_MS);
+        return saving;
+    }
+
+    /** Saves what waits, now. Resolves when it (and any save before it) is done. */
+    function flush(): Promise<void> {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        const batch = [...pending];
+        pending.clear();
+        for (const [id, sentence] of batch) {
+            saving = saving.then(async () => {
+                try {
+                    await api.update(id, { sentence });
+                } catch (error) {
+                    hooks.failed?.(error);
+                }
+            });
+        }
+        return saving;
+    }
+
+    /** Text `id` was deleted: nothing waits for it any more. */
+    function forget(id: Id): void {
+        pending.delete(id);
+    }
+
+    return { set, flush, forget };
+}
+
+export type SentenceSaver = ReturnType<typeof createSentenceSaver>;
+
 export interface ReadingHooks {
     /** A new text was saved (its first keystrokes): the page shows its id in the URL. */
     created?(id: Id): void;
@@ -77,8 +128,11 @@ export interface ReadingHooks {
 
 export type ReadingStore = ReturnType<typeof createReadingStore>;
 
-/** One screen's state. Made by the page when it opens, so leaving the page leaves nothing behind. */
-export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}) {
+/**
+ * One screen's state. Made by the page when it opens, so leaving the page leaves nothing behind but where reading is,
+ * which `sentences` keeps (shared with the reading, which may go on after the page is left).
+ */
+export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}, sentences: SentenceSaver = createSentenceSaver(api)) {
     const state = reactive({
         /** The most recently changed first. */
         list: [] as ReadingSummary[],
@@ -96,8 +150,8 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}) {
 
     /** Bumped each time another text is opened, so an answer for the one before is ignored. */
     let openToken = 0;
-    /** What waits to be saved, for which text (null: a new one), and when. */
-    let pending: { id: Id | null; text?: string; sentence?: number } | null = null;
+    /** The text waiting to be saved, for which text (null: a new one). */
+    let pending: { id: Id | null; text?: string } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     /** The saves in line: one at a time, in order, so a new text is created once. */
     let saving: Promise<void> = Promise.resolve();
@@ -144,7 +198,11 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}) {
     /** The text was edited: saved shortly after the last change (a new text is created then). Reading starts again from the top. */
     function edit(text: string): void {
         state.text = text;
-        if (state.reading) state.reading.sentence = 0;
+        if (state.reading) {
+            // The server reads a changed text from the top: a place waiting to be saved would undo that.
+            state.reading.sentence = 0;
+            sentences.forget(state.reading._id);
+        }
         queue({ text }, TEXT_SAVE_MS);
     }
 
@@ -152,36 +210,32 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}) {
     function setSentence(sentence: number, now = false): void {
         const reading = state.reading;
         if (!reading) return;
-        if (reading.sentence !== sentence) {
-            reading.sentence = sentence;
-            queue({ sentence }, SENTENCE_SAVE_MS);
-        }
-        if (now) void flush();
+        const moved = reading.sentence !== sentence;
+        reading.sentence = sentence;
+        if (moved || now) void sentences.set(reading._id, sentence, now);
     }
 
-    /** Adds to what waits to be saved for the open text, and saves it after `delay` (a sooner save stays sooner). */
-    function queue(change: { text?: string; sentence?: number }, delay: number): void {
+    /** The text waits to be saved for the open text, and is saved after `delay`. */
+    function queue(change: { text: string }, delay: number): void {
         const id = state.reading?._id ?? null;
         if (pending && pending.id !== id) void flush();
-        if (id === null && change.text === undefined && !pending) return;
         pending = { ...(pending ?? { id }), ...change };
         state.dirty = true;
-        if (timer && delay >= SENTENCE_SAVE_MS) return;
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => void flush(), delay);
     }
 
-    /** Saves what waits, now. Resolves when it (and any save before it) is done. */
+    /** Saves what waits, the text and where reading is, now. Resolves when it (and any save before it) is done. */
     function flush(): Promise<void> {
         if (timer) clearTimeout(timer);
         timer = null;
         const change = pending;
         pending = null;
         if (change) saving = saving.then(() => save(change));
-        return saving;
+        return Promise.all([saving, sentences.flush()]).then(() => undefined);
     }
 
-    async function save(queued: { id: Id | null; text?: string; sentence?: number }): Promise<void> {
+    async function save(queued: { id: Id | null; text?: string }): Promise<void> {
         const change = { ...queued, id: queued.id ?? created };
         try {
             if (change.id === null) {
@@ -238,6 +292,7 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}) {
 
     /** Deletes text `id`. True when it was the open one (the page then opens a new one). */
     async function remove(id: Id): Promise<boolean> {
+        sentences.forget(id);
         if (pending?.id === id) {
             pending = null;
             if (timer) clearTimeout(timer);

@@ -1,8 +1,32 @@
+<script lang="ts">
+import type { Id } from '@jarvis/api';
+import { api } from '../../api/index.ts';
+import type { ReadKey } from '../../components/read-aloud.ts';
+import { useSpeech } from '../../speech.ts';
+import { createConversationStore, messageKey } from './common/conversation.ts';
+
+// Spoken replies play sentence by sentence as they arrive, with the sentence and word being said highlighted
+// (docs/read-aloud.md), by the app's reader (`speech.ts`). The reply being written is "live" to the reader until it is
+// saved with its id. Jarvis talks back wherever you are: the store is one for the app, not one per visit, so a reply
+// goes on being written, and said, while another page is open, and coming back shows it still being written.
+const LIVE: ReadKey = messageKey('live');
+const speech = useSpeech();
+const store = createConversationStore(
+    api.conversation,
+    api.engine,
+    api.agent,
+    { audio: (audio) => speech.reader.feed(audio), replied: (message) => speech.reader.rekey(LIVE, messageKey(message._id)) },
+    speech.voice
+);
+
+/** The conversation whose message is being read: opening another stops it; leaving the page doesn't. */
+let readingIn: Id | null = null;
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Attachment, Id } from '@jarvis/api';
-import { api } from '../../api/index.ts';
+import type { Attachment } from '@jarvis/api';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
@@ -11,12 +35,11 @@ import { t } from '../../i18n/index.ts';
 import ConversationList from './ConversationList.vue';
 import ConversationTranscript from './ConversationTranscript.vue';
 import ContextMeter from './ContextMeter.vue';
-import { ReadAloud, type ReadKey } from '../../components/read-aloud.ts';
-import { SpeechPlayer } from '../../components/speech-player.ts';
+import type { ReadSource } from '../../components/read-aloud.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { STATUS_LABELS } from '../ai/common/engine.ts';
-import { createConversationStore, type ModelGroup } from './common/conversation.ts';
-import VoicePickers from '../ai/VoicePickers.vue';
+import type { ModelGroup } from './common/conversation.ts';
+import VoiceButton from '../ai/VoiceButton.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
 import { contextUse, conversationLabel, modelName } from './common/conversation-format.ts';
 import { createDraftFiles } from './common/draft-files.ts';
@@ -30,19 +53,25 @@ import AttachmentChip from './AttachmentChip.vue';
  */
 const route = useRoute();
 const router = useRouter();
-// Spoken replies play here, sentence by sentence, as they arrive, with the sentence and word being said highlighted
-// (docs/read-aloud.md). The reply being written is "live" to the reader until it is saved with its id.
-const LIVE: ReadKey = 'live';
-const reader = new ReadAloud({
-    player: new SpeechPlayer(),
-    speak: (text, signal) => api.voice.speak(text, undefined, signal),
-    onError: (error) => (state.speechError = errorMessage(error))
-});
-onUnmounted(() => reader.close());
-/** Something is being read, or about to be: Stop shows. */
-const reading = computed(() => reader.key.value !== null);
-const store = createConversationStore(api.conversation, api.engine, api.agent, { audio: (audio) => reader.feed(audio), replied: (message) => reader.rekey(LIVE, message._id) }, api.voice);
+const { reader, voice } = speech;
 const state = store.state;
+/** A message of this screen is being read (not a text of another app). */
+const ours = (key: ReadKey | null): boolean => typeof key === 'string' && key.startsWith('message:');
+/** A message is being read, or about to be: Stop shows. */
+const reading = computed(() => ours(reader.key.value));
+/** There is a speech model: replies can be spoken. */
+const canSpeak = computed(() => voice.speaker() !== null);
+/** A message of the open conversation, as the reader takes it: named and linked by its conversation. */
+function source(key: ReadKey): ReadSource {
+    const conversation = state.conversation;
+    readingIn = conversation?._id ?? null;
+    return {
+        key,
+        title: title.value,
+        route: conversation ? { name: 'assistant-conversation', params: { id: conversation._id } } : { name: 'assistant-conversation' },
+        error: (error) => (state.speechError = errorMessage(error))
+    };
+}
 
 // The speaker button: replies are spoken, or not. Remembered in this browser.
 const SPEAK_KEY = 'jarvis.speak';
@@ -70,9 +99,9 @@ function stopAll(): void {
 
 /** A reply said again (its play button), or stopped when it is the one being said. A click: sound may start. */
 async function play(id: Id): Promise<void> {
-    if (reader.key.value === id) return stopReading();
+    if (reader.key.value === messageKey(id)) return stopReading();
     store.stopReplay();
-    const feed = reader.follow(id);
+    const feed = reader.follow(source(messageKey(id)));
     await store.replay(id);
     feed.end();
 }
@@ -81,7 +110,7 @@ async function play(id: Id): Promise<void> {
 function readFrom(key: ReadKey, word: number): void {
     store.stopReplay();
     state.speechError = '';
-    void reader.readFrom(key, word);
+    void reader.readFrom(source(key), word);
 }
 
 /** Retry: the reply asked for again, spoken as it comes, like a sent message's. */
@@ -94,22 +123,28 @@ async function retry(): Promise<void> {
 /** A reply is asked for (a click or a key): it is followed if it will be spoken; anything being said stops. */
 function startReply(): { end(): void } | null {
     store.stopReplay();
-    if (state.speak && state.voiceTts) return reader.follow(LIVE);
-    reader.stop();
+    if (state.speak && canSpeak.value) return reader.follow(source(LIVE));
+    if (reading.value) reader.stop();
     return null;
 }
 
-/** Nothing is said any more: the reply being said again, and the sound. */
+/** Nothing of this screen is said any more: the reply being said again, and the sound. Another app's reading goes on. */
 function stopReading(): void {
     store.stopReplay();
-    reader.stop();
+    if (reading.value) reader.stop();
 }
 
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
 watch(
     routeId,
-    (id) => {
-        stopReading();
+    (id, before) => {
+        // Coming back to the page without an id: the conversation still open (a reply may be on its way) is shown again.
+        if (before === undefined && id === null && (state.conversation || state.sending)) {
+            if (state.conversation) void router.replace({ name: 'assistant-conversation', params: { id: state.conversation._id } });
+            return;
+        }
+        // Another conversation stops the one being read; coming back to the page (or to the one being read) doesn't.
+        if (before !== undefined && id !== readingIn) stopReading();
         void store.open(id);
     },
     { immediate: true }
@@ -147,7 +182,7 @@ onMounted(() => {
     void openLast();
     void store.loadModels();
     void store.loadAgents();
-    void store.loadVoices();
+    void voice.load();
 });
 // After a reply, the engines' models may have loaded or swapped: read them again.
 watch(
@@ -298,7 +333,13 @@ async function send(): Promise<void> {
     const feed = startReply();
     await nextTick(fit);
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
-    const result = await store.send(text, { attachments, onCreated: (id) => void router.replace({ name: 'assistant-conversation', params: { id } }) });
+    // Not when another page is open by then: the reply goes on there.
+    const result = await store.send(text, {
+        attachments,
+        onCreated: (id) => {
+            if (route.name === 'assistant-conversation') void router.replace({ name: 'assistant-conversation', params: { id } });
+        }
+    });
     feed?.end();
     // Not saved: the text and the files go back on the box, so nothing is lost.
     if (!result.sent) {
@@ -330,7 +371,7 @@ function onKeydown(event: KeyboardEvent): void {
             </template>
         </PageHeader>
 
-        <ConversationTranscript :store="store" :reader="reader" :live-key="LIVE" :images="images" @play="play" @read="readFrom" @retry="retry" @save-file="saveFile" />
+        <ConversationTranscript :store="store" :reader="reader" :live-key="LIVE" :can-speak="canSpeak" :images="images" @play="play" @read="readFrom" @retry="retry" @save-file="saveFile" />
 
         <form class="pt-2 border-top" @submit.prevent="send">
             <div v-if="state.error" class="alert theme-danger py-2 mb-2" role="alert">{{ state.error }}</div>
@@ -413,7 +454,7 @@ function onKeydown(event: KeyboardEvent): void {
                 <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button
-                    v-if="state.voiceTts"
+                    v-if="canSpeak"
                     type="button"
                     class="btn-text btn-icon btn-sm"
                     :aria-pressed="state.speak"
@@ -423,14 +464,7 @@ function onKeydown(event: KeyboardEvent): void {
                 >
                     <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
                 </button>
-                <VoicePickers
-                    v-if="state.speak && (state.voiceTts || ttsCount(state.ttsModels) > 0)"
-                    :settings="state"
-                    id-prefix="conversation"
-                    @voice="store.chooseVoice"
-                    @speed="store.chooseSpeed"
-                    @tts="store.chooseTts"
-                />
+                <VoiceButton v-if="state.speak && (canSpeak || ttsCount(voice.state.ttsModels) > 0)" id-prefix="conversation" />
                 <ContextMeter v-if="context" :use="context" />
             </div>
         </form>

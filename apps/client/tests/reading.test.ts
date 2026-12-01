@@ -1,6 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Reading, type ReadingSummary } from '@jarvis/api';
-import { SENTENCE_SAVE_MS, TEXT_SAVE_MS, createReadingStore, previewOf, readingLabel, readingStats, zoomStep, type ReadingApi } from '../src/pages/app/common/reading.ts';
+import {
+    SENTENCE_SAVE_MS,
+    TEXT_SAVE_MS,
+    createReadingStore,
+    createSentenceSaver,
+    readingKey,
+    previewOf,
+    readingLabel,
+    readingStats,
+    zoomStep,
+    type ReadingApi
+} from '../src/pages/app/common/reading.ts';
 import type { SpokenWords } from '../src/components/spoken-words.ts';
 
 const at = '2026-11-30T14:00:00.000Z';
@@ -135,6 +146,28 @@ describe('createReadingStore', () => {
             ['update', 1, { sentence: 0 }],
             ['update', 1, { sentence: 1 }]
         ]);
+    });
+
+    it('keeps where reading is in one saver, so a page that comes back saves after the reading that went on', async () => {
+        vi.useFakeTimers();
+        const { api, calls } = fakeApi([reading(1)]);
+        const sentences = createSentenceSaver(api);
+        const left = createReadingStore(api, {}, sentences);
+        await left.open(1);
+        // The page was left; the reading goes on and says where it is.
+        void sentences.set(1, 4);
+        const back = createReadingStore(api, {}, sentences);
+        await back.open(1);
+        back.setSentence(0, true);
+        await back.flush();
+        await vi.advanceTimersByTimeAsync(SENTENCE_SAVE_MS);
+        // One line of saves: the reading's place first, the page's after it, so the page's stays.
+        expect(calls.filter((call) => call[0] === 'update')).toEqual([
+            ['update', 1, { sentence: 4 }],
+            ['update', 1, { sentence: 0 }]
+        ]);
+        expect(readingKey(1)).toBe('reading:1');
+        expect(readingKey(null)).toBe('reading:new');
     });
 
     it('renames and deletes, dropping a save waiting for a deleted text', async () => {

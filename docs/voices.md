@@ -61,21 +61,21 @@ Each reply's stats line has a **▶** button: Jarvis says that reply again, with
 
 ## Routes (area `ai`, domain `voice`, on the `authed` router)
 
-| Method & path               | Body                                         | Answer                                                                                                  |
-| --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed }`                                                    |
-| `POST /ai/voice`            | `{ name, transcript, audio }` (WAV, base64)  | `201 { success: true }`. `409 nameTaken`, `413 tooLarge`, `422 badAudio`                                |
-| `PUT /ai/voice/choice`      | `{ model?, voice?, speed? }` (null: default) | `{ success: true }`. `404 notFound` for a voice not in the library                                      |
+| Method & path               | Body                                         | Answer                                                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed }`                                                                                                                                                                                |
+| `POST /ai/voice`            | `{ name, transcript, audio }` (WAV, base64)  | `201 { success: true }`. `409 nameTaken`, `413 tooLarge`, `422 badAudio`                                                                                                                                                            |
+| `PUT /ai/voice/choice`      | `{ model?, voice?, speed? }` (null: default) | `{ success: true }`. `404 notFound` for a voice not in the library                                                                                                                                                                  |
 | `POST /ai/voice/speak`      | `{ text, voice? }`                           | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model and speed. **Try**, and each sentence [read aloud](read-aloud.md) from a word. The client closing the connection cancels it |
-| `GET /ai/voice/:name/audio` |                                              | the recording (`audio/wav`)                                                                             |
-| `DELETE /ai/voice/:name`    |                                              | `{ success: true }`                                                                                     |
+| `GET /ai/voice/:name/audio` |                                              | the recording (`audio/wav`)                                                                                                                                                                                                         |
+| `DELETE /ai/voice/:name`    |                                              | `{ success: true }`                                                                                                                                                                                                                 |
 
 `/api/v1/ai/voice` takes JSON bodies up to 8 MB (a 5 MB recording as base64). Error keys: `api.voice.notFound`, `nameTaken`, `tooLarge`, `badAudio`, and `api.conversation.messageNotFound` for replaying a message that isn't a reply.
 
 ## The screens
 
 - **AI → Voices** (`pages/ai/VoicePage.vue`): the speech model and voice pickers; the library, each voice with its length, its transcript, **Recording** (plays the WAV), **Try** (Jarvis says a sentence with it and the chosen model), **Use** and delete; and **Add a voice**: a WAV (checked for size before it is sent), a name (taken from the file's), and the transcript.
-- **Conversations**: by the speaker button, while it is on, a voice picker (when the library has voices) and a speech model picker (when there is more than one speech model), which change the same choice.
+- **The voice button** (`pages/ai/VoiceButton.vue`), in Conversations (by the speaker button, while it is on), Read aloud and the floating player: "Jarvis · 1.2×", with a bubble holding the voice picker (when the library has voices), the speed, and the speech model picker (when there is more than one speech model). One store for the app (`useSpeech().voice`, `src/speech.ts`), so they all change, and show, the same choice. See [Read aloud → The voice button](read-aloud.md#the-voice-button).
 
 ## Later
 

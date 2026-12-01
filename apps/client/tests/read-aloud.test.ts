@@ -216,6 +216,103 @@ describe('ReadAloud', () => {
         expect(ended).toEqual([]);
     });
 
+    it('goes on reading a text that left the screen (another page), from its words as last seen', async () => {
+        const { read, player, asked } = reader();
+        read.attach('reading:1', SAMPLE);
+        void read.readFrom({ key: 'reading:1', title: 'One' }, 0);
+        read.detach('reading:1', SAMPLE);
+        await flush();
+        expect(asked).toEqual(['One two.', 'Three four five.']);
+        await player.at(1.5);
+        await flush();
+        expect(asked).toEqual(['One two.', 'Three four five.', 'Six.']);
+        expect(read.mark.value).toMatchObject({ key: 'reading:1', sentence: 1 });
+        expect(read.position()).toEqual({ sentence: 1, sentences: 3 });
+        expect(read.source.value?.title).toBe('One');
+    });
+
+    it('follows a stream while its text is off screen, and finds its place again when it is back', async () => {
+        const { read, player } = reader();
+        const early = text(['One', 'two.'], [0]);
+        read.attach('message:live', early);
+        read.follow({ key: 'message:live', title: 'Reply' });
+        read.feed({ text: 'One two.', ...sound(1) });
+        // The page is left while the reply is written: the next sentence isn't on screen.
+        read.detach('message:live', early);
+        read.feed({ text: 'Three four five.', ...sound(1) });
+        await player.at(0.5);
+        expect(player.played).toHaveLength(2);
+        // Back on the page, with all the words: the next sentence matches where it is.
+        read.attach('message:live', SAMPLE);
+        read.feed({ text: 'Six.', ...sound(1) });
+        await player.at(2.5);
+        read.tick();
+        expect(read.mark.value).toEqual({ key: 'message:live', word: 5, sentence: 2 });
+    });
+
+    it('tells its source where reading is: as the sentence moves, at once on pause and stop, and when it ends', async () => {
+        const { read, player } = reader();
+        const progress: [number, boolean][] = [];
+        const ends: string[] = [];
+        read.attach('reading:1', SAMPLE);
+        const source = { key: 'reading:1', title: 'One', progress: (sentence: number, now: boolean) => progress.push([sentence, now]), end: () => ends.push('end') };
+        void read.readFrom(source, 0);
+        await flush();
+        await player.at(1.5);
+        read.tick();
+        read.pause();
+        read.stop();
+        expect(progress).toEqual([
+            [0, false],
+            [1, false],
+            [1, true],
+            [1, true]
+        ]);
+        progress.length = 0;
+        const done = read.readFrom(source, 5);
+        await done;
+        await player.at(10);
+        read.tick();
+        expect(ends).toEqual(['end']);
+        // Ending is not a stop: no place to keep, the source goes back to the top itself.
+        expect(progress).toEqual([[2, false]]);
+    });
+
+    it('steps a sentence back or on, staying paused when it was', async () => {
+        const { read, asked } = reader();
+        read.attach(1, SAMPLE);
+        void read.readFrom(1, 0);
+        await flush();
+        read.step(1);
+        expect(read.mark.value).toEqual({ key: 1, word: 2, sentence: 1 });
+        read.pause();
+        read.step(1);
+        expect(read.mark.value?.sentence).toBe(2);
+        expect(read.paused.value).toBe(true);
+        expect(read.key.value).toBe(1);
+        read.step(-5);
+        expect(read.mark.value?.sentence).toBe(0);
+        await flush();
+        expect(asked.slice(-2)).toEqual(['One two.', 'Three four five.']);
+    });
+
+    it('keeps why a sentence could not be said, for the floating player, until reading starts again', async () => {
+        const failure = new Error('no engine');
+        let fail = true;
+        const errors: unknown[] = [];
+        const { read } = reader(async () => {
+            if (fail) throw failure;
+            return sound(1);
+        });
+        read.attach(1, SAMPLE);
+        await read.readFrom({ key: 1, title: '', error: (error) => errors.push(error) }, 0);
+        expect(read.error.value).toBe(failure);
+        expect(errors).toEqual([failure]);
+        fail = false;
+        void read.readFrom(1, 0);
+        expect(read.error.value).toBeNull();
+    });
+
     it('tells which texts are on screen, as they change', () => {
         const { read } = reader();
         expect(read.spoken(1)).toBeUndefined();

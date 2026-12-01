@@ -1,4 +1,5 @@
 import { ref, shallowRef } from 'vue';
+import type { RouteLocationRaw } from 'vue-router';
 import { speakable } from '@jarvis/shared';
 import type { Clip, PcmSound, SoundPlayer } from './speech-player.ts';
 import { sentenceOf, sentenceWords, wordsText, type SpokenWords } from './spoken-words.ts';
@@ -14,6 +15,9 @@ import { sentenceOf, sentenceWords, wordsText, type SpokenWords } from './spoken
 //
 // The word being said is estimated: each sentence's time spread over its words by their length, with pauses at commas
 // and full stops. Engines don't say when each word is spoken.
+//
+// There is one reader for the whole app (`speech.ts`), so reading goes on while another page is open: what is being
+// read is a `ReadSource`, and the reader keeps a copy of its words, so it needs the text on screen only to show it.
 
 /** Which text: a message's id, or any name a page gives one. */
 export type ReadKey = string | number;
@@ -25,6 +29,28 @@ export interface ReadMark {
     sentence: number;
 }
 
+/** What is being read: a text, how the player that floats over other pages names it, and what to tell its app. */
+export interface ReadSource {
+    /** Which text: unique across the app, so start it with the app's name (`reading:3`, `message:12`). */
+    key: ReadKey;
+    /** Its name, in the floating player. */
+    title: string;
+    /** Its page: the floating player goes there, and hides while it is open. */
+    route?: RouteLocationRaw;
+    /** Reading moved to sentence `sentence`; `now`: it was paused or stopped there, so keep it now. */
+    progress?(sentence: number, now: boolean): void;
+    /** It was read to its end (not stopped). */
+    end?(): void;
+    /** Saying a sentence failed: reading stopped. */
+    error?(error: unknown): void;
+}
+
+/** Where the reader is in the text it reads: the sentence (from 0), of how many. */
+export interface ReadPosition {
+    sentence: number;
+    sentences: number;
+}
+
 /** A sentence of a spoken stream: its sound, and what it says. */
 export interface SpokenSentence extends PcmSound {
     text: string;
@@ -34,9 +60,9 @@ export interface ReadAloudOptions {
     player: SoundPlayer;
     /** Says some words (`readFrom`). Aborting `signal` means they are no longer wanted. */
     speak(text: string, signal: AbortSignal): Promise<PcmSound>;
-    /** Saying a sentence failed (`readFrom`): reading stops. */
+    /** Saying a sentence failed (`readFrom`): reading stops. As well as the source's `error`. */
     onError?(error: unknown): void;
-    /** Text `key` was read to its end (not stopped). */
+    /** Text `key` was read to its end (not stopped). As well as the source's `end`. */
     onEnd?(key: ReadKey): void;
 }
 
@@ -55,6 +81,9 @@ const LOOKAHEAD = 12;
 
 interface Session {
     key: ReadKey;
+    source: ReadSource;
+    /** Its words as last seen on screen: read from when the text isn't on screen any more (another page is open). */
+    spoken: SpokenWords | undefined;
     fed: boolean;
     /** More sound may come: a feed not ended, or a reading still asking. */
     open: boolean;
@@ -109,14 +138,18 @@ export function matchSpoken(words: string[], from: number, spoken: string): [num
     return first < 0 ? [from, from] : [first, last + 1];
 }
 
-/** Reads texts aloud and follows the word being said. One per page; `close` it when the page goes. */
+/** Reads texts aloud and follows the word being said. One for the app (`speech.ts`); a test makes its own. */
 export class ReadAloud {
     /** The word being said, or where reading will start; null when not reading. */
     readonly mark = shallowRef<ReadMark | null>(null);
     /** The text being read (while it is, including waiting for its first sound); null when none. */
     readonly key = ref<ReadKey | null>(null);
+    /** What is being read, as `key`; null when nothing is. */
+    readonly source = shallowRef<ReadSource | null>(null);
     /** Reading is paused (`pause`): the sound and the mark hold where they are. */
     readonly paused = ref(false);
+    /** Why the last reading stopped, when saying a sentence failed; null when it didn't, cleared when another starts. */
+    readonly error = shallowRef<unknown>(null);
     /** Bumped when a text's words change on screen, so `spoken` can be watched. */
     private readonly changes = ref(0);
     private readonly player: SoundPlayer;
@@ -138,6 +171,7 @@ export class ReadAloud {
     /** Text `key`'s words as they are on screen now (again after each change). */
     attach(key: ReadKey, spoken: SpokenWords): void {
         this.texts.set(key, spoken);
+        if (this.session?.key === key) this.session.spoken = spoken;
         this.changes.value++;
         if (this.mark.value?.key === key) this.setMark(key, this.mark.value.word);
     }
@@ -161,7 +195,11 @@ export class ReadAloud {
         if (spoken && !this.texts.has(to)) this.texts.set(to, spoken);
         this.texts.delete(from);
         for (const clip of this.clips) if (clip.key === from) clip.key = to;
-        if (this.session?.key === from) this.session.key = to;
+        if (this.session?.key === from) {
+            this.session.key = to;
+            this.session.source = { ...this.session.source, key: to };
+            this.source.value = this.session.source;
+        }
         if (this.key.value === from) this.key.value = to;
         if (this.mark.value?.key === from) this.mark.value = { ...this.mark.value, key: to };
     }
@@ -171,9 +209,9 @@ export class ReadAloud {
         this.player.unlock();
     }
 
-    /** Reads text `key` from sentences `feed` is given (a stream that speaks), until the returned `Feed` is ended. Call it from a click or a key. */
-    follow(key: ReadKey): Feed {
-        const session = this.begin(key, true);
+    /** Reads text `source` from sentences `feed` is given (a stream that speaks), until the returned `Feed` is ended. Call it from a click or a key. */
+    follow(source: ReadSource | ReadKey): Feed {
+        const session = this.begin(source, true);
         return {
             end: () => {
                 if (this.session !== session) return;
@@ -187,21 +225,27 @@ export class ReadAloud {
     feed(sentence: SpokenSentence): void {
         const session = this.session;
         if (!session?.fed || !session.open) return;
-        const words = this.texts.get(session.key)?.words ?? [];
-        const [from, to] = matchSpoken(words, session.cursor, sentence.text);
+        const words = this.words(session.key)?.words ?? [];
+        let [from, to] = matchSpoken(words, session.cursor, sentence.text);
+        // Off screen (another page is open), past the words last seen: counted, not matched, so the cursor keeps up and
+        // matching picks up again when the text is back on screen.
+        if (to === from && !this.texts.has(session.key)) to = from + sentence.text.split(/\s+/).filter(Boolean).length;
         if (to > from) session.cursor = to;
         this.schedule(session, from, to, sentence);
     }
 
-    /** Reads text `key` from word `word` to its end, sentence by sentence. Whatever was being read stops. Call it from a click or a key. */
-    async readFrom(key: ReadKey, word: number): Promise<void> {
-        const session = this.begin(key, false);
-        this.setMark(key, word);
+    /**
+     * Reads text `source` from word `word` to its end, sentence by sentence. Whatever was being read stops. Call it from a
+     * click or a key. It goes on when the text leaves the screen, from its words as last seen.
+     */
+    async readFrom(source: ReadSource | ReadKey, word: number): Promise<void> {
+        const session = this.begin(source, false);
+        this.setMark(session.key, word);
         let next = word;
         try {
             while (this.session === session) {
                 // Read the text as it is now: it may still be growing (a reply being written).
-                const spoken = this.texts.get(session.key);
+                const spoken = this.words(session.key);
                 if (!spoken || next >= spoken.words.length) break;
                 const [from, to] = [next, sentenceWords(spoken, sentenceOf(spoken, next))[1]];
                 next = to;
@@ -216,6 +260,8 @@ export class ReadAloud {
         } catch (error) {
             if (this.session !== session) return;
             this.stop();
+            this.error.value = error;
+            session.source.error?.(error);
             this.onError?.(error);
             return;
         }
@@ -229,6 +275,7 @@ export class ReadAloud {
         if (!this.session || this.paused.value) return;
         this.paused.value = true;
         this.player.pause();
+        this.save(true);
     }
 
     /** Goes on from where `pause` held it. Call it from a click or a key. */
@@ -238,23 +285,45 @@ export class ReadAloud {
         this.player.resume();
     }
 
+    /**
+     * Reads from the sentence before or after the one being read (`delta` -1 or 1), staying paused if it was. Only a
+     * reading by itself (`readFrom`): a stream can't skip.
+     */
+    step(delta: number): void {
+        const session = this.session;
+        const spoken = session && !session.fed ? this.words(session.key) : undefined;
+        if (!session || !spoken?.starts.length) return;
+        const at = this.mark.value?.key === session.key ? this.mark.value.sentence : 0;
+        const target = Math.max(0, Math.min(spoken.starts.length - 1, at + delta));
+        const paused = this.paused.value;
+        void this.readFrom(session.source, spoken.starts[target]!);
+        if (paused) this.pause();
+    }
+
+    /** Where reading is in the text being read: its sentence, of how many. Null when nothing is read. Reactive. */
+    position(): ReadPosition | null {
+        void this.changes.value;
+        const mark = this.mark.value;
+        const session = this.session;
+        if (!mark || !session || this.key.value === null || mark.key !== session.key) return null;
+        return { sentence: mark.sentence, sentences: this.words(session.key)?.starts.length ?? 0 };
+    }
+
     /** Stops reading, and marks word `word` of text `key`: where reading would start. Nothing is said. */
     cue(key: ReadKey, word: number): void {
         this.stop();
         this.setMark(key, word);
     }
 
-    /** Stops reading: the sound, and any sentence being asked for. */
+    /** Stops reading: the sound, and any sentence being asked for. Where it stopped goes to its source (`progress`). */
     stop(): void {
-        this.paused.value = false;
-        this.session?.controller.abort();
-        this.session = null;
-        this.clips = [];
-        this.player.stop();
-        this.key.value = null;
-        this.mark.value = null;
-        if (this.frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.frame);
-        this.frame = 0;
+        this.save(true);
+        this.halt();
+    }
+
+    /** A fed reading is going on (a stream that speaks): it belongs to the page that streams, and stops with it. */
+    following(): boolean {
+        return this.session?.fed ?? false;
     }
 
     close(): void {
@@ -262,9 +331,24 @@ export class ReadAloud {
         this.player.close();
     }
 
+    /** Stops reading, without telling the source where. */
+    private halt(): void {
+        this.paused.value = false;
+        this.session?.controller.abort();
+        this.session = null;
+        this.clips = [];
+        this.player.stop();
+        this.key.value = null;
+        this.source.value = null;
+        this.mark.value = null;
+        if (this.frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.frame);
+        this.frame = 0;
+    }
+
     /**
-     * Moves the mark to the word being said now, by the player's clock: called each frame while reading. Past the last
-     * sound, the mark stays on it while more may come, and reading ends when none will.
+     * Moves the mark to the word being said now, by the player's clock: called each frame while reading, and as each
+     * sentence ends (a page in a tab out of sight gets no frames). Past the last sound, the mark stays on it while more
+     * may come, and reading ends when none will.
      */
     tick(): void {
         const session = this.session;
@@ -272,11 +356,12 @@ export class ReadAloud {
         const now = this.player.now();
         const current = this.clips.find((clip) => now < clip.end);
         if (current) {
-            const words = this.texts.get(current.key)?.words.slice(current.from, current.to) ?? [];
+            const words = this.words(current.key)?.words.slice(current.from, current.to) ?? [];
             const word = now < current.start ? current.from : current.from + wordAt(words, (now - current.start) / (current.end - current.start));
             if (this.mark.value?.word !== word || this.mark.value.key !== current.key) this.setMark(current.key, word);
         } else if (!session.open) {
-            this.stop();
+            this.halt();
+            session.source.end?.();
             this.onEnd?.(session.key);
             return;
         }
@@ -291,19 +376,35 @@ export class ReadAloud {
 
     // Internals.
 
-    private begin(key: ReadKey, fed: boolean): Session {
+    private begin(from: ReadSource | ReadKey, fed: boolean): Session {
         this.stop();
+        this.error.value = null;
         this.player.unlock();
-        const session: Session = { key, fed, open: true, cursor: 0, controller: new AbortController() };
+        const source = typeof from === 'object' ? { ...from } : { key: from, title: '' };
+        const session: Session = { key: source.key, source, spoken: this.texts.get(source.key), fed, open: true, cursor: 0, controller: new AbortController() };
         this.session = session;
-        this.key.value = key;
+        this.key.value = source.key;
+        this.source.value = source;
         return session;
+    }
+
+    /** Text `key`'s words: as on screen, else as last seen there while it is being read. */
+    private words(key: ReadKey): SpokenWords | undefined {
+        return this.texts.get(key) ?? (this.session?.key === key ? this.session.spoken : undefined);
+    }
+
+    /** Tells the source where reading is, when it is in its text. */
+    private save(now: boolean): void {
+        const session = this.session;
+        const mark = this.mark.value;
+        if (session && mark && mark.key === session.key) session.source.progress?.(mark.sentence, now);
     }
 
     private schedule(session: Session, from: number, to: number, sound: PcmSound): void {
         const clip = this.player.play(sound);
         if (!clip) return;
         this.clips.push({ ...clip, key: session.key, from, to });
+        void clip.ended.then(() => this.tick());
         this.tick();
     }
 
@@ -317,7 +418,10 @@ export class ReadAloud {
     }
 
     private setMark(key: ReadKey, word: number): void {
-        const spoken = this.texts.get(key);
-        this.mark.value = { key, word, sentence: spoken && spoken.words.length ? sentenceOf(spoken, Math.min(word, spoken.words.length - 1)) : 0 };
+        const spoken = this.words(key);
+        const before = this.mark.value;
+        const mark = { key, word, sentence: spoken && spoken.words.length ? sentenceOf(spoken, Math.min(word, spoken.words.length - 1)) : 0 };
+        this.mark.value = mark;
+        if (this.session?.key === key && (before?.key !== key || before.sentence !== mark.sentence)) this.save(false);
     }
 }
