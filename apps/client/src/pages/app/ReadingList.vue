@@ -6,8 +6,9 @@ import { shortTime } from '../assistant/common/conversation-format.ts';
 import { readingLabel, WORDS_PER_MINUTE, type ReadingStore } from './common/reading.ts';
 
 /**
- * The texts kept to read aloud, in the page's right-hand panel, the most recently changed first. Each item opens its
- * text; rename and delete show on hover or focus. Rename edits the title in place.
+ * The texts kept to read aloud, in the page's right-hand panel: pinned first, then the most recently changed. Each item
+ * opens its text; a pinned one has a pin by its name; pin, rename and delete
+ * show on hover or focus. Rename edits the title in place.
  */
 const props = defineProps<{ store: ReadingStore; activeId: Id | null }>();
 /** `open`: a text was picked. `removed`: the open text was deleted. */
@@ -64,10 +65,23 @@ async function remove(summary: ReadingSummary): Promise<void> {
             />
             <div v-else class="d-flex align-items-start gap-1">
                 <button type="button" class="reading-open text-start flex-grow-1 min-w-0" :aria-current="summary._id === activeId ? 'true' : undefined" @click="emit('open', summary._id)">
-                    <span class="d-block text-truncate" :class="{ 'fst-italic': label(summary).untitled }">{{ label(summary).text }}</span>
+                    <span class="d-flex align-items-center gap-1">
+                        <i v-if="summary.pinned" class="fa-solid fa-thumbtack text-xs fg-2" aria-hidden="true"></i>
+                        <span class="text-truncate" :class="{ 'fst-italic': label(summary).untitled }">{{ label(summary).text }}</span>
+                    </span>
                     <span class="d-block text-xs fg-2">{{ shortTime(summary.updatedAt) }} · {{ duration(summary) }}</span>
                 </button>
                 <div class="d-flex reading-actions">
+                    <button
+                        type="button"
+                        class="btn-text btn-icon btn-sm"
+                        :aria-pressed="summary.pinned"
+                        :title="summary.pinned ? t('app.reading.unpin') : t('app.reading.pin')"
+                        :aria-label="summary.pinned ? t('app.reading.unpin') : t('app.reading.pin')"
+                        @click="store.setPinned(summary._id, !summary.pinned)"
+                    >
+                        <i class="fa-solid fa-thumbtack" :class="{ 'fg-2': !summary.pinned }" aria-hidden="true"></i>
+                    </button>
                     <button type="button" class="btn-text btn-icon btn-sm" :title="t('app.reading.rename')" :aria-label="t('app.reading.rename')" @click="startRename(summary)">
                         <i class="fa-solid fa-pen" aria-hidden="true"></i>
                     </button>

@@ -56,6 +56,24 @@ describe('ReadingModel', () => {
         expect((await model.list()).map((item) => item._id)).toEqual([first, second]);
     });
 
+    it('lists pinned texts first, and pinning does not change when a text was changed', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-11-30T10:00:00Z'));
+        const first = await model.create({ text: 'One.' });
+        vi.setSystemTime(new Date('2026-11-30T10:01:00Z'));
+        const second = await model.create({ text: 'Two.' });
+        vi.setSystemTime(new Date('2026-11-30T10:02:00Z'));
+        await model.update(first, { pinned: true });
+        const list = await model.list();
+        expect(list.map((item) => [item._id, item.pinned])).toEqual([
+            [first, true],
+            [second, false]
+        ]);
+        expect(list[0]!.updatedAt).toEqual(new Date('2026-11-30T10:00:00Z'));
+        await model.update(first, { pinned: false });
+        expect((await model.list()).map((item) => item._id)).toEqual([second, first]);
+    });
+
     it('goes back to the first sentence when the text changes, unless a sentence comes with it', async () => {
         const id = await model.create({ text: 'A. B. C.' });
         await model.update(id, { sentence: 2 });
@@ -73,15 +91,17 @@ describe('ReadingModel', () => {
         expect(await key(model.delete(5))).toBe('404 api.reading.notFound');
     });
 
-    it(`keeps the newest ${MAX_READINGS}`, async () => {
+    it(`keeps the newest ${MAX_READINGS}, and the pinned ones however old`, async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         const ids: number[] = [];
         for (let index = 0; index <= MAX_READINGS; index++) {
             vi.setSystemTime(new Date(Date.UTC(2026, 0, 1, 0, 0, index)));
             ids.push(await model.create({ text: `Text ${index}.` }));
+            if (index === 0) await model.update(ids[0]!, { pinned: true });
         }
         const listed = (await model.list()).map((item) => item._id);
         expect(listed).toHaveLength(MAX_READINGS);
-        expect(listed).not.toContain(ids[0]);
+        expect(listed[0]).toBe(ids[0]);
+        expect(listed).not.toContain(ids[1]);
     }, 30_000);
 });

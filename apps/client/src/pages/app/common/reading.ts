@@ -38,6 +38,11 @@ export function readingLabel(reading: Pick<ReadingSummary, 'title' | 'preview'>)
     return reading.title || reading.preview;
 }
 
+/** The list's order, as the server sends it: pinned first, then the most recently changed. */
+export function sortReadings(list: ReadingSummary[]): ReadingSummary[] {
+    return [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || b._id - a._id);
+}
+
 /** The start of a text, on one line, as the server makes the preview (for a text open here, before the list has it). */
 export function previewOf(text: string, max = 120): string {
     const flat = text
@@ -269,12 +274,13 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}, se
         const summary: ReadingSummary = {
             _id: reading._id,
             title: reading.title,
+            pinned: before?.pinned ?? false,
             preview: previewOf(reading.text),
             length: reading.text.length,
             createdAt: before?.createdAt ?? reading.updatedAt,
             updatedAt: reading.updatedAt
         };
-        state.list = [summary, ...state.list.filter((item) => item._id !== reading._id)];
+        state.list = sortReadings([summary, ...state.list.filter((item) => item._id !== reading._id)]);
     }
 
     async function rename(id: Id, title: string): Promise<void> {
@@ -282,8 +288,19 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}, se
             await api.update(id, { title: title.trim() });
             const now = new Date().toISOString();
             const item = state.list.find((entry) => entry._id === id);
-            if (item) state.list = [{ ...item, title: title.trim(), updatedAt: now }, ...state.list.filter((entry) => entry._id !== id)];
+            if (item) state.list = sortReadings([{ ...item, title: title.trim(), updatedAt: now }, ...state.list.filter((entry) => entry._id !== id)]);
             if (state.reading?._id === id) state.reading.title = title.trim();
+            state.error = '';
+        } catch (error) {
+            state.error = errorMessage(error);
+        }
+    }
+
+    /** Pins text `id` to the top of the list, or unpins it. */
+    async function setPinned(id: Id, pinned: boolean): Promise<void> {
+        try {
+            await api.update(id, { pinned });
+            state.list = sortReadings(state.list.map((item) => (item._id === id ? { ...item, pinned } : item)));
             state.error = '';
         } catch (error) {
             state.error = errorMessage(error);
@@ -309,5 +326,5 @@ export function createReadingStore(api: ReadingApi, hooks: ReadingHooks = {}, se
         }
     }
 
-    return { state, loadList, open, edit, setSentence, flush, rename, remove };
+    return { state, loadList, open, edit, setSentence, flush, rename, setPinned, remove };
 }

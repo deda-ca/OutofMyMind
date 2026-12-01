@@ -1363,6 +1363,8 @@ export interface Reading {
     title: string;
     text: string;
     sentence: number;
+    /** Kept at the top of the list; absent: not pinned. */
+    pinned?: boolean;
     createdAt: string;
     updatedAt: string;
 }
@@ -1371,6 +1373,7 @@ export interface Reading {
 export interface ReadingSummary {
     _id: Id;
     title: string;
+    pinned: boolean;
     /** The text's start, on one line and cut; empty when it has none. */
     preview: string;
     /** The text's length, in characters. */
@@ -1383,4 +1386,4 @@ export interface ReadingSummary {
 export type ReadingCreate = Partial<Pick<Reading, 'title' | 'text'>>;
 
 /** Body of `PUT /app/reading/:id`: a new text goes back to the first sentence, unless `sentence` comes with it. */
-export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>>;
+export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>> & { pinned?: boolean };

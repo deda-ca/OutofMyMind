@@ -878,6 +878,8 @@ export default {
             untitled: 'Untitled',
             noTexts: 'No texts yet. Paste one in.',
             minutes: '{minutes} min',
+            pin: 'Pin to the top',
+            unpin: 'Unpin',
             rename: 'Rename',
             nameLabel: 'Text name',
             delete: 'Delete',

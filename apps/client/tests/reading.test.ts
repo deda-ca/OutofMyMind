@@ -16,7 +16,7 @@ import type { SpokenWords } from '../src/components/spoken-words.ts';
 
 const at = '2026-11-30T14:00:00.000Z';
 const reading = (id: number, text = 'One. Two. Three.', sentence = 0): Reading => ({ _id: id, title: '', text, sentence, createdAt: at, updatedAt: at });
-const summary = (id: number, extra: Partial<ReadingSummary> = {}): ReadingSummary => ({ _id: id, title: '', preview: 'One. Two.', length: 9, createdAt: at, updatedAt: at, ...extra });
+const summary = (id: number, extra: Partial<ReadingSummary> = {}): ReadingSummary => ({ _id: id, title: '', pinned: false, preview: 'One. Two.', length: 9, createdAt: at, updatedAt: at, ...extra });
 
 /** A fake `api.reading` that records its calls. */
 function fakeApi(stored: Reading[] = [reading(1)]) {
@@ -168,6 +168,24 @@ describe('createReadingStore', () => {
         ]);
         expect(readingKey(1)).toBe('reading:1');
         expect(readingKey(null)).toBe('reading:new');
+    });
+
+    it('pins a text to the top of the list, and unpins it back to its place', async () => {
+        const { api, calls } = fakeApi([reading(1), reading(2)]);
+        api.list.mockResolvedValue([summary(2, { updatedAt: '2026-11-30T15:00:00.000Z' }), summary(1)]);
+        const store = createReadingStore(api);
+        await store.loadList();
+        await store.setPinned(1, true);
+        expect(store.state.list.map((item) => [item._id, item.pinned])).toEqual([
+            [1, true],
+            [2, false]
+        ]);
+        await store.setPinned(1, false);
+        expect(store.state.list.map((item) => item._id)).toEqual([2, 1]);
+        expect(calls).toEqual([
+            ['update', 1, { pinned: true }],
+            ['update', 1, { pinned: false }]
+        ]);
     });
 
     it('renames and deletes, dropping a save waiting for a deleted text', async () => {

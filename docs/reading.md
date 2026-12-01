@@ -11,6 +11,7 @@
 - **The voice.** The voice button (`VoiceButton.vue`, as in Conversations and the floating player): it shows the voice and the speed, and its bubble has the voice, speed and speech model pickers. The choice is the app's one choice (`PUT /ai/voice/choice`), so changing it here changes it everywhere. With no speech model, Play is off and the page says where to set one.
 - **The text size.** A− and A+ step through 85% to 280%, remembered in this browser (`localStorage`, `jarvis.reading.zoom`).
 - **Keys** (outside the text box): Space plays or pauses, ← and → move a sentence, + and − change the text size.
+- **Pinning.** 📌 on a text in the list keeps it at the top (pinned first, then the most recently changed), as in Conversations; pinning doesn't change when it was changed. Pinned texts are never deleted to make room.
 - Coming back to the screen opens the last text, as Conversations does.
 
 ## Where reading stopped
@@ -19,19 +20,19 @@ Each text keeps `sentence`: the sentence reading is at. It is saved 5 s after th
 
 ## Storage
 
-Texts grow, so like conversations they are not in `db.json`: each is its own file, `<data>/readings/<id>.json` (`readingDir` in the config), through a `FileCollection` (`db/file-collection.ts`), the class conversations use too ([Database](database.md#conversations-one-file-each)). The queries are `db.app.reading.*`. A text is up to 500,000 characters (`READING_TEXT_MAX`); the route takes a 4 MB body. At most 500 texts are kept (`MAX_READINGS`); past that, the oldest go.
+Texts grow, so like conversations they are not in `db.json`: each is its own file, `<data>/readings/<id>.json` (`readingDir` in the config), through a `FileCollection` (`db/file-collection.ts`), the class conversations use too ([Database](database.md#conversations-one-file-each)). The queries are `db.app.reading.*`. A text is up to 500,000 characters (`READING_TEXT_MAX`); the route takes a 4 MB body. At most 500 texts are kept (`MAX_READINGS`); past that, the oldest not pinned go.
 
-Moving through a text doesn't change its `updatedAt`, so the list order (most recently changed first) doesn't jump while reading.
+Moving through a text or pinning it doesn't change its `updatedAt`, so the list order (pinned first, then the most recently changed) doesn't jump while reading. `pinned` is absent on texts kept before pinning, which counts as not pinned.
 
 ## Routes
 
-| Route                     | Body                           | Answer                                                                                   |
-| ------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `GET /app/reading`        |                                | The summaries (`_id`, `title`, `preview`, `length`, dates), most recently changed first. |
-| `POST /app/reading`       | `{ title?, text? }`            | `201 { success, _id }`                                                                   |
-| `GET /app/reading/:id`    |                                | The text, with `sentence`. `404 api.reading.notFound`.                                   |
-| `PUT /app/reading/:id`    | `{ title?, text?, sentence? }` | A new `text` sets `sentence` to 0 unless one comes with it.                              |
-| `DELETE /app/reading/:id` |                                |                                                                                          |
+| Route                     | Body                                    | Answer                                                                                                              |
+| ------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /app/reading`        |                                         | The summaries (`_id`, `title`, `pinned`, `preview`, `length`, dates), pinned first, then the most recently changed. |
+| `POST /app/reading`       | `{ title?, text? }`                     | `201 { success, _id }`                                                                                              |
+| `GET /app/reading/:id`    |                                         | The text, with `sentence`. `404 api.reading.notFound`.                                                              |
+| `PUT /app/reading/:id`    | `{ title?, text?, sentence?, pinned? }` | A new `text` sets `sentence` to 0 unless one comes with it.                                                         |
+| `DELETE /app/reading/:id` |                                         |                                                                                                                     |
 
 ## The parts
 

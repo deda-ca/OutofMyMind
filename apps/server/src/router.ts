@@ -696,7 +696,7 @@ export class Routes {
 
     /** The texts kept to read aloud (docs/reading.md). */
     private readonly reading = {
-        /** GET /app/reading: the summaries, the most recently changed first. */
+        /** GET /app/reading: the summaries, pinned first, then the most recently changed. */
         list: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.reading.list());
         },

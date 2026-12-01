@@ -20,6 +20,8 @@ export const ReadingSchema = z.object({
     text: z.string().max(READING_TEXT_MAX),
     /** The sentence reading stopped at, so it goes on from there. */
     sentence: z.int().nonnegative(),
+    /** Kept at the top of the list; absent (texts kept before pinning): not pinned. */
+    pinned: z.boolean().optional(),
     createdAt: IsoDate,
     /** When its text or title last changed. Moving through it doesn't change it. */
     updatedAt: IsoDate
@@ -31,6 +33,7 @@ export type Reading = z.infer<typeof ReadingSchema>;
 export interface ReadingSummary {
     _id: Id;
     title: string;
+    pinned: boolean;
     /** The text's start, on one line, cut to `READING_PREVIEW_MAX` characters; empty when it has none. */
     preview: string;
     /** The text's length, in characters. */
@@ -48,6 +51,7 @@ export function summarizeReading(reading: Reading): ReadingSummary {
     return {
         _id: reading._id,
         title: reading.title,
+        pinned: reading.pinned ?? false,
         preview: flat.length > READING_PREVIEW_MAX ? `${flat.slice(0, READING_PREVIEW_MAX - 1)}…` : flat,
         length: reading.text.length,
         createdAt: new Date(reading.createdAt),
@@ -62,7 +66,9 @@ export const ReadingCreateSchema = z.object({ title: z.string().trim().max(READI
 
 export type ReadingCreate = z.infer<typeof ReadingCreateSchema>;
 
-/** `PUT /app/reading/:id`: any of its title, its text (which goes back to the first sentence) and where reading is. */
-export const ReadingUpdateSchema = z.object({ title: z.string().trim().max(READING_TITLE_MAX), text: z.string().max(READING_TEXT_MAX), sentence: z.int().nonnegative() }).partial();
+/** `PUT /app/reading/:id`: any of its title, its text (which goes back to the first sentence), where reading is, and whether it is pinned. */
+export const ReadingUpdateSchema = z
+    .object({ title: z.string().trim().max(READING_TITLE_MAX), text: z.string().max(READING_TEXT_MAX), sentence: z.int().nonnegative(), pinned: z.boolean() })
+    .partial();
 
 export type ReadingUpdate = z.infer<typeof ReadingUpdateSchema>;

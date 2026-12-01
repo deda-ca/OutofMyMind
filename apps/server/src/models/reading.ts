@@ -8,7 +8,7 @@ export interface ReadingContext {
     db: JsonDB;
 }
 
-/** The most texts kept: past it, the oldest are deleted when a new one is made. */
+/** The most texts kept: past it, the oldest are deleted when a new one is made (never a pinned one). */
 export const MAX_READINGS = 500;
 
 /**
@@ -30,10 +30,10 @@ export class ReadingModel {
 
     public stop(): void {}
 
-    /** The summaries, the most recently changed first. */
+    /** The summaries: pinned first, then the most recently changed. */
     public async list(): Promise<ReadingSummary[]> {
         const summaries = await this.db.app.reading.findAllSummaries();
-        return summaries.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || b._id - a._id);
+        return summaries.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.getTime() - a.updatedAt.getTime() || b._id - a._id);
     }
 
     public async get(id: Id): Promise<Reading> {
@@ -42,20 +42,20 @@ export class ReadingModel {
         return reading;
     }
 
-    /** A new text (empty unless given), read from its start. Past `MAX_READINGS`, the oldest go. */
+    /** A new text (empty unless given), read from its start. Past `MAX_READINGS`, the oldest not pinned go. */
     public async create(input: ReadingCreate): Promise<Id> {
         const now = new Date();
         const _id = generateId();
         await this.db.app.reading.insertOne({ _id, title: input.title ?? '', text: input.text ?? '', sentence: 0, createdAt: now, updatedAt: now });
-        const stale = (await this.list()).slice(MAX_READINGS);
+        const stale = (await this.list()).slice(MAX_READINGS).filter((summary) => !summary.pinned);
         for (const summary of stale) await this.db.app.reading.deleteOne(summary._id);
         if (stale.length) this.logger.info({ count: stale.length }, 'The oldest texts to read aloud were deleted, to keep the newest.');
         return _id;
     }
 
     /**
-     * Changes its title, its text, or where reading is. A new text is read from its start (unless a sentence comes with it);
-     * moving through it doesn't move it up the list.
+     * Changes its title, its text, where reading is, or pins it. A new text is read from its start (unless a sentence
+     * comes with it); moving through it or pinning it doesn't move it up the list (pinned ones are first anyway).
      */
     public async update(id: Id, input: ReadingUpdate): Promise<void> {
         const edited = input.title !== undefined || input.text !== undefined;
