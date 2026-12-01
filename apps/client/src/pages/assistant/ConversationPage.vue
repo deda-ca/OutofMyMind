@@ -127,8 +127,37 @@ watch(
     },
     { immediate: true }
 );
+
+// Coming back to Conversations opens the last one (the one open when the person left), or the newest. Only on arrival:
+// "New" afterwards stays a new conversation.
+const LAST_KEY = 'jarvis.conversation';
+watch(
+    () => state.conversation?._id,
+    (id) => {
+        if (id === undefined) return;
+        try {
+            localStorage.setItem(LAST_KEY, String(id));
+        } catch {
+            // Not remembered: the newest opens next time.
+        }
+    }
+);
+
+async function openLast(): Promise<void> {
+    await store.loadList();
+    if (routeId.value !== null || state.conversation || !state.list.length) return;
+    let last: number | null = null;
+    try {
+        last = Number(localStorage.getItem(LAST_KEY)) || null;
+    } catch {
+        // No storage: the newest.
+    }
+    const id = state.list.find((entry) => entry._id === last)?._id ?? state.list[0]!._id;
+    void router.replace({ name: 'assistant-conversation', params: { id } });
+}
+
 onMounted(() => {
-    void store.loadList();
+    void openLast();
     void store.loadModels();
     void store.loadAgents();
     void store.loadVoices();
@@ -225,7 +254,7 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-    <div class="d-flex flex-column flex-grow-1 min-h-0">
+    <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
         <PageHeader :title="title" :icon="ICONS.conversation" truncate>
             <template v-if="state.conversation">
                 <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.conversation.rename')" :aria-label="t('assistant.conversation.rename')" @click="rename">

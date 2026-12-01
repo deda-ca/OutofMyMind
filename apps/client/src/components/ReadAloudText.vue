@@ -70,7 +70,10 @@ function follow(word: HTMLElement): void {
     const scroller = scrollParent(word);
     if (!scroller || (before && !inView(before, scroller)) || inView(word, scroller)) return;
     if (!before && !inView(root.value!, scroller)) return;
-    word.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // Only the text's own scroller moves (scrollIntoView would move every scrolling parent, the page's too).
+    const box = word.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    scroller.scrollBy({ top: box.top - view.top - (view.height - box.height) / 2, behavior: 'smooth' });
 }
 
 function scrollParent(element: HTMLElement): HTMLElement | null {
