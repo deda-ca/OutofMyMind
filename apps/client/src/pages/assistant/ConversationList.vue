@@ -6,7 +6,7 @@ import { conversationLabel, shortTime } from './common/conversation-format.ts';
 import type { ConversationStore } from './common/conversation.ts';
 
 /**
- * The conversation list, in the page's right-hand panel: pinned first, then the most recent. Each item opens its
+ * The conversation list, in the page's right-hand panel: pinned first, then the newest. Each item opens its
  * conversation; pin, rename and delete show on hover or focus. Rename edits the title in place.
  */
 const props = defineProps<{ store: ConversationStore; activeId: Id | null }>();

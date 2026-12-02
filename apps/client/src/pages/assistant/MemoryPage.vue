@@ -124,7 +124,7 @@ async function restore(memory: Memory): Promise<void> {
     <p v-else-if="groups.length === 0" class="fg-2">{{ t('assistant.memory.noMatch') }}</p>
 
     <section v-for="group in groups" :key="group.topic" class="mb-3">
-        <h2 class="h6 fg-2 mb-1">{{ group.topic || t('assistant.memory.noTopic') }}</h2>
+        <h2 class="topic-heading h5 fw-bold mb-2">{{ group.topic || t('assistant.memory.noTopic') }}</h2>
         <ul class="list-group" :aria-label="group.topic || t('assistant.memory.noTopic')">
             <li
                 v-for="memory in group.memories"
@@ -186,6 +186,13 @@ async function restore(memory: Memory): Promise<void> {
 </template>
 
 <style scoped>
+/* A topic header: larger, bold, full-strength text with a rule under it, so the groups stand apart. */
+.topic-heading {
+    color: var(--bs-fg-1);
+    padding-bottom: 0.25rem;
+    border-bottom: 2px solid var(--bs-primary-bg);
+}
+
 .memory-row {
     cursor: pointer;
 }

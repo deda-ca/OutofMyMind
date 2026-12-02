@@ -493,10 +493,10 @@ export class ConversationModel {
         for (const controller of this.writing.values()) controller.abort();
     }
 
-    /** The summaries: pinned first, then the most recently updated. */
+    /** The summaries: pinned first, then the newest created. */
     public async list(): Promise<ConversationSummary[]> {
         const summaries = await this.db.assistant.conversation.findAllSummaries();
-        return summaries.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.getTime() - a.updatedAt.getTime() || b._id - a._id);
+        return summaries.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.getTime() - a.createdAt.getTime() || b._id - a._id);
     }
 
     /** The conversation and its messages. */

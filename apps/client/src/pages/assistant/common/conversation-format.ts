@@ -7,7 +7,7 @@ export const DIVIDER_GAP_MS = 10 * 60_000;
 
 /** Pinned first, then the most recently updated (the server's order, kept after a change made here). */
 export function sortSummaries(list: readonly ConversationSummary[]): ConversationSummary[] {
-    return [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b._id - a._id);
+    return [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || b._id - a._id);
 }
 
 /** Markdown as plain text on one line, for a label: no emphasis, code, heading, quote or table marks, links as their text. */
