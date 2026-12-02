@@ -123,9 +123,9 @@ describe('while Jarvis talks', () => {
         return rules;
     }
 
-    it('someone talking turns it down at once, and 0.4 s of speech pauses it, before any words', () => {
+    it('someone talking does nothing at once (never turned down), and 0.4 s of speech pauses it, before any words', () => {
         const rules = talking();
-        expect(rules.phraseStarted()).toEqual([{ type: 'playback', action: 'duck' }]);
+        rules.phraseStarted();
         expect(rules.hearing('', 300, 1300)).toEqual([]);
         expect(rules.hearing('', 400, 1400)).toEqual([{ type: 'playback', action: 'pause' }]);
         expect(rules.hearing('Hold on a moment', 1500, 1700)).toEqual([]);
@@ -147,7 +147,23 @@ describe('while Jarvis talks', () => {
     it('its own words heard back are its echo: it goes on', () => {
         const rules = talking();
         rules.phraseStarted();
-        expect(rules.phrase(2, 'today is sunny with a light breeze', 2000)).toEqual({ use: 'ignored', actions: [{ type: 'playback', action: 'unduck' }] });
+        expect(rules.phrase(2, 'today is sunny with a light breeze', 2000)).toEqual({ use: 'ignored', actions: [] });
+    });
+
+    it('a noise (a phrase dropped) leaves it as it was, and the next phrase can still pause it', () => {
+        const rules = talking();
+        rules.phraseStarted();
+        expect(rules.hearing('', 100, 1100)).toEqual([]);
+        rules.phraseDropped();
+        rules.phraseStarted();
+        expect(rules.hearing('', 400, 1500)).toEqual([{ type: 'playback', action: 'pause' }]);
+    });
+
+    it('a phrase begun before Jarvis talked does not pause it', () => {
+        const rules = make();
+        rules.phraseStarted();
+        rules.setActivity(false, 'playing', 100);
+        expect(rules.hearing('', 500, 600)).toEqual([]);
     });
 
     it('stop holds it, go on goes on, and say that again says the last reply again', () => {
@@ -197,7 +213,7 @@ describe('while Jarvis talks', () => {
         const rules = make();
         rules.setActivity(false, 'playing', 0);
         rules.saying('It was a bright cold day in April, and the clocks were striking thirteen.', 0);
-        expect(rules.phraseStarted()).toEqual([{ type: 'playback', action: 'duck' }]);
+        rules.phraseStarted();
         expect(rules.phrase(1, 'Jarvis, what time is it?', 2000).actions).toEqual([
             { type: 'playback', action: 'stop' },
             { type: 'request', text: 'Jarvis, what time is it?', phrases: [1], speaker: expect.anything() }

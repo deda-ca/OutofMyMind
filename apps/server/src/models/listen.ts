@@ -277,7 +277,7 @@ export class ListenModel {
                 heard = { id: generateId(), at: new Date(), audio: [event.audio], text: '', transcription: null, failed: null, speechMs: 0, trailing: 0, checked: false };
                 const phrase = heard;
                 send({ type: 'speech', on: true });
-                void after(rules.phraseStarted());
+                rules.phraseStarted();
                 try {
                     phrase.transcription = this.engines.listen(model!, {
                         text: (text) => {
@@ -307,6 +307,7 @@ export class ListenModel {
             send({ type: 'speech', on: false });
             if (event.type === 'discard') {
                 phrase.transcription?.close();
+                rules.phraseDropped();
                 return;
             }
             count++;

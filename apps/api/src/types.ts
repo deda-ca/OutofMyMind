@@ -1248,8 +1248,8 @@ export interface SpeakerTag {
 /** What is being said in the browser: nothing, something, or something held (paused). */
 export type ListenPlayback = 'idle' | 'playing' | 'paused';
 
-/** What to do to what Jarvis is saying: turn it down or up, pause or go on, stop it (and the reply being written), or say the last reply again. */
-export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
+/** What to do to what Jarvis is saying: pause it (a quick fade) or go on, stop it (and the reply being written), or say the last reply again. */
+export type PlaybackAction = 'pause' | 'resume' | 'stop' | 'repeat';
 
 /** A message on the hands-free socket, from the browser. */
 export type ListenClientMessage =

@@ -297,11 +297,6 @@ export class ReadAloud {
         return this.player.playing.value;
     }
 
-    /** How loud it is said, from 0 to 1 (hands-free turns it down while someone talks). */
-    volume(level: number): void {
-        this.player.volume?.(level);
-    }
-
     /** Goes on from where `pause` held it. Call it from a click or a key. */
     resume(): void {
         if (!this.paused.value) return;

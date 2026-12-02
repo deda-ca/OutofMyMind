@@ -18,9 +18,6 @@ const ON_KEY = 'jarvis.handsFree';
 /** A short word said back ("Yes?"), to the reader: a `message:` key, so the bubble shows it and the floating player doesn't. */
 const SAY_KEY: ReadKey = 'message:hands-free';
 
-/** How loud Jarvis is while someone talks over it (v1's). */
-const DUCK_LEVEL = 0.3;
-
 /** The longest a stopped reply is waited for before a new request is sent anyway. */
 const STOP_WAIT_MS = 10_000;
 
@@ -78,13 +75,8 @@ export function useHandsFree(): HandsFree {
     }
 
     function act(action: PlaybackAction): void {
-        if (action === 'duck') return reader.volume(DUCK_LEVEL);
-        if (action === 'pause') {
-            // Faded out and held; it comes back at full volume.
-            reader.pause();
-            return reader.volume(1);
-        }
-        reader.volume(1);
+        // Faded out quickly and held.
+        if (action === 'pause') return reader.pause();
         if (action === 'resume') reader.resume();
         else if (action === 'stop') stopping = stopAll();
         else if (action === 'repeat') void stopAll().then(() => handlers.repeat());

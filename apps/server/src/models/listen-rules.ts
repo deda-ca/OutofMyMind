@@ -6,8 +6,8 @@ import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, Speake
 // heard, then a conversation in which what is said is for Jarvis without its name, until a dismissal or the follow-up
 // time runs out. A turn may be several phrases: words that stop mid-sentence wait a little longer for more.
 //
-// While Jarvis talks (Interrupting, v1's timing): someone starting to talk turns it down at once; 0.4 s of speech pauses
-// it, and words that turn out to be its own echo let it go on at once; at the end of the phrase, a control (stop, go on,
+// While Jarvis talks (Interrupting, v1's timing): 0.4 s of speech pauses it (a quick fade, never turned down and left so:
+// a door or a chair is too short to do anything), and words that turn out to be its own echo let it go on at once; at the end of the phrase, a control (stop, go on,
 // say that again) is done, a request stops it (its name, or anything in a conversation), and anything else lets it go on.
 //
 // Who is speaking (steps 4 and 5): with the owner's voice trained, only the owner, and the people they let in (a grant),
@@ -98,8 +98,8 @@ export class ListenRules {
     private playback: ListenPlayback = 'idle';
     /** A request was just sent and the browser hasn't said what it is doing since. */
     private waiting = false;
-    /** What the phrase under way did to Jarvis talking: turned it down, paused it, or let it go on (its echo, or not the owner). */
-    private interrupting: 'none' | 'ducked' | 'paused' | 'echo' | 'released' = 'none';
+    /** What the phrase under way did to Jarvis talking: started over it (nothing done yet), paused it, or let it go on (its echo, or not the owner). */
+    private interrupting: 'none' | 'over' | 'paused' | 'echo' | 'released' = 'none';
     /** When the owner's last request was sent. */
     private lastRequestAt = -Infinity;
     /** The next phrase is for Jarvis without its name (the bubble was tapped). */
@@ -138,22 +138,28 @@ export class ListenRules {
         return actions;
     }
 
-    /** Someone started talking: a turn waiting for more waits for this phrase's words, and Jarvis talking is turned down. */
-    phraseStarted(): ListenAction[] {
+    /**
+     * Someone started talking: a turn waiting for more waits for this phrase's words. Jarvis talking goes on as it is until
+     * `hearing` finds enough speech (a noise is too short to touch it).
+     */
+    phraseStarted(): void {
         if (this.turn) this.turn.sendAt = null;
-        if (this.playback !== 'playing' || this.interrupting !== 'none') return [];
-        this.interrupting = 'ducked';
-        return [{ type: 'playback', action: 'duck' }];
+        if (this.playback === 'playing' && this.interrupting === 'none') this.interrupting = 'over';
+    }
+
+    /** The phrase under way was dropped (too little speech: a door, a chair). Jarvis was never touched by it. */
+    phraseDropped(): void {
+        if (this.interrupting === 'over') this.interrupting = 'none';
     }
 
     /**
      * The phrase under way, each frame and as its words come: its words so far, and how much of it is speech. While Jarvis
-     * is turned down, enough speech pauses it, unless the words so far are its own; paused, words that turn out to be its
-     * own echo let it go on at once.
+     * talks, enough speech pauses it, unless the words so far are its own; paused, words that turn out to be its own echo
+     * let it go on at once.
      */
     hearing(text: string, speechMs: number, now: number): ListenAction[] {
         const echo = echoWords(text).length > 0 && this.echo(text, now);
-        if (this.interrupting === 'ducked' && speechMs >= PAUSE_AFTER_MS && !echo) {
+        if (this.interrupting === 'over' && speechMs >= PAUSE_AFTER_MS && !echo) {
             this.interrupting = 'paused';
             return [{ type: 'playback', action: 'pause' }];
         }
@@ -242,7 +248,7 @@ export class ListenRules {
         const interrupted = this.interrupting;
         this.interrupting = 'none';
         /** What Jarvis was doing goes on as it was. */
-        const goOn: ListenAction[] = interrupted === 'paused' ? [{ type: 'playback', action: 'resume' }] : interrupted === 'ducked' ? [{ type: 'playback', action: 'unduck' }] : [];
+        const goOn: ListenAction[] = interrupted === 'paused' ? [{ type: 'playback', action: 'resume' }] : [];
         if (interrupted === 'echo') return { use: 'ignored', actions: [] };
         if (!words) return { use: 'ignored', actions: goOn };
         // Jarvis's own voice heard back.

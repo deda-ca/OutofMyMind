@@ -123,8 +123,8 @@ describe('HandsFree', () => {
         socket.say({ type: 'state', state: 'conversation', nameOnly: false, followUpEndsAt: null });
         socket.say({ type: 'say', what: 'yes' });
         socket.say({ type: 'new' });
-        socket.say({ type: 'playback', action: 'duck' });
-        expect(done).toEqual(['request Jarvis, what time is it? 4', `say ${t('ui.handsFree.yes')}`, 'new', 'playback duck']);
+        socket.say({ type: 'playback', action: 'pause' });
+        expect(done).toEqual(['request Jarvis, what time is it? 4', `say ${t('ui.handsFree.yes')}`, 'new', 'playback pause']);
         expect(ear.state.value).toBe('conversation');
         // What the app is doing, and what it says, go to the server.
         ear.setActivity(true, 'playing');

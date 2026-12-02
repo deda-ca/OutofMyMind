@@ -12,10 +12,10 @@ export type ListenState = 'idle' | 'conversation';
 export type ListenPlayback = 'idle' | 'playing' | 'paused';
 
 /**
- * What to do to what Jarvis is saying: turn it down (someone started talking) or back up; pause it (they talked over it, or
- * said "stop") or go on; stop it, and the reply being written (a new request); say the last reply again.
+ * What to do to what Jarvis is saying: pause it, with a quick fade (someone talked over it, or said "stop"), or go on; stop
+ * it, and the reply being written (a new request); say the last reply again. It is never turned down and left playing.
  */
-export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
+export type PlaybackAction = 'pause' | 'resume' | 'stop' | 'repeat';
 
 /** What a phrase was: part of a request, a command handled by the rules, words not for Jarvis, or nothing to act on. */
 export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';

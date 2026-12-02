@@ -118,13 +118,13 @@ The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases 
 
 v1's three steps (`bargeIn.ts`), moved to the server (`ListenRules`), with an echo check that **removes the need for headphones**. Anything said counts, a reply or a text in [Read aloud](reading.md):
 
-1. **Someone starts talking** while Jarvis talks: it is **turned down** at once (`duck`: to 30% in 80 ms).
+1. **Someone starts talking** while Jarvis talks: nothing yet. It is **never turned down** and left playing (v1's duck to 30% is gone: a door or a chair squeaking left it quiet): it either pauses or goes on. A phrase with too little speech to be anything (a cough, a door) is dropped and never touches it.
 2. After **0.4 s of speech** (v1's time, counted on each 32 ms frame of the voice detection, not on words): it is **paused** (`pause`: faded out in 80 ms, then held), unless the words heard so far are its own. If the words that follow turn out to be its echo, it **goes on at once** (`resume`, faded back in over 0.3 s).
 3. At the end of the phrase:
     - **its own words** (its echo): it goes on, nothing done;
     - **stop** ("stop", "wait", "hold on"): it stays paused; **go on** ("go on", "continue"): it goes on (`resume`); **say that again**: the last reply is said again (`repeat`). No name needed while it talks or is held;
     - **a request**: it is stopped (`stop`: what is said, and the reply being written) and the phrase is handled as any other. In a conversation, **anything said** over it is a request (as v1 did before the owner's voice was trained); idle (a text read aloud with no conversation going), only **its name**;
-    - **anything else**: it goes on (`resume` or `unduck`).
+    - **anything else**: it goes on (`resume`).
 
 - **While a reply is written** (nothing said yet), what you say in the conversation stops it, and is a new request; "stop" stops it.
 - In hands-free the browser sends **32 ms of audio at a time** (dictation sends 100 ms), so the server hears speech starting sooner.
@@ -233,7 +233,7 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 | Jarvis → browser | `{ "type": "heard", "text", "use", "recording", "speaker" }` | a phrase ended: its words, what it was, its recording when kept, who said it (`SpeakerTag`, or null) |
 | Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                              |
 | Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                               |
-| Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `duck`, `unduck`, `pause`, `resume`, `stop` (and the reply being written), `repeat` |
+| Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `pause`, `resume`, `stop` (and the reply being written), `repeat` |
 | Jarvis → browser | `{ "type": "new" }`                                          | start a new conversation                                                                             |
 | Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
@@ -269,7 +269,7 @@ On the `authed` router (area `ai`, domain `person`). Error keys: `api.person.not
 
 1. ✅ **Dictation keeps the model's pieces of words together.** Nemotron sends pieces of words ("ad", "d those two"), and the message box put a space between them.
 2. ✅ **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
-3. ✅ **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
+3. ✅ **Interrupting.** Pause and resume through the reader (the duck was taken out, 2026-12-02); stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
 4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning.
 5. ✅ **Other people.** Naming (on screen and `people__name`), libraries that learn, others' words as context (`heard`), grants (read-only), the People screen with Restore, who said a message in the transcript. (Correcting one phrase's tag: [Later](#later).)
 
@@ -291,7 +291,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 ## Later
 
 - **Your clips kept up to date from conversation** (v1's "adapting"): a phrase clearly yours (well above the threshold, long enough) added as a clip, within a cap, so your voice on a new microphone is learned without training again.
-- **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how loud when turned down, how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, `DUCK_LEVEL`, the fades). The defaults are accepted as they are (2026-12-01).
+- **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, the fades). The defaults are accepted as they are (2026-12-01).
 - **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
 - **"Might be the same person"** (v1 M3): suggesting merges between speakers. Grouping voices not known is built ([speakers](scribe.md#speakers-every-voice-is-a-person)).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).
