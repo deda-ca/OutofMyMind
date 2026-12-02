@@ -1,36 +1,70 @@
 import z from 'zod';
 import { IdSchema, IsoDate } from './common.ts';
 
-// People (docs/hands-free.md, Who is speaking): the voices Jarvis knows, by voiceprint. In this step only the owner's,
-// trained on AI → People, and Jarvis's own (from its speech model, not stored). A clip is a recording of a voice kept to
-// match against: its record here, in db.json; its audio and voiceprint as files (`<data>/people/<id>.wav`, `.f32`).
-// Nothing is deleted: removing a clip sets `deletedAt`, and Restore clears it.
+// People (docs/hands-free.md, Who is speaking): the voices Jarvis knows, by voiceprint: the owner's, trained on AI → People;
+// other people's, named from what they said; and Jarvis's own (from its speech model, not stored). A clip is a recording of
+// a voice kept to match against: its record here, in db.json; its audio and voiceprint as files (`<data>/people/<id>.wav`,
+// `.f32`). Nothing is deleted: removing a clip or a person sets `deletedAt`, and Restore clears it; a person's changes are
+// kept in their history.
 
-/** Whose voice a clip is. Only the owner's for now; other people come next (step 5). */
-export const CLIP_PEOPLE = ['owner'] as const;
-
-/** The longest sentence read for a clip. */
+/** The longest sentence kept with a clip. */
 export const CLIP_TEXT_MAX = 500;
 /** The longest microphone name kept with a clip. */
 export const CLIP_DEVICE_MAX = 200;
+/** The longest name of a person. */
+export const PERSON_NAME_MAX = 60;
+/** The most phrases named at once. */
+export const NAME_PHRASES_MAX = 20;
 
-/** A clip of a known voice. */
+/** A clip of a known voice: the owner's, or a person's (by id). */
 export const VoiceClipSchema = z.object({
     _id: IdSchema,
-    person: z.enum(CLIP_PEOPLE),
-    /** What was said in it (the sentence read, as heard). */
+    person: z.union([z.literal('owner'), IdSchema]),
+    /** What was said in it (the sentence read, or the phrase heard). */
     text: z.string().max(CLIP_TEXT_MAX),
     /** The microphone it was recorded with (its name in the browser); null when unknown. */
     device: z.string().max(CLIP_DEVICE_MAX).nullable(),
     /** Its speech, in seconds (silence trimmed). */
     seconds: z.number().nonnegative(),
-    /** How close it was to the clips before it, when it was added; null for the first. */
+    /** How close it was to the person's clips before it, when it was added; null for the first. */
     similarity: z.number().nullable(),
+    /** The hands-free phrase it was taken from (its recording); absent for a training clip. */
+    recording: IdSchema.nullable().default(null),
     createdAt: IsoDate,
     /** Removed: not matched against, and restorable. */
     deletedAt: IsoDate.nullable()
 });
 export type VoiceClip = z.infer<typeof VoiceClipSchema>;
+
+/** Letting a person make requests (by voice: "answer her question", "Maria can use you"): once, or until revoked. */
+export const GRANT_KINDS = ['once', 'always'] as const;
+export const GrantSchema = z.object({ kind: z.enum(GRANT_KINDS), at: IsoDate });
+export type Grant = z.infer<typeof GrantSchema>;
+
+/** What changed about a person. */
+export const PERSON_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 'granted', 'revoked', 'used'] as const;
+
+/** A person Jarvis knows by voice, other than the owner. */
+export const PersonSchema = z.object({
+    _id: IdSchema,
+    name: z.string().trim().min(1).max(PERSON_NAME_MAX),
+    /** May make requests now; null: only heard, as context. */
+    grant: GrantSchema.nullable(),
+    createdAt: IsoDate,
+    deletedAt: IsoDate.nullable(),
+    /** Every change, oldest first: never trimmed. */
+    history: z.array(
+        z.object({
+            at: IsoDate,
+            action: z.enum(PERSON_ACTIONS),
+            name: z.string(),
+            grant: z.enum(GRANT_KINDS).nullable().optional(),
+            /** Who made it: on the screen, or by voice (a tool). */
+            by: z.enum(['user', 'jarvis'])
+        })
+    )
+});
+export type Person = z.infer<typeof PersonSchema>;
 
 /** A training recording: a dictation made while reading a sentence, kept as a clip of the owner's voice. */
 export const TrainClipSchema = z.object({
@@ -40,16 +74,50 @@ export const TrainClipSchema = z.object({
 });
 export type TrainClip = z.infer<typeof TrainClipSchema>;
 
+/** Naming voices heard: their phrases (recordings) become a person's clips, a new person or one already known. */
+export const NamePhrasesSchema = z.object({
+    name: z.string().trim().min(1).max(PERSON_NAME_MAX),
+    recordings: z.array(IdSchema).min(1).max(NAME_PHRASES_MAX)
+});
+export type NamePhrases = z.infer<typeof NamePhrasesSchema>;
+
+/** Changing a person: their name, or their grant (null ends it). */
+export const PersonUpdateSchema = z.object({
+    name: z.string().trim().min(1).max(PERSON_NAME_MAX).optional(),
+    grant: z.enum(GRANT_KINDS).nullable().optional()
+});
+export type PersonUpdate = z.infer<typeof PersonUpdateSchema>;
+
 /** Who said a phrase, as hands-free tells it. */
 export interface SpeakerTag {
-    /** The owner, Jarvis's own voice (heard back), someone else, or not known (too short, or voices aren't told apart). */
-    who: 'owner' | 'jarvis' | 'other' | 'unknown';
+    /** The owner, a person Jarvis knows, Jarvis's own voice (heard back), someone else, or not known (too short, or voices aren't told apart). */
+    who: 'owner' | 'person' | 'jarvis' | 'other' | 'unknown';
+    /** The person, when it is one: may they make requests now. */
+    person: { _id: number; name: string; granted: boolean } | null;
     /** How close to the owner's clips (the mean of the three closest); null when there are none or no voiceprint. */
     owner: number | null;
+    /** How close to the closest person's clips; null when there are none. */
+    match: number | null;
     /** How close to Jarvis's own voice; null when it isn't known. */
     jarvis: number | null;
     /** Under a second of speech: the voiceprint is a guess. */
     short: boolean;
+}
+
+/** A phrase heard lately, as AI → People and `people__recent` list them. */
+export interface HeardPhrase {
+    /** Its recording (a dictation id): to play it, and to name it. */
+    recording: number;
+    text: string;
+    at: Date;
+    who: SpeakerTag['who'];
+    /** The person's name, when it is one. */
+    name: string | null;
+}
+
+/** A person, with their clips, as AI → People shows them. */
+export interface PersonView extends Person {
+    clips: VoiceClip[];
 }
 
 /** AI → People. */
@@ -62,6 +130,10 @@ export interface PeopleView {
     threshold: number;
     /** The owner's clips, newest first, removed ones too. */
     clips: VoiceClip[];
+    /** The people, deleted ones too, named first by name. */
+    people: PersonView[];
+    /** Phrases heard lately whose voice matched nobody, newest first: to name. */
+    unknown: HeardPhrase[];
     /** Jarvis's own voice: the voice and model it was learned from; null until it is (the first time hands-free hears). */
     jarvis: { voice: string | null; model: string | null } | null;
 }

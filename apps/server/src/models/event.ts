@@ -5,7 +5,13 @@ import type { Logger } from '../utility/index.ts';
 
 /** What a screen is told: an event's name and its data (JSON). */
 export type ScreenEvent =
-    { type: 'notification'; notification: unknown } | { type: 'schedule' } | { type: 'todo' } | { type: 'skill' } | { type: 'memory' } | { type: 'away'; notifications: unknown[] };
+    | { type: 'notification'; notification: unknown }
+    | { type: 'schedule' }
+    | { type: 'todo' }
+    | { type: 'skill' }
+    | { type: 'memory' }
+    | { type: 'person' }
+    | { type: 'away'; notifications: unknown[] };
 
 /** Sends one event to one screen. */
 export type ScreenSend = (event: ScreenEvent) => void;

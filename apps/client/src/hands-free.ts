@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import type { Id, ListenPlayback, PlaybackAction } from '@jarvis/api';
+import type { HeardLine, Id, ListenPlayback, MessageSpeaker, MessageVoice, PlaybackAction } from '@jarvis/api';
 import { api } from './api/index.ts';
 import { dictating } from './components/dictation.ts';
 import { HandsFree } from './components/hands-free.ts';
@@ -28,7 +28,7 @@ let shared: HandsFree | null = null;
 
 /** What the bubble does: send a request, start a new conversation, say the last reply again. Nothing until it registers. */
 interface BubbleActions {
-    request(text: string, recordings: Id[]): Promise<void>;
+    request(text: string, recordings: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard: HeardLine[] }): Promise<void>;
     newConversation(): void;
     repeat(): Promise<void>;
 }
@@ -93,10 +93,7 @@ export function useHandsFree(): HandsFree {
         { open: () => api.listen.open() },
         {
             // After what it interrupted has stopped; once sent (or not), the server hears how things stand.
-            request: (text, recordings) =>
-                void stopping
-                    .then(() => handlers.request(text, recordings))
-                    .finally(() => session.setActivity(conversations.state.sending, playback())),
+            request: (text, recordings, about) => void stopping.then(() => handlers.request(text, recordings, about)).finally(() => session.setActivity(conversations.state.sending, playback())),
             newConversation: () => handlers.newConversation(),
             say: (text) => void say(text),
             playback: act

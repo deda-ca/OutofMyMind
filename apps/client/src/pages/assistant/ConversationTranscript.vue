@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
-import type { Attachment, Id } from '@jarvis/api';
+import type { Attachment, Id, MessageVoice } from '@jarvis/api';
 import MarkdownText from '../../components/MarkdownText.vue';
 import AttachmentChip from './AttachmentChip.vue';
 import AttachmentImage from './AttachmentImage.vue';
@@ -14,6 +14,18 @@ import { screenLine } from '../../screen.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
 import { messageKey, type ConversationStore, type ShownMessage } from './common/conversation.ts';
 import { effortKey, formatTemperature } from './common/tuning.ts';
+
+/** How a hands-free message's voice matched: whose, and how close (a short phrase's is a guess). */
+function voiceLine(voice: MessageVoice): string {
+    const score = voice.score.toFixed(2);
+    const line =
+        voice.who === 'owner'
+            ? t('assistant.conversation.voiceOwner', { score })
+            : voice.who === 'person' && voice.name
+              ? t('assistant.conversation.voicePerson', { name: voice.name, score })
+              : t('assistant.conversation.voiceOther', { score });
+    return voice.short ? t('assistant.conversation.voiceShort', { line }) : line;
+}
 
 /**
  * The open conversation's messages: the user's on the right in a bubble, Jarvis's on the left at full width, both as
@@ -160,6 +172,21 @@ function statsTitle(message: ShownMessage): string {
                             <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
                             >{{ screenLine(message.screen) }}
                         </div>
+                        <div v-if="message.speaker" class="text-xs fw-semibold mb-1">
+                            <i class="fa-solid fa-user me-1" aria-hidden="true"></i>{{ t('assistant.conversation.saidBy', { name: message.speaker.name }) }}
+                        </div>
+                        <div v-if="message.voice" class="text-xs fg-2 mb-1" :title="t('assistant.conversation.voiceTitle')">
+                            <i class="fa-solid fa-wave-square me-1" aria-hidden="true"></i>{{ voiceLine(message.voice) }}
+                        </div>
+                        <details v-if="message.heard?.length" class="text-xs fg-2 mb-1">
+                            <summary><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ t('assistant.conversation.heard', { count: message.heard.length }) }}</summary>
+                            <ul class="list-unstyled mb-0 mt-1">
+                                <li v-for="(line, index) in message.heard" :key="index">
+                                    <span class="fw-semibold">{{ line.name ?? t('assistant.conversation.heardUnknown') }}:</span> {{ line.text
+                                    }}<span v-if="line.score !== undefined" class="ms-1">({{ line.score.toFixed(2) }})</span>
+                                </li>
+                            </ul>
+                        </details>
                         <MarkdownText v-if="message.text" :text="message.text" />
                         <div v-if="message.dictations?.length" class="d-flex align-items-center justify-content-end gap-1 text-xs fg-2">
                             <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}

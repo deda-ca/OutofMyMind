@@ -135,9 +135,12 @@ export class SpeechPlayer implements SoundPlayer {
         const context = this.context;
         if (!context) return;
         this.fade(0, FADE_DOWN_S);
-        setTimeout(() => {
-            if (this.paused && this.context === context) void context.suspend();
-        }, FADE_DOWN_S * 1000 + 10);
+        setTimeout(
+            () => {
+                if (this.paused && this.context === context) void context.suspend();
+            },
+            FADE_DOWN_S * 1000 + 10
+        );
     }
 
     /** Goes on from where it was held, fading back in. */

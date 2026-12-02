@@ -53,6 +53,8 @@ import {
     type MemoryCreate,
     type MemoryListView,
     type PeopleView,
+    type NamePhrases,
+    type PersonUpdate,
     type TrainClip,
     type TrainResult,
     type MemoryUpdate,
@@ -302,6 +304,7 @@ export default class ApiClient {
                 else if (name === 'todo') handlers.todo?.();
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
+                else if (name === 'person') handlers.person?.();
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
@@ -579,9 +582,17 @@ export default class ApiClient {
         /** A clip, as a WAV. `404 api.person.clipNotFound`. */
         audio: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/person/clip/${id}/audio`, undefined, { binary: true }),
         /** Removes a clip: not matched against, restorable. */
-        remove: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/person/clip/${id}`),
+        removeClip: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/person/clip/${id}`),
         /** A removed clip back. */
-        restore: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/clip/${id}/restore`)
+        restoreClip: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/clip/${id}/restore`),
+        /** Names the voice in phrases heard (their recordings): a new person, or one known by that name. `409 api.person.noModel`. */
+        name: (input: NamePhrases): Promise<SuccessResponse & { _id: Id; kept: number }> => this.fetch('POST', '/ai/person', input),
+        /** Renames a person, or gives or ends their grant. `404 api.person.notFound`, `409 api.person.nameTaken`. */
+        update: (id: Id, input: PersonUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/ai/person/${id}`, input),
+        /** Deletes a person: hidden, not matched against, their grant ended; restorable. */
+        remove: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/person/${id}`),
+        /** A deleted person back. `409 api.person.nameTaken`. */
+        restore: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/${id}/restore`)
     };
 
     /** Hands-free (docs/hands-free.md): the microphone kept open, and Jarvis deciding what is said to it. */

@@ -353,6 +353,8 @@ export interface ScreenEventHandlers {
     skill?(): void;
     /** The memories changed (one saved, changed, deleted or restored, by hand or by Jarvis). */
     memory?(): void;
+    /** The people Jarvis knows by voice changed (named, let in, a clip learned): AI → People reloads. */
+    person?(): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
 }
@@ -578,6 +580,12 @@ export interface ConversationMessage {
     dictations?: Id[];
     /** The user's, sent from the bubble: what was on the screen and selected (docs/bubble.md). */
     screen?: ScreenContext;
+    /** The user's, said hands-free by someone the owner let in (docs/hands-free.md): who. Absent: the owner. */
+    speaker?: MessageSpeaker;
+    /** The user's, said hands-free: how its voice matched (the owner's too). */
+    voice?: MessageVoice;
+    /** The user's, said hands-free: what others said nearby since the last message. */
+    heard?: HeardLine[];
     /** A reply: the tools it called, in order (docs/tools.md). */
     tools?: ToolCallRecord[];
 }
@@ -1065,7 +1073,34 @@ export interface ConversationMessageCreate {
     attachments?: Id[];
     dictations?: Id[];
     screen?: ScreenContext;
+    /** Hands-free: who said it when not the owner, and what others said nearby. */
+    speaker?: MessageSpeaker;
+    voice?: MessageVoice;
+    heard?: HeardLine[];
     speak?: boolean;
+}
+
+/** Who said a message, when someone the owner let in said it hands-free (docs/hands-free.md, Grants). */
+export interface MessageSpeaker {
+    name: string;
+    owner: false;
+}
+
+/** How a message's voice matched: who, the person's name, and the match (0 to 1; to the person's clips for a person, to the owner's otherwise). */
+export interface MessageVoice {
+    who: 'owner' | 'person' | 'other' | 'unknown';
+    name: string | null;
+    score: number;
+    /** Under a second of speech: a guess. */
+    short: boolean;
+}
+
+/** A phrase someone else said near Jarvis since the owner's last message: who (null: a voice not known), what, when, and how close the voice was. */
+export interface HeardLine {
+    name: string | null;
+    text: string;
+    at: string;
+    score?: number;
 }
 
 /** A message on the dictation socket, from the server (docs/dictation.md). */
@@ -1090,7 +1125,8 @@ export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
 /** A clip of a known voice (docs/hands-free.md, Who is speaking): only the owner's for now. Removed ones keep `deletedAt`. */
 export interface VoiceClip {
     _id: Id;
-    person: 'owner';
+    /** Whose voice: the owner's, or a person's (by id). */
+    person: 'owner' | Id;
     /** What was said in it. */
     text: string;
     /** The microphone it was recorded with; null when unknown. */
@@ -1099,8 +1135,49 @@ export interface VoiceClip {
     seconds: number;
     /** How close it was to the clips before it; null for the first. */
     similarity: number | null;
+    /** The hands-free phrase it was taken from (its recording); null for a training clip. */
+    recording: Id | null;
     createdAt: string;
     deletedAt: string | null;
+}
+
+/** Letting a person ask Jarvis things: once (their next request), or until revoked. */
+export type GrantKind = 'once' | 'always';
+
+/** A person Jarvis knows by voice, other than the owner. Deleted ones keep `deletedAt`; every change is in `history`. */
+export interface Person {
+    _id: Id;
+    name: string;
+    grant: { kind: GrantKind; at: string } | null;
+    createdAt: string;
+    deletedAt: string | null;
+    history: { at: string; action: 'created' | 'renamed' | 'deleted' | 'restored' | 'granted' | 'revoked' | 'used'; name: string; grant?: GrantKind | null; by: 'user' | 'jarvis' }[];
+}
+
+/** A person with their clips, as AI → People shows them. */
+export interface PersonView extends Person {
+    clips: VoiceClip[];
+}
+
+/** A phrase heard lately: its recording (a dictation id, to play and to name it), words, when, and who. */
+export interface HeardPhrase {
+    recording: Id;
+    text: string;
+    at: string;
+    who: SpeakerTag['who'];
+    name: string | null;
+}
+
+/** Naming voices heard: their phrases (recordings) become a person's clips. */
+export interface NamePhrases {
+    name: string;
+    recordings: Id[];
+}
+
+/** Changing a person: their name, or their grant (null ends it). */
+export interface PersonUpdate {
+    name?: string;
+    grant?: GrantKind | null;
 }
 
 /** A training recording: the dictation of a sentence read aloud. */
@@ -1123,13 +1200,21 @@ export interface PeopleView {
     threshold: number;
     /** The owner's clips, newest first, removed ones too. */
     clips: VoiceClip[];
+    /** The people, deleted ones too. */
+    people: PersonView[];
+    /** Phrases heard lately whose voice matched nobody, newest first: to name. */
+    unknown: HeardPhrase[];
     /** Jarvis's own voice, once learned: the voice and model it was learned from. */
     jarvis: { voice: string | null; model: string | null } | null;
 }
 
 /** Who said a phrase, as hands-free tells it. */
 export interface SpeakerTag {
-    who: 'owner' | 'jarvis' | 'other' | 'unknown';
+    who: 'owner' | 'person' | 'jarvis' | 'other' | 'unknown';
+    /** The person, when it is one: may they make requests now. */
+    person: { _id: Id; name: string; granted: boolean } | null;
+    /** How close to the closest person's clips; null when there are none. */
+    match: number | null;
     /** How close to the owner's clips; null when there are none or no voiceprint. */
     owner: number | null;
     /** How close to Jarvis's own voice; null when it isn't known. */
@@ -1145,11 +1230,7 @@ export type ListenPlayback = 'idle' | 'playing' | 'paused';
 export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
 
 /** A message on the hands-free socket, from the browser. */
-export type ListenClientMessage =
-    | { type: 'activity'; writing: boolean; playback: ListenPlayback }
-    | { type: 'saying'; text: string }
-    | { type: 'addressed' }
-    | { type: 'stop' };
+export type ListenClientMessage = { type: 'activity'; writing: boolean; playback: ListenPlayback } | { type: 'saying'; text: string } | { type: 'addressed' } | { type: 'stop' };
 
 /** A message on the hands-free socket, from the server (docs/hands-free.md). */
 export type ListenMessage =
@@ -1164,7 +1245,7 @@ export type ListenMessage =
     /** A phrase ended: its words, what it was, and its recording when kept. */
     | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null; speaker: SpeakerTag | null }
     /** Send this to Jarvis, with the recordings it was said in. */
-    | { type: 'request'; text: string; recordings: Id[] }
+    | { type: 'request'; text: string; recordings: Id[]; speaker?: MessageSpeaker; voice?: MessageVoice; heard: HeardLine[] }
     /** Say "Yes?" or "Okay.". */
     | { type: 'say'; what: 'yes' | 'okay' }
     /** Start a new conversation. */

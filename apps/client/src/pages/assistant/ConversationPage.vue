@@ -622,7 +622,9 @@ function onKeydown(event: KeyboardEvent): void {
                     @effort="store.chooseEffort"
                     @temperature="store.chooseTemperature"
                 />
-                <span v-if="handsFreeHint" class="form-text text-xs my-0 flex-grow-1 text-truncate" role="status" aria-live="polite"><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeHint }}</span>
+                <span v-if="handsFreeHint" class="form-text text-xs my-0 flex-grow-1 text-truncate" role="status" aria-live="polite"
+                    ><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeHint }}</span
+                >
                 <span v-else class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button

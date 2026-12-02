@@ -3,6 +3,7 @@ import { ClockProvider } from './clock.ts';
 import { FilesProvider } from './files.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
 import { MemoryProvider, type MemoryBackend } from './memory.ts';
+import { PeopleProvider, type PeopleBackend } from './people.ts';
 import { SkillsProvider, type SkillBackend } from './skills.ts';
 import { ScheduleProvider, type ScheduleBackend } from './schedule.ts';
 import { TodoProvider, type TodoBackend } from './todo.ts';
@@ -17,6 +18,7 @@ export * from './schedule.ts';
 export * from './todo.ts';
 export * from './skills.ts';
 export * from './memory.ts';
+export * from './people.ts';
 export * from './mcp.ts';
 export * from './plugins.ts';
 export * from './toolset.ts';
@@ -35,6 +37,8 @@ export interface BuiltInProviderContext {
     skill?: () => SkillBackend;
     /** The memories, for the Memory tools: a getter too; without it there are none (tests). */
     memory?: () => MemoryBackend;
+    /** The people known by voice, for the People tools: a getter too; without it there are none (tests). */
+    people?: () => PeopleBackend;
 }
 
 /**
@@ -50,6 +54,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.schedule ? [new ScheduleProvider(ctx.schedule)] : []),
         ...(ctx.todo ? [new TodoProvider(ctx.todo)] : []),
         ...(ctx.skill ? [new SkillsProvider(ctx.skill)] : []),
-        ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : [])
+        ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : []),
+        ...(ctx.people ? [new PeopleProvider(ctx.people)] : [])
     ];
 }

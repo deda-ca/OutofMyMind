@@ -157,6 +157,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 return { ids: found.flatMap((item) => (item.agent ? [item.agent._id] : [])), unknown: found.filter((item) => !item.agent).map((item) => item.name) };
             }
         }),
+        // The People tools (docs/hands-free.md): the person model, made below.
+        people: () => person,
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -188,7 +190,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 return { voice: choice.voice, model: choice.model };
             }
         },
-        threshold: () => listen.current.speakerThreshold
+        threshold: () => listen.current.speakerThreshold,
+        // A change, on the screen or by voice, is told to the open screens, which reload.
+        onChange: () => event.publish({ type: 'person' })
     });
     const listen = new ListenModel({ logger: log('Listen'), dir: config.dictationDir, engines: engine, voice, settings: config.listen, file: config.file, people: person });
     const backup = new BackupModel({

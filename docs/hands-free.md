@@ -1,6 +1,6 @@
 # Hands-free: talking with Jarvis
 
-> **Status: steps 1 to 4 built (2026-12-01).** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is; and it knows your voice, trained on AI → People, so only you give it commands ([the order of work](#order-of-work)). Other people come next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
+> **Status: built (2026-12-01): steps 1 to 5.** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is; it knows your voice, trained on AI → People, so only you give it commands; and it learns other people's voices, named on the screen or by voice, hears them as context, and lets them ask when you say so ([the order of work](#order-of-work)). It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
 
 Today you talk to Jarvis by tapping the microphone, speaking, and sending. Hands-free is a **natural conversation**: Jarvis listens all the time, answers when you say its name, keeps listening for follow-ups, can be **cut off by talking over it**, and **knows who is speaking**. It acts for **you only**, recognised by your voice, until you tell it otherwise; everyone else is heard, recognised over time, and given to it as context.
 
@@ -88,11 +88,11 @@ Matched in code on the text, never by the model, so they are fast and always wor
 - **Someone else joins in** (surely not you, more than 30 s after your last request): you're talking with them now, so Jarvis goes idle and waits for its name. Not right after your request: a short phrase's voiceprint is often wrong.
 - A ringing timer or alarm is stopped by **anyone** saying "stop" (it rings in the room), as in v1.
 
-The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built: the name, follow-ups, dismissals, name-only mode, a new conversation, "Jarvis" alone answered "Yes?", and (step 3) the controls and interrupting. Who said it comes with voiceprints (steps 4 and 5).
+The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built: the name, follow-ups, dismissals, name-only mode, a new conversation, "Jarvis" alone answered "Yes?", the controls and interrupting (step 3), and who may ask (steps 4 and 5).
 
 - **The browser says what it is doing** (`activity`: a reply being written; something being said, or held) and **each sentence it is about to say** (`saying`), whatever says it: a reply, ▶, Read aloud. A request just sent counts as busy until the browser says what it is doing.
 - **A tap on the bubble** while hands-free listens makes the next phrase for Jarvis without its name.
-- Later (step 5), the message also carries who said it and what others said since the last message (`heard`), shown in the transcript as a small line and given to the model as a block, as the screen is.
+- **The message carries what others said** since the last request (`heard`: who, what, when; up to 30 lines), and **who said it** when it was a person you let in (`speaker`). Both are saved on the message, shown in the transcript ("Said by Maria (you let them ask)", and "Heard nearby: 3 lines", which opens to them), and given to the model as blocks before the text, as the screen is: `<heard>` (context only, not requests) and `<speaker>`. Every hands-free message also carries **how its voice matched** (`voice`: who, the person's name, the score, and whether it was a short guess), shown under it in the transcript ("Your voice: 0.71", "Maria’s voice: 0.64"); each heard line has its score too. It is for tuning `listen.speakerThreshold`, and is not given to the model.
 
 ### Interrupting
 
@@ -122,8 +122,8 @@ A **voiceprint** is 512 numbers computed from a few seconds of speech: two clips
 
 - **3D-Speaker CAM++** (28 MB, Apache-2.0), on **ONNX Runtime** (`onnxruntime-node`), with v1's Kaldi-style features in TypeScript (`utility/voiceprint.ts`). v1 measured it at 0.1% equal error rate on LibriSpeech, about 130 ms per phrase on one CPU thread, unaffected by compression and little by noise ([evaluation](../../jarvis/docs/speaker-model-eval.md)). sherpa-onnx is not used: its voiceprints were wrong on this machine.
 - **The model file is kept in the data folder**, `<data>/models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` (28 MB), and read only from there: Jarvis never depends on a download (or on the file staying published) to run, and the [backups](backup.md) keep it with everything else. `npm run fetch-models` puts it there, checked against its SHA-256: from a file you have (`--from`, offline), or downloaded once. It is loaded the first time it is needed, not at every start. **Without it, voices aren't told apart**: every phrase is `unknown`, which counts as the owner's, as before this step, and AI → People says where the file goes.
-- **Each phrase gets a tag** (`SpeakerTag`): `owner` (at least `listen.speakerThreshold`, 0.43, like the owner's clips), `jarvis` (as close to Jarvis's own voice, and closer than to the owner's), `other`, or `unknown` (no model, no voiceprint, or the owner hasn't trained); with both similarities, and `short` under 1 s of speech (a guess). The voiceprint is of the phrase's speech, without the pause that ended it.
-- **Commands go by the phrase's tag**, from the whole phrase: only `owner` (or `unknown`) makes requests; `other` is context, even with the name; `jarvis` is ignored. A short phrase's voice is a guess, so a control ("stop") works unless the voice is surely someone else's. While someone holds Jarvis paused, their voice is checked **a second in**: another's (or Jarvis's own) lets it go on at once, not at the phrase's end.
+- **Each phrase gets a tag** (`SpeakerTag`): `owner` (at least `listen.speakerThreshold`, 0.43, like the owner's clips, and closer than to any person), `person` (as close to a person's clips: who, and whether they may ask now), `jarvis` (as close to Jarvis's own voice, and closer than to anyone), `other` (matches nobody, once the owner has trained), or `unknown` (no model, no voiceprint, or the owner hasn't trained: counts as the owner's); with the similarities, and `short` under 1 s of speech (a guess). The voiceprint is of the phrase's speech, without the pause that ended it.
+- **Commands go by the phrase's tag**, from the whole phrase: only `owner` (or `unknown`) and a `person` let in make requests; anyone else is context, even with the name; `jarvis` is ignored. **A turn is its speaker's**: someone else talking while they pause mid-sentence isn't part of it. A short phrase's voice is a guess, so a control ("stop") works unless the voice is surely someone else's. While someone holds Jarvis paused, their voice is checked **a second in**: another's (or Jarvis's own) lets it go on at once, not at the phrase's end.
 - **Someone else joins in** well after your last request (30 s, v1's): you're talking with them now, so Jarvis goes idle and waits for its name. Someone else talking while you pause mid-sentence isn't part of your turn.
 - **Measured here**, with four of your dictations as training: two others of yours scored 0.77 and 0.67, the two recordings of another voice 0.24 and 0.20; each in about 120 to 180 ms.
 
@@ -135,12 +135,14 @@ On **AI → People**, **Train my voice**: 8 sentences (v1's) shown one at a time
 
 ### Other people
 
-People aren't trained: they are **named from what they said**.
+People aren't trained: they are **named from what they said**. Only phrases kept as recordings can be named (`listen.keep: "all"`, the default, keeps everyone's).
 
-- **By voice:** "the person who just spoke is Maria", "that was Maria". The model calls `people__name`, which takes the most recent phrases of a voice other than yours (asking which, if there were several).
-- **On screen:** AI → People lists **recently heard voices not known** (with their phrases, to play); **Name** makes them a person. A phrase's tag in the transcript can be corrected the same way, which moves its clip.
-- **Each person keeps a small library of clips**: clean, 2 to 10 s, from different days and devices, at most 40 (the most redundant goes when full; it stays in the recordings). Confident matches add clips, so a library keeps up without drifting towards someone else.
-- **The model can change people only from your voice** (or typed): the tool checks who made the request.
+- **By voice:** "that was Maria", "the person speaking is my brother Tom". The model calls `people__name`, which takes the latest phrase in a voice matching nobody, within the last 10 minutes, and the others in the same voice then (up to 5), and answers with what they said, so it can check it was the right voice.
+- **On screen:** AI → People lists what was **recently heard in voices not known** (the last three days, from the recordings' notes, so a restart keeps them), each to play. Tick one person's phrases, give a name (a new one, or someone known), **Name them**: their phrases become that person's clips (`POST /ai/person { name, recordings }`).
+- **Each person keeps a library of clips**, at most 10 s each (v1's 2 to 10 s: a longer recording may change voice part-way, and a blend matches everyone a little). A phrase that clearly matches them (0.55, with 2 s of speech) adds a clip, up to 40, so a library keeps up with their voice (v1's adapting).
+- **People are changed only by you**: on the screen, or by your voice, since a request from a person you let in gets read-only tools.
+- **Measured here** (four of your dictations as training, the other voice named from one of its recordings): its other recording matched it at 0.92; your recordings matched it at 0.12 to 0.30.
+- Not yet: correcting one phrase's tag, merging two people, grouping voices not known ([Later](#later)).
 
 ### Grants
 
@@ -150,7 +152,7 @@ People aren't trained: they are **named from what they said**.
 | "Maria can use you."                                 | **Until revoked.**                            |
 | "Stop listening to Maria."                           | Revokes.                                      |
 
-Kept with the person (who, kind, when, by which request), shown on AI → People, where they can be ended too. A grant lets a person make requests; it doesn't let them name people or grant others.
+Kept with the person (kind, when; every change in their history), shown on AI → People, where it can be given or ended too (`PUT /ai/person/:id { grant }`). By voice, the model calls `people__grant` (`once` or `always`) and `people__revoke`. **Once** is used up by their next request. **A person let in asks read-only**: a reply to their request gets only the tools that read, so they can't change anything, name people or let others in. Deleting a person ends their grant.
 
 ## Recordings
 
@@ -163,34 +165,35 @@ Kept with the person (who, kind, when, by which request), shown on AI → People
 
 Under Memory in the AI menu (domain `person`).
 
-Built (step 4) (`pages/ai/PeoplePage.vue`, `TrainVoiceDialog.vue`):
+Built (`pages/ai/PeoplePage.vue`, `TrainVoiceDialog.vue`), reloaded when Jarvis changes people by voice (the `person` event):
 
 - **Your voice**: trained or not (and the threshold), **Train my voice** / **Add more**, and your clips as a table: what was said, the microphone, its length, how close it was to the clips before it, when, and **Play**, **Remove** / **Restore**. A removed clip isn't matched against and stays listed, struck through.
+- **People**: each with how many clips, whether they may ask (a badge), and a select to let them ask once, always, or not; **Rename**, **Delete** (hidden, struck through, **Restore**); their clips, to play, remove and restore.
+- **Recently heard, not known**: phrases from the last three days in voices that match nobody, each to play and tick; a name (with the people known offered) and **Name them**.
 - **Jarvis's own voice**: the voice and model it was learned from, or that it will be.
 - Without the voiceprint model, it says so, and training is off.
-- **The bubble** shows, after each phrase, who said it and how close it was to you and to Jarvis ("last: you (you 0.71, Jarvis 0.05)"), for tuning `listen.speakerThreshold`.
-
-Next (step 5):
-
-- **People**: each with their clips (play, remove), when last heard, and grants (end them). **Rename**, **Delete**.
-- **Recently heard, not known**: voices from the last days that match nobody, grouped per phrase for now, each with **Name** (a new person, or add to one).
-- **Undo:** as with Memory, nothing is deleted. A deleted person is hidden and can be restored, with its clips; every change (name, clips, grants) is kept in a history with Restore ([undo for every app](bubble.md#later)).
+- **The bubble** shows, after each phrase, who said it and how close it was to you and to Jarvis ("last: you (you 0.71, Jarvis 0.05)", "last: Maria …"), for tuning `listen.speakerThreshold`.
+- **Undo:** as with Memory, nothing is deleted. A removed clip and a deleted person are hidden and restorable; every change to a person (created, renamed, deleted, restored, granted, revoked, a once used up, and by whom: you or Jarvis) is kept in their history.
 
 ### Data
 
-- **`db.json`** (through `JsonDB` queries, `db.ai.voiceClip.*`, [Adding data](database.md#adding-data)): `ai.voiceClips`, each `{ _id, person: "owner", text, device, seconds, similarity, createdAt, deletedAt }`. Step 5 adds people (`id`, `name`, `deleted`, history), other people's clips, and grants.
+- **`db.json`** (through `JsonDB` queries, `db.ai.voiceClip.*` and `db.ai.person.*`, [Adding data](database.md#adding-data)): `ai.voiceClips`, each `{ _id, person: "owner" | <person id>, text, device, seconds, similarity, recording, createdAt, deletedAt }`; `ai.people`, each `{ _id, name, grant: { kind, at } | null, createdAt, deletedAt, history }`.
 - **Files**: clips' audio and voiceprints are binary, so they live as files, as [voices](voices.md#the-library-a-folder-per-voice) do: `<data>/people/<id>.wav` (the speech, 16 kHz) and `<id>.f32` (512 floats). Voiceprints are stored, not recomputed at start (130 ms each); the owner's are read into memory at start. Because every recording is kept, they can all be recomputed with a better model later, without training again.
 - **A phrase's tag** is in its recording's `<id>.json` (`speaker`), beside its words.
 
 ### Tools for the model
 
-| Tool             | Does                                                                                                             | Owner only |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------- | ---------- |
-| `people__recent` | who has spoken lately, in order, with their latest phrases: how "her" and "the person speaking now" are resolved | no (reads) |
-| `people__list`   | the people, their clips, last heard, grants                                                                      | no (reads) |
-| `people__name`   | names a recent voice, or adds it to a person                                                                     | yes        |
-| `people__grant`  | `once` or `always`                                                                                               | yes        |
-| `people__revoke` | ends a person's grants                                                                                           | yes        |
+👥 People (`tools/people.ts`), a built-in provider that, like Memory, **every agent has**:
+
+| Tool             | Does                                                                                                    | Effect |
+| ---------------- | ------------------------------------------------------------------------------------------------------- | ------ |
+| `people__recent` | what was said lately and by whom (default 10 minutes): how "her" and "the person speaking" are resolved | read   |
+| `people__list`   | the people, their clips, last heard, whether they may ask                                               | read   |
+| `people__name`   | names the latest voice not known (and its phrases then)                                                 | write  |
+| `people__grant`  | `once` or `always`                                                                                      | write  |
+| `people__revoke` | ends a person's grant                                                                                   | write  |
+
+The write tools are yours only: a reply to a person you let in is read-only (above).
 
 ## The socket
 
@@ -227,23 +230,27 @@ Next (step 5):
 | API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                        |
 | Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                                                                    |
 
-## Routes (sketch, step 5)
+## Routes
 
-| Method & path                                    | Does                                |
-| ------------------------------------------------ | ----------------------------------- |
-| `GET /ai/person`                                 | also: people, recent unknown voices |
-| `POST /ai/person`                                | a new person (`name`, from phrases) |
-| `PUT /ai/person/:id`, `DELETE`, `POST …/restore` | rename, hide, restore               |
-| `POST /ai/person/:id/grant`, `DELETE …/grant`    | grants                              |
-| `PUT /assistant/recording/:id/speaker`           | corrects a phrase's tag             |
+On the `authed` router (area `ai`, domain `person`). Error keys: `api.person.notFound`, `clipNotFound`, `nameTaken`, `noModel`.
+
+| Method & path                                  | Does                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /ai/person`                               | `PeopleView`: your clips, the people, recent voices not known, Jarvis's  |
+| `POST /ai/person/owner/clip`                   | a training recording (`{ dictation, text, device }`): a clip, or why not |
+| `POST /ai/person`                              | `{ name, recordings }`: names voices heard                               |
+| `PUT /ai/person/:id`                           | `{ name?, grant? }`: renames, lets in (`once`, `always`) or out (null)   |
+| `DELETE /ai/person/:id`, `POST …/restore`      | deletes (hidden) and restores a person                                   |
+| `GET /ai/person/clip/:id/audio`                | a clip, as a WAV                                                         |
+| `DELETE /ai/person/clip/:id`, `POST …/restore` | removes and restores a clip                                              |
 
 ## Order of work
 
 1. ✅ **Dictation keeps the model's pieces of words together.** Nemotron sends pieces of words ("ad", "d those two"), and the message box put a space between them.
 2. ✅ **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
 3. ✅ **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
-4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning. (A tag on a message in the transcript waits for step 5: until others can be granted, every message is yours.)
-5. **Other people.** Naming (on screen and `people__name`), libraries that learn, corrections, others' words as context (`heard`), grants, the People screen's history and Restore.
+4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning.
+5. ✅ **Other people.** Naming (on screen and `people__name`), libraries that learn, others' words as context (`heard`), grants (read-only), the People screen with Restore, who said a message in the transcript. (Correcting one phrase's tag: [Later](#later).)
 
 After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only you can ask it.
 
@@ -268,7 +275,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 - **Grouping unknown voices** ("Speaker A", "Speaker B") before they are named, and "might be the same person" (v1 M3).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).
 - **Timed grants** ("for the next hour").
-- **Merging people**, and correcting tags by voice.
+- **Correcting a phrase's tag** ("that wasn't Maria, it was Tom"), which moves its clip; **merging people**; both on the screen and by voice.
 - **Opus** for the recordings, and a **clean-up** of old audio that spares what is marked to keep.
 - **The phone and a speakerphone**: the same socket; training on each device.
 - **A key to talk** on the keyboard, and a speakerphone's button.

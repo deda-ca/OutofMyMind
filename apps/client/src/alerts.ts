@@ -34,10 +34,10 @@ const beeper = new Beeper();
 export const sound = beeper.state;
 
 type Listener = () => void;
-const listeners = { notification: new Set<Listener>(), schedule: new Set<Listener>(), todo: new Set<Listener>(), skill: new Set<Listener>(), memory: new Set<Listener>() };
+const listeners = { notification: new Set<Listener>(), schedule: new Set<Listener>(), todo: new Set<Listener>(), skill: new Set<Listener>(), memory: new Set<Listener>(), person: new Set<Listener>() };
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
-export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory', listener: Listener): () => void {
+export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person', listener: Listener): () => void {
     listeners[type].add(listener);
     return () => listeners[type].delete(listener);
 }
@@ -298,6 +298,9 @@ export function startAlerts(): void {
                         },
                         memory: () => {
                             for (const listener of listeners.memory) listener();
+                        },
+                        person: () => {
+                            for (const listener of listeners.person) listener();
                         },
                         away: (notifications) => (alerts.away = notifications)
                     },

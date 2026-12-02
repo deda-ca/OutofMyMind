@@ -24,6 +24,8 @@ import {
     TodoImportSchema,
     TodoListCreateSchema,
     TrainClipSchema,
+    NamePhrasesSchema,
+    PersonUpdateSchema,
     TodoListUpdateSchema,
     TodoUpdateSchema,
     ToolEffectsUpdateSchema,
@@ -228,9 +230,13 @@ export class Routes {
         // AI → People: the voices Jarvis knows (docs/hands-free.md, Who is speaking).
         authed.get('/ai/person', this.person.view);
         authed.post('/ai/person/owner/clip', this.person.train);
+        authed.post('/ai/person', this.person.name);
+        authed.put('/ai/person/:id', this.person.update);
+        authed.delete('/ai/person/:id', this.person.remove);
+        authed.post('/ai/person/:id/restore', this.person.restore);
         authed.get('/ai/person/clip/:id/audio', this.person.audio);
-        authed.delete('/ai/person/clip/:id', this.person.remove);
-        authed.post('/ai/person/clip/:id/restore', this.person.restore);
+        authed.delete('/ai/person/clip/:id', this.person.removeClip);
+        authed.post('/ai/person/clip/:id/restore', this.person.restoreClip);
 
         // Applications → Read aloud: the texts kept to read aloud (docs/reading.md).
         authed.get('/app/reading', this.reading.list);
@@ -816,14 +822,38 @@ export class Routes {
         },
 
         /** DELETE /ai/person/clip/:id: removes a clip (restorable). */
-        remove: async (request: Request, response: Response): Promise<void> => {
-            await this.model.person.remove(IdParamSchema.parse(request.params.id));
+        removeClip: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.removeClip(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
         },
 
         /** POST /ai/person/clip/:id/restore: a removed clip back. */
+        restoreClip: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.restoreClip(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /ai/person: `{ name, recordings }`: names the voice in phrases heard (a new person, or one known by that name). */
+        name: async (request: Request, response: Response): Promise<void> => {
+            const { person, kept } = await this.model.person.name(NamePhrasesSchema.parse(request.body), 'user');
+            response.json({ success: true, _id: person._id, kept });
+        },
+
+        /** PUT /ai/person/:id: `{ name?, grant? }`: renames them, or gives (`once`, `always`) or ends (null) their grant. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.update(IdParamSchema.parse(request.params.id), PersonUpdateSchema.parse(request.body), 'user');
+            response.json({ success: true });
+        },
+
+        /** DELETE /ai/person/:id: deletes a person (hidden, restorable). */
+        remove: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.remove(IdParamSchema.parse(request.params.id), 'user');
+            response.json({ success: true });
+        },
+
+        /** POST /ai/person/:id/restore: a deleted person back. */
         restore: async (request: Request, response: Response): Promise<void> => {
-            await this.model.person.restore(IdParamSchema.parse(request.params.id));
+            await this.model.person.restore(IdParamSchema.parse(request.params.id), 'user');
             response.json({ success: true });
         }
     };

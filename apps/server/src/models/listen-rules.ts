@@ -10,9 +10,10 @@ import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, Speake
 // it, and words that turn out to be its own echo let it go on at once; at the end of the phrase, a control (stop, go on,
 // say that again) is done, a request stops it (its name, or anything in a conversation), and anything else lets it go on.
 //
-// Who is speaking (step 4): with the owner's voice trained, only the owner makes requests, and a voice that is surely
-// someone else is context (and lets Jarvis go on at once when it was talking); Jarvis's own voice heard back is ignored.
-// Untrained (or with no voiceprint model), every voice counts as the owner's, as in v1. Plain logic: the caller feeds it phrases, what Jarvis says
+// Who is speaking (steps 4 and 5): with the owner's voice trained, only the owner, and the people they let in (a grant),
+// make requests; a voice that is surely someone else is context (and lets Jarvis go on at once when it was talking); Jarvis's
+// own voice heard back is ignored. A turn is its speaker's: someone else talking in its pause isn't part of it. Untrained
+// (or with no voiceprint model), every voice not known counts as the owner's, as in v1. Plain logic: the caller feeds it phrases, what Jarvis says
 // and times, and runs a timer to `due()`.
 
 /** What the rules need to know of the settings, in milliseconds. */
@@ -27,8 +28,8 @@ export interface ListenTimes {
 
 /** What the session should do. */
 export type ListenAction =
-    /** Send this to Jarvis: the turn's words, and the phrases they were said in. */
-    | { type: 'request'; text: string; phrases: Id[] }
+    /** Send this to Jarvis: the turn's words, the phrases they were said in, and who said them. */
+    | { type: 'request'; text: string; phrases: Id[]; speaker: SpeakerTag }
     /** Jarvis says a word back: "Yes?" (its name alone) or "Okay." (a dismissal, a mode, a new conversation). */
     | { type: 'say'; what: 'yes' | 'okay' }
     /** Start a new conversation. */
@@ -40,6 +41,8 @@ export type ListenAction =
 interface Turn {
     texts: string[];
     phrases: Id[];
+    /** Who said it (its first phrase). */
+    speaker: SpeakerTag;
     /** When it is sent if nothing more is said; null while a phrase is under way. */
     sendAt: number | null;
 }
@@ -56,11 +59,21 @@ const TAIL_MS = 3000;
 const OWNER_STILL_TALKING_MS = 30_000;
 
 /** A phrase whose speaker isn't known (no voiceprint): treated as the owner's. */
-export const UNKNOWN_SPEAKER: SpeakerTag = { who: 'unknown', owner: null, jarvis: null, short: true };
+export const UNKNOWN_SPEAKER: SpeakerTag = { who: 'unknown', person: null, owner: null, match: null, jarvis: null, short: true };
 
-/** The voice is surely not the owner's: someone else, said long enough to tell, or Jarvis's own. */
+/** The voice may make requests: the owner's (or not known, which counts as theirs), or a person's the owner let in. */
+function allowed(speaker: SpeakerTag): boolean {
+    return speaker.who === 'owner' || speaker.who === 'unknown' || (speaker.who === 'person' && speaker.person?.granted === true);
+}
+
+/** The voice surely may not make requests: Jarvis's own, or someone's not let in, said long enough to tell. */
 function notOwner(speaker: SpeakerTag): boolean {
-    return speaker.who === 'jarvis' || (speaker.who === 'other' && !speaker.short);
+    return speaker.who === 'jarvis' || (!allowed(speaker) && !speaker.short);
+}
+
+/** Whose turn a phrase is: the owner's (or a voice not told), or a person's. */
+function whose(speaker: SpeakerTag): string {
+    return speaker.who === 'person' ? `person:${speaker.person?._id}` : 'owner';
 }
 
 export class ListenRules {
@@ -177,8 +190,9 @@ export class ListenRules {
     /** A phrase ended, with its words (empty: nothing was made out) and who said it. Returns what it was, and what to do. */
     phrase(id: Id, text: string, now: number, speaker: SpeakerTag = UNKNOWN_SPEAKER): { use: PhraseUse; actions: ListenAction[] } {
         const words = text.trim();
-        // Someone else talking while the owner pauses to think isn't part of the owner's turn.
-        if (this.turn && notOwner(speaker)) return { use: speaker.who === 'jarvis' ? 'ignored' : 'context', actions: [] };
+        // Someone else talking while the speaker pauses to think isn't part of their turn (a short phrase's voice is a guess).
+        if (this.turn && (notOwner(speaker) || (!speaker.short && speaker.who !== 'unknown' && whose(speaker) !== whose(this.turn.speaker))))
+            return { use: speaker.who === 'jarvis' ? 'ignored' : 'context', actions: [] };
         if (this.turn) {
             // The turn goes on: what follows a pause to think is part of it, name or not.
             if (words) {
@@ -210,8 +224,8 @@ export class ListenRules {
         this.addressedNext = false;
         // A request was just sent: what comes before the browser says what it is doing is likely Jarvis.
         if (this.waiting) return { use: 'ignored', actions: goOn };
-        // Someone else: context, never a request. Joining in well after the owner's last request, they are talking together now.
-        if (speaker.who === 'other' && speaker.owner !== null) {
+        // Someone else (not let in): context, never a request. Joining in well after the owner's last request, they are talking together now.
+        if (!allowed(speaker)) {
             if (this.state === 'conversation' && !speaker.short && now - this.lastRequestAt > OWNER_STILL_TALKING_MS) {
                 this.state = 'idle';
                 this.followUpEndsAt = null;
@@ -248,7 +262,7 @@ export class ListenRules {
 
         this.state = 'conversation';
         this.followUpEndsAt = null;
-        this.turn = { texts: [words], phrases: [id], sendAt: null };
+        this.turn = { texts: [words], phrases: [id], speaker, sendAt: null };
         return { use: 'request', actions: [...first, ...this.settle(now)] };
     }
 
@@ -261,11 +275,7 @@ export class ListenRules {
     private echo(text: string, now: number): boolean {
         const said = this.said.filter((item) => now - item.at < SAID_MS);
         const recent = said.filter((item) => now - item.at < RECENT_MS);
-        return isEcho(
-            text,
-            said.map((item) => item.text).join(' '),
-            recent.map((item) => item.text).join(' ')
-        );
+        return isEcho(text, said.map((item) => item.text).join(' '), recent.map((item) => item.text).join(' '));
     }
 
     /** In a conversation, waiting for what comes next. */
@@ -290,6 +300,6 @@ export class ListenRules {
         this.waiting = true;
         this.lastRequestAt = now;
         this.followUpEndsAt = null;
-        return { type: 'request', text: turn.texts.join(' '), phrases: turn.phrases };
+        return { type: 'request', text: turn.texts.join(' '), phrases: turn.phrases, speaker: turn.speaker };
     }
 }

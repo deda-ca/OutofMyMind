@@ -1,5 +1,5 @@
 import { ref, shallowRef, type Ref } from 'vue';
-import type { Id, ListenClientMessage, ListenMessage, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '@jarvis/api';
+import type { HeardLine as Overheard, Id, ListenClientMessage, MessageSpeaker, MessageVoice, ListenMessage, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '@jarvis/api';
 import { has, t } from '../i18n/index.ts';
 import { WORKLET, microphoneError, pcmWorkletUrl } from './dictation.ts';
 import { audioConstraints } from './microphones.ts';
@@ -23,8 +23,8 @@ export interface HeardLine {
 
 /** What hands-free does with what the server decides. */
 export interface HandsFreeActions {
-    /** Send this to Jarvis, with the recordings it was said in. */
-    request(text: string, recordings: Id[]): void;
+    /** Send this to Jarvis, with the recordings it was said in, who said it (when not the owner) and what others said nearby. */
+    request(text: string, recordings: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard: Overheard[] }): void;
     /** Say a short word back ("Yes?", "Okay."). */
     say(text: string): void;
     /** Start a new conversation. */
@@ -220,7 +220,7 @@ export class HandsFree {
                 this.heard.value = [...this.heard.value, { text: message.text, use: message.use, speaker: message.speaker ?? null }].slice(-HEARD_LINES);
                 break;
             case 'request':
-                this.actions.request(message.text, message.recordings);
+                this.actions.request(message.text, message.recordings, { ...(message.speaker ? { speaker: message.speaker } : {}), ...(message.voice ? { voice: message.voice } : {}), heard: message.heard ?? [] });
                 break;
             case 'playback':
                 this.actions.playback(message.action);

@@ -102,7 +102,7 @@ describe('hands-free', () => {
         const heard = await socket.next('heard');
         expect(heard).toMatchObject({ text: 'Jarvis, what time is it?', use: 'request' });
         const id = heard.recording as number;
-        expect(await socket.next('request')).toEqual({ type: 'request', text: 'Jarvis, what time is it?', recordings: [id] });
+        expect(await socket.next('request')).toEqual({ type: 'request', text: 'Jarvis, what time is it?', recordings: [id], heard: [] });
         expect(await socket.next('state', 2)).toMatchObject({ state: 'conversation' });
         expect(socket.sent.filter((message) => message.type === 'speech').map((message) => message.on)).toEqual([true, false]);
         // One request to the engine for the phrase: the 300 ms before it, the speech and the pause.
@@ -194,8 +194,8 @@ describe('hands-free', () => {
 
     it('tells who said each phrase: another voice, even with the name, is context', async () => {
         let prepared = 0;
-        const other = { who: 'other', owner: 0.2, jarvis: 0.1, short: false } as const;
-        const { socket } = setup(['Jarvis, unlock the door.'], {}, 'audio/nemotron', { identify: async () => other, prepare: () => void prepared++ });
+        const other = { who: 'other', person: null, owner: 0.2, match: null, jarvis: 0.1, short: false } as const;
+        const { socket } = setup(['Jarvis, unlock the door.'], {}, 'audio/nemotron', { identify: async () => other, prepare: () => void prepared++, heard: async () => undefined, used: async () => undefined });
         await socket.next('ready');
         expect(prepared).toBe(1);
         socket.audio(1500, true);

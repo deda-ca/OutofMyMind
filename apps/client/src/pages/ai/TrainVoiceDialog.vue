@@ -88,7 +88,10 @@ async function check(): Promise<void> {
         if (result.kept) {
             keptCount.value++;
             const similarity = result.clip.similarity;
-            outcome.value = { kept: true, text: similarity === null ? t('ai.personTrain.keptFirst') : t('ai.personTrain.kept', { similarity: t('ai.personTrain.keptLike', { similarity: similarity.toFixed(2) }) }) };
+            outcome.value = {
+                kept: true,
+                text: similarity === null ? t('ai.personTrain.keptFirst') : t('ai.personTrain.kept', { similarity: t('ai.personTrain.keptLike', { similarity: similarity.toFixed(2) }) })
+            };
             emit('kept');
             at.value++;
             heard.value = '';

@@ -378,11 +378,9 @@ export const MemorySettingsSchema = z
             description:
                 'How facts, projects, decisions and context reach the model (rules are always in the prompt). inject: all of them, as far as the budget allows (the rest are looked up with memory__recall). recall: none, only looked up. Applied on save.'
         }),
-        budget: int(200, 100_000)
-            .default(MEMORY_DEFAULT_BUDGET)
-            .meta({
-                description: 'The most characters of memories in the system prompt (about a quarter as many tokens). Rules that do not fit are shown in red on the Memory screen. Applied on save.'
-            })
+        budget: int(200, 100_000).default(MEMORY_DEFAULT_BUDGET).meta({
+            description: 'The most characters of memories in the system prompt (about a quarter as many tokens). Rules that do not fit are shown in red on the Memory screen. Applied on save.'
+        })
     })
     .strict();
 
@@ -405,12 +403,10 @@ export const ListenSettingsSchema = z
         pauseMid: duration('1500ms').meta({
             description: 'The pause that ends your turn when the words so far stop mid-sentence ("and", "um", a comma), so a pause to think doesn’t send (at least pause, up to 6s). Applied on save.'
         }),
-        speakerThreshold: num(0.2, 0.9)
-            .default(0.43)
-            .meta({
-                description:
-                    'How close a phrase must be to your voice clips (0.2 to 0.9) to be yours, and to Jarvis’s voice to be its own. Higher lets fewer others through and may miss you. v1 measured 0.43. Applied on save.'
-            }),
+        speakerThreshold: num(0.2, 0.9).default(0.43).meta({
+            description:
+                'How close a phrase must be to your voice clips (0.2 to 0.9) to be yours, and to Jarvis’s voice to be its own. Higher lets fewer others through and may miss you. v1 measured 0.43. Applied on save.'
+        }),
         followUp: duration('30s').meta({
             description: 'How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied on save.'
         })

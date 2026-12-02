@@ -16,6 +16,9 @@ import type {
     ReplyEnd,
     ReplyHandlers,
     ScreenContext,
+    HeardLine,
+    MessageSpeaker,
+    MessageVoice,
     ToolCallView
 } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
@@ -123,6 +126,10 @@ export interface SendOptions {
     dictations?: Id[];
     /** The screen it was sent from (the bubble, docs/bubble.md). */
     screen?: ScreenContext;
+    /** Hands-free (docs/hands-free.md): who said it when not the owner (a person let in), and what others said nearby. */
+    speaker?: MessageSpeaker;
+    voice?: MessageVoice;
+    heard?: HeardLine[];
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -476,7 +483,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             pending: true,
             ...(attachments.length ? { attachments } : {}),
             ...(dictations.length ? { dictations } : {}),
-            ...(options.screen ? { screen: options.screen } : {})
+            ...(options.screen ? { screen: options.screen } : {}),
+            ...(options.speaker ? { speaker: options.speaker } : {}),
+            ...(options.voice ? { voice: options.voice } : {}),
+            ...(options.heard?.length ? { heard: options.heard } : {})
         };
         state.sending = true;
         state.streaming = '';
@@ -528,7 +538,10 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const files = {
                 ...(attachments.length ? { attachments: attachments.map((attachment) => attachment._id) } : {}),
                 ...(dictations.length ? { dictations } : {}),
-                ...(options.screen ? { screen: options.screen } : {})
+                ...(options.screen ? { screen: options.screen } : {}),
+                ...(options.speaker ? { speaker: options.speaker } : {}),
+                ...(options.voice ? { voice: options.voice } : {}),
+                ...(options.heard?.length ? { heard: options.heard } : {})
             };
             const end = conversation
                 ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)

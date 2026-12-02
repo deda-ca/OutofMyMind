@@ -107,7 +107,10 @@ export default {
             notFound: 'That recording no longer exists.'
         },
         person: {
-            clipNotFound: 'That voice clip no longer exists.'
+            clipNotFound: 'That voice clip no longer exists.',
+            notFound: 'That person no longer exists.',
+            nameTaken: 'Someone is already called {name}.',
+            noModel: 'Voices can’t be told apart: the voiceprint model isn’t in the data folder.'
         },
         listen: {
             noVad: 'Hands-free couldn’t start: the voice detection didn’t load ({reason}).',
@@ -228,6 +231,7 @@ export default {
             yes: 'Yes?',
             okay: 'Okay.',
             whoOwner: 'you',
+            whoPerson: '{name}',
             whoJarvis: 'Jarvis itself',
             whoOther: 'someone else',
             whoUnknown: 'any voice',
@@ -508,6 +512,14 @@ export default {
             contextPartMessages: 'Your messages',
             contextPartFiles: 'Files',
             contextPartScreen: 'Screen',
+            saidBy: 'Said by {name} (you let them ask)',
+            heard: 'Heard nearby: {count} lines, given to Jarvis as context',
+            heardUnknown: 'Someone',
+            voiceTitle: 'How close the voice was to the voice it was matched with (0 to 1)',
+            voiceOwner: 'Your voice: {score}',
+            voicePerson: '{name}’s voice: {score}',
+            voiceOther: 'A voice not known: {score} to yours',
+            voiceShort: '{line} (short, a guess)',
             screenTitle: 'Sent from this screen, with what was selected',
             contextPartReplies: 'Jarvis’s replies',
             contextPartToolCalls: 'Tool calls and results'
@@ -1127,8 +1139,10 @@ export default {
         person: {
             loading: 'Loading…',
             you: 'Your voice',
-            youHint: 'Read a few sentences aloud, so Jarvis knows your voice. Then, hands-free, only your voice gives it commands: everyone else is heard as context. Train on each microphone you use (a headset and a speakerphone sound different).',
-            disabled: 'Voices can’t be told apart: the voiceprint model isn’t in the data folder ({file}). Put it there (npm run fetch-models copies or downloads it), then restart the server. Until then, every voice counts as yours.',
+            youHint:
+                'Read a few sentences aloud, so Jarvis knows your voice. Then, hands-free, only your voice gives it commands: everyone else is heard as context. Train on each microphone you use (a headset and a speakerphone sound different).',
+            disabled:
+                'Voices can’t be told apart: the voiceprint model isn’t in the data folder ({file}). Put it there (npm run fetch-models copies or downloads it), then restart the server. Until then, every voice counts as yours.',
             untrained: 'Not trained yet: every voice counts as yours.',
             trained: 'Trained: {count} clips. A phrase is yours when it is at least {threshold} like them.',
             train: 'Train my voice',
@@ -1149,9 +1163,33 @@ export default {
             removed: 'Removed',
             removedHint: 'Removed clips aren’t matched against; Restore brings one back.',
             jarvis: 'Jarvis’s own voice',
-            jarvisHint: 'So Jarvis knows its own voice when the microphone hears it, it learns it from its speech model ({model}, voice {voice}) the first time hands-free listens, and again when either changes.',
+            jarvisHint:
+                'So Jarvis knows its own voice when the microphone hears it, it learns it from its speech model ({model}, voice {voice}) the first time hands-free listens, and again when either changes.',
             jarvisUnknown: 'Not learned yet: it is, the first time hands-free listens.',
-            defaultName: 'the default'
+            defaultName: 'the default',
+            people: 'People',
+            peopleHint:
+                'The people Jarvis knows by voice. It hears them as context; let one ask it things (read-only: they can’t change anything) once or always. You can also tell Jarvis: “that was Maria”, “answer her question”, “Maria can use you”, “stop listening to Maria”.',
+            noPeople: 'Nobody yet: name a voice below, or tell Jarvis who just spoke.',
+            clipCount: '{count} clips',
+            grant: 'May ask Jarvis',
+            grantNone: 'Heard only',
+            grantOnce: 'May ask once',
+            grantAlways: 'May ask',
+            rename: 'Rename',
+            renamePrompt: 'A new name for {name}:',
+            delete: 'Delete',
+            deleteConfirm: 'Delete {name}? Their voice is no longer recognised and they can’t ask Jarvis anything. You can restore them.',
+            theirClips: 'Their voice clips',
+            noWords: '(no words)',
+            unknown: 'Recently heard, not known',
+            unknownHint:
+                'What voices Jarvis doesn’t know said in the last three days. Tick the phrases of one person, give their name (a new one, or someone above), and their voice is recognised from then on.',
+            noUnknown: 'Nothing heard lately in a voice Jarvis doesn’t know.',
+            nameLabel: '{count} ticked: who is it?',
+            namePlaceholder: 'Their name',
+            name: 'Name them',
+            namedNotice: '{name} now has {count} more voice clips.'
         },
         personTrain: {
             title: 'Train my voice',

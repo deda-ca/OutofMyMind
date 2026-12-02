@@ -8,7 +8,7 @@ import { Phrases, type PhraseEvent } from '../utility/phrases.ts';
 import { wavHeader } from '../utility/speech.ts';
 import type { LiveTranscription } from '../utility/transcription.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
-import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, type Id, type ListenServerMessage, type PhraseUse, type SpeakerTag } from '../types/index.ts';
+import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, HEARD_TEXT_MAX, type HeardLine, type Id, type ListenServerMessage, type MessageVoice, type PhraseUse, type SpeakerTag } from '../types/index.ts';
 import type { DictationEngines, DictationVoice } from './dictation.ts';
 import { ListenRules, UNKNOWN_SPEAKER, type ListenAction } from './listen-rules.ts';
 import { SHORT_SPEECH_MS } from './person.ts';
@@ -17,7 +17,27 @@ import { SHORT_SPEECH_MS } from './person.ts';
 export interface ListenPeople {
     identify(pcm: Int16Array, speechMs: number): Promise<SpeakerTag>;
     prepare(): void;
+    /** A phrase heard and kept (its recording), with who said it: kept in mind, and learned from. */
+    heard(recording: Id, text: string, tag: SpeakerTag, speechMs: number, pcm: Int16Array): Promise<void>;
+    /** A request was sent for a person let in: a once-only grant is used up. */
+    used(person: Id): Promise<void>;
 }
+
+/** A phrase's match, for the screen: to the person's clips for a person, to the owner's for anyone else; absent when there is nothing to match. */
+function scoreOf(speaker: SpeakerTag): { score?: number } {
+    const score = speaker.who === 'person' ? speaker.match : speaker.owner;
+    return score === null ? {} : { score };
+}
+
+/** How a request's voice matched (jarvis's own voice makes no request). */
+function voiceOf(speaker: SpeakerTag): MessageVoice | null {
+    const { score } = scoreOf(speaker);
+    if (score === undefined || speaker.who === 'jarvis') return null;
+    return { who: speaker.who, name: speaker.person?.name ?? null, score, short: speaker.short };
+}
+
+/** The most lines of what others said carried to the next request. */
+const HEARD_MAX = 30;
 
 /** What the listen model receives. */
 export interface ListenContext {
@@ -146,6 +166,8 @@ export class ListenModel {
         let heard: Heard | null = null;
         /** The recordings kept, by phrase, for the requests that name them. */
         const kept = new Map<Id, boolean>();
+        /** What others said since the last request, for the next one (docs/hands-free.md: context, never requests). */
+        let heardSince: HeardLine[] = [];
         let timer: ReturnType<typeof setTimeout> | null = null;
         let over = false;
         let lastState = '';
@@ -162,8 +184,20 @@ export class ListenModel {
         /** After the rules moved: their actions done, the browser told, and the timer set to when they are next due. */
         const after = async (actions: ListenAction[]) => {
             for (const action of actions) {
-                if (action.type === 'request') send({ type: 'request', text: action.text, recordings: action.phrases.filter((id) => kept.get(id)) });
-                else if (action.type === 'say') send({ type: 'say', what: action.what });
+                if (action.type === 'request') {
+                    const person = action.speaker.who === 'person' ? action.speaker.person : null;
+                    const voice = voiceOf(action.speaker);
+                    send({
+                        type: 'request',
+                        text: action.text,
+                        recordings: action.phrases.filter((id) => kept.get(id)),
+                        ...(person ? { speaker: { name: person.name, owner: false as const } } : {}),
+                        ...(voice ? { voice } : {}),
+                        heard: heardSince
+                    });
+                    heardSince = [];
+                    if (person) void this.people?.used(person._id).catch((error: unknown) => this.logger.warn({ err: error }, 'A grant could not be used up.'));
+                } else if (action.type === 'say') send({ type: 'say', what: action.what });
                 else if (action.type === 'playback') send({ type: 'playback', action: action.action });
                 else send({ type: 'new' });
             }
@@ -231,7 +265,11 @@ export class ListenModel {
             phrase.speechMs = event.speechMs;
             phrase.trailing = event.reason === 'pause' ? Math.round((this.settings.pause / 1000) * DICTATION_SAMPLE_RATE) : 0;
             phrase.transcription?.end();
-            endings = endings.then(() => this.finish(phrase, rules, kept, send, after));
+            endings = endings.then(() =>
+                this.finish(phrase, rules, kept, send, after, (line) => {
+                    heardSince = [...heardSince, line].slice(-HEARD_MAX);
+                })
+            );
         };
 
         const onFrame = async (frame: Int16Array) => {
@@ -332,7 +370,8 @@ export class ListenModel {
         rules: ListenRules,
         kept: Map<Id, boolean>,
         send: (message: ListenServerMessage) => void,
-        after: (actions: ListenAction[]) => Promise<void>
+        after: (actions: ListenAction[]) => Promise<void>,
+        overheard: (line: HeardLine) => void
     ): Promise<void> {
         if (phrase.transcription) {
             const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), WORDS_MS).unref());
@@ -369,6 +408,14 @@ export class ListenModel {
             }
         }
         if (text) send({ type: 'heard', text, use, recording: keep && kept.get(phrase.id) ? phrase.id : null, speaker });
+        // Someone else's words: for the next request, with who said them.
+        if (text && use === 'context' && speaker && (speaker.who === 'other' || speaker.who === 'person'))
+            overheard({ name: speaker.person?.name ?? null, text: text.slice(0, HEARD_TEXT_MAX), at: phrase.at, ...scoreOf(speaker) });
+        // Kept in mind (to name it, `people__recent`), and learned from.
+        if (text && speaker && speaker.who !== 'jarvis' && kept.get(phrase.id) && this.people)
+            await this.people
+                .heard(phrase.id, text, speaker, phrase.speechMs, joined(phrase.audio, phrase.trailing))
+                .catch((error: unknown) => this.logger.warn({ err: error }, 'A phrase could not be learned from.'));
         await after(actions);
     }
 
@@ -380,4 +427,3 @@ export class ListenModel {
         await fs.writeFile(path.join(this.dir, `${phrase.id}.json`), `${JSON.stringify({ text, at: phrase.at.toISOString(), use, speaker, source: 'hands-free' }, null, 4)}\n`);
     }
 }
-

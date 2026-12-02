@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Id } from '@jarvis/api';
+import type { HeardLine, Id, MessageSpeaker, MessageVoice } from '@jarvis/api';
 import { api } from '../api/index.ts';
 import { errorMessage } from '../api/errors.ts';
 import MarkdownText from '../components/MarkdownText.vue';
@@ -307,17 +307,17 @@ function sendDraft(): void {
 }
 
 /** Sends to the conversation open last, with the screen; what couldn't be sent goes back in the panel's box. */
-async function send(text: string, spoken: Id[]): Promise<void> {
+async function send(text: string, spoken: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard?: HeardLine[] } = {}): Promise<void> {
     inFlight = true;
     try {
-        await sendNow(text, spoken);
+        await sendNow(text, spoken, about);
     } finally {
         inFlight = false;
     }
     maybeRelisten();
 }
 
-async function sendNow(text: string, spoken: Id[]): Promise<void> {
+async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard?: HeardLine[] } = {}): Promise<void> {
     await ensureConversation();
     if (speaking.value) reader.stop();
     const feed = state.speak && canSpeak.value ? reader.follow(source()) : null;
@@ -325,6 +325,10 @@ async function sendNow(text: string, spoken: Id[]): Promise<void> {
     const result = await store.send(text, {
         dictations: spoken,
         ...(screen ? { screen } : {}),
+        // Hands-free: who said it (someone let in) and what others said nearby (docs/hands-free.md).
+        ...(about.speaker ? { speaker: about.speaker } : {}),
+        ...(about.voice ? { voice: about.voice } : {}),
+        ...(about.heard?.length ? { heard: about.heard } : {}),
         // Conversations open on a new conversation: it shows the one just made.
         onCreated: (id) => {
             if (route.name === 'assistant-conversation' && !route.params.id) void router.replace({ name: 'assistant-conversation', params: { id } });
@@ -373,7 +377,18 @@ const handsFreeLine = computed(() => {
 const lastSpeaker = computed(() => {
     const speaker = handsFree.heard.value.at(-1)?.speaker;
     if (!speaker) return '';
-    const who = t(speaker.who === 'owner' ? 'ui.handsFree.whoOwner' : speaker.who === 'jarvis' ? 'ui.handsFree.whoJarvis' : speaker.who === 'other' ? 'ui.handsFree.whoOther' : 'ui.handsFree.whoUnknown');
+    const who =
+        speaker.who === 'person' && speaker.person
+            ? t('ui.handsFree.whoPerson', { name: speaker.person.name })
+            : t(
+                  speaker.who === 'owner'
+                      ? 'ui.handsFree.whoOwner'
+                      : speaker.who === 'jarvis'
+                        ? 'ui.handsFree.whoJarvis'
+                        : speaker.who === 'other'
+                          ? 'ui.handsFree.whoOther'
+                          : 'ui.handsFree.whoUnknown'
+              );
     if (speaker.owner === null) return t('ui.handsFree.last', { who });
     return t('ui.handsFree.lastScores', { who, owner: speaker.owner.toFixed(2), jarvis: speaker.jarvis === null ? '–' : speaker.jarvis.toFixed(2) });
 });
@@ -453,7 +468,7 @@ onMounted(() => {
     window.addEventListener('keydown', onKeydown);
     void voice.load();
     // Hands-free's requests are sent from here, the bubble being on every screen; and it is back on if it was.
-    onHandsFree({ request: (text, recordings) => send(text, recordings), newConversation, repeat });
+    onHandsFree({ request: (text, recordings, about) => send(text, recordings, about), newConversation, repeat });
     restoreHandsFree();
 });
 onUnmounted(() => {

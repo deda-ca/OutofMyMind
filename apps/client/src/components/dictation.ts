@@ -144,8 +144,7 @@ export class Dictation {
         dictating.value++;
         this.told = false;
         try {
-            this.stream = await (this.deps.microphone?.() ??
-                navigator.mediaDevices.getUserMedia({ audio: audioConstraints() }));
+            this.stream = await (this.deps.microphone?.() ?? navigator.mediaDevices.getUserMedia({ audio: audioConstraints() }));
         } catch (error) {
             if (run === this.run) this.finish(microphoneError(error));
             return;

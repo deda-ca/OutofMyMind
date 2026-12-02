@@ -133,15 +133,91 @@ describe('who is speaking', () => {
         dictation(1, 2000, 3);
         const result = await people.train({ dictation: 1, text: '', device: null });
         if (!result.kept) throw new Error('not kept');
-        await people.remove(result.clip._id);
+        await people.removeClip(result.clip._id);
         expect(await people.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'unknown' });
         expect((await people.view()).clips[0]!.deletedAt).toBeInstanceOf(Date);
-        await people.restore(result.clip._id);
+        await people.restoreClip(result.clip._id);
 
         const again = model();
         await again.start();
         expect(await again.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'owner' });
         expect((await again.audio(result.clip._id)).subarray(0, 4).toString()).toBe('RIFF');
-        await expect(again.remove(12345)).rejects.toMatchObject({ key: 'api.person.clipNotFound' });
+        await expect(again.removeClip(12345)).rejects.toMatchObject({ key: 'api.person.clipNotFound' });
+    });
+});
+
+describe('other people', () => {
+    /** The owner trained (a voice at level 2000), so voices not known are someone else's. */
+    async function trained(): Promise<PersonModel> {
+        const people = model();
+        await people.start();
+        dictation(1, 2000, 3);
+        await people.train({ dictation: 1, text: '', device: null });
+        return people;
+    }
+
+    it('a voice not known is someone else’s; named from its phrases, it is recognised from then on', async () => {
+        const people = await trained();
+        const maria = await people.identify(voice(5000, 2), 2000);
+        expect(maria).toMatchObject({ who: 'other', person: null });
+        // Heard hands-free: kept in mind, listed to name.
+        dictation(10, 5000, 3);
+        await people.heard(10, 'Can it be done by Friday?', maria, 3000, voice(5000, 3));
+        expect((await people.view()).unknown).toMatchObject([{ recording: 10, text: 'Can it be done by Friday?', who: 'other' }]);
+
+        const { person, kept } = await people.name({ name: 'Maria', recordings: [10] }, 'user');
+        expect(kept).toBe(1);
+        expect(person.history).toMatchObject([{ action: 'created', name: 'Maria', by: 'user' }]);
+        expect(await people.identify(voice(5100, 2), 2000)).toMatchObject({ who: 'person', person: { name: 'Maria', granted: false } });
+        const view = await people.view();
+        expect(view.unknown).toEqual([]);
+        expect(view.people).toMatchObject([{ name: 'Maria', clips: [{ recording: 10, text: 'Can it be done by Friday?' }] }]);
+        // The owner is still the owner.
+        expect(await people.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'owner' });
+    });
+
+    it('"that was Maria": the latest voice not known, and its other phrases then', async () => {
+        const people = await trained();
+        const other = await people.identify(voice(5000, 2), 2000);
+        dictation(11, 5000, 3);
+        dictation(12, 5050, 3);
+        await people.heard(11, 'First thing she said.', other, 3000, voice(5000, 3));
+        await people.heard(12, 'Second thing she said.', other, 3000, voice(5050, 3));
+        const result = await people.nameRecent('Maria');
+        expect(result?.phrases).toEqual(['Second thing she said.', 'First thing she said.']);
+        expect((await people.view()).people[0]!.history[0]!.by).toBe('jarvis');
+        expect(await people.nameRecent('Tom')).toBe(null);
+    });
+
+    it('grants: once is used up by a request; deleting ends it, and restoring brings the person back', async () => {
+        const people = await trained();
+        dictation(10, 5000, 3);
+        await people.heard(10, 'Hi.', await people.identify(voice(5000, 2), 2000), 3000, voice(5000, 3));
+        const { person } = await people.name({ name: 'Maria', recordings: [10] }, 'user');
+        await people.update(person._id, { grant: 'once' }, 'jarvis');
+        expect(await people.identify(voice(5000, 2), 2000)).toMatchObject({ person: { granted: true } });
+        await people.used(person._id);
+        expect(await people.identify(voice(5000, 2), 2000)).toMatchObject({ person: { granted: false } });
+
+        await people.update(person._id, { grant: 'always', name: 'Maria B' }, 'user');
+        await people.remove(person._id, 'user');
+        expect(await people.identify(voice(5000, 2), 2000)).toMatchObject({ who: 'other' });
+        await people.restore(person._id, 'user');
+        const back = (await people.view()).people[0]!;
+        expect(back).toMatchObject({ name: 'Maria B', grant: null, deletedAt: null });
+        expect(back.history.map((entry) => entry.action)).toEqual(['created', 'granted', 'used', 'renamed', 'granted', 'deleted', 'revoked', 'restored']);
+        expect(await people.identify(voice(5000, 2), 2000)).toMatchObject({ who: 'person' });
+    });
+
+    it('a name is one person’s: another by that name is refused', async () => {
+        const people = await trained();
+        dictation(10, 5000, 3);
+        dictation(11, 8000, 3);
+        const maria = (await people.name({ name: 'Maria', recordings: [10] }, 'user')).person;
+        const tom = (await people.name({ name: 'Tom', recordings: [11] }, 'user')).person;
+        await expect(people.update(tom._id, { name: 'maria' }, 'user')).rejects.toMatchObject({ key: 'api.person.nameTaken' });
+        // Naming more phrases with a known name adds to that person.
+        dictation(12, 5100, 3);
+        expect((await people.name({ name: 'MARIA', recordings: [12] }, 'user')).person._id).toBe(maria._id);
     });
 });

@@ -9,6 +9,7 @@ import {
     type TodoBackend,
     type SkillBackend,
     type MemoryBackend,
+    type PeopleBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -23,6 +24,7 @@ import {
     type McpEntry,
     type Skill,
     MEMORY_PROVIDER_ID,
+    PEOPLE_PROVIDER_ID,
     type ToolEffects,
     type ToolIssue,
     type ToolListView,
@@ -60,6 +62,8 @@ export interface ToolContext {
     skill?: () => SkillBackend;
     /** The memories, for the Memory tools: a getter too. */
     memory?: () => MemoryBackend;
+    /** The people known by voice, for the People tools (docs/hands-free.md): a getter too. */
+    people?: () => PeopleBackend;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -111,7 +115,8 @@ export class ToolModel {
                 ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
                 ...(ctx.todo ? { todo: ctx.todo } : {}),
                 ...(ctx.skill ? { skill: ctx.skill } : {}),
-                ...(ctx.memory ? { memory: ctx.memory } : {})
+                ...(ctx.memory ? { memory: ctx.memory } : {}),
+                ...(ctx.people ? { people: ctx.people } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -222,7 +227,9 @@ export class ToolModel {
                         if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
                         const memory = provider.id === MEMORY_PROVIDER_ID;
                         if (memory && tool.name === 'recall' && !options.recall) return false;
-                        return (listed.has(name) || memory) && this.allowed(provider, tool, state, effects);
+                        // The Memory and People tools are every agent's, listed or not.
+                        const everyAgent = memory || provider.id === PEOPLE_PROVIDER_ID;
+                        return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => ({ provider, tool }))
             );

@@ -19,6 +19,30 @@ export const TITLE_MAX = 120;
 export const PREVIEW_MAX = 120;
 /** The most recordings one message lists: the microphone started again and again for it (docs/dictation.md). */
 export const MESSAGE_DICTATIONS_MAX = 50;
+/** The most lines of what others said kept on a message (docs/hands-free.md), and the longest line. */
+export const MESSAGE_HEARD_MAX = 30;
+export const HEARD_TEXT_MAX = 500;
+
+/** Who said a message, when it was spoken hands-free by someone other than the owner, let in by them (docs/hands-free.md, Grants). */
+export const MessageSpeakerSchema = z.object({ name: z.string().max(60), owner: z.literal(false) });
+export type MessageSpeaker = z.infer<typeof MessageSpeakerSchema>;
+
+/**
+ * How a message's voice matched, as hands-free tells it: who (the owner, a person known, someone else, or not known),
+ * the person's name, and the match (0 to 1): to the owner's clips for the owner and others, to the person's for a person.
+ * `short`: under a second of speech, so a guess. Shown on the message, for tuning (docs/hands-free.md).
+ */
+export const MessageVoiceSchema = z.object({
+    who: z.enum(['owner', 'person', 'other', 'unknown']),
+    name: z.string().max(60).nullable(),
+    score: z.number().min(-1).max(1),
+    short: z.boolean()
+});
+export type MessageVoice = z.infer<typeof MessageVoiceSchema>;
+
+/** A phrase someone else said near Jarvis since the owner's last message: who (null: a voice not known), what, when, and the voice's match. */
+export const HeardLineSchema = z.object({ name: z.string().max(60).nullable(), text: z.string().max(HEARD_TEXT_MAX), at: IsoDate, score: z.number().min(-1).max(1).optional() });
+export type HeardLine = z.infer<typeof HeardLineSchema>;
 
 /** Who wrote a message: the user, or Jarvis. The names the model API uses. */
 export const ConversationRoleSchema = z.enum(['user', 'assistant']);
@@ -93,7 +117,13 @@ export const ConversationMessageSchema = z.object({
     /** The user's, when it was spoken: the recordings of its dictations (docs/dictation.md), by id. */
     dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional(),
     /** The user's, sent from the bubble: what was on the screen and selected (docs/bubble.md). */
-    screen: ScreenContextSchema.optional()
+    screen: ScreenContextSchema.optional(),
+    /** The user's, said hands-free by someone the owner let in (docs/hands-free.md): who. Absent: the owner. */
+    speaker: MessageSpeakerSchema.optional(),
+    /** The user's, said hands-free: how its voice matched (the owner's too). */
+    voice: MessageVoiceSchema.optional(),
+    /** The user's, said hands-free: what others said nearby since the last message (docs/hands-free.md). */
+    heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -175,6 +205,10 @@ export const ConversationMessageCreateSchema = z.object({
     dictations: z.array(IdSchema).max(MESSAGE_DICTATIONS_MAX).optional(),
     /** What the user has on the screen as they send it (the bubble, docs/bubble.md); saved on the message. */
     screen: ScreenContextSchema.optional(),
+    /** Hands-free (docs/hands-free.md): who said it, when not the owner, and what others said nearby; saved on the message. */
+    speaker: MessageSpeakerSchema.optional(),
+    voice: MessageVoiceSchema.optional(),
+    heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional(),
     speak: z.boolean().optional()
 });
 

@@ -23,6 +23,7 @@ import {
     UserSchema,
     VoiceChoiceSchema,
     VoiceClipSchema,
+    PersonSchema,
     summarizeConversation,
     summarizeReading,
     type Agent,
@@ -49,7 +50,8 @@ import {
     type ToolState,
     type User,
     type VoiceChoice,
-    type VoiceClip
+    type VoiceClip,
+    type Person
 } from '../types/index.ts';
 import { JsonFile } from './json-file.ts';
 import { FileCollection } from './file-collection.ts';
@@ -86,9 +88,11 @@ const DbDataSchema = z.object({
             audioPresets: z.array(AudioPresetSchema).default([]),
             voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1, stt: null }),
             /** The clips of known voices, matched against to tell who is speaking (docs/hands-free.md); none is deleted. */
-            voiceClips: z.array(VoiceClipSchema).default([])
+            voiceClips: z.array(VoiceClipSchema).default([]),
+            /** The people Jarvis knows by voice, other than the owner (docs/hands-free.md); none is deleted. */
+            people: z.array(PersonSchema).default([])
         })
-        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [] }),
+        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [] }),
     /**
      * The assistant's agents and the instructions they share (docs/agents.md; `sharedPrompt` is null until first set), its
      * skills (docs/skills.md), and what was changed about the tools and the effects' switches (docs/tools.md).
@@ -137,7 +141,7 @@ function emptyDb(): DbData {
         user: null,
         keys: [],
         sessions: [],
-        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [] },
+        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [] },
         assistant: {
             agents: [],
             sharedPrompt: null,
@@ -315,6 +319,28 @@ export class JsonDB {
 
     /** AI: the engines Jarvis started (docs/engines.md). */
     readonly ai = {
+        /** The people Jarvis knows by voice (docs/hands-free.md). Nothing is deleted from here: a person's `deletedAt` is set instead. */
+        person: {
+            /** Every person, deleted ones too, oldest first. */
+            findAll: async (): Promise<Person[]> => copy(this.current.ai.people),
+
+            findOne: async (id: Id): Promise<Person | null> => copy(this.current.ai.people.find((person) => person._id === id) ?? null),
+
+            insertOne: async (person: Person): Promise<Id> => {
+                if (this.current.ai.people.some((item) => item._id === person._id)) throw new Error(`There is a person ${person._id} already.`);
+                await this.update((data) => void data.ai.people.push(copy(person)));
+                return person._id;
+            },
+
+            /** Replaces a person as a whole (a change appends to their history). `false` when there is no such person. */
+            replaceOne: async (person: Person): Promise<boolean> => {
+                const at = this.current.ai.people.findIndex((item) => item._id === person._id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.ai.people[at] = copy(person)));
+                return true;
+            }
+        },
+
         /** The clips of known voices (docs/hands-free.md, Who is speaking). Nothing is deleted from here: a clip's `deletedAt` is set instead. */
         voiceClip: {
             /** Every clip, removed ones too, oldest first. */

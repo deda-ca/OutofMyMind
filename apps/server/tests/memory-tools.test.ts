@@ -33,13 +33,15 @@ describe('the Memory tools', () => {
     it("are every agent's, whatever tools it lists, and recall only when asked for", async () => {
         const { model, agent } = await setup();
         const none = await model.tool.toolset({ _id: agent._id, tools: [], skills: [] });
-        expect(none.names.sort()).toEqual(['memory__change', 'memory__forget', 'memory__remember']);
+        // The Memory tools (and the People tools, every agent's too: docs/hands-free.md).
+        expect(none.names.filter((name) => name.startsWith('memory__')).sort()).toEqual(['memory__change', 'memory__forget', 'memory__remember']);
+        expect(none.names.filter((name) => !name.startsWith('memory__') && !name.startsWith('people__'))).toEqual([]);
         const some = await model.tool.toolset({ _id: agent._id, tools: [], skills: [] }, undefined, undefined, { recall: true });
         expect(some.names).toContain('memory__recall');
         expect(none.prompt()).toMatch(/Memory: memory__ tools keep what \{\{user\}\} asks/);
         // A reply that may only read keeps lookup, not saving.
         const readOnly = await model.tool.toolset({ _id: agent._id, tools: [], skills: [] }, undefined, undefined, { recall: true, readOnly: true });
-        expect(readOnly.names).toEqual(['memory__recall']);
+        expect(readOnly.names.sort()).toEqual(['memory__recall', 'people__list', 'people__recent']);
     });
 
     it("is one provider on the Tools screen, with each tool's effect", async () => {

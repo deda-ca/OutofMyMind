@@ -13,7 +13,7 @@ describe('idle', () => {
         expect(rules.snapshot().state).toBe('idle');
         const { use, actions } = rules.phrase(2, 'Jarvis, what time is it?', 0);
         expect(use).toBe('request');
-        expect(actions).toEqual([{ type: 'request', text: 'Jarvis, what time is it?', phrases: [2] }]);
+        expect(actions).toEqual([{ type: 'request', text: 'Jarvis, what time is it?', phrases: [2], speaker: expect.anything() }]);
         expect(rules.snapshot().state).toBe('conversation');
     });
 
@@ -21,7 +21,7 @@ describe('idle', () => {
         const rules = make();
         expect(rules.phrase(1, 'Jarvis?', 0)).toEqual({ use: 'command', actions: [{ type: 'say', what: 'yes' }] });
         expect(rules.snapshot()).toEqual({ state: 'conversation', nameOnly: false, followUpEndsAt: 30_000 });
-        expect(rules.phrase(2, 'What time is it?', 1000).actions).toEqual([{ type: 'request', text: 'What time is it?', phrases: [2] }]);
+        expect(rules.phrase(2, 'What time is it?', 1000).actions).toEqual([{ type: 'request', text: 'What time is it?', phrases: [2], speaker: expect.anything() }]);
     });
 
     it('a tap on the bubble makes the next phrase for Jarvis without its name', () => {
@@ -43,14 +43,14 @@ describe('a turn', () => {
         expect(rules.due()).toBe(800);
         rules.phraseStarted();
         expect(rules.due()).toBe(null);
-        expect(rules.phrase(2, 'eggs to the list.', 2000)).toEqual({ use: 'request', actions: [{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 2] }] });
+        expect(rules.phrase(2, 'eggs to the list.', 2000)).toEqual({ use: 'request', actions: [{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 2], speaker: expect.anything() }] });
     });
 
     it('is sent when nothing more is said', () => {
         const rules = make();
         rules.phrase(1, 'Jarvis, add milk', 0);
         expect(rules.tick(799)).toEqual([]);
-        expect(rules.tick(800)).toEqual([{ type: 'request', text: 'Jarvis, add milk', phrases: [1] }]);
+        expect(rules.tick(800)).toEqual([{ type: 'request', text: 'Jarvis, add milk', phrases: [1], speaker: expect.anything() }]);
     });
 });
 
@@ -63,7 +63,7 @@ describe('a conversation', () => {
         rules.setActivity(false, 'playing', 600);
         rules.setActivity(false, 'idle', 5000);
         expect(rules.snapshot().followUpEndsAt).toBe(35_000);
-        expect(rules.phrase(3, 'And the date?', 6000).actions).toEqual([{ type: 'request', text: 'And the date?', phrases: [3] }]);
+        expect(rules.phrase(3, 'And the date?', 6000).actions).toEqual([{ type: 'request', text: 'And the date?', phrases: [3], speaker: expect.anything() }]);
     });
 
     it('ends with a dismissal, or when nobody follows up', () => {
@@ -153,7 +153,7 @@ describe('while Jarvis talks', () => {
             use: 'request',
             actions: [
                 { type: 'playback', action: 'stop' },
-                { type: 'request', text: 'Jarvis, what about tomorrow?', phrases: [2] }
+                { type: 'request', text: 'Jarvis, what about tomorrow?', phrases: [2], speaker: expect.anything() }
             ]
         });
     });
@@ -164,7 +164,7 @@ describe('while Jarvis talks', () => {
         rules.hearing('', 500, 1500);
         expect(rules.phrase(2, 'Actually, what about tomorrow?', 2000).actions).toEqual([
             { type: 'playback', action: 'stop' },
-            { type: 'request', text: 'Actually, what about tomorrow?', phrases: [2] }
+            { type: 'request', text: 'Actually, what about tomorrow?', phrases: [2], speaker: expect.anything() }
         ]);
     });
 
@@ -184,7 +184,7 @@ describe('while Jarvis talks', () => {
         expect(rules.phraseStarted()).toEqual([{ type: 'playback', action: 'duck' }]);
         expect(rules.phrase(1, 'Jarvis, what time is it?', 2000).actions).toEqual([
             { type: 'playback', action: 'stop' },
-            { type: 'request', text: 'Jarvis, what time is it?', phrases: [1] }
+            { type: 'request', text: 'Jarvis, what time is it?', phrases: [1], speaker: expect.anything() }
         ]);
     });
 
@@ -203,7 +203,7 @@ describe('while a reply is written', () => {
         rules.setActivity(true, 'idle', 100);
         expect(rules.phrase(2, 'And eggs too.', 1500).actions).toEqual([
             { type: 'playback', action: 'stop' },
-            { type: 'request', text: 'And eggs too.', phrases: [2] }
+            { type: 'request', text: 'And eggs too.', phrases: [2], speaker: expect.anything() }
         ]);
     });
 
@@ -216,9 +216,9 @@ describe('while a reply is written', () => {
 });
 
 describe('who is speaking', () => {
-    const owner = { who: 'owner', owner: 0.7, jarvis: 0.1, short: false } as const;
-    const other = { who: 'other', owner: 0.2, jarvis: 0.1, short: false } as const;
-    const jarvis = { who: 'jarvis', owner: 0.1, jarvis: 0.8, short: false } as const;
+    const owner = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false } as const;
+    const other = { who: 'other', person: null, owner: 0.2, match: null, jarvis: 0.1, short: false } as const;
+    const jarvis = { who: 'jarvis', person: null, owner: 0.1, match: null, jarvis: 0.8, short: false } as const;
 
     it('only the owner’s voice makes requests: others are context, even with the name', () => {
         const rules = make();
@@ -248,7 +248,7 @@ describe('who is speaking', () => {
         expect(rules.early(owner)).toEqual([]);
         expect(rules.phrase(3, 'And tomorrow?', 5000, owner).actions).toEqual([
             { type: 'playback', action: 'stop' },
-            { type: 'request', text: 'And tomorrow?', phrases: [3] }
+            { type: 'request', text: 'And tomorrow?', phrases: [3], speaker: expect.anything() }
         ]);
     });
 
@@ -274,6 +274,28 @@ describe('who is speaking', () => {
         const rules = make();
         rules.phrase(1, 'Jarvis, add milk and', 0, owner);
         expect(rules.phrase(2, 'Do we need anything?', 500, other).use).toBe('context');
-        expect(rules.phrase(3, 'eggs to the list.', 1000, owner).actions).toEqual([{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 3] }]);
+        expect(rules.phrase(3, 'eggs to the list.', 1000, owner).actions).toEqual([{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 3], speaker: expect.anything() }]);
+    });
+});
+
+describe('other people', () => {
+    const owner = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false } as const;
+    const maria = (granted: boolean) => ({ who: 'person', person: { _id: 7, name: 'Maria', granted }, owner: 0.2, match: 0.7, jarvis: 0.1, short: false }) as const;
+
+    it('a person not let in is context; let in, their request is theirs', () => {
+        const rules = make();
+        expect(rules.phrase(1, 'Jarvis, what is the time?', 0, maria(false)).use).toBe('context');
+        const { use, actions } = rules.phrase(2, 'Jarvis, what is the time?', 1000, maria(true));
+        expect(use).toBe('request');
+        expect(actions).toEqual([{ type: 'request', text: 'Jarvis, what is the time?', phrases: [2], speaker: maria(true) }]);
+    });
+
+    it('a turn is its speaker’s: the owner talking in a person’s pause isn’t part of it', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, can you tell me', 0, maria(true));
+        expect(rules.phrase(2, 'Go ahead, ask him.', 500, owner).use).toBe('context');
+        expect(rules.phrase(3, 'the weather tomorrow?', 1000, maria(true)).actions).toEqual([
+            { type: 'request', text: 'Jarvis, can you tell me the weather tomorrow?', phrases: [1, 3], speaker: maria(true) }
+        ]);
     });
 });
