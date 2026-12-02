@@ -6,6 +6,8 @@ The machine now, as a small monitor at the bottom of the open side menu (below).
 
 The open side menu ends with a small version of the same figures, above the version line (`MiniMonitor.vue`, put there through the `footer` slot of `SideNavLayout` / `SideNav`). It shows bars only, no figures: for each graphics card a heading (the card's name, with a `NVIDIA 0` / `AMD 0` pill at the right) with **Mem** (memory) and **Util** (utilization), then a line with temperature, power and PCIe link; then **System** with **CPU**, the per-core strip, **Ram** and **Disk**. In the icon strip it is not rendered, and it polls (`use-monitor.ts`) only while it is on screen.
 
+It has three states, remembered in this browser (`jarvis.monitor.mode`); a **double click** anywhere on it goes to the next (full → mini → docked), and the docked icon is a button that a **single click** turns back into full: **full** (as above), **mini** (as full without the temperature/power/PCIe line, the per-core strip and the disk: each card's name, **Mem** and **Util**, then **System** with **CPU** and **Ram**) and **docked** (one small gauge icon button). `MiniMonitor.vue` holds the state and `MonitorPanel.vue` the bars; the panel polls only while it is mounted, so a docked monitor makes no requests.
+
 ## Route
 
 `GET /system/monitor` (signed in) returns `{ system, gpus }` (`MonitorView`, `api.monitor.get()`). `gpus` is empty when the host has no card or driver the server can read. The mini monitor asks every 2 seconds (`use-monitor.ts`), pauses while the tab is hidden, and never has two reads in flight.
@@ -28,4 +30,4 @@ A figure a card doesn't report is `null` and its row is left out. Cards are `nvi
 
 ## Files
 
-`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `MiniMonitor.vue` and `MiniMeter.vue` (the menu's monitor), `CoreStrip.vue` (the per-core bars), `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling).
+`utility/gpu.ts`, `utility/system-stats.ts`, `models/monitor.ts`, `types/monitor.ts`; on the client `MiniMonitor.vue`, `MonitorPanel.vue` and `MiniMeter.vue` (the menu's monitor), `CoreStrip.vue` (the per-core bars), `common/monitor.ts` (text and thresholds) and `common/use-monitor.ts` (polling).

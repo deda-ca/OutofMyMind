@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatPcie, loadTheme, percentOf } from '../src/pages/system/common/monitor.ts';
+import { formatPcie, loadTheme, nextMonitorMode, percentOf } from '../src/pages/system/common/monitor.ts';
 
 describe('percentOf', () => {
     test('rounds, and stays within 0 to 100', () => {
@@ -26,4 +26,10 @@ test('formatPcie', () => {
     expect(formatPcie(null, 8)).toBe('PCIe x8');
     expect(formatPcie(3, null)).toBe('PCIe 3.0');
     expect(formatPcie(null, null)).toBeNull();
+});
+
+test('nextMonitorMode cycles full, mini, docked', () => {
+    expect(nextMonitorMode('full')).toBe('mini');
+    expect(nextMonitorMode('mini')).toBe('docked');
+    expect(nextMonitorMode('docked')).toBe('full');
 });

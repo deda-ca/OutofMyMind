@@ -9,7 +9,14 @@ defineProps<{ perCore: readonly number[]; coreCount: number; /** Thinner bars wi
 
 <template>
     <div class="cores d-flex align-items-end bg-1 rounded py-1" :class="compact ? 'is-compact px-1' : 'gap-1 px-2'" role="img" :aria-label="t('system.monitor.cores', { count: coreCount })">
-        <div v-for="(percent, core) in perCore" :key="core" class="core" :class="`theme-${loadTheme(percent)}`" :style="{ height: `${Math.max(4, percent)}%` }" :title="t('system.monitor.core', { core, percent })"></div>
+        <div
+            v-for="(percent, core) in perCore"
+            :key="core"
+            class="core"
+            :class="`theme-${loadTheme(percent)}`"
+            :style="{ height: `${Math.max(4, percent)}%` }"
+            :title="t('system.monitor.core', { core, percent })"
+        ></div>
     </div>
 </template>
 

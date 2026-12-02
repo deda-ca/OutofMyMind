@@ -22,3 +22,31 @@ export function formatPcie(gen: number | null, width: number | null): string | n
 
 /** The temperature (°C) above which a card's reading is shown as a warning. */
 export const HOT_C = 80;
+
+/** How much of the monitor shows: everything, a shorter list, or only a docked icon. */
+export type MonitorMode = 'full' | 'mini' | 'docked';
+
+/** The state a double click goes to: full, then mini, then docked, then full again. */
+export function nextMonitorMode(mode: MonitorMode): MonitorMode {
+    return mode === 'full' ? 'mini' : mode === 'mini' ? 'docked' : 'full';
+}
+
+const MODE_KEY = 'jarvis.monitor.mode';
+
+/** The remembered state in this browser; `full` when there is none or storage is refused. */
+export function readMonitorMode(): MonitorMode {
+    try {
+        const saved = localStorage.getItem(MODE_KEY);
+        return saved === 'mini' || saved === 'docked' ? saved : 'full';
+    } catch {
+        return 'full';
+    }
+}
+
+export function writeMonitorMode(mode: MonitorMode): void {
+    try {
+        localStorage.setItem(MODE_KEY, mode);
+    } catch {
+        // The choice still holds until reload.
+    }
+}

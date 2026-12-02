@@ -390,7 +390,9 @@ export default {
             miniRam: 'Ram',
             miniDisk: 'Disk',
             temperature: 'Temp',
-            power: 'Power'
+            power: 'Power',
+            next: 'Double-click to show less',
+            show: 'Show the monitor'
         },
         log: {
             search: 'Search',
