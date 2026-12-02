@@ -99,6 +99,8 @@ export type {
     Person,
     PersonView,
     PersonUpdate,
+    PersonAction,
+    MergeTarget,
     GrantKind,
     HeardPhrase,
     HeardLine,

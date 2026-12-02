@@ -25,6 +25,7 @@ import {
     TodoListCreateSchema,
     TrainClipSchema,
     NamePhrasesSchema,
+    PersonMergeSchema,
     PersonUpdateSchema,
     TodoListUpdateSchema,
     TodoUpdateSchema,
@@ -236,6 +237,7 @@ export class Routes {
         authed.put('/ai/person/:id', this.person.update);
         authed.delete('/ai/person/:id', this.person.remove);
         authed.post('/ai/person/:id/restore', this.person.restore);
+        authed.post('/ai/person/:id/merge', this.person.merge);
         authed.get('/ai/person/clip/:id/audio', this.person.audio);
         authed.delete('/ai/person/clip/:id', this.person.removeClip);
         authed.post('/ai/person/clip/:id/restore', this.person.restoreClip);
@@ -841,7 +843,7 @@ export class Routes {
             response.json({ success: true, _id: person._id, kept });
         },
 
-        /** PUT /ai/person/:id: `{ name?, grant? }`: renames them, or gives (`once`, `always`) or ends (null) their grant. */
+        /** PUT /ai/person/:id: `{ name?, grant?, ignored? }`: renames them, gives (`once`, `always`) or ends (null) their grant, or ignores them or stops. */
         update: async (request: Request, response: Response): Promise<void> => {
             await this.model.person.update(IdParamSchema.parse(request.params.id), PersonUpdateSchema.parse(request.body), 'user');
             response.json({ success: true });
@@ -856,6 +858,12 @@ export class Routes {
         /** POST /ai/person/:id/restore: a deleted person back. */
         restore: async (request: Request, response: Response): Promise<void> => {
             await this.model.person.restore(IdParamSchema.parse(request.params.id), 'user');
+            response.json({ success: true });
+        },
+
+        /** POST /ai/person/:id/merge: `{ into }`: merges them into the owner (`owner`) or another person (an id); null unmerges them. */
+        merge: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.merge(IdParamSchema.parse(request.params.id), PersonMergeSchema.parse(request.body).into, 'user');
             response.json({ success: true });
         }
     };

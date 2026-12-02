@@ -42,12 +42,27 @@ export const GrantSchema = z.object({ kind: z.enum(GRANT_KINDS), at: IsoDate });
 export type Grant = z.infer<typeof GrantSchema>;
 
 /** What changed about a person. */
-export const PERSON_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 'granted', 'revoked', 'used'] as const;
+export const PERSON_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 'granted', 'revoked', 'used', 'merged', 'unmerged', 'ignored', 'unignored'] as const;
 
-/** A person Jarvis knows by voice, other than the owner. */
+/** Where a person was merged: into the owner, or another person (by id). */
+export const MergeTargetSchema = z.union([z.literal('owner'), IdSchema]);
+export type MergeTarget = z.infer<typeof MergeTargetSchema>;
+
+/**
+ * A person Jarvis knows by voice, other than the owner (docs/scribe.md, Speakers). A voice heard that matches nobody becomes
+ * one, numbered ("Speaker 3", `named` false) until it is named; the number is never given again.
+ */
 export const PersonSchema = z.object({
     _id: IdSchema,
     name: z.string().trim().min(1).max(PERSON_NAME_MAX),
+    /** Their speaker number, when Jarvis made them from a voice it didn't know; null when they were named from the start. */
+    number: z.number().int().positive().nullable().default(null),
+    /** Named by the owner; false while they are "Speaker N". */
+    named: z.boolean().default(true),
+    /** Merged into the owner or another person: their clips count for them, and they show as them. Unmerging clears it. */
+    mergedInto: MergeTargetSchema.nullable().default(null),
+    /** Ignored (the TV, a voice that doesn't matter): still recognised, so not made again, but hidden and not given to the model. */
+    ignoredAt: IsoDate.nullable().default(null),
     /** May make requests now; null: only heard, as context. */
     grant: GrantSchema.nullable(),
     createdAt: IsoDate,
@@ -59,6 +74,8 @@ export const PersonSchema = z.object({
             action: z.enum(PERSON_ACTIONS),
             name: z.string(),
             grant: z.enum(GRANT_KINDS).nullable().optional(),
+            /** Merged into: the owner, or that person's name then. */
+            into: z.string().optional(),
             /** Who made it: on the screen, or by voice (a tool). */
             by: z.enum(['user', 'jarvis'])
         })
@@ -81,19 +98,24 @@ export const NamePhrasesSchema = z.object({
 });
 export type NamePhrases = z.infer<typeof NamePhrasesSchema>;
 
-/** Changing a person: their name, or their grant (null ends it). */
+/** Changing a person: their name, their grant (null ends it), or ignoring them. */
 export const PersonUpdateSchema = z.object({
     name: z.string().trim().min(1).max(PERSON_NAME_MAX).optional(),
-    grant: z.enum(GRANT_KINDS).nullable().optional()
+    grant: z.enum(GRANT_KINDS).nullable().optional(),
+    ignored: z.boolean().optional()
 });
 export type PersonUpdate = z.infer<typeof PersonUpdateSchema>;
+
+/** Merging a person into the owner or another person; null unmerges them. */
+export const PersonMergeSchema = z.object({ into: MergeTargetSchema.nullable() });
+export type PersonMerge = z.infer<typeof PersonMergeSchema>;
 
 /** Who said a phrase, as hands-free tells it. */
 export interface SpeakerTag {
     /** The owner, a person Jarvis knows, Jarvis's own voice (heard back), someone else, or not known (too short, or voices aren't told apart). */
     who: 'owner' | 'person' | 'jarvis' | 'other' | 'unknown';
     /** The person, when it is one: may they make requests now. */
-    person: { _id: number; name: string; granted: boolean } | null;
+    person: { _id: number; name: string; granted: boolean; ignored: boolean } | null;
     /** How close to the owner's clips (the mean of the three closest); null when there are none or no voiceprint. */
     owner: number | null;
     /** How close to the closest person's clips; null when there are none. */
@@ -103,6 +125,9 @@ export interface SpeakerTag {
     /** Under a second of speech: the voiceprint is a guess. */
     short: boolean;
 }
+
+/** What "that was Maria" did: named a speaker (or a voice not known), found the name taken by someone else, or found them named already. */
+export type NameRecentResult = { done: 'named'; person: Person; phrases: string[] } | { done: 'taken'; speaker: Person; other: Person } | { done: 'known'; person: Person; phrases: string[] };
 
 /** A phrase heard lately, as AI → People and `people__recent` list them. */
 export interface HeardPhrase {
@@ -118,6 +143,8 @@ export interface HeardPhrase {
 /** A person, with their clips, as AI → People shows them. */
 export interface PersonView extends Person {
     clips: VoiceClip[];
+    /** When their voice was last heard (in the last three days); null when it wasn't. */
+    lastHeard: Date | null;
 }
 
 /** AI → People. */

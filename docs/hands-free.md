@@ -153,14 +153,14 @@ On **AI → People**, **Train my voice**: 8 sentences (v1's) shown one at a time
 
 ### Other people
 
-People aren't trained: they are **named from what they said**. Only phrases kept as recordings can be named (`listen.keep: "all"`, the default, keeps everyone's).
+People aren't trained: **every voice Jarvis doesn't know becomes a numbered speaker** ("Speaker 3"), and you name them ([Scribe → Speakers](scribe.md#speakers-every-voice-is-a-person): the rule, merging, ignoring). They can also be **named from what they said**. Only phrases kept as recordings can be named (`listen.keep: "all"`, the default, keeps everyone's).
 
-- **By voice:** "that was Maria", "the person speaking is my brother Tom". The model calls `people__name`, which takes the latest phrase in a voice matching nobody, within the last 10 minutes, and the others in the same voice then (up to 5), and answers with what they said, so it can check it was the right voice.
-- **On screen:** AI → People lists what was **recently heard in voices not known** (the last three days, from the recordings' notes, so a restart keeps them), each to play. Tick one person's phrases, give a name (a new one, or someone known), **Name them**: their phrases become that person's clips (`POST /ai/person { name, recordings }`).
+- **By voice:** "that was Maria", "the person speaking is my brother Tom". The model calls `people__name`, which takes the latest phrase within the last 10 minutes that wasn't yours or Jarvis's: a numbered speaker is renamed (a name someone else has is answered with "ask whether they are the same person", then `people__merge`); a phrase that matched nobody is named with the others in the same voice then (up to 5). It answers with what they said, so it can check it was the right voice.
+- **On screen:** speakers are named on AI → People; it also lists what was **heard, not sure who** (the last three days, from the recordings' notes, so a restart keeps them), each to play. Tick one person's phrases, give a name (a new one, or someone known), **Name them**: their phrases become that person's clips (`POST /ai/person { name, recordings }`).
 - **Each person keeps a library of clips**, at most 10 s each (v1's 2 to 10 s: a longer recording may change voice part-way, and a blend matches everyone a little). A phrase that clearly matches them (0.55, with 2 s of speech) adds a clip, up to 40, so a library keeps up with their voice (v1's adapting).
 - **People are changed only by you**: on the screen, or by your voice, since a request from a person you let in gets read-only tools.
 - **Measured here** (four of your dictations as training, the other voice named from one of its recordings): its other recording matched it at 0.92; your recordings matched it at 0.12 to 0.30.
-- Not yet: correcting one phrase's tag, merging two people, grouping voices not known ([Later](#later)).
+- Not yet: correcting one phrase's tag ([Later](#later)). Merging two people and grouping voices not known are built, as [speakers](scribe.md#speakers-every-voice-is-a-person).
 
 ### Grants
 
@@ -291,14 +291,14 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 - **Your clips kept up to date from conversation** (v1's "adapting"): a phrase clearly yours (well above the threshold, long enough) added as a clip, within a cap, so your voice on a new microphone is learned without training again.
 - **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how loud when turned down, how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, `DUCK_LEVEL`, the fades). The defaults are accepted as they are (2026-12-01).
 - **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
-- **Grouping unknown voices** ("Speaker A", "Speaker B") before they are named, and "might be the same person" (v1 M3).
+- **"Might be the same person"** (v1 M3): suggesting merges between speakers. Grouping voices not known is built ([speakers](scribe.md#speakers-every-voice-is-a-person)).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).
 - **Timed grants** ("for the next hour").
-- **Correcting a phrase's tag** ("that wasn't Maria, it was Tom"), which moves its clip; **merging people**; both on the screen and by voice.
+- **Correcting a phrase's tag** ("that wasn't Maria, it was Tom"), which moves its clip, on the screen and by voice. (Merging people is built: [Scribe](scribe.md#naming-merging-ignoring).)
 - **Opus** for the recordings, and a **clean-up** of old audio that spares what is marked to keep.
 - **The phone and a speakerphone**: the same socket; training on each device.
 - **A key to talk** on the keyboard, and a speakerphone's button.
-- **Meetings**: a long listening session kept with its transcript and who said what.
+- **Meetings**: designed in [Scribe](scribe.md), which also replaces naming voices not known with numbered speakers.
 
 ## Open questions
 

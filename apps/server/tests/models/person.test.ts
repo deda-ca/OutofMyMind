@@ -34,7 +34,7 @@ function dictation(id: number, level: number, seconds: number): void {
     fs.writeFileSync(path.join(dir, 'dictations', `${id}.wav`), Buffer.concat([wavHeader(pcm.byteLength, 16_000), Buffer.from(pcm.buffer)]));
 }
 
-function model(options: { voiceprints?: boolean; jarvisLevel?: number } = {}): PersonModel {
+function model(options: { voiceprints?: boolean; jarvisLevel?: number; noJarvis?: boolean } = {}): PersonModel {
     return new PersonModel({
         logger: createLogger({ console: false }),
         db,
@@ -43,6 +43,7 @@ function model(options: { voiceprints?: boolean; jarvisLevel?: number } = {}): P
         threshold: () => 0.43,
         voice: {
             speak: async (text) => {
+                if (options.noJarvis) throw new Error('No speech model.');
                 spoken.push(text);
                 // Jarvis's voice: 24 kHz.
                 const pcm = new Int16Array(24_000 * 3).fill(options.jarvisLevel ?? 9000);
@@ -113,6 +114,8 @@ describe('who is speaking', () => {
         const people = model();
         await people.start();
         expect(await people.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'unknown', owner: null });
+        // Nobody is made from a voice before the owner has trained (docs/scribe.md).
+        expect(await people.identify(voice(5000, 3), 3000, { recording: 9, text: 'Hi.' })).toMatchObject({ who: 'unknown', person: null });
         dictation(1, 2000, 3);
         await people.train({ dictation: 1, text: '', device: null });
         expect(await people.identify(voice(2100, 2), 2000)).toMatchObject({ who: 'owner', short: false });
@@ -184,9 +187,10 @@ describe('other people', () => {
         await people.heard(11, 'First thing she said.', other, 3000, voice(5000, 3));
         await people.heard(12, 'Second thing she said.', other, 3000, voice(5050, 3));
         const result = await people.nameRecent('Maria');
-        expect(result?.phrases).toEqual(['Second thing she said.', 'First thing she said.']);
+        expect(result).toMatchObject({ done: 'named', phrases: ['Second thing she said.', 'First thing she said.'] });
         expect((await people.view()).people[0]!.history[0]!.by).toBe('jarvis');
-        expect(await people.nameRecent('Tom')).toBe(null);
+        // Named, the voice heard last is Maria's: "that was Tom" changes nothing.
+        expect(await people.nameRecent('Tom')).toMatchObject({ done: 'known', person: { name: 'Maria' } });
     });
 
     it('grants: once is used up by a request; deleting ends it, and restoring brings the person back', async () => {
@@ -219,5 +223,114 @@ describe('other people', () => {
         // Naming more phrases with a known name adds to that person.
         dictation(12, 5100, 3);
         expect((await people.name({ name: 'MARIA', recordings: [12] }, 'user')).person._id).toBe(maria._id);
+    });
+});
+
+describe('speakers: every voice is a person (docs/scribe.md)', () => {
+    /** The owner trained (a voice at level 2000). Levels 2000 apart are far below the threshold; 1900 apart is "not sure". Jarvis's own voice isn't learned here. */
+    async function trained(): Promise<PersonModel> {
+        const people = model({ noJarvis: true });
+        await people.start();
+        dictation(1, 2000, 3);
+        await people.train({ dictation: 1, text: '', device: null });
+        return people;
+    }
+    const phrase = (recording: number) => ({ recording, text: `Phrase ${recording}.` });
+
+    it('a voice clearly new, with 2 s of speech, becomes Speaker N, recognised from then on; a number is never given again', async () => {
+        const people = await trained();
+        const first = await people.identify(voice(4000, 3), 3000, phrase(20));
+        expect(first).toMatchObject({ who: 'person', match: null, person: { name: 'Speaker 1', granted: false, ignored: false } });
+        expect(await people.identify(voice(4050, 2), 2000, phrase(21))).toMatchObject({ who: 'person', person: { name: 'Speaker 1' } });
+        const second = await people.identify(voice(6000, 3), 3000, phrase(22));
+        expect(second).toMatchObject({ who: 'person', person: { name: 'Speaker 2' } });
+        const view = await people.view();
+        expect(view.people.map((person) => [person.name, person.number, person.named])).toEqual([
+            ['Speaker 1', 1, false],
+            ['Speaker 2', 2, false]
+        ]);
+        expect(view.people[0]!.clips).toMatchObject([{ recording: 20, text: 'Phrase 20.' }]);
+
+        await people.remove(second.person!._id, 'user');
+        expect(await people.identify(voice(8000, 3), 3000, phrase(23))).toMatchObject({ person: { name: 'Speaker 3' } });
+    });
+
+    it('nobody is made from a short phrase, one "not sure", or one not ended', async () => {
+        const people = await trained();
+        expect(await people.identify(voice(4000, 1.5), 1500, phrase(20))).toMatchObject({ who: 'other', person: null });
+        expect(await people.identify(voice(100, 3), 3000, phrase(21))).toMatchObject({ who: 'other', person: null });
+        expect(await people.identify(voice(4000, 3), 3000)).toMatchObject({ who: 'other', person: null });
+        expect((await people.view()).people).toEqual([]);
+    });
+
+    it('keeps each phrase’s voiceprint beside its recording', async () => {
+        const people = await trained();
+        const tag = await people.identify(voice(2100, 3), 3000, phrase(20));
+        await people.heard(20, 'Phrase 20.', tag, 3000, voice(2100, 3));
+        expect(fs.statSync(path.join(dir, 'dictations', '20.f32')).size).toBe(512 * 4);
+    });
+
+    it('naming a speaker renames them; a name taken is someone else (offered to merge)', async () => {
+        const people = await trained();
+        const one = (await people.identify(voice(4000, 3), 3000, phrase(20))).person!;
+        const two = (await people.identify(voice(6000, 3), 3000, phrase(21))).person!;
+        const zoe = await people.update(one._id, { name: 'Zoe' }, 'user');
+        expect(zoe).toMatchObject({ name: 'Zoe', named: true, number: 1 });
+        await expect(people.update(two._id, { name: 'zoe' }, 'user')).rejects.toMatchObject({ key: 'api.person.nameTaken', params: { other: one._id } });
+        expect(await people.identify(voice(4000, 2), 2000, phrase(22))).toMatchObject({ person: { name: 'Zoe' } });
+    });
+
+    it('"that was Zoe" names the latest speaker; a name taken asks for a merge; a named person is left as they are', async () => {
+        const people = await trained();
+        const one = await people.identify(voice(4000, 3), 3000, phrase(20));
+        await people.heard(20, 'Hello there.', one, 3000, voice(4000, 3));
+        expect(await people.nameRecent('Zoe')).toMatchObject({ done: 'named', person: { name: 'Zoe', named: true }, phrases: ['Hello there.'] });
+        expect(await people.nameRecent('Zoe')).toMatchObject({ done: 'known', person: { name: 'Zoe' } });
+
+        const two = await people.identify(voice(6000, 3), 3000, phrase(21));
+        await people.heard(21, 'Me again.', two, 3000, voice(6000, 3));
+        expect(await people.nameRecent('Zoe')).toMatchObject({ done: 'taken', speaker: { name: 'Speaker 2' }, other: { name: 'Zoe' } });
+    });
+
+    it('merging: shown and matched as the person kept, undone by unmerging; never into themselves, nor into the owner by voice', async () => {
+        const people = await trained();
+        const zoe = (await people.identify(voice(4000, 3), 3000, phrase(20))).person!;
+        await people.update(zoe._id, { name: 'Zoe' }, 'user');
+        const two = (await people.identify(voice(6000, 3), 3000, phrase(21))).person!;
+
+        await people.merge(two._id, zoe._id, 'jarvis');
+        expect(await people.identify(voice(6000, 2), 2000, phrase(22))).toMatchObject({ who: 'person', person: { _id: zoe._id, name: 'Zoe' } });
+        expect((await people.people()).map((person) => [person.name, person.clips])).toEqual([['Zoe', 2]]);
+        await expect(people.merge(zoe._id, two._id, 'user')).rejects.toMatchObject({ key: 'api.person.mergeSelf' });
+        await expect(people.merge(zoe._id, zoe._id, 'user')).rejects.toMatchObject({ key: 'api.person.mergeSelf' });
+        await expect(people.merge(zoe._id, 'owner', 'jarvis')).rejects.toMatchObject({ key: 'api.person.mergeOwner' });
+
+        await people.merge(two._id, null, 'user');
+        expect(await people.identify(voice(6000, 2), 2000, phrase(23))).toMatchObject({ person: { name: 'Speaker 2' } });
+        const history = (await people.view()).people.find((person) => person._id === two._id)!.history;
+        expect(history.map((entry) => [entry.action, entry.into])).toEqual([
+            ['created', undefined],
+            ['merged', 'Zoe'],
+            ['unmerged', undefined]
+        ]);
+
+        // Into the owner (on the screen): their voice is the owner's, after a restart too.
+        await people.merge(two._id, 'owner', 'user');
+        expect(await people.identify(voice(6000, 2), 2000, phrase(24))).toMatchObject({ who: 'owner' });
+        const again = model({ noJarvis: true });
+        await again.start();
+        expect(await again.identify(voice(6000, 2), 2000)).toMatchObject({ who: 'owner' });
+    });
+
+    it('an ignored voice is still recognised (not made again), and its grant ends', async () => {
+        const people = await trained();
+        const tv = (await people.identify(voice(4000, 3), 3000, phrase(20))).person!;
+        await people.update(tv._id, { grant: 'always' }, 'user');
+        const ignored = await people.update(tv._id, { ignored: true }, 'jarvis');
+        expect(ignored).toMatchObject({ grant: null, ignoredAt: expect.any(Date) });
+        expect(await people.identify(voice(4000, 3), 3000, phrase(21))).toMatchObject({ who: 'person', person: { _id: tv._id, ignored: true } });
+        expect((await people.view()).people).toHaveLength(1);
+        await people.update(tv._id, { ignored: false }, 'user');
+        expect(ignored.history.map((entry) => entry.action)).toEqual(['created', 'granted', 'ignored', 'revoked']);
     });
 });

@@ -16,7 +16,8 @@ import { ListenPhrases } from '../utility/wake.ts';
 
 /** Who is speaking (the person model): a phrase's speech tagged, and Jarvis's own voice learned ahead. */
 export interface ListenPeople {
-    identify(pcm: Int16Array, speechMs: number): Promise<SpeakerTag>;
+    /** Given the phrase once it has ended (its recording and words), a voice clearly new becomes a new speaker. */
+    identify(pcm: Int16Array, speechMs: number, phrase?: { recording: Id; text: string }): Promise<SpeakerTag>;
     prepare(): void;
     /** A phrase heard and kept (its recording), with who said it: kept in mind, and learned from. */
     heard(recording: Id, text: string, tag: SpeakerTag, speechMs: number, pcm: Int16Array): Promise<void>;
@@ -422,7 +423,7 @@ export class ListenModel {
         let speaker: SpeakerTag | null = null;
         if (text && this.people) {
             try {
-                speaker = await this.people.identify(joined(phrase.audio, phrase.trailing), phrase.speechMs);
+                speaker = await this.people.identify(joined(phrase.audio, phrase.trailing), phrase.speechMs, { recording: phrase.id, text });
             } catch (error) {
                 this.logger.warn({ phrase: phrase.id, err: error }, 'A phrase’s voice could not be told.');
             }
@@ -438,8 +439,8 @@ export class ListenModel {
             }
         }
         if (text) send({ type: 'heard', text, use, recording: keep && kept.get(phrase.id) ? phrase.id : null, speaker });
-        // Someone else's words: for the next request, with who said them.
-        if (text && use === 'context' && speaker && (speaker.who === 'other' || speaker.who === 'person'))
+        // Someone else's words: for the next request, with who said them (not an ignored voice: the TV, the radio).
+        if (text && use === 'context' && speaker && (speaker.who === 'other' || (speaker.who === 'person' && !speaker.person?.ignored)))
             overheard({ name: speaker.person?.name ?? null, text: text.slice(0, HEARD_TEXT_MAX), at: phrase.at, ...scoreOf(speaker) });
         // Kept in mind (to name it, `people__recent`), and learned from.
         if (text && speaker && speaker.who !== 'jarvis' && kept.get(phrase.id) && this.people)

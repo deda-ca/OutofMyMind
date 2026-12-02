@@ -296,7 +296,7 @@ describe('who is speaking', () => {
 
 describe('other people', () => {
     const owner = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false } as const;
-    const maria = (granted: boolean) => ({ who: 'person', person: { _id: 7, name: 'Maria', granted }, owner: 0.2, match: 0.7, jarvis: 0.1, short: false }) as const;
+    const maria = (granted: boolean) => ({ who: 'person', person: { _id: 7, name: 'Maria', granted, ignored: false }, owner: 0.2, match: 0.7, jarvis: 0.1, short: false }) as const;
 
     it('a person not let in is context; let in, their request is theirs', () => {
         const rules = make();

@@ -157,13 +157,14 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 return { ids: found.flatMap((item) => (item.agent ? [item.agent._id] : [])), unknown: found.filter((item) => !item.agent).map((item) => item.name) };
             }
         }),
-        // The People tools (docs/hands-free.md): the person model, and hands-free's sessions (to end a conversation), made below.
+        // The People tools (docs/hands-free.md, docs/scribe.md): the person model, and hands-free's sessions (to end a conversation), made below.
         people: () => ({
             nameRecent: (name) => person.nameRecent(name),
             named: (name) => person.named(name),
             people: () => person.people(),
             heardLately: (ms) => person.heardLately(ms),
             update: (id, input, by) => person.update(id, input, by),
+            merge: (id, into, by) => person.merge(id, into, by),
             dismiss: () => listen.dismiss()
         }),
         // The Skill editor tools: the skills, and which tools a skill may need.

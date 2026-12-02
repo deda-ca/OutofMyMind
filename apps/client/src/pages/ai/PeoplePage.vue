@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
-import type { GrantKind, HeardPhrase, Id, PeopleView, PersonView, VoiceClip } from '@jarvis/api';
+import { ApiError, type GrantKind, type HeardPhrase, type Id, type MergeTarget, type PeopleView, type PersonView, type VoiceClip } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { onScreenEvent } from '../../alerts.ts';
@@ -11,10 +11,11 @@ import { useSpeech } from '../../speech.ts';
 import TrainVoiceDialog from './TrainVoiceDialog.vue';
 
 /**
- * AI → People (docs/hands-free.md, Who is speaking): your voice, trained from sentences read aloud; the people Jarvis knows
- * by voice (rename, let them ask, delete and restore, their clips); the phrases heard lately in voices it doesn't know, to
- * name; and Jarvis's own voice. Nothing is deleted: clips and people are removed and restored. It reloads when Jarvis
- * names someone or lets them in by voice.
+ * AI → People (docs/hands-free.md, Who is speaking; docs/scribe.md, Speakers): your voice, trained from sentences read
+ * aloud; the people Jarvis knows by voice (rename, let them ask, merge, ignore, delete, their clips); the speakers it
+ * numbered from voices it didn't know, to name; the phrases it wasn't sure about, to name; and Jarvis's own voice. Nothing
+ * is deleted: clips and people are removed and restored, merges undone, ignoring stopped. It reloads when Jarvis hears a
+ * new voice, or names someone or lets them in by voice.
  */
 const view = ref<PeopleView | null>(null);
 const error = ref('');
@@ -88,12 +89,53 @@ onUnmounted(() => {
 
 const setClipRemoved = (clip: VoiceClip, removed: boolean) => change(() => (removed ? api.person.removeClip(clip._id) : api.person.restoreClip(clip._id)));
 
-// People.
-function rename(person: PersonView): void {
-    const name = window.prompt(t('ai.person.renamePrompt', { name: person.name }), person.name)?.trim();
-    if (!name || name === person.name) return;
-    void change(() => api.person.update(person._id, { name }));
+// People: named ones, then the numbered speakers (the latest heard first); ignored, merged and deleted ones apart.
+const shown = (person: PersonView) => !person.deletedAt && person.mergedInto === null && !person.ignoredAt;
+const heardAt = (person: PersonView) => (person.lastHeard ? new Date(person.lastHeard).getTime() : 0);
+const named = computed(() => view.value?.people.filter((person) => shown(person) && person.named) ?? []);
+const speakers = computed(() => (view.value?.people.filter((person) => shown(person) && !person.named) ?? []).sort((a, b) => heardAt(b) - heardAt(a) || (b.number ?? 0) - (a.number ?? 0)));
+const groups = computed(() => [
+    { id: 'people', title: t('ai.person.people'), hint: t('ai.person.peopleHint'), empty: t('ai.person.noPeople'), items: named.value },
+    { id: 'speakers', title: t('ai.person.speakers'), hint: t('ai.person.speakersHint'), empty: t('ai.person.noSpeakers'), items: speakers.value }
+]);
+const hidden = computed(() => view.value?.people.filter((person) => !shown(person)) ?? []);
+
+/** A person's name, or "you" for the owner. */
+function nameOf(target: MergeTarget): string {
+    if (target === 'owner') return t('ai.person.mergeYou');
+    return view.value?.people.find((person) => person._id === target)?.name ?? '?';
 }
+
+/** Whom a person can be merged into: you, and everyone else shown. */
+const targets = (person: PersonView) => [...named.value, ...speakers.value].filter((other) => other._id !== person._id);
+
+/** Names (or renames) a person. A name someone else has means they are the same person: offered as a merge. */
+async function rename(person: PersonView): Promise<void> {
+    const name = window.prompt(person.named ? t('ai.person.renamePrompt', { name: person.name }) : t('ai.person.namePrompt', { name: person.name }), person.named ? person.name : '')?.trim();
+    if (!name || (name === person.name && person.named)) return;
+    try {
+        await api.person.update(person._id, { name });
+        notice.value = '';
+    } catch (caught) {
+        const other = caught instanceof ApiError && caught.key === 'api.person.nameTaken' ? (caught.params as { other?: unknown } | undefined)?.other : undefined;
+        if (typeof other === 'number' && window.confirm(t('ai.person.mergeTaken', { name: person.name, other: nameOf(other) }))) await change(() => api.person.merge(person._id, other));
+        else error.value = errorMessage(caught);
+    }
+    await load();
+}
+
+function mergeInto(person: PersonView, event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const value = select.value;
+    select.value = '';
+    if (!value) return;
+    const into: MergeTarget = value === 'owner' ? 'owner' : Number(value);
+    const ask = into === 'owner' ? t('ai.person.mergeOwnerConfirm', { name: person.name }) : t('ai.person.mergeConfirm', { name: person.name, other: nameOf(into) });
+    if (window.confirm(ask)) void change(() => api.person.merge(person._id, into));
+}
+
+const setIgnored = (person: PersonView, ignored: boolean) => change(() => api.person.update(person._id, { ignored }));
+const unmerge = (person: PersonView) => change(() => api.person.merge(person._id, null));
 
 function setGrant(person: PersonView, event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
@@ -108,10 +150,17 @@ function setPersonRemoved(person: PersonView, removed: boolean): void {
 
 const grantLabel = (person: PersonView) => (person.grant ? (person.grant.kind === 'once' ? t('ai.person.grantOnce') : t('ai.person.grantAlways')) : t('ai.person.grantNone'));
 
+/** Why a person is set apart: deleted, merged (into whom), or ignored. */
+function apart(person: PersonView): string {
+    if (person.deletedAt) return t('ai.person.deletedLabel');
+    if (person.mergedInto !== null) return t('ai.person.mergedLabel', { name: nameOf(person.mergedInto) });
+    return t('ai.person.ignoredLabel');
+}
+
 // Naming voices heard.
 const picked = ref<Set<Id>>(new Set());
 const newName = ref('');
-const knownNames = computed(() => view.value?.people.filter((person) => !person.deletedAt).map((person) => person.name) ?? []);
+const knownNames = computed(() => [...named.value, ...speakers.value].map((person) => person.name));
 
 function pick(phrase: HeardPhrase): void {
     const next = new Set(picked.value);
@@ -201,34 +250,53 @@ const added = (clip: VoiceClip) => new Date(clip.createdAt).toLocaleDateString(u
             </div>
         </section>
 
-        <section class="card mb-3" aria-labelledby="person-people">
+        <section v-for="group in groups" :key="group.id" class="card mb-3" :aria-labelledby="`person-${group.id}`">
             <div class="card-header">
-                <h2 id="person-people" class="text-md fw-semibold mb-0">{{ t('ai.person.people') }}</h2>
+                <h2 :id="`person-${group.id}`" class="text-md fw-semibold mb-0">{{ group.title }}</h2>
             </div>
             <div class="card-body">
-                <p class="fg-2 text-sm">{{ t('ai.person.peopleHint') }}</p>
-                <p v-if="!view.people.length" class="fg-2 text-sm mb-0">{{ t('ai.person.noPeople') }}</p>
-                <div v-for="person in view.people" :key="person._id" class="border rounded-3 p-2 mb-2" :class="{ 'opacity-50': person.deletedAt }">
+                <p class="fg-2 text-sm">{{ group.hint }}</p>
+                <p v-if="!group.items.length" class="fg-2 text-sm mb-0">{{ group.empty }}</p>
+                <div v-for="person in group.items" :key="person._id" class="border rounded-3 p-2 mb-2">
                     <div class="d-flex flex-wrap align-items-center gap-2">
-                        <span class="fw-semibold" :class="{ 'text-decoration-line-through': person.deletedAt }">{{ person.name }}</span>
+                        <button
+                            v-if="person.clips.find((clip) => !clip.deletedAt)"
+                            type="button"
+                            class="btn-text btn-icon btn-sm"
+                            :aria-label="t('ai.person.play')"
+                            @click="playClip(person.clips.find((clip) => !clip.deletedAt)!)"
+                        >
+                            <i class="fa-solid" :class="playing === `clip:${person.clips.find((clip) => !clip.deletedAt)!._id}` ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                        </button>
+                        <span class="fw-semibold">{{ person.name }}</span>
                         <span class="text-xs fg-2">{{ t('ai.person.clipCount', { count: person.clips.filter((clip) => !clip.deletedAt).length }) }}</span>
+                        <span v-if="person.lastHeard" class="text-xs fg-2">{{ t('ai.person.lastHeard', { when: when(person.lastHeard) }) }}</span>
                         <span v-if="person.grant" class="badge theme-success">{{ grantLabel(person) }}</span>
                         <div class="ms-auto d-inline-flex flex-wrap gap-2">
-                            <template v-if="!person.deletedAt">
-                                <select class="form-control form-control-sm w-auto" :value="person.grant?.kind ?? ''" :aria-label="t('ai.person.grant')" @change="setGrant(person, $event)">
-                                    <option value="">{{ t('ai.person.grantNone') }}</option>
-                                    <option value="once">{{ t('ai.person.grantOnce') }}</option>
-                                    <option value="always">{{ t('ai.person.grantAlways') }}</option>
-                                </select>
-                                <button type="button" class="btn-outline theme-secondary btn-sm" @click="rename(person)">
-                                    <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('ai.person.rename') }}
-                                </button>
-                                <button type="button" class="btn-outline theme-danger btn-sm" @click="setPersonRemoved(person, true)">
-                                    <i class="fa-solid fa-trash me-1" aria-hidden="true"></i>{{ t('ai.person.delete') }}
-                                </button>
-                            </template>
-                            <button v-else type="button" class="btn-outline theme-primary btn-sm" @click="setPersonRemoved(person, false)">
-                                <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('ai.person.restore') }}
+                            <select
+                                v-if="person.named"
+                                class="form-control form-control-sm w-auto"
+                                :value="person.grant?.kind ?? ''"
+                                :aria-label="t('ai.person.grant')"
+                                @change="setGrant(person, $event)"
+                            >
+                                <option value="">{{ t('ai.person.grantNone') }}</option>
+                                <option value="once">{{ t('ai.person.grantOnce') }}</option>
+                                <option value="always">{{ t('ai.person.grantAlways') }}</option>
+                            </select>
+                            <button type="button" :class="person.named ? 'btn-outline theme-secondary btn-sm' : 'btn-solid theme-primary btn-sm'" @click="rename(person)">
+                                <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ person.named ? t('ai.person.rename') : t('ai.person.nameOne') }}
+                            </button>
+                            <select class="form-control form-control-sm w-auto" value="" :aria-label="t('ai.person.mergeInto')" @change="mergeInto(person, $event)">
+                                <option value="">{{ t('ai.person.mergeInto') }}</option>
+                                <option value="owner">{{ t('ai.person.mergeYou') }}</option>
+                                <option v-for="other in targets(person)" :key="other._id" :value="String(other._id)">{{ other.name }}</option>
+                            </select>
+                            <button type="button" class="btn-outline theme-secondary btn-sm" @click="setIgnored(person, true)">
+                                <i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('ai.person.ignore') }}
+                            </button>
+                            <button type="button" class="btn-outline theme-danger btn-sm" @click="setPersonRemoved(person, true)">
+                                <i class="fa-solid fa-trash me-1" aria-hidden="true"></i>{{ t('ai.person.delete') }}
                             </button>
                         </div>
                     </div>
@@ -287,6 +355,32 @@ const added = (clip: VoiceClip) => new Date(clip.createdAt).toLocaleDateString(u
                         </button>
                     </form>
                 </template>
+            </div>
+        </section>
+
+        <section v-if="hidden.length" class="card mb-3" aria-labelledby="person-hidden">
+            <div class="card-header">
+                <h2 id="person-hidden" class="text-md fw-semibold mb-0">{{ t('ai.person.hidden') }}</h2>
+            </div>
+            <div class="card-body">
+                <details>
+                    <summary class="text-sm fg-2">{{ t('ai.person.hiddenSummary', { count: hidden.length }) }}</summary>
+                    <ul class="list-unstyled mb-0 mt-2">
+                        <li v-for="person in hidden" :key="person._id" class="d-flex flex-wrap align-items-center gap-2 text-sm py-1 border-bottom">
+                            <span class="fw-semibold" :class="{ 'text-decoration-line-through': person.deletedAt }">{{ person.name }}</span>
+                            <span class="text-xs fg-2 flex-grow-1">{{ apart(person) }}</span>
+                            <button v-if="person.deletedAt" type="button" class="btn-outline theme-primary btn-sm" @click="setPersonRemoved(person, false)">
+                                <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('ai.person.restore') }}
+                            </button>
+                            <button v-else-if="person.mergedInto !== null" type="button" class="btn-outline theme-primary btn-sm" @click="unmerge(person)">
+                                <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('ai.person.unmerge') }}
+                            </button>
+                            <button v-else type="button" class="btn-outline theme-primary btn-sm" @click="setIgnored(person, false)">
+                                <i class="fa-solid fa-eye me-1" aria-hidden="true"></i>{{ t('ai.person.unignore') }}
+                            </button>
+                        </li>
+                    </ul>
+                </details>
             </div>
         </section>
 

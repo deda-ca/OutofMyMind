@@ -54,6 +54,7 @@ import {
     type MemoryListView,
     type PeopleView,
     type NamePhrases,
+    type MergeTarget,
     type PersonUpdate,
     type TrainClip,
     type TrainResult,
@@ -591,8 +592,10 @@ export default class ApiClient {
         restoreClip: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/clip/${id}/restore`),
         /** Names the voice in phrases heard (their recordings): a new person, or one known by that name. `409 api.person.noModel`. */
         name: (input: NamePhrases): Promise<SuccessResponse & { _id: Id; kept: number }> => this.fetch('POST', '/ai/person', input),
-        /** Renames a person, or gives or ends their grant. `404 api.person.notFound`, `409 api.person.nameTaken`. */
+        /** Renames a person, gives or ends their grant, or ignores them. `404 api.person.notFound`, `409 api.person.nameTaken` (`params.other`: who has the name). */
         update: (id: Id, input: PersonUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/ai/person/${id}`, input),
+        /** Merges a person into the owner or another person; null unmerges them. `404 api.person.notFound`, `409 api.person.mergeSelf`. */
+        merge: (id: Id, into: MergeTarget | null): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/${id}/merge`, { into }),
         /** Deletes a person: hidden, not matched against, their grant ended; restorable. */
         remove: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/person/${id}`),
         /** A deleted person back. `409 api.person.nameTaken`. */

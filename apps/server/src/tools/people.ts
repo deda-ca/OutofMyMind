@@ -1,18 +1,20 @@
 import z from 'zod';
 
 import { AppError } from '../utility/index.ts';
-import { GRANT_KINDS, PERSON_NAME_MAX, type HeardPhrase, type Id, type Person, type PersonUpdate } from '../types/index.ts';
+import { GRANT_KINDS, PERSON_NAME_MAX, type HeardPhrase, type Id, type NameRecentResult, type Person, type PersonUpdate } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 
 /** What the People tools need: the person model's methods. */
 export interface PeopleBackend {
-    /** Names the latest voice heard that matched nobody (and the same voice's other phrases then). Null: none was heard. */
-    nameRecent(name: string): Promise<{ person: Person; phrases: string[] } | null>;
+    /** Names the latest voice heard other than the owner's: a numbered speaker, or a voice that matched nobody. Null: none was heard. */
+    nameRecent(name: string): Promise<NameRecentResult | null>;
     /** A person by name; `404 api.person.notFound`. */
     named(name: string): Promise<Person>;
     people(): Promise<(Person & { clips: number; lastHeard: Date | null })[]>;
     heardLately(ms: number): Promise<HeardPhrase[]>;
     update(id: Id, input: PersonUpdate, by: 'jarvis'): Promise<Person>;
+    /** Merges a person into another (never into the owner, by voice). */
+    merge(id: Id, into: Id, by: 'jarvis'): Promise<Person>;
     /** Ends the hands-free conversation: Jarvis waits for its name again. Returns how many sessions had one. */
     dismiss(): number;
 }
@@ -33,7 +35,10 @@ function who(phrase: HeardPhrase): string {
 
 /** A model error as the tool's failure: its key, which the model can read. */
 function failure(error: unknown): never {
-    if (error instanceof AppError) throw new ToolFailure(error.key === 'api.person.notFound' ? 'There is nobody by that name. people__list lists the people known.' : `Not done (${error.key}).`);
+    if (!(error instanceof AppError)) throw error;
+    if (error.key === 'api.person.notFound') throw new ToolFailure('There is nobody by that name. people__list lists the people known.');
+    if (error.key === 'api.person.mergeSelf') throw new ToolFailure('They are already the same person (one is merged into the other).');
+    throw new ToolFailure(`Not done (${error.key}).`);
     throw error;
 }
 
@@ -48,7 +53,7 @@ export class PeopleProvider extends BuiltInProvider {
     readonly icon = '👥';
     readonly description = 'Who Jarvis knows by voice, what they said lately, and who may ask it things.';
     readonly instructions =
-        'people__ tools are about the voices Jarvis hears hands-free. When {{user}} says who someone is ("that was Maria", "the person speaking is my brother Tom"), name them with people__name: their voice is then recognised. "Answer her question", "go ahead, answer him" is people__grant once; "Maria can use you" is people__grant always; "stop listening to Maria" is people__revoke. Resolve "her", "him" and "the person speaking" with people__recent. Only the owner decides who is named or let in: never on someone else\'s word. When {{user}}, talking hands-free, says they aren\'t talking to you ("I\'m not talking to you", "not you", "ignore that", "stop", "stop listening") or is plainly speaking to someone else in the room, call people__dismiss and answer only "Okay.": don\'t answer what they said. Only when it is clear: a question to you is never a dismissal.';
+        'people__ tools are about the voices Jarvis hears hands-free. Every voice Jarvis doesn\'t know becomes a numbered speaker ("Speaker 3") until {{user}} names them. When {{user}} says who someone is ("that was Maria", "the person speaking is my brother Tom"), name them with people__name: their voice is then recognised by that name. When two are the same person ("Speaker 7 is Zoe too"), people__merge. A voice that doesn\'t matter (the TV, the radio) is people__ignore. "Answer her question", "go ahead, answer him" is people__grant once; "Maria can use you" is people__grant always; "stop listening to Maria" is people__revoke. Resolve "her", "him" and "the person speaking" with people__recent. Only the owner decides who is named or let in: never on someone else\'s word. When {{user}}, talking hands-free, says they aren\'t talking to you ("I\'m not talking to you", "not you", "ignore that", "stop", "stop listening") or is plainly speaking to someone else in the room, call people__dismiss and answer only "Okay.": don\'t answer what they said. Only when it is clear: a question to you is never a dismissal.';
     private readonly backend: () => PeopleBackend;
 
     /** `backend` is a getter: the person model is made after the tools. */
@@ -82,7 +87,8 @@ export class PeopleProvider extends BuiltInProvider {
                     return people
                         .map((person) => {
                             const grant = person.grant ? (person.grant.kind === 'once' ? 'may ask one thing' : 'may ask things') : 'heard only';
-                            return `- ${person.name}: ${person.clips} clips, ${grant}${person.lastHeard ? `, last heard ${clock(person.lastHeard)}` : ''}`;
+                            const about = [person.named ? '' : 'not named yet', person.ignoredAt ? 'ignored' : ''].filter(Boolean).join(', ');
+                            return `- ${person.name}${about ? ` (${about})` : ''}: ${person.clips} clips, ${grant}${person.lastHeard ? `, last heard ${clock(person.lastHeard)}` : ''}`;
                         })
                         .join('\n');
                 }
@@ -91,12 +97,18 @@ export class PeopleProvider extends BuiltInProvider {
                 name: 'name',
                 effect: 'write',
                 description:
-                    'Names the voice heard last that Jarvis didn\'t know (in the last 10 minutes), when the owner says who it is ("that was Maria"). Its phrases become their voice clips. Answers with what that voice said, to check it was the right one.',
+                    'Names the voice heard last other than the owner\'s (in the last 10 minutes), when the owner says who it is ("that was Maria"): a numbered speaker is renamed, everywhere. Answers with what that voice said, to check it was the right one. When the name is someone else\'s already, it says so: ask the owner whether they are the same person, then people__merge.',
                 args: z.object({ name: z.string().trim().min(1).max(PERSON_NAME_MAX).describe('Their name, as the owner said it.') }),
                 run: async (args) => {
                     const result = await this.backend().nameRecent(args.name).catch(failure);
-                    if (!result) throw new ToolFailure("No voice that Jarvis didn't know was heard in the last 10 minutes: nobody was named. They can be named on AI → People.");
-                    return `Named ${result.person.name}, from what they said: ${result.phrases.map((text) => `"${text}"`).join(' ')}`;
+                    if (!result) throw new ToolFailure('Nobody other than the owner was heard in the last 10 minutes: nobody was named. They can be named on AI → People.');
+                    const said = (phrases: string[]) => phrases.map((text) => `"${text}"`).join(' ');
+                    if (result.done === 'taken')
+                        throw new ToolFailure(
+                            `${result.other.name} is someone else already, and the voice heard last is ${result.speaker.name}. Ask the owner whether they are the same person; if so, people__merge ${result.speaker.name} into ${result.other.name}.`
+                        );
+                    if (result.done === 'known') return `The voice heard last is already named ${result.person.name}, from what they said: ${said(result.phrases)}. Nothing changed.`;
+                    return `Named ${result.person.name}, from what they said: ${said(result.phrases)}`;
                 }
             }),
             defineTool({
@@ -121,6 +133,34 @@ export class PeopleProvider extends BuiltInProvider {
                     const ended = this.backend().dismiss();
                     if (!ended) return 'No hands-free conversation was going on: nothing to end. Answer only "Okay."';
                     return 'The conversation is over: Jarvis waits for its name again. Answer only "Okay.", and nothing about what was said.';
+                }
+            }),
+            defineTool({
+                name: 'merge',
+                effect: 'write',
+                description:
+                    'Merges two people who are the same person ("Speaker 7 is Zoe too"): the first is shown as the second from then on, everywhere, and their voice clips count for them. Can be undone on AI → People.',
+                args: z.object({
+                    name: z.string().trim().min(1).max(PERSON_NAME_MAX).describe('The one merged away (often a numbered speaker, "Speaker 7").'),
+                    into: z.string().trim().min(1).max(PERSON_NAME_MAX).describe('The one kept.')
+                }),
+                run: async (args) => {
+                    const person = await this.backend().named(args.name).catch(failure);
+                    const into = await this.backend().named(args.into).catch(failure);
+                    await this.backend().merge(person._id, into._id, 'jarvis').catch(failure);
+                    return `${person.name} is ${into.name} now.`;
+                }
+            }),
+            defineTool({
+                name: 'ignore',
+                effect: 'write',
+                description:
+                    "Ignores a voice that doesn't matter (the TV, the radio, a stranger): still recognised, so it isn't made a new speaker again, but hidden and not given to you. Can be undone on AI → People.",
+                args: z.object({ name: z.string().trim().min(1).max(PERSON_NAME_MAX) }),
+                run: async (args) => {
+                    const person = await this.backend().named(args.name).catch(failure);
+                    await this.backend().update(person._id, { ignored: true }, 'jarvis').catch(failure);
+                    return `${person.name} is ignored now.`;
                 }
             }),
             defineTool({

@@ -6,7 +6,7 @@ import { AppError, StatusCode, generateId, type Logger } from '../utility/index.
 import { parseWav, wavHeader, type PcmAudio } from '../utility/speech.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
 import { Voiceprints, VOICEPRINT_RATE, cosine, toVoiceprintRate } from '../utility/voiceprint.ts';
-import type { HeardPhrase, Id, NamePhrases, PeopleView, Person, PersonUpdate, SpeakerTag, TrainClip, TrainResult, VoiceClip } from '../types/index.ts';
+import type { HeardPhrase, Id, MergeTarget, NamePhrases, NameRecentResult, PeopleView, Person, PersonUpdate, SpeakerTag, TrainClip, TrainResult, VoiceClip } from '../types/index.ts';
 
 /** What the person model needs from the voice model: Jarvis's speech, with the voice and model chosen now. */
 export interface PersonVoice {
@@ -64,6 +64,20 @@ const RECENT_MS = 3 * 24 * 3600_000;
 const RECENT_MAX = 500;
 /** "That was Maria" names the voice heard within this long. */
 export const NAME_RECENT_MS = 10 * 60_000;
+/** A voice becomes a new speaker only this far below the threshold for everyone (docs/scribe.md, Speakers): between the two, nobody is made. */
+const NEW_SPEAKER_MARGIN = 0.1;
+/** How many merges are followed to find who a person is now (a guard: merges don't make loops). */
+const MERGE_DEPTH = 20;
+
+/** A new person, named or numbered: nobody merged, ignored or let in. */
+function blank(name: string, now: Date, by: PersonBy): Omit<Person, '_id'> {
+    return { name, number: null, named: true, mergedInto: null, ignoredAt: null, grant: null, createdAt: now, deletedAt: null, history: [{ at: now, action: 'created', name, by }] };
+}
+
+/** A person as a phrase's tag carries them. */
+function tagged(person: Person): NonNullable<SpeakerTag['person']> {
+    return { _id: person._id, name: person.name, granted: person.grant !== null, ignored: person.ignoredAt !== null };
+}
 
 /** A phrase heard, kept in mind. */
 interface Heard {
@@ -101,6 +115,10 @@ export class PersonModel {
     private learning: Promise<void> | null = null;
     /** The phrases heard lately, oldest first. */
     private recent: Heard[] = [];
+    /** Each person's merge and whether they are deleted, kept in step with db.json, to know whose clips count for whom. */
+    private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean }>();
+    /** The voiceprint of the last phrase identified, kept beside its recording once it is kept (for Find matches). */
+    private lastPrint: { recording: Id; print: Float32Array } | null = null;
 
     constructor(ctx: PersonContext) {
         this.logger = ctx.logger;
@@ -140,6 +158,7 @@ export class PersonModel {
             const print = await this.readPrint(clip._id);
             if (print) this.library(clip.person).set(clip._id, print);
         }
+        await this.refresh();
         await this.loadRecent();
         this.logger.debug({ owner: this.libraries.get('owner')?.size ?? 0, people: people.size, recent: this.recent.length }, 'Person model started.');
     }
@@ -156,7 +175,7 @@ export class PersonModel {
             clips: clips.filter((clip) => clip.person === 'owner'),
             people: people
                 .sort((a, b) => Number(a.deletedAt !== null) - Number(b.deletedAt !== null) || a.name.localeCompare(b.name))
-                .map((person) => ({ ...person, clips: clips.filter((clip) => clip.person === person._id) })),
+                .map((person) => ({ ...person, clips: clips.filter((clip) => clip.person === person._id), lastHeard: this.lastHeard(person._id) })),
             unknown: [...this.recent]
                 .reverse()
                 .filter((item) => item.who === 'other' && !named.has(item.recording))
@@ -193,8 +212,9 @@ export class PersonModel {
         let person = await this.byName(input.name);
         if (!person) {
             const now = new Date();
-            person = { _id: generateId(), name: input.name, grant: null, createdAt: now, deletedAt: null, history: [{ at: now, action: 'created', name: input.name, by }] };
+            person = { ...blank(input.name, now, by), _id: generateId() };
             await this.db.ai.person.insertOne(person);
+            await this.refresh();
         }
         let kept = 0;
         for (const recording of input.recordings) {
@@ -215,42 +235,104 @@ export class PersonModel {
     }
 
     /**
-     * "That was Maria" (`people__name`): the latest phrase heard in a voice not known, within the last minutes, and the
-     * others in the same voice then, named. Null when no such voice was heard.
+     * "That was Maria" (`people__name`): the latest phrase heard, within the last minutes, that wasn't the owner's or Jarvis's.
+     * A numbered speaker is renamed (unless the name is someone else's: then they are the same person, and the owner is asked
+     * to merge them). A voice that matched nobody is named, with the others in the same voice then. Null when nobody was heard.
      */
-    public async nameRecent(name: string): Promise<{ person: Person; phrases: string[] } | null> {
+    public async nameRecent(name: string): Promise<NameRecentResult | null> {
         const prints = await this.prints();
         if (!prints) throw new AppError(StatusCode.Conflict, 'api.person.noModel');
         const now = Date.now();
-        const unknown = this.recent.filter((item) => item.who === 'other' && now - item.at.getTime() < NAME_RECENT_MS).reverse();
-        const latest = unknown[0];
+        const lately = this.recent.filter((item) => (item.who === 'other' || item.who === 'person') && now - item.at.getTime() < NAME_RECENT_MS).reverse();
+        const latest = lately[0];
         if (!latest) return null;
-        const first = await prints.of((await this.speechOf(await this.recording(latest.recording))).speech);
-        const same: Heard[] = [latest];
+        if (latest.who === 'person' && latest.person !== null) {
+            const root = this.root(latest.person);
+            const person = typeof root === 'number' ? await this.db.ai.person.findOne(root) : null;
+            if (person && !person.deletedAt) {
+                const phrases = lately.filter((item) => item.person !== null && this.root(item.person) === root).map((item) => item.text);
+                if (person.named) return { done: 'known', person, phrases };
+                const other = await this.byName(name);
+                if (other && other._id !== person._id) return { done: 'taken', speaker: person, other };
+                return { done: 'named', person: await this.update(person._id, { name }, 'jarvis'), phrases };
+            }
+        }
+        const unknown = lately.filter((item) => item.who === 'other');
+        const first = unknown[0];
+        if (!first) return null;
+        const firstPrint = await prints.of((await this.speechOf(await this.recording(first.recording))).speech);
+        const same: Heard[] = [first];
         for (const item of unknown.slice(1)) {
-            if (same.length >= 5 || !first) break;
+            if (same.length >= 5 || !firstPrint) break;
             const print = await prints.of((await this.speechOf(await this.recording(item.recording))).speech);
-            if (print && cosine(first, print) >= this.threshold()) same.push(item);
+            if (print && cosine(firstPrint, print) >= this.threshold()) same.push(item);
         }
         const { person } = await this.name({ name, recordings: same.map((item) => item.recording) }, 'jarvis');
-        return { person, phrases: same.map((item) => item.text) };
+        return { done: 'named', person, phrases: same.map((item) => item.text) };
     }
 
-    /** Renames a person, or gives or ends their grant. `404 notFound`, `409 nameTaken`. */
+    /**
+     * Renames a person (a numbered speaker is then named), gives or ends their grant, or ignores them (their grant ends) or
+     * stops. `404 notFound`; `409 nameTaken` when someone else has the name (`other`: their id, to offer a merge).
+     */
     public async update(id: Id, input: PersonUpdate, by: PersonBy): Promise<Person> {
         const person = await this.require(id);
         const now = new Date();
-        if (input.name !== undefined && input.name !== person.name) {
+        if (input.name !== undefined && (input.name !== person.name || !person.named)) {
             const other = await this.byName(input.name);
-            if (other && other._id !== id) throw new AppError(StatusCode.Conflict, 'api.person.nameTaken', { params: { name: input.name } });
+            if (other && other._id !== id) throw new AppError(StatusCode.Conflict, 'api.person.nameTaken', { params: { name: input.name, other: other._id } });
             person.name = input.name;
+            person.named = true;
             person.history.push({ at: now, action: 'renamed', name: input.name, by });
+        }
+        if (input.ignored !== undefined && input.ignored !== (person.ignoredAt !== null)) {
+            person.ignoredAt = input.ignored ? now : null;
+            person.history.push({ at: now, action: input.ignored ? 'ignored' : 'unignored', name: person.name, by });
+            if (input.ignored && person.grant && input.grant === undefined) input = { ...input, grant: null };
         }
         if (input.grant !== undefined && (input.grant ?? null) !== (person.grant?.kind ?? null)) {
             person.grant = input.grant === null ? null : { kind: input.grant, at: now };
             person.history.push({ at: now, action: input.grant === null ? 'revoked' : 'granted', name: person.name, grant: input.grant, by });
         }
         await this.db.ai.person.replaceOne(person);
+        this.onChange();
+        return person;
+    }
+
+    /**
+     * Merges a person into the owner or another person (the same voice, split in two): their clips count for them, and they
+     * show as them; their grant ends. Null unmerges them. Into the owner only on the screen, since the owner's clips decide
+     * who gives commands. `404 notFound`; `409 mergeSelf` (into themselves, or someone merged into them), `mergeOwner`.
+     */
+    public async merge(id: Id, into: MergeTarget | null, by: PersonBy): Promise<Person> {
+        const person = await this.require(id);
+        if (person.deletedAt) throw new AppError(StatusCode.NotFound, 'api.person.notFound');
+        const now = new Date();
+        if (into === null) {
+            if (person.mergedInto === null) return person;
+            person.mergedInto = null;
+            person.history.push({ at: now, action: 'unmerged', name: person.name, by });
+        } else {
+            if (into === 'owner' && by !== 'user') throw new AppError(StatusCode.Conflict, 'api.person.mergeOwner');
+            let intoName = 'owner';
+            if (into !== 'owner') {
+                const target = await this.db.ai.person.findOne(into);
+                if (!target || target.deletedAt) throw new AppError(StatusCode.NotFound, 'api.person.notFound');
+                intoName = target.name;
+            }
+            const root = into === 'owner' ? 'owner' : this.root(into);
+            if (into === id || root === id || root === null) throw new AppError(StatusCode.Conflict, 'api.person.mergeSelf');
+            if (person.mergedInto === into) return person;
+            person.mergedInto = into;
+            person.history.push({ at: now, action: 'merged', name: person.name, into: intoName, by });
+            if (person.grant) {
+                person.grant = null;
+                person.history.push({ at: now, action: 'revoked', name: person.name, grant: null, by });
+            }
+        }
+        await this.db.ai.person.replaceOne(person);
+        await this.refresh();
+        this.logger.info({ person: id, into, by }, into === null ? 'A person was unmerged.' : 'A person was merged.');
         this.onChange();
         return person;
     }
@@ -268,6 +350,7 @@ export class PersonModel {
         }
         await this.db.ai.person.replaceOne(person);
         this.libraries.delete(id);
+        await this.refresh();
         this.onChange();
     }
 
@@ -280,6 +363,7 @@ export class PersonModel {
         person.deletedAt = null;
         person.history.push({ at: new Date(), action: 'restored', name: person.name, by });
         await this.db.ai.person.replaceOne(person);
+        await this.refresh();
         for (const clip of await this.db.ai.voiceClip.findAll()) {
             if (clip.person !== id || clip.deletedAt) continue;
             const print = await this.readPrint(clip._id);
@@ -295,15 +379,15 @@ export class PersonModel {
         return person;
     }
 
-    /** The people not deleted, with their grants, for `people__list`. */
+    /** The people not deleted nor merged, with their grants, for `people__list`. */
     public async people(): Promise<(Person & { clips: number; lastHeard: Date | null })[]> {
         const clips = (await this.db.ai.voiceClip.findAll()).filter((clip) => !clip.deletedAt);
         return (await this.db.ai.person.findAll())
-            .filter((person) => !person.deletedAt)
+            .filter((person) => !person.deletedAt && person.mergedInto === null)
             .map((person) => ({
                 ...person,
-                clips: clips.filter((clip) => clip.person === person._id).length,
-                lastHeard: [...this.recent].reverse().find((item) => item.person === person._id)?.at ?? null
+                clips: clips.filter((clip) => clip.person !== 'owner' && this.root(clip.person) === person._id).length,
+                lastHeard: this.lastHeard(person._id)
             }));
     }
 
@@ -358,15 +442,18 @@ export class PersonModel {
 
     /**
      * Who said `pcm` (16 kHz mono 16-bit, the phrase's speech): the owner, a person, Jarvis's own voice, someone else, or
-     * unknown (no model, too short, or the owner hasn't trained: then every voice not known counts as the owner's).
+     * unknown (no model, or the owner hasn't trained: then every voice not known counts as the owner's). Given the phrase
+     * (its recording and words, once it has ended), a voice clearly new, with enough speech, becomes a new numbered speaker
+     * (docs/scribe.md, Speakers); one close to someone but not enough stays `other` ("not sure"), and makes nobody.
      */
-    public async identify(pcm: Int16Array, speechMs: number): Promise<SpeakerTag> {
+    public async identify(pcm: Int16Array, speechMs: number, phrase?: { recording: Id; text: string }): Promise<SpeakerTag> {
         const short = speechMs < SHORT_SPEECH_MS;
         const none: SpeakerTag = { who: 'unknown', person: null, owner: null, match: null, jarvis: null, short };
         const prints = await this.prints();
         if (!prints) return none;
         const print = await prints.of(pcm);
         if (!print) return none;
+        if (phrase) this.lastPrint = { recording: phrase.recording, print };
         const jarvisPrint = await this.jarvisPrint().catch(() => null);
         const owner = this.score('owner', print);
         const best = this.bestPerson(print);
@@ -379,17 +466,33 @@ export class PersonModel {
         if (owner !== null && owner >= threshold && owner >= (best?.score ?? -1)) return { ...tag, who: 'owner' };
         if (best && best.score >= threshold) {
             const person = await this.db.ai.person.findOne(best.id);
-            if (person && !person.deletedAt) return { ...tag, who: 'person', person: { _id: person._id, name: person.name, granted: person.grant !== null } };
+            if (person && !person.deletedAt) return { ...tag, who: 'person', person: tagged(person) };
         }
         // A voice not known is someone else's only once the owner has trained: until then, it counts as theirs.
-        return { ...tag, who: owner === null ? 'unknown' : 'other' };
+        if (owner === null) return { ...tag, who: 'unknown' };
+        const clearlyNew = Math.max(top, jarvis ?? -1) < threshold - NEW_SPEAKER_MARGIN;
+        // Not while Jarvis's own voice is being learned: its echo would become a speaker.
+        if (phrase && clearlyNew && speechMs >= LEARN_SPEECH_MS && (jarvisPrint !== null || this.learning === null)) {
+            const person = await this.newSpeaker(pcm, speechMs, print, phrase);
+            // `match` null: nothing to compare it with yet (and the phrase isn't learned from twice).
+            if (person) return { ...tag, who: 'person', match: null, person: tagged(person) };
+        }
+        return { ...tag, who: 'other' };
     }
 
     /**
-     * A phrase was heard and kept (its recording): kept in mind for naming and `people__recent`; and, when it clearly is a
-     * person's, with enough speech, added to their clips so their voice keeps being learned (v1's adapting).
+     * A phrase was heard and kept (its recording): its voiceprint kept beside it; kept in mind for naming and
+     * `people__recent`; and, when it clearly is a person's, with enough speech, added to their clips so their voice keeps
+     * being learned (v1's adapting).
      */
     public async heard(recording: Id, text: string, tag: SpeakerTag, speechMs: number, pcm: Int16Array): Promise<void> {
+        if (this.lastPrint?.recording === recording) {
+            const { print } = this.lastPrint;
+            this.lastPrint = null;
+            await fs.writeFile(path.join(this.dictationDir, `${recording}.f32`), Buffer.from(print.buffer, print.byteOffset, print.byteLength)).catch((error: unknown) => {
+                this.logger.warn({ recording, err: error }, 'A phrase’s voiceprint could not be kept.');
+            });
+        }
         this.recent.push({ recording, text, at: new Date(), who: tag.who, person: tag.person?._id ?? null });
         const since = Date.now() - RECENT_MS;
         this.recent = this.recent.filter((item) => item.at.getTime() >= since).slice(-RECENT_MAX);
@@ -414,20 +517,56 @@ export class PersonModel {
         return library;
     }
 
-    /** The mean of the three closest clips of a voice (v1's rule: robust to one odd clip); null when it has none. */
-    private score(who: 'owner' | Id, print: Float32Array): number | null {
-        const library = this.libraries.get(who);
-        if (!library?.size) return null;
-        const scores = [...library.values()].map((clip) => cosine(clip, print)).sort((a, b) => b - a);
-        const top = scores.slice(0, 3);
-        return top.reduce((sum, value) => sum + value, 0) / top.length;
+    /**
+     * Who a person is now: themselves, or whom they were merged into (followed), the owner or a person; null when that is a
+     * deleted person (their voice isn't matched).
+     */
+    private root(id: Id): MergeTarget | null {
+        let at: MergeTarget = id;
+        for (let depth = 0; depth < MERGE_DEPTH && at !== 'owner'; depth++) {
+            const state = this.state.get(at);
+            if (!state || state.deleted) return null;
+            if (state.mergedInto === null) return at;
+            at = state.mergedInto;
+        }
+        return at === 'owner' ? 'owner' : null;
     }
 
-    /** The person whose clips are closest. */
+    /** People's merges and deletions, read again from db.json after a change. */
+    private async refresh(): Promise<void> {
+        this.state = new Map((await this.db.ai.person.findAll()).map((person) => [person._id, { mergedInto: person.mergedInto, deleted: person.deletedAt !== null }]));
+    }
+
+    /** The libraries of a voice: its own clips, and those of each person merged into it (each kept apart: a voice of its own). */
+    private voices(who: 'owner' | Id): Map<Id, Float32Array>[] {
+        const found: Map<Id, Float32Array>[] = [];
+        for (const [key, library] of this.libraries) if (library.size && (key === who || (key !== 'owner' && this.root(key) === who))) found.push(library);
+        return found;
+    }
+
+    /**
+     * How close a voice is: the mean of the three closest clips of a library (v1's rule: robust to one odd clip), the best of
+     * its libraries (a person merged into it keeps their own); null when it has no clips.
+     */
+    private score(who: 'owner' | Id, print: Float32Array): number | null {
+        let best: number | null = null;
+        for (const library of this.voices(who)) {
+            const top = [...library.values()]
+                .map((clip) => cosine(clip, print))
+                .sort((a, b) => b - a)
+                .slice(0, 3);
+            const score = top.reduce((sum, value) => sum + value, 0) / top.length;
+            if (best === null || score > best) best = score;
+        }
+        return best;
+    }
+
+    /** The person (not merged into anyone) whose clips are closest. */
     private bestPerson(print: Float32Array): { id: Id; score: number } | null {
         let best: { id: Id; score: number } | null = null;
-        for (const who of this.libraries.keys()) {
-            if (who === 'owner') continue;
+        const roots = new Set([...this.libraries.keys()].map((key) => (key === 'owner' ? null : this.root(key))));
+        for (const who of roots) {
+            if (who === null || who === 'owner') continue;
             const score = this.score(who, print);
             if (score !== null && (!best || score > best.score)) best = { id: who, score };
         }
@@ -469,11 +608,44 @@ export class PersonModel {
 
     private async byName(name: string): Promise<Person | null> {
         const wanted = name.trim().toLowerCase();
-        return (await this.db.ai.person.findAll()).find((person) => !person.deletedAt && person.name.toLowerCase() === wanted) ?? null;
+        return (await this.db.ai.person.findAll()).find((person) => !person.deletedAt && person.mergedInto === null && person.name.toLowerCase() === wanted) ?? null;
     }
 
+    /** A phrase heard, with the name of who said it now (whom they were merged into, if they were). */
     private phrase(item: Heard, people: Person[]): HeardPhrase {
-        return { recording: item.recording, text: item.text, at: item.at, who: item.who, name: item.person === null ? null : (people.find((person) => person._id === item.person)?.name ?? null) };
+        const root = item.person === null ? null : this.root(item.person);
+        if (root === 'owner') return { recording: item.recording, text: item.text, at: item.at, who: 'owner', name: null };
+        const person = root === null ? undefined : people.find((candidate) => candidate._id === root);
+        return { recording: item.recording, text: item.text, at: item.at, who: item.who, name: person?.name ?? null };
+    }
+
+    /** When a person's voice (or one merged into them) was last heard, in the phrases kept in mind. */
+    private lastHeard(id: Id): Date | null {
+        for (let index = this.recent.length - 1; index >= 0; index--) {
+            const item = this.recent[index]!;
+            if (item.person !== null && (item.person === id || this.root(item.person) === id)) return item.at;
+        }
+        return null;
+    }
+
+    /** A voice heard that matched nobody: a new person, "Speaker N" (a number never given before), with the phrase as their first clip. */
+    private async newSpeaker(pcm: Int16Array, speechMs: number, print: Float32Array, phrase: { recording: Id; text: string }): Promise<Person | null> {
+        const prints = await this.prints();
+        const clip = pcm.slice(0, CLIP_MAX_SECONDS * VOICEPRINT_RATE);
+        const clipPrint = clip.length === pcm.length ? print : await prints?.of(clip);
+        if (!clipPrint) return null;
+        const people = await this.db.ai.person.findAll();
+        const taken = new Set(people.filter((person) => !person.deletedAt).map((person) => person.name.toLowerCase()));
+        let number = people.reduce((max, person) => Math.max(max, person.number ?? 0), 0) + 1;
+        while (taken.has(`speaker ${number}`)) number++;
+        const now = new Date();
+        const person: Person = { ...blank(`Speaker ${number}`, now, 'jarvis'), _id: generateId(), number, named: false };
+        await this.db.ai.person.insertOne(person);
+        await this.refresh();
+        await this.keep(person._id, clip, Math.min(CLIP_MAX_SECONDS, speechMs / 1000), clipPrint, null, { text: phrase.text, device: null, recording: phrase.recording });
+        this.logger.info({ person: person._id, number }, 'A new voice was heard: a new speaker.');
+        this.onChange();
+        return person;
     }
 
     /** A recording (a dictation, or a hands-free phrase), as 16 kHz mono. `404 dictation.notFound`. */

@@ -1144,19 +1144,38 @@ export interface VoiceClip {
 /** Letting a person ask Jarvis things: once (their next request), or until revoked. */
 export type GrantKind = 'once' | 'always';
 
-/** A person Jarvis knows by voice, other than the owner. Deleted ones keep `deletedAt`; every change is in `history`. */
+/** What changed about a person. */
+export type PersonAction = 'created' | 'renamed' | 'deleted' | 'restored' | 'granted' | 'revoked' | 'used' | 'merged' | 'unmerged' | 'ignored' | 'unignored';
+
+/** Where a person was merged: into the owner, or another person. */
+export type MergeTarget = 'owner' | Id;
+
+/**
+ * A person Jarvis knows by voice, other than the owner (docs/scribe.md, Speakers). A voice that matched nobody becomes one,
+ * numbered ("Speaker 3", `named` false) until named. Deleted ones keep `deletedAt`; every change is in `history`.
+ */
 export interface Person {
     _id: Id;
     name: string;
+    /** Their speaker number, when Jarvis made them from a voice; null when named from the start. */
+    number: number | null;
+    /** Named by the owner; false while "Speaker N". */
+    named: boolean;
+    /** Merged into the owner or another person: shown and matched as them. */
+    mergedInto: MergeTarget | null;
+    /** Ignored: still recognised, but hidden and not given to the model. */
+    ignoredAt: string | null;
     grant: { kind: GrantKind; at: string } | null;
     createdAt: string;
     deletedAt: string | null;
-    history: { at: string; action: 'created' | 'renamed' | 'deleted' | 'restored' | 'granted' | 'revoked' | 'used'; name: string; grant?: GrantKind | null; by: 'user' | 'jarvis' }[];
+    history: { at: string; action: PersonAction; name: string; grant?: GrantKind | null; into?: string; by: 'user' | 'jarvis' }[];
 }
 
 /** A person with their clips, as AI → People shows them. */
 export interface PersonView extends Person {
     clips: VoiceClip[];
+    /** When their voice was last heard, in the last three days. */
+    lastHeard: string | null;
 }
 
 /** A phrase heard lately: its recording (a dictation id, to play and to name it), words, when, and who. */
@@ -1174,10 +1193,11 @@ export interface NamePhrases {
     recordings: Id[];
 }
 
-/** Changing a person: their name, or their grant (null ends it). */
+/** Changing a person: their name, their grant (null ends it), or ignoring them. */
 export interface PersonUpdate {
     name?: string;
     grant?: GrantKind | null;
+    ignored?: boolean;
 }
 
 /** A training recording: the dictation of a sentence read aloud. */
@@ -1212,7 +1232,7 @@ export interface PeopleView {
 export interface SpeakerTag {
     who: 'owner' | 'person' | 'jarvis' | 'other' | 'unknown';
     /** The person, when it is one: may they make requests now. */
-    person: { _id: Id; name: string; granted: boolean } | null;
+    person: { _id: Id; name: string; granted: boolean; ignored: boolean } | null;
     /** How close to the closest person's clips; null when there are none. */
     match: number | null;
     /** How close to the owner's clips; null when there are none or no voiceprint. */
