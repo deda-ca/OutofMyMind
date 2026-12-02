@@ -10,10 +10,12 @@ import { Dictation } from '../components/dictation.ts';
 import { useModalHost } from '../components/modal-host.ts';
 import type { ReadSource } from '../components/read-aloud.ts';
 import { LIVE, ensureConversation, openConversation, setSpeak, useConversations } from '../conversations.ts';
+import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
 import { currentScreen, screenLine } from '../screen.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
+import HandsFreeButton from './HandsFreeButton.vue';
 import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
 
 /**
@@ -29,6 +31,11 @@ const state = store.state;
 const { reader, voice } = useSpeech();
 const route = useRoute();
 const router = useRouter();
+// Hands-free (docs/hands-free.md): what it hears shows here, and its requests are sent as the bubble sends.
+const handsFree = useHandsFree();
+const handsFreeOn = computed(() => handsFree.status.value === 'listening' || handsFree.status.value === 'waiting');
+/** A tap while hands-free listens: the next phrase is for Jarvis, without its name. */
+const forYou = ref(false);
 // Over an open modal dialog the bubble lives inside it, so it can still be used (docs/bubble.md, Over a dialog).
 const { host: modalHost, refresh: refreshModalHost } = useModalHost();
 watch(
@@ -239,6 +246,11 @@ function tap(): void {
     reader.unlock();
     if (listening.value) return sendDraft();
     if (state.sending || speaking.value) return stopJarvis();
+    if (handsFreeOn.value) {
+        handsFree.addressed();
+        forYou.value = true;
+        return;
+    }
     if (!canListen.value) {
         panelOpen.value = true;
         return void nextTick(() => box.value?.focus());
@@ -342,7 +354,23 @@ const title = computed(() => {
     return conversationLabel({ title: conversation.title, preview: summary?.preview ?? '' }).text || t('assistant.conversation.untitled');
 });
 const conversationRoute = computed(() => (state.conversation ? { name: 'assistant-conversation', params: { id: state.conversation._id } } : { name: 'assistant-conversation' }));
-const errors = computed(() => [state.error, state.replyError, state.speechError, micError.value].filter(Boolean));
+const errors = computed(() => [state.error, state.replyError, state.speechError, micError.value, handsFree.error.value].filter(Boolean));
+
+/** Under the messages while hands-free is on: what is being heard, or what Jarvis is listening for. */
+const handsFreeLine = computed(() => {
+    if (!handsFreeOn.value) return '';
+    if (handsFree.status.value === 'waiting') return t('ui.handsFree.waiting');
+    if (handsFree.hearing.value) return handsFree.hearing.value;
+    if (handsFree.speech.value) return t('ui.handsFree.hearing');
+    if (forYou.value) return t('ui.bubble.forYou');
+    if (handsFree.state.value === 'conversation') return handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation');
+    return t('ui.handsFree.idle');
+});
+// The tap's "for you" lasts until something is heard.
+watch(
+    () => handsFree.heard.value,
+    () => (forYou.value = false)
+);
 
 async function togglePanel(): Promise<void> {
     if (panelOpen.value) return closePanel();
@@ -381,6 +409,8 @@ function toggleSpeak(): void {
 /** Beside the bubble while the panel is closed: the reply as it comes. */
 const caption = computed(() => {
     if (panelOpen.value) return '';
+    if (phase.value === 'idle' && handsFree.hearing.value) return handsFree.hearing.value;
+    if (phase.value === 'idle' && forYou.value) return t('ui.bubble.forYou');
     if (phase.value === 'thinking') return t('ui.bubble.thinking');
     if (phase.value === 'writing') return state.streaming.length > 160 ? `…${state.streaming.slice(-160)}` : state.streaming;
     return micError.value || '';
@@ -402,6 +432,9 @@ onMounted(() => {
     window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKeydown);
     void voice.load();
+    // Hands-free's requests are sent from here, the bubble being on every screen; and it is back on if it was.
+    onHandsFree({ request: (text, recordings) => send(text, recordings), newConversation });
+    restoreHandsFree();
 });
 onUnmounted(() => {
     window.removeEventListener('resize', onResize);
@@ -413,7 +446,7 @@ onUnmounted(() => {
 
 <template>
     <Teleport :to="modalHost ?? 'body'" :disabled="!modalHost">
-        <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt }]" :style="bubbleStyle">
+        <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt, 'is-hands-free': handsFreeOn, 'is-hearing': handsFreeOn && handsFree.speech.value }]" :style="bubbleStyle">
             <button
                 type="button"
                 class="bubble-main rounded-circle"
@@ -445,6 +478,7 @@ onUnmounted(() => {
         <aside v-if="panelOpen" class="bubble-panel bg-body border shadow-lg rounded-3 d-flex flex-column" :style="besideStyle" :aria-label="t('ui.bubble.panelLabel')">
             <div class="d-flex align-items-center gap-1 px-2 py-1 border-bottom">
                 <router-link :to="conversationRoute" class="text-sm fw-semibold text-truncate flex-grow-1 min-w-0" :title="t('ui.bubble.openConversation')">{{ title }}</router-link>
+                <HandsFreeButton v-if="canListen || handsFree.status.value !== 'off'" />
                 <button
                     v-if="canSpeak"
                     type="button"
@@ -471,6 +505,9 @@ onUnmounted(() => {
                 </div>
                 <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
                 <p v-else-if="state.sending" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
+            </div>
+            <div v-if="handsFreeLine" class="px-2 pb-1 text-xs fg-2 text-truncate" role="status" aria-live="polite">
+                <i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeLine }}
             </div>
             <div v-for="error in errors" :key="error" class="alert theme-danger text-xs mx-2 mb-1 py-1 px-2" role="alert">{{ error }}</div>
             <div class="border-top px-2 py-2">
@@ -556,6 +593,15 @@ onUnmounted(() => {
 .is-writing .bubble-main,
 .is-speaking .bubble-main {
     animation: bubble-pulse 2s ease-in-out infinite;
+}
+
+/* Hands-free on: a ring round the bubble; it pulses while someone is talking. */
+.is-hands-free.is-idle .bubble-main {
+    --halo: 0 0 0 3px var(--bs-primary-border), 0 0 14px 2px rgb(0 0 0 / 0.35), 0 0 26px 6px color-mix(in srgb, var(--pulse) 45%, transparent);
+}
+
+.is-hands-free.is-hearing.is-idle .bubble-main {
+    animation: bubble-pulse 0.9s ease-in-out infinite;
 }
 
 @keyframes bubble-pulse {

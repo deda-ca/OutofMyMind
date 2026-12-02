@@ -33,7 +33,7 @@ export interface DictationDeps {
 const FINISH_MS = 5000;
 
 /** The worklet's name. */
-const WORKLET = 'jarvis-pcm16k';
+export const WORKLET = 'jarvis-pcm16k';
 
 /**
  * The AudioWorklet: the microphone's samples (at the context's rate, 44.1 or 48 kHz) to 16 kHz 16-bit, each output sample
@@ -85,13 +85,22 @@ registerProcessor('${WORKLET}', Pcm16k);
 /** The worklet's module, as a URL: made once (an object URL, so nothing is fetched). */
 let workletUrl: string | null = null;
 
+/** The worklet's module URL (hands-free uses it too). */
+export function pcmWorkletUrl(): string {
+    workletUrl ??= URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
+    return workletUrl;
+}
+
+/** How many dictations have the microphone now: hands-free steps aside while one does (docs/hands-free.md). */
+export const dictating = ref(0);
+
 /** A sentence for a server's error message (an i18n key and its values). */
 function serverError(key: string, params: Record<string, string | number>): string {
     return has(key) ? t(key, params) : t('api.error.unknown');
 }
 
 /** A sentence for a microphone that couldn't be opened. */
-function microphoneError(error: unknown): string {
+export function microphoneError(error: unknown): string {
     const name = (error as { name?: string })?.name;
     if (name === 'NotAllowedError' || name === 'SecurityError') return t('assistant.dictation.micDenied');
     if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('assistant.dictation.noMic');
@@ -128,6 +137,7 @@ export class Dictation {
         if (this.state.value !== 'idle') return;
         const run = ++this.run;
         this.state.value = 'starting';
+        dictating.value++;
         this.told = false;
         try {
             this.stream = await (this.deps.microphone?.() ??
@@ -139,8 +149,7 @@ export class Dictation {
         if (run !== this.run) return this.release();
         try {
             this.context = this.deps.audioContext?.() ?? new AudioContext();
-            workletUrl ??= URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
-            await this.context.audioWorklet.addModule(workletUrl);
+            await this.context.audioWorklet.addModule(pcmWorkletUrl());
             if (run !== this.run) return this.release();
             // No outputs: a sink, which the browser runs without it being heard.
             this.node = new AudioWorkletNode(this.context, WORKLET, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
@@ -244,6 +253,7 @@ export class Dictation {
         if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) socket.close(1000);
         this.release();
         this.state.value = 'idle';
+        dictating.value = Math.max(0, dictating.value - 1);
         this.events.ended(error);
     }
 

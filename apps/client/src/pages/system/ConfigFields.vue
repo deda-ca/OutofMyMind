@@ -167,7 +167,7 @@ function inputId(field: ConfigSetting): string {
                         :id="inputId(field)"
                         type="text"
                         class="form-control font-monospace"
-                        :inputmode="field.kind === 'int' ? 'numeric' : undefined"
+                        :inputmode="field.kind === 'int' ? 'numeric' : field.kind === 'number' ? 'decimal' : undefined"
                         :value="toInput(field, valueOf(field))"
                         :placeholder="defaultText(field)"
                         :disabled="disabled"

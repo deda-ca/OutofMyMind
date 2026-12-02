@@ -70,6 +70,8 @@ const LOG_STREAM_BACKLOG = 1024 * 1024;
 const REPLY_KEEPALIVE_MS = 15_000;
 /** The dictation WebSocket's path (docs/dictation.md). */
 const DICTATION_PATH = '/api/v1/assistant/dictation';
+/** The hands-free WebSocket's path (docs/hands-free.md): the same audio and protocol as dictation. */
+const LISTEN_PATH = '/api/v1/assistant/listen';
 /** The headers of a Server-Sent Events answer. */
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' };
 
@@ -249,7 +251,8 @@ export class Routes {
     };
 
     /**
-     * The HTTP server's `upgrade` event: the dictation WebSocket (`GET /api/v1/assistant/dictation`, docs/dictation.md). A
+     * The HTTP server's `upgrade` event: the dictation WebSocket (`GET /api/v1/assistant/dictation`, docs/dictation.md) and the
+     * hands-free one (`GET /api/v1/assistant/listen`, docs/hands-free.md). A
      * browser can't set `Authorization` on a WebSocket, so the access token comes in the protocol list (`bearer.<jwt>`) and
      * is checked as a bearer token is; refused, it is a `401` and no socket. Any other path is a `404`.
      */
@@ -259,13 +262,13 @@ export class Routes {
         };
         socket.on('error', () => socket.destroy());
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/\/+$/, '').toLowerCase();
-        if (path !== DICTATION_PATH) return refuse(404);
+        if (path !== DICTATION_PATH && path !== LISTEN_PATH) return refuse(404);
         const offered = String(request.headers['sec-websocket-protocol'] ?? '')
             .split(',')
             .map((item) => item.trim());
         const token = offered.find((item) => item.startsWith(DICTATION_TOKEN_PREFIX))?.slice(DICTATION_TOKEN_PREFIX.length);
         void this.model.auth.authenticate(token ? `Bearer ${token}` : undefined).then(
-            () => this.sockets.handleUpgrade(request, socket, head, (ws) => this.model.dictation.run(ws)),
+            () => this.sockets.handleUpgrade(request, socket, head, (ws) => (path === LISTEN_PATH ? this.model.listen.run(ws) : this.model.dictation.run(ws))),
             (error: unknown) => {
                 this.logger.debug({ err: error }, 'A dictation socket was refused.');
                 refuse(401);

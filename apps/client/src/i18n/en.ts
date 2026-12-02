@@ -106,6 +106,10 @@ export default {
             stopped: 'Listening stopped: the server is shutting down.',
             notFound: 'That recording no longer exists.'
         },
+        listen: {
+            noVad: 'Hands-free couldn’t start: the voice detection didn’t load ({reason}).',
+            phraseFailed: 'A phrase couldn’t be made out: {reason}'
+        },
         config: {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
             changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
@@ -203,7 +207,21 @@ export default {
             placeholderListening: 'Listening… take your time, then Send',
             micStart: 'Speak into the box',
             micStop: 'Stop listening (what you said stays in the box)',
-            send: 'Send'
+            send: 'Send',
+            forYou: 'Listening for you: say it without “Jarvis”'
+        },
+        handsFree: {
+            turnOn: 'Hands-free: Jarvis listens all the time and answers when you say “Jarvis…”',
+            turnOff: 'Hands-free is on: click to stop listening',
+            starting: 'Hands-free: starting to listen…',
+            waiting: 'Hands-free: click anywhere on the page to start hearing (the browser asks for it)',
+            paused: 'Hands-free waits while the microphone is used for dictation',
+            idle: 'Say “Jarvis…” to talk',
+            conversation: 'Listening: go on, no need to say “Jarvis”',
+            nameOnly: 'Listening only when you say “Jarvis”',
+            hearing: 'Hearing…',
+            yes: 'Yes?',
+            okay: 'Okay.'
         },
         readAloudBar: {
             label: 'Reading aloud',

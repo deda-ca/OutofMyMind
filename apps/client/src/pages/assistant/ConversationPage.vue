@@ -34,6 +34,8 @@ import { errorMessage } from '../../api/errors.ts';
 import type { ShownMessage } from './common/conversation.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
 import ListenButton from '../ai/ListenButton.vue';
+import HandsFreeButton from '../HandsFreeButton.vue';
+import { useHandsFree } from '../../hands-free.ts';
 import ModelButton from '../ai/ModelButton.vue';
 import MicrophoneButton from './MicrophoneButton.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
@@ -80,6 +82,18 @@ function source(key: ReadKey): ReadSource {
 }
 
 // The speaker button: replies are spoken, or not. Remembered in this browser, and the bubble's too.
+// Hands-free (docs/hands-free.md): the same switch as the bubble's; while it is on, the hint says what it hears.
+const handsFree = useHandsFree();
+const handsFreeHint = computed(() => {
+    const status = handsFree.status.value;
+    if (status !== 'listening' && status !== 'waiting') return '';
+    if (status === 'waiting') return t('ui.handsFree.waiting');
+    if (handsFree.hearing.value) return handsFree.hearing.value;
+    if (handsFree.speech.value) return t('ui.handsFree.hearing');
+    if (handsFree.state.value === 'conversation') return handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation');
+    return t('ui.handsFree.idle');
+});
+
 function toggleSpeak(): void {
     setSpeak(!state.speak);
     if (!state.speak) stopReading();
@@ -608,7 +622,8 @@ function onKeydown(event: KeyboardEvent): void {
                     @effort="store.chooseEffort"
                     @temperature="store.chooseTemperature"
                 />
-                <span class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
+                <span v-if="handsFreeHint" class="form-text text-xs my-0 flex-grow-1 text-truncate" role="status" aria-live="polite"><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeHint }}</span>
+                <span v-else class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button
                     v-if="canSpeak"
@@ -621,6 +636,7 @@ function onKeydown(event: KeyboardEvent): void {
                 >
                     <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
                 </button>
+                <HandsFreeButton v-if="canListen || handsFree.status.value !== 'off'" />
                 <ListenButton v-if="showSttPicker" :disabled="listening" />
                 <VoiceButton v-if="showVoiceButton" id-prefix="conversation" />
                 <ContextMeter v-if="context && state.conversation" :use="context" :conversation-id="state.conversation._id" />

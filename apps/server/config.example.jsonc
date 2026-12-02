@@ -248,6 +248,26 @@
         "budget": 3000
     },
 
+    // Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for
+    // follow-ups (docs/hands-free.md). Applied on save.
+    "listen": {
+        // What is kept as a recording, with its words. all: every phrase anyone says (training data and a record).
+        // addressed: only what was said to Jarvis. Silence is never kept. Applied on save.
+        "keep": "all",
+        // How sure the voice detection must be (0.1 to 0.95) that a moment is speech. Lower hears quieter speech, and
+        // more noise. Applied on save.
+        "speechThreshold": 0.5,
+        // The pause that ends a phrase (200ms to 3s). After a finished sentence, it is also the end of your turn.
+        // Applied on save.
+        "pause": "700ms",
+        // The pause that ends your turn when the words so far stop mid-sentence ("and", "um", a comma), so a pause to
+        // think doesn’t send (at least pause, up to 6s). Applied on save.
+        "pauseMid": "1500ms",
+        // How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied
+        // on save.
+        "followUp": "30s"
+    },
+
     // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
     // <dataDir>/plugins (docs/tools.md). Applied on save.
     "tools": {

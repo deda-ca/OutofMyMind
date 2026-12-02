@@ -38,6 +38,15 @@ function int(min: number, max = Number.MAX_SAFE_INTEGER) {
         .meta({ kind: 'int', min, ...(max === Number.MAX_SAFE_INTEGER ? {} : { max }) });
 }
 
+/** A number from min to max: a JSON number, or a numeric string (from a ${NAME} reference). */
+function num(min: number, max: number) {
+    return z
+        .union([z.number(), z.string().trim()])
+        .transform((value) => Number(value))
+        .pipe(z.number().min(min).max(max))
+        .meta({ kind: 'number', min, max });
+}
+
 /** A non-empty string, trimmed. */
 const Text = z.string().trim().min(1).meta({ kind: 'text' });
 
@@ -379,6 +388,34 @@ export const MemorySettingsSchema = z
 
 export type MemorySettings = z.infer<typeof MemorySettingsSchema>;
 
+/** What hands-free keeps of what it hears (docs/hands-free.md, Recordings). */
+export const LISTEN_KEEP = ['all', 'addressed'] as const;
+
+/** Hands-free (docs/hands-free.md): what it keeps, when you have finished talking, and how long it listens for follow-ups. */
+export const ListenSettingsSchema = z
+    .object({
+        keep: z.enum(LISTEN_KEEP).default('all').meta({
+            description:
+                'What is kept as a recording, with its words. all: every phrase anyone says (training data and a record). addressed: only what was said to Jarvis. Silence is never kept. Applied on save.'
+        }),
+        speechThreshold: num(0.1, 0.95)
+            .default(0.5)
+            .meta({ description: 'How sure the voice detection must be (0.1 to 0.95) that a moment is speech. Lower hears quieter speech, and more noise. Applied on save.' }),
+        pause: duration('700ms').meta({ description: 'The pause that ends a phrase (200ms to 3s). After a finished sentence, it is also the end of your turn. Applied on save.' }),
+        pauseMid: duration('1500ms').meta({
+            description: 'The pause that ends your turn when the words so far stop mid-sentence ("and", "um", a comma), so a pause to think doesn’t send (at least pause, up to 6s). Applied on save.'
+        }),
+        followUp: duration('30s').meta({
+            description: 'How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied on save.'
+        })
+    })
+    .strict()
+    .refine((settings) => settings.pause >= 200 && settings.pause <= 3000, { message: 'pause must be from 200ms to 3s', path: ['pause'] })
+    .refine((settings) => settings.pauseMid >= settings.pause && settings.pauseMid <= 6000, { message: 'pauseMid must be from pause to 6s', path: ['pauseMid'] })
+    .refine((settings) => settings.followUp >= 5000 && settings.followUp <= 600_000, { message: 'followUp must be from 5s to 10min', path: ['followUp'] });
+
+export type ListenSettings = z.infer<typeof ListenSettingsSchema>;
+
 /** The `ai` section as validated, with every default applied. */
 export type AiSettings = z.infer<typeof AiSchema>;
 
@@ -419,6 +456,9 @@ export const ConfigFileSchema = z
             description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
         }),
         memory: MemorySettingsSchema.prefault({}).meta({ description: 'What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.' }),
+        listen: ListenSettingsSchema.prefault({}).meta({
+            description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.'
+        }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
         })
@@ -431,7 +471,7 @@ export const ConfigFileSchema = z
 // writes config.example.jsonc. Ported from JustWash v4.
 
 /** What a setting holds, for the config editor's controls and the example file. */
-export type SettingKind = 'bool' | 'int' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
+export type SettingKind = 'bool' | 'int' | 'number' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
 
 /** One setting of the config file, from the schema's metadata (see `describeSettings`). */
 export interface Setting {
@@ -774,6 +814,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         tools: Object.freeze({ mcp: e.tools.mcp }),
         /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
         memory: Object.freeze({ ...e.memory }),
+        /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */
+        listen: Object.freeze({ ...e.listen }),
         ai: Object.freeze({
             stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
             defaultModel: e.ai.defaultModel,

@@ -1,0 +1,191 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type WebSocket from 'ws';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
+import type { LiveHandlers } from '../../src/utility/transcription.ts';
+import { createLogger } from '../../src/utility/index.ts';
+import type { ListenSettings } from '../../src/config.ts';
+
+// A hands-free session (docs/hands-free.md) end to end, on a stand-in socket: loud samples are speech to a stand-in voice
+// detection, and a stand-in engine "hears" the next words of a list for each phrase.
+
+const SETTINGS: ListenSettings = { keep: 'all', speechThreshold: 0.5, pause: 700, pauseMid: 1500, followUp: 30_000 };
+const dirs: string[] = [];
+
+afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A socket as the model sees it: messages in, and what it sent. */
+class Socket extends EventEmitter {
+    readonly OPEN = 1;
+    readonly CONNECTING = 0;
+    readyState = 1;
+    readonly sent: Record<string, unknown>[] = [];
+    send(text: string): void {
+        this.sent.push(JSON.parse(text) as Record<string, unknown>);
+    }
+    close(): void {
+        this.readyState = 3;
+        this.emit('close');
+    }
+    /** `ms` of audio: loud (speech) or silent, sent 100 ms at a time. */
+    audio(ms: number, loud: boolean): void {
+        for (let at = 0; at < ms; at += 100) this.emit('message', Buffer.from(new Int16Array(1600).fill(loud ? 5000 : 0).buffer), true);
+    }
+    text(message: object): void {
+        this.emit('message', Buffer.from(JSON.stringify(message)), false);
+    }
+    async next(type: string, count = 1): Promise<Record<string, unknown>> {
+        for (let i = 0; i < 300; i++) {
+            const found = this.sent.filter((message) => message.type === type);
+            if (found.length >= count) return found[count - 1]!;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error(`No ${type} message #${count}; got ${JSON.stringify(this.sent)}`);
+    }
+}
+
+/** A model whose engine hears `words`, one entry per phrase, in order. */
+function setup(words: string[], settings: Partial<ListenSettings> = {}, model: string | null = 'audio/nemotron') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-listen-'));
+    dirs.push(dir);
+    const heard = [...words];
+    const requests: { ref: string; bytes: number }[] = [];
+    const ctx: ListenContext = {
+        logger: createLogger({ console: false }),
+        dir,
+        settings: { ...SETTINGS, ...settings },
+        voice: { listener: async () => model },
+        engines: {
+            listen: (ref: string, handlers: LiveHandlers) => {
+                const request = { ref, bytes: 0 };
+                requests.push(request);
+                let resolve!: () => void;
+                const done = new Promise<void>((yes) => (resolve = yes));
+                return {
+                    engineName: 'audio.cpp',
+                    transcription: {
+                        write: (pcm: Buffer) => void (request.bytes += pcm.length),
+                        end: () => {
+                            // Its words come as it finishes, a piece at a time.
+                            for (const piece of (heard.shift() ?? '').split(/(?= )/)) handlers.text(piece);
+                            resolve();
+                        },
+                        close: () => resolve(),
+                        done
+                    }
+                };
+            }
+        },
+        vad: async () => ({ score: async (frame: Int16Array) => (Math.abs(frame[0] ?? 0) > 1000 ? 0.95 : 0.02) })
+    };
+    const listen = new ListenModel(ctx);
+    const socket = new Socket();
+    listen.run(socket as unknown as WebSocket);
+    return { listen, socket, dir, requests };
+}
+
+describe('hands-free', () => {
+    it('hears a request by name: the words, kept as a recording, and sent to Jarvis', async () => {
+        const { socket, dir, requests } = setup(['Jarvis, what time is it?']);
+        expect(await socket.next('ready')).toEqual({ type: 'ready', model: 'audio/nemotron' });
+        expect(await socket.next('state')).toEqual({ type: 'state', state: 'idle', nameOnly: false, followUpEndsAt: null });
+        socket.audio(500, false);
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        const heard = await socket.next('heard');
+        expect(heard).toMatchObject({ text: 'Jarvis, what time is it?', use: 'request' });
+        const id = heard.recording as number;
+        expect(await socket.next('request')).toEqual({ type: 'request', text: 'Jarvis, what time is it?', recordings: [id] });
+        expect(await socket.next('state', 2)).toMatchObject({ state: 'conversation' });
+        expect(socket.sent.filter((message) => message.type === 'speech').map((message) => message.on)).toEqual([true, false]);
+        // One request to the engine for the phrase: the 300 ms before it, the speech and the pause.
+        expect(requests).toHaveLength(1);
+        expect(requests[0]!.bytes).toBeGreaterThan(32_000);
+        // The recording and its words.
+        expect(fs.existsSync(path.join(dir, `${id}.wav`))).toBe(true);
+        expect(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'))).toMatchObject({ text: 'Jarvis, what time is it?', use: 'request', source: 'hands-free' });
+        socket.close();
+    });
+
+    it('keeps what others say too, unless only what is said to Jarvis is kept', async () => {
+        const all = setup(['Pass the salt.']);
+        await all.socket.next('ready');
+        all.socket.audio(1000, true);
+        all.socket.audio(1000, false);
+        expect(await all.socket.next('heard')).toMatchObject({ use: 'context', recording: expect.any(Number) });
+        expect(fs.readdirSync(all.dir)).toHaveLength(2);
+        all.socket.close();
+
+        const addressed = setup(['Pass the salt.'], { keep: 'addressed' });
+        await addressed.socket.next('ready');
+        addressed.socket.audio(1000, true);
+        addressed.socket.audio(1000, false);
+        expect(await addressed.socket.next('heard')).toMatchObject({ use: 'context', recording: null });
+        expect(fs.readdirSync(addressed.dir)).toHaveLength(0);
+        addressed.socket.close();
+    });
+
+    it('waits through a pause mid-sentence, and sends the two phrases as one turn', async () => {
+        const { socket } = setup(['Jarvis, add milk and', 'eggs to the list.']);
+        await socket.next('ready');
+        socket.audio(1000, true);
+        socket.audio(800, false);
+        await socket.next('heard');
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        const request = await socket.next('request');
+        expect(request.text).toBe('Jarvis, add milk and eggs to the list.');
+        expect(request.recordings).toHaveLength(2);
+        expect(socket.sent.filter((message) => message.type === 'request')).toHaveLength(1);
+        socket.close();
+    });
+
+    it('says "Yes?" to its name alone, then takes the request without it', async () => {
+        const { socket } = setup(['Jarvis?', 'What time is it?']);
+        await socket.next('ready');
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('say')).toEqual({ type: 'say', what: 'yes' });
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('request')).toMatchObject({ text: 'What time is it?' });
+        socket.close();
+    });
+
+    it('acts on nothing while Jarvis talks', async () => {
+        const { socket } = setup(['Jarvis?', 'It is three o’clock.']);
+        await socket.next('ready');
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        await socket.next('say');
+        socket.text({ type: 'busy', busy: true });
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('heard', 2)).toMatchObject({ use: 'ignored' });
+        socket.text({ type: 'busy', busy: false });
+        // Busy, the follow-up time waits (3); done, it starts (4).
+        expect((await socket.next('state', 3)).followUpEndsAt).toBe(null);
+        expect((await socket.next('state', 4)).followUpEndsAt).toEqual(expect.any(Number));
+        socket.close();
+    });
+
+    it('without a listening model, says so and closes', async () => {
+        const { socket } = setup([], {}, null);
+        expect(await socket.next('error')).toEqual({ type: 'error', key: 'api.dictation.noModel', params: {} });
+        expect(socket.readyState).toBe(3);
+    });
+
+    it('ends with stop, and a phrase under way is still heard', async () => {
+        const { socket } = setup(['Jarvis, note this']);
+        await socket.next('ready');
+        socket.audio(1000, true);
+        socket.text({ type: 'stop' });
+        expect(socket.readyState).toBe(3);
+    });
+});

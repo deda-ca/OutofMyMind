@@ -220,7 +220,7 @@ export interface MonitorView {
 // --- Config editor (docs/config-editor.md) -----------------------------------
 
 /** What a config setting holds: picks the editor's control. */
-export type ConfigSettingKind = 'bool' | 'int' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
+export type ConfigSettingKind = 'bool' | 'int' | 'number' | 'text' | 'email' | 'duration' | 'size' | 'time' | 'enum' | 'strings' | 'json' | 'section' | 'list';
 
 /** One setting of the config file, from the server's schema. */
 export interface ConfigSetting {
@@ -1080,6 +1080,38 @@ export type DictationMessage =
     | { type: 'error'; key: string; params: Record<string, string | number> }
     /** All the text is sent. The socket closes. */
     | { type: 'done' };
+
+/** Hands-free (docs/hands-free.md): idle, listening for the name; or in a conversation, where what is said is for Jarvis. */
+export type ListenState = 'idle' | 'conversation';
+
+/** What a heard phrase was: part of a request, a command, words not for Jarvis, or nothing to act on. */
+export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
+
+/** A message on the hands-free socket, from the browser. */
+export type ListenClientMessage = { type: 'busy'; busy: boolean } | { type: 'addressed' } | { type: 'stop' };
+
+/** A message on the hands-free socket, from the server (docs/hands-free.md). */
+export type ListenMessage =
+    /** Listening, with this speech-to-text model. */
+    | { type: 'ready'; model: string }
+    /** Where things stand, and when the conversation ends unless followed up. */
+    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null }
+    /** Someone started or stopped talking. */
+    | { type: 'speech'; on: boolean }
+    /** The words of the phrase being said, so far. */
+    | { type: 'hearing'; text: string }
+    /** A phrase ended: its words, what it was, and its recording when kept. */
+    | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null }
+    /** Send this to Jarvis, with the recordings it was said in. */
+    | { type: 'request'; text: string; recordings: Id[] }
+    /** Say "Yes?" or "Okay.". */
+    | { type: 'say'; what: 'yes' | 'okay' }
+    /** Start a new conversation. */
+    | { type: 'new' }
+    /** One phrase went wrong; listening goes on. */
+    | { type: 'warning'; key: string; params: Record<string, string | number> }
+    /** It failed; the socket closes. */
+    | { type: 'error'; key: string; params: Record<string, string | number> };
 
 /** The dictation socket's audio: 16 kHz mono 16-bit little-endian PCM. */
 export const DICTATION_SAMPLE_RATE = 16_000;

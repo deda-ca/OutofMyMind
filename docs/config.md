@@ -60,6 +60,10 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `schedule.ring.every`, `.times` | `1min`, `15` | How often a ringing timer or alarm is sent again until ⏹ Stop, and how many times in all. See [Schedules](schedules.md#ringing). |
 | `memory.facts` | `inject` | How facts, projects, decisions and context reach the model; rules are always in the prompt. `inject`: all of them as far as the budget allows (the rest are looked up with `memory__recall`). `recall`: none, only looked up. Applied on save. See [Memory](memory.md#inject-or-recall-the-one-switch). |
 | `memory.budget` | `3000` | The most characters of memories in the system prompt (about a quarter as many tokens). Applied on save. See [Memory](memory.md#the-budget). |
+| `listen.keep` | `all` | What hands-free keeps as recordings, with their words: `all` (every phrase anyone says) or `addressed` (only what was said to Jarvis). Applied on save. See [Hands-free](hands-free.md#recordings). |
+| `listen.speechThreshold` | `0.5` | How sure the voice detection must be that a moment is speech (0.1 to 0.95). Applied on save. |
+| `listen.pause`, `.pauseMid` | `700ms`, `1500ms` | The pause that ends a phrase (and a turn after a finished sentence), and the one that ends a turn whose words stop mid-sentence. Applied on save. See [Hands-free](hands-free.md#when-you-have-finished-talking). |
+| `listen.followUp` | `30s` | How long Jarvis listens for a follow-up without its name, from when it stops talking. Applied on save. |
 | `schedule.snooze` | `5min` | How long Snooze puts a timer, alarm or reminder off, when it doesn't say. |
 | `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |
 

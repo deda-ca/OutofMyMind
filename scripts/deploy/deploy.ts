@@ -140,7 +140,7 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-stage-'));
     temp.push(stage);
     const copy = (from: string, to: string) => fs.cpSync(path.join(repo, from), path.join(stage, to), { recursive: true });
-    for (const item of ['app.js', 'package.json', 'src']) copy(`apps/server/${item}`, item);
+    for (const item of ['app.js', 'package.json', 'src', 'models']) copy(`apps/server/${item}`, item);
     copy('apps/client/dist', 'client');
     for (const item of ['package.json', 'index.ts', 'src']) copy(`apps/shared/${item}`, `shared/${item}`);
     pinDependencies(stage, repo);

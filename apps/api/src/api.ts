@@ -567,6 +567,22 @@ export default class ApiClient {
         audio: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/assistant/dictation/${id}/audio`, undefined, { binary: true })
     };
 
+    /** Hands-free (docs/hands-free.md): the microphone kept open, and Jarvis deciding what is said to it. */
+    listen = {
+        /**
+         * Opens a hands-free socket. Send it 16 kHz mono 16-bit PCM (binary) while it is open, and `ListenClientMessage`s; it
+         * answers with `ListenMessage`s. The access token goes in the protocol list, as for dictation.
+         */
+        open: async (): Promise<WebSocket> => {
+            const token = await this.getAccessToken();
+            const url = new URL(`${this.options.baseUrl}/assistant/listen`, globalThis.location?.href);
+            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            const socket = new WebSocket(url, ['jarvis', `bearer.${token}`]);
+            socket.binaryType = 'arraybuffer';
+            return socket;
+        }
+    };
+
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading = {
         /** The summaries, the most recently changed first. */

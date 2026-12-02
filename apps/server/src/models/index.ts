@@ -16,6 +16,7 @@ import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
+import { ListenModel } from './listen.ts';
 import { GatewayModel } from './gateway.ts';
 import { SkillModel } from './skill.ts';
 import { MemoryModel } from './memory.ts';
@@ -43,6 +44,8 @@ export * from './voice.ts';
 export * from './reading.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
+export * from './listen.ts';
+export * from './listen-rules.ts';
 export * from './gateway.ts';
 export * from './skill.ts';
 export * from './memory.ts';
@@ -82,6 +85,8 @@ export interface Model {
     attachment: AttachmentModel;
     /** The microphone in the message box: speech typed as it is said, and kept as recordings (docs/dictation.md). */
     dictation: DictationModel;
+    /** Hands-free: the microphone kept open, phrases cut by voice detection, and the rules that decide what is for Jarvis (docs/hands-free.md). */
+    listen: ListenModel;
     /** One entry point to the engines for other programs, by path, on its own port (docs/engines.md, The gateway). */
     gateway: GatewayModel;
     /** What Jarvis can do while it replies: the built-in tools and the plugins, their effects, and the tools a reply may call (docs/tools.md). */
@@ -161,6 +166,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
+    // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
+    const listen = new ListenModel({ logger: log('Listen'), dir: config.dictationDir, engines: engine, voice, settings: config.listen, file: config.file });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -198,6 +205,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 void engine.reload();
                 void tool.reload();
                 memory.reload();
+                listen.reload();
             }
         }),
         conversation,
@@ -208,6 +216,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         attachment,
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
+        listen,
         gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
         tool,
         skill,

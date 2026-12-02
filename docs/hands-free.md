@@ -1,6 +1,6 @@
 # Hands-free: talking with Jarvis
 
-> **Status: design, for review (2026-12-01).** Nothing here is built yet, except step 1 of [the order of work](#order-of-work) (dictation keeping a model's pieces of words together). It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
+> **Status: steps 1 and 2 built (2026-12-01).** Dictation keeps a model's pieces of words together, and hands-free listens for anyone's voice: the wake word, follow-ups, dismissals, the end of a turn by its words, and the recordings ([the order of work](#order-of-work)). Interrupting and knowing who speaks come next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
 
 Today you talk to Jarvis by tapping the microphone, speaking, and sending. Hands-free is a **natural conversation**: Jarvis listens all the time, answers when you say its name, keeps listening for follow-ups, can be **cut off by talking over it**, and **knows who is speaking**. It acts for **you only**, recognised by your voice, until you tell it otherwise; everyone else is heard, recognised over time, and given to it as context.
 
@@ -27,8 +27,8 @@ Everything runs locally, as the rest of Jarvis.
 ## Using it
 
 - **The hands-free toggle** (an ear icon) in the bubble's panel and by Conversations' speaker button. On, the microphone stays open and the bubble shows a ring while it hears speech. It stays on across pages and is remembered on the device. Off, everything works as today (tap to talk).
-- **Idle:** Jarvis listens but doesn't answer. **"Jarvis, …"** (or an agent's name: "Chef, …") from your voice starts a conversation, in the bubble's conversation ([the last one opened](bubble.md#using-it)). "Jarvis" alone gets "Yes?".
-- **In a conversation:** what you say goes to Jarvis without its name, **sent when you finish talking**, until you dismiss it ("thanks, Jarvis", "that's all") or say nothing to it for the follow-up time (`listen.followUpMs`, 30 s by default, counted from when Jarvis stops talking). **"Only when I say your name"** turns follow-ups off; "normal mode" turns them back on.
+- **Idle:** Jarvis listens but doesn't answer. **"Jarvis, …"** from your voice starts a conversation (an agent's name, "Chef, …", is [later](#later)), in the bubble's conversation ([the last one opened](bubble.md#using-it)). "Jarvis" alone gets "Yes?".
+- **In a conversation:** what you say goes to Jarvis without its name, **sent when you finish talking**, until you dismiss it ("thanks, Jarvis", "that's all") or say nothing to it for the follow-up time (`listen.followUp`, 30 s by default, counted from when Jarvis stops talking). **"Only when I say your name"** turns follow-ups off; "normal mode" turns them back on.
 - **What you hear on screen:** your words appear in the bubble as you say them, with **who said them** (a small name tag); others' words show too, greyed, as context.
 - **Interrupting:** speak while Jarvis talks and its voice drops at once. If it was you, it stops and listens; if it wasn't (someone else, a noise, Jarvis's own echo), it comes back up. **Stop / go on / say that again** act at once and never go to the model.
 - **Other people:** while you talk with Jarvis, others' phrases are passed to it as context ("Maria (sure): can it be done by Friday?"), so "answer Maria's question" works. They can't give commands unless you grant it.
@@ -46,27 +46,28 @@ flowchart LR
         W --> R[The rules: wake, follow-ups, controls, owner check]
         P --> K[(Recordings)]
     end
-    R -- "message { text, heard, speaker, recordings }" --> C[ConversationModel]
-    S -- "phrase, speaker, duck / pause / resume" --> B[Bubble / Conversations]
+    S -- "hearing, heard, request, say, state" --> B[Bubble / Conversations]
+    B -- "message { text, dictations, screen, speak }" --> C[ConversationModel]
     C -- "the reply, spoken (existing stream)" --> B
+    B -- "busy: writing or talking" --> S
 ```
 
-**The browser stays thin**, as with dictation: it sends the microphone and plays replies. Everything that decides is on the server, so the phone later only needs to send audio and play sound. It is the [dictation socket](dictation.md#the-socket-get-apiv1assistantdictation) with a hands-free mode, not a second connection.
+**The browser stays thin**, as with dictation: it sends the microphone and plays replies. Everything that decides is on the server, so the phone later only needs to send audio and play sound. It is a socket of its own, `/api/v1/assistant/listen`, with [dictation's](dictation.md#the-socket-get-apiv1assistantdictation) audio, sign-in and protocol ([The socket](#the-socket)). **The server decides, the browser sends**: when a turn is for Jarvis, the server says `request`, and the bubble sends it as it sends a typed message, so it carries the screen (📍) and goes through the same reply stream and reader. While a dictation has the microphone, hands-free waits.
 
 ### Finding speech: voice detection on the server
 
-- **Silero VAD v5** (`silero_vad_v5.onnx`, about 2 MB, the one v1 ran in the browser) runs in the server on ONNX Runtime, the same runtime as the voiceprints. It scores every 32 ms of audio as speech or not, in well under a millisecond each.
+- **Silero VAD v6** (`apps/server/models/silero_vad_v6.onnx`, about 2 MB, MIT; v1 ran v5 in the browser) runs in the server on ONNX Runtime (`onnxruntime-node`), the same runtime as the voiceprints (`utility/vad.ts`). It scores every 32 ms of audio as speech or not: **0.12 ms a frame** here. On recordings from here, v5 and v6 agree; v6 passed over a noise v5 took for speech.
 - A **phrase** starts at confident speech (with 0.3 s from before it, so the first syllable isn't clipped) and ends after a pause. v1's `PhraseSegmenter` is ported: pure logic, tested.
 - audio.cpp also has voice detection models (FireRed VAD, PulseVAD), but each would be one more HTTP stream holding a model per request; Silero in-process is simpler, and is needed for interrupting anyway (every frame, at once).
-- **Only speech goes to the transcription model** (with the padding): hours of silence don't hold the GPU. The stream to the engine stays open while hands-free is on, and is renewed in a quiet moment before an engine's limit.
+- **Only phrases go to the transcription model**: hours of silence don't hold the GPU.
 
 ### The words of a phrase
 
-The live model writes as you speak (as in dictation), so the words are ready when you stop: **the wait after you stop is just the pause**, where v1 transcribed each phrase after it ended. A phrase's words are the text the model sent between its start and its end, taken once the model goes quiet after the pause (no new text for 0.3 s, at most 1 s). Phrases follow pauses, so the cut falls in a quiet moment. _To measure in step 2:_ if the model's lag makes words land in the wrong phrase, the fallback is one live request per phrase.
+**One live request per phrase**: it opens when the phrase starts (with the audio from just before), takes its audio as it is said, and ends with it. So a phrase's words are exactly its own, and **all of them come about 40 ms after it ends**: ending the request makes the model write the rest at once. One stream cut at pauses was measured too, and rejected: Nemotron's words trail the voice by about 0.7 s, so the last words of a phrase would come after the pause that ends it. The words are ready when you stop, where v1 transcribed each phrase after it ended. Replayed through the session in real time, a recording from here came out in four phrases, cut at its pauses, each with its words.
 
 ### When you have finished talking
 
-A fixed pause either cuts you off mid-thought or makes Jarvis slow. Instead, **the pause depends on the words so far**: about 0.6 s after a finished sentence (Nemotron punctuates), about 1.5 s after "and", "so", "um", a comma or no punctuation. Settings: `listen.pauseMs` and `listen.pauseMidMs`. And v1's rescue stays: **if you go on talking before the reply has said anything, the reply is cancelled** and starts again with all of what you said.
+A fixed pause either cuts you off mid-thought or makes Jarvis slow. Instead, **the pause depends on the words so far**. A phrase ends after `listen.pause` (700 ms). If its words finish a sentence (Nemotron punctuates), the turn is sent. If they stop mid-sentence (no full stop, or a last word such as "and", "so", "um", "the"), the turn waits up to `listen.pauseMid` (1.5 s) for more, and a phrase that starts meanwhile is part of the same turn, name or not (`endsTurn`, `utility/wake.ts`). Step 3 adds v1's rescue: **if you go on talking before the reply has said anything, the reply is cancelled** and starts again with all of what you said.
 
 ### The rules (v1's, ported)
 
@@ -87,7 +88,11 @@ Matched in code on the text, never by the model, so they are fast and always wor
 - **Someone else joins in** (surely not you, more than 30 s after your last request): you're talking with them now, so Jarvis goes idle and waits for its name. Not right after your request: a short phrase's voiceprint is often wrong.
 - A ringing timer or alarm is stopped by **anyone** saying "stop" (it rings in the room), as in v1.
 
-These rules are a model of their own (`ListenModel`), which sends a request through `ConversationModel` like the bubble does: the message carries its recordings, the screen (📍), who said it, and what others said since the last message (`heard`), shown in the transcript as a small line and given to the model as a block, as the screen is.
+The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built in step 2: the name, follow-ups, dismissals, name-only mode, a new conversation, and "Jarvis" alone answered "Yes?". The controls (stop, go on, repeat) come with interrupting (step 3), and who said it with voiceprints (steps 4 and 5).
+
+- **While Jarvis writes or talks, nothing heard is acted on**: it may be its own voice. The browser says when it is busy (a reply being written, or anything being said); a request sent counts as busy until the browser says otherwise. Interrupting comes in step 3.
+- **A tap on the bubble** while hands-free listens makes the next phrase for Jarvis without its name.
+- Later (step 5), the message also carries who said it and what others said since the last message (`heard`), shown in the transcript as a small line and given to the model as a block, as the screen is.
 
 ### Interrupting
 
@@ -138,7 +143,7 @@ Kept with the person (who, kind, when, by which request), shown on AI → People
 ## Recordings
 
 - **`listen.keep: "all"`** (the default): **every phrase anyone says** is kept, with its words and its tag: training data and a record. `"addressed"`: only what was said to Jarvis (its requests and the context sent with them). Silence is never kept.
-- Kept like dictations (`<data>/recordings/<id>.wav`, 16 kHz mono 16-bit), one file per phrase, linked from the message it went into. Speech only is far less than the 115 MB an hour of a dictation; compressing to Opus (v1 measured transcription and voiceprints unaffected at 32 kbps, about 14 MB an hour) comes later if the folder grows.
+- Kept with the dictations (`<data>/dictations/<id>.wav`, 16 kHz mono 16-bit), one file per phrase, linked from the message it went into (`dictations: [id, …]`, so it plays from the transcript as a dictation does); beside it `<id>.json`: `{ text, at, use, source: "hands-free" }`, its words and what it was (`request`, `command`, `context`). A phrase with no words (a noise) isn't kept. Speech only is far less than the 115 MB an hour of a dictation; compressing to Opus (v1 measured transcription and voiceprints unaffected at 32 kbps, about 14 MB an hour) comes later if the folder grows.
 - **A phrase's tag can change** (a correction, a name given later), and the change is kept in its history, so training data stays labelled right. Nothing is deleted for now; a clean-up of old audio (sparing what is marked to keep) is [Later](#later).
 - **Privacy:** recordings and voiceprints of other people are biometric data, kept only in the data folder, never sent anywhere. Tell people Jarvis is listening, and check the rules where you are.
 
@@ -166,23 +171,55 @@ Under Memory in the AI menu (domain `person`).
 | `people__grant`  | `once` or `always`                                                                                               | yes        |
 | `people__revoke` | ends a person's grants                                                                                           | yes        |
 
-## Routes (sketch)
+## The socket
 
-| Method & path                                                | Does                                                                                               |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| socket `/assistant/dictation`, `start { mode: "handsfree" }` | the listening session: binary audio up; `phrase`, `speaker`, `duck`/`pause`/`resume`, `state` down |
-| `GET /ai/person`                                             | you, people, recent unknown voices                                                                 |
-| `POST /ai/person`                                            | a new person (`name`, from phrases)                                                                |
-| `PUT /ai/person/:id`, `DELETE`, `POST …/restore`             | rename, hide, restore                                                                              |
-| `POST /ai/person/owner/clip`                                 | a training recording (checked, then kept as a clip)                                                |
-| `DELETE /ai/person/:id/clip/:clip`                           | removes a clip                                                                                     |
-| `POST /ai/person/:id/grant`, `DELETE …/grant`                | grants                                                                                             |
-| `PUT /assistant/recording/:id/speaker`                       | corrects a phrase's tag                                                                            |
+`GET /api/v1/assistant/listen`, a WebSocket signed in as the dictation socket is (the access token in the protocol list, `api.listen.open()`). Binary messages are 16 kHz mono 16-bit PCM, sent 100 ms at a time for as long as hands-free is on.
+
+| Direction        | Message                                                      | Meaning                                                                                     |
+| ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| browser → Jarvis | `{ "type": "busy", "busy" }`                                 | Jarvis is writing or saying something (or has stopped): nothing heard meanwhile is acted on |
+| browser → Jarvis | `{ "type": "addressed" }`                                    | the bubble was tapped: the next phrase is for Jarvis without its name                       |
+| browser → Jarvis | `{ "type": "stop" }`                                         | off: the phrase under way ends, and the socket closes                                       |
+| Jarvis → browser | `{ "type": "ready", "model" }`                               | listening, with this speech-to-text model                                                   |
+| Jarvis → browser | `{ "type": "state", "state", "nameOnly", "followUpEndsAt" }` | idle or in a conversation; follow-ups off; when the conversation ends unless followed up    |
+| Jarvis → browser | `{ "type": "speech", "on" }`                                 | someone started or stopped talking                                                          |
+| Jarvis → browser | `{ "type": "hearing", "text" }`                              | the words of the phrase being said, so far                                                  |
+| Jarvis → browser | `{ "type": "heard", "text", "use", "recording" }`            | a phrase ended: its words, what it was, its recording when kept                             |
+| Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                     |
+| Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                      |
+| Jarvis → browser | `{ "type": "new" }`                                          | start a new conversation                                                                    |
+| Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key      |
+
+- **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
+- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `followUp`.
+
+## Code
+
+| Layer      | Where                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`                                                                                                      |
+| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (the name, dismissals, modes, `endsTurn`, from v1)          |
+| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the recordings); `models/listen-rules.ts`: `ListenRules`             |
+| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket                                                                                         |
+| API client | `api.listen.open()`                                                                                                                                                       |
+| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations |
+
+## Routes (sketch, steps 4 and 5)
+
+| Method & path                                    | Does                                                |
+| ------------------------------------------------ | --------------------------------------------------- |
+| `GET /ai/person`                                 | you, people, recent unknown voices                  |
+| `POST /ai/person`                                | a new person (`name`, from phrases)                 |
+| `PUT /ai/person/:id`, `DELETE`, `POST …/restore` | rename, hide, restore                               |
+| `POST /ai/person/owner/clip`                     | a training recording (checked, then kept as a clip) |
+| `DELETE /ai/person/:id/clip/:clip`               | removes a clip                                      |
+| `POST /ai/person/:id/grant`, `DELETE …/grant`    | grants                                              |
+| `PUT /assistant/recording/:id/speaker`           | corrects a phrase's tag                             |
 
 ## Order of work
 
 1. ✅ **Dictation keeps the model's pieces of words together.** Nemotron sends pieces of words ("ad", "d those two"), and the message box put a space between them.
-2. **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
+2. ✅ **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
 3. **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply not yet started is cancelled when you go on talking; the echo checks.
 4. **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known; the tags in the transcript, and the similarity in the bubble for tuning.
 5. **Other people.** Naming (on screen and `people__name`), libraries that learn, corrections, others' words as context (`heard`), grants, the People screen's history and Restore.
@@ -191,19 +228,20 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 
 ## From v1
 
-| v1                                                                                | Here                                                                                                 |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Silero in the browser, only speech sent                                           | On the server: the browser sends all audio (as dictation does); only speech goes to the model.       |
-| Each phrase transcribed after it ended (and re-sent for live words)               | The live model writes as you speak: the words are ready when you stop.                               |
-| End of a phrase: a fixed pause                                                    | A pause that depends on the words so far.                                                            |
-| Interrupting needed headphones                                                    | Jarvis's own voice is known, and its sentence is matched: no headphones.                             |
-| `wake.ts`, `controls.ts`, `bargeIn.ts`, `PhraseSegmenter`, CAM++ and its features | Ported as they are: plain functions with their tests.                                                |
-| `Assistant` (one class with the rules, the model calls and speaking)              | The rules only (`ListenModel`); replies go through `ConversationModel`, speaking through the reader. |
-| SQLite and its own session files                                                  | `JsonDB` and the conversation files, like the rest of v2.                                            |
-| Unknown voices grouped as "Speaker A/B"; phrases split where the voice changes    | Later.                                                                                               |
+| v1                                                                                | Here                                                                                                                   |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Silero in the browser, only speech sent                                           | On the server: the browser sends all audio (as dictation does); only phrases go to the model.                          |
+| Each phrase transcribed after it ended (and re-sent for live words)               | A live request per phrase: the words come as you speak, all of them 40 ms after you stop.                              |
+| End of a phrase: a fixed pause                                                    | A pause that depends on the words so far.                                                                              |
+| Interrupting needed headphones                                                    | Jarvis's own voice is known, and its sentence is matched: no headphones.                                               |
+| `wake.ts`, `controls.ts`, `bargeIn.ts`, `PhraseSegmenter`, CAM++ and its features | Ported as they are: plain functions with their tests.                                                                  |
+| `Assistant` (one class with the rules, the model calls and speaking)              | The rules only (`ListenRules`); the bubble sends, replies go through `ConversationModel`, speaking through the reader. |
+| SQLite and its own session files                                                  | `JsonDB` and the conversation files, like the rest of v2.                                                              |
+| Unknown voices grouped as "Speaker A/B"; phrases split where the voice changes    | Later.                                                                                                                 |
 
 ## Later
 
+- **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
 - **Grouping unknown voices** ("Speaker A", "Speaker B") before they are named, and "might be the same person" (v1 M3).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).
 - **Timed grants** ("for the next hour").
@@ -215,5 +253,4 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 
 ## Open questions
 
-1. **Words to phrases**: one open live stream with text cut at pauses, or one live request per phrase? Measured in step 2 (the first is planned).
-2. **Is a 1 s voiceprint enough to decide an interruption?** v1 measured about 98% of the owner's 1.5 s clips recognised (at 1% others let through). Measured in step 3 with real audio; TitaNet is the fallback for that early guess only.
+1. **Is a 1 s voiceprint enough to decide an interruption?** v1 measured about 98% of the owner's 1.5 s clips recognised (at 1% others let through). Measured in step 3 with real audio; TitaNet is the fallback for that early guess only.

@@ -146,6 +146,7 @@ export class Server {
         this.model.reading.start();
         await this.model.attachment.start();
         await this.model.dictation.start();
+        await this.model.listen.start();
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
         await this.model.gateway.start();
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.
@@ -192,6 +193,7 @@ export class Server {
         this.model.event.stop();
         // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
         await this.model.dictation.stop();
+        await this.model.listen.stop();
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();

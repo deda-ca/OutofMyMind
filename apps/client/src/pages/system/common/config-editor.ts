@@ -70,6 +70,8 @@ export function fromInput(setting: ConfigSetting, input: string): unknown {
     switch (setting.kind) {
         case 'int':
             return /^-?\d+$/.test(text) ? Number(text) : text;
+        case 'number':
+            return /^-?(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : text;
         case 'strings':
             return text
                 .split(',')
