@@ -14,6 +14,7 @@ import {
     loadExpanded,
     parentFolders,
     saveExpanded,
+    toggleTask,
     viewText,
     visibleRows,
     type FileApi
@@ -112,6 +113,28 @@ describe('the viewer', () => {
         expect(screen.view).toContain('Open file: recipes/soup.md');
         expect(screen.view).toContain('Leek.');
         expect(fileScreen(null, '', false).view).toBe('No file is open.');
+    });
+});
+
+describe('ticking a task', () => {
+    it('ticks and unticks the box shown at that place, top to bottom', () => {
+        const text = '# Shopping\n\n- [ ] eggs\n- [x] milk\n  * [ ] skim\n1. [X] bread\n> - [ ] quoted\n- plain';
+        expect(toggleTask(text, 0, 5)).toBe(text.replace('- [ ] eggs', '- [x] eggs'));
+        expect(toggleTask(text, 1, 5)).toBe(text.replace('- [x] milk', '- [ ] milk'));
+        expect(toggleTask(text, 2, 5)).toBe(text.replace('* [ ] skim', '* [x] skim'));
+        expect(toggleTask(text, 3, 5)).toBe(text.replace('1. [X] bread', '1. [ ] bread'));
+        expect(toggleTask(text, 4, 5)).toBe(text.replace('> - [ ] quoted', '> - [x] quoted'));
+    });
+
+    it('skips fenced code, and a box without text is no task', () => {
+        const text = '```md\n- [ ] not a task\n```\n- [ ]\n- [ ] eggs\n~~~\n- [ ] nor this\n~~~';
+        expect(toggleTask(text, 0, 1)).toBe(text.replace('- [ ] eggs', '- [x] eggs'));
+    });
+
+    it("changes nothing when the lines aren't the boxes shown", () => {
+        expect(toggleTask('- [ ] eggs\n- [ ] milk', 0, 3)).toBeNull();
+        expect(toggleTask('- [ ] eggs', 1, 1)).toBeNull();
+        expect(toggleTask('- [ ] eggs', -1, 1)).toBeNull();
     });
 });
 

@@ -31,6 +31,7 @@ import {
     parentFolders,
     resolveFilePath,
     saveExpanded,
+    toggleTask,
     viewText
 } from './common/file.ts';
 
@@ -148,8 +149,8 @@ function stopReading(): void {
 // from the top. An image is fetched and shown in place; a link to a file opens it here.
 const fileSet = computed(() => new Set(state.entries.filter((entry) => !entry.folder).map((entry) => entry.path)));
 const resolve = (href: string): string | null => (state.file ? resolveFilePath(state.file.path, href, (at) => fileSet.value.has(at)) : null);
-/** A link to a file that isn't there. */
-const linkError = ref('');
+/** A link to a file that isn't there, or a box that can't be ticked. */
+const notice = ref('');
 
 /** The text is on screen: each image placeholder gets its image, or says it isn't there. */
 function fillImages(root: HTMLElement): void {
@@ -193,8 +194,38 @@ watch(
     }
 );
 
-/** A click on a link in a file: another file opens here (and shows in the tree); a web address opens in a new tab. */
+/** A task's box (`- [ ] eggs`) was clicked: its line is ticked or unticked, and saved as an edit is. */
+function tick(box: HTMLElement, viewer: HTMLElement): void {
+    if (!state.file) return;
+    const boxes = [...viewer.querySelectorAll<HTMLElement>('.md-task')];
+    const text = toggleTask(state.text, boxes.indexOf(box), boxes.length);
+    if (text === null) {
+        notice.value = t('assistant.file.taskMismatch');
+        return;
+    }
+    notice.value = '';
+    store.edit(text);
+}
+
+/** The task's box clicked or keyed (Space, Enter), if that is what it was on. */
+function taskBox(event: Event): HTMLElement | null {
+    return (event.target as Element | null)?.closest<HTMLElement>('.md-task[tabindex]') ?? null;
+}
+
+function onViewerKeydown(event: KeyboardEvent): void {
+    const box = taskBox(event);
+    if (!box || (event.key !== ' ' && event.key !== 'Enter')) return;
+    event.preventDefault();
+    tick(box, event.currentTarget as HTMLElement);
+}
+
+/**
+ * A click on a link in a file: another file opens here (and shows in the tree); a web address opens in a new tab. On a
+ * task's box: it is ticked.
+ */
 function onViewerClick(event: MouseEvent): void {
+    const box = taskBox(event);
+    if (box) return tick(box, event.currentTarget as HTMLElement);
     const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href]');
     const href = link?.getAttribute('href');
     if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) return;
@@ -202,7 +233,7 @@ function onViewerClick(event: MouseEvent): void {
     if (href.startsWith('#')) return;
     const found = resolve(href);
     if (found) openFile(found);
-    else linkError.value = t('assistant.file.linkMissing', { path: href });
+    else notice.value = t('assistant.file.linkMissing', { path: href });
 }
 
 // Editing: the text in a box, saved as you go.
@@ -241,7 +272,7 @@ function setZoom(delta: number): void {
 function onKeydown(event: KeyboardEvent): void {
     if (editing.value || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+    if (target?.closest('input, textarea, select, button, [role="checkbox"], [contenteditable="true"]')) return;
     const actions: Record<string, () => void> = { ' ': play, ArrowLeft: () => step(-1), ArrowRight: () => step(1), '+': () => setZoom(1), '=': () => setZoom(1), '-': () => setZoom(-1) };
     const action = actions[event.key];
     if (!action) return;
@@ -260,7 +291,7 @@ watch(
         stopReading();
         editing.value = false;
         speechError.value = '';
-        linkError.value = '';
+        notice.value = '';
         await store.open(at);
         if (!at) return;
         // The folders it is in open, so it shows in the tree.
@@ -392,7 +423,7 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             <button type="button" class="btn-solid theme-warning btn-sm" @click="store.keepMine">{{ t('assistant.file.keepMine') }}</button>
         </div>
         <div v-if="state.error" class="alert theme-danger py-2 mt-2 mb-0" role="alert">{{ state.error }}</div>
-        <div v-if="linkError" class="alert theme-warning py-2 mt-2 mb-0" role="status">{{ linkError }}</div>
+        <div v-if="notice" class="alert theme-warning py-2 mt-2 mb-0" role="status">{{ notice }}</div>
         <div v-if="speechError || voice.state.error" class="alert theme-warning py-2 mt-2 mb-0" role="status">
             <i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ speechError || voice.state.error }}
         </div>
@@ -417,7 +448,7 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             <div v-else-if="state.file && state.image" class="file-text">
                 <img v-if="imageUrl" :src="imageUrl" :alt="state.file.path" class="file-image" />
             </div>
-            <div v-else-if="state.file" class="file-text" @click="onViewerClick">
+            <div v-else-if="state.file" class="file-text" @click="onViewerClick" @keydown="onViewerKeydown">
                 <p v-if="!state.text.trim()" class="fg-2 fst-italic">{{ t('assistant.file.empty') }}</p>
                 <ReadAloudText v-else :text="viewText(state.file.path, state.text)" :reader="reader" :read-key="key" seekable local-images @seek="seek" @rendered="fillImages" />
                 <p class="form-text mt-4">{{ t('assistant.file.hint') }}</p>

@@ -99,6 +99,43 @@ const html = computed(() => renderMarkdown(props.text, { localImages: props.loca
     border: 1px solid color-mix(in oklab, currentColor 20%, transparent);
     text-align: start;
 }
+/* A task (`- [ ] eggs`): its box in place of the bullet; done, it is greyed and struck through. */
+.md :deep(li:has(> .md-task, > p:first-child > .md-task)) {
+    list-style: none;
+}
+.md :deep(li:has(> .md-task[aria-checked='true'], > p:first-child > .md-task[aria-checked='true'])) {
+    text-decoration: line-through;
+    opacity: 0.6;
+}
+.md :deep(.md-task) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1em;
+    height: 1em;
+    margin-inline: -1.25em 0.25em;
+    vertical-align: -0.15em;
+    border: 1.5px solid color-mix(in oklab, currentColor 55%, transparent);
+    border-radius: 0.25em;
+}
+.md :deep(.md-task[aria-checked='true']) {
+    border-color: var(--bs-primary-base);
+    background: var(--bs-primary-base);
+}
+.md :deep(.md-task[aria-checked='true'])::after {
+    content: '\f00c';
+    font-family: 'Font Awesome 7 Free', 'Font Awesome 6 Free';
+    font-weight: 900;
+    font-size: 0.65em;
+    color: var(--bs-primary-contrast);
+}
+.md :deep(.md-task[tabindex]) {
+    cursor: pointer;
+}
+.md :deep(.md-task[tabindex]:focus-visible) {
+    outline: 2px solid var(--bs-focus-ring-color);
+    outline-offset: 2px;
+}
 .md :deep(hr) {
     margin-block: 0.8em;
     opacity: 0.3;

@@ -243,6 +243,35 @@ export function viewText(path: string, text: string): string {
     return `${fence}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`;
 }
 
+/** A task's line (`- [ ] eggs`, `1. [x] milk`, also in a quote or nested): up to its box's mark, the mark, and the rest. */
+const TASK_LINE = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[)([ xX])(\][ \t]+\S)/;
+const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+
+/**
+ * The text with its `index`th task ticked or unticked (`[ ]` ↔ `[x]`), counting as the viewer shows the boxes, top to
+ * bottom (lines in a fenced code block aren't tasks). Null when its tasks aren't the `count` boxes shown (Markdown this
+ * doesn't read the same way), so a click never changes the wrong line.
+ */
+export function toggleTask(text: string, index: number, count: number): string | null {
+    const lines = text.split('\n');
+    const tasks: number[] = [];
+    let fence = '';
+    lines.forEach((line, at) => {
+        const marker = FENCE.exec(line)?.[1];
+        if (fence) {
+            if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = '';
+        } else if (marker) {
+            fence = marker;
+        } else if (TASK_LINE.test(line)) {
+            tasks.push(at);
+        }
+    });
+    const at = tasks[index];
+    if (tasks.length !== count || at === undefined) return null;
+    lines[at] = lines[at]!.replace(TASK_LINE, (_, before: string, mark: string, after: string) => `${before}${mark === ' ' ? 'x' : ' '}${after}`);
+    return lines.join('\n');
+}
+
 /** The open file, for the bubble (docs/bubble.md): which file, by its path, and its text. */
 export function fileScreen(file: FileContent | null, text: string, editing: boolean): ScreenContext {
     if (!file) return { app: 'file', title: t('menu.item.file'), view: 'No file is open.' };

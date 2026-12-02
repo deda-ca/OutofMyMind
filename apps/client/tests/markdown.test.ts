@@ -19,6 +19,17 @@ describe('renderMarkdown', () => {
         expect(html).toContain('<b>x</b>');
     });
 
+    it('shows a task as a box (a span: inputs are removed), which only a file can tick', () => {
+        const html = renderMarkdown('- [ ] eggs\n- [x] milk\n- bread');
+        expect(html).not.toContain('<input');
+        expect(html).toContain('<span class="md-task" role="checkbox" aria-checked="false" aria-disabled="true"></span> eggs');
+        expect(html).toContain('aria-checked="true"');
+        expect(html).not.toContain('tabindex');
+        expect(html).toContain('<li>bread</li>');
+        const file = renderMarkdown('- [ ] eggs', { localImages: true });
+        expect(file).toContain('<span class="md-task" role="checkbox" aria-checked="false" tabindex="0"></span> eggs');
+    });
+
     it('drops javascript: links and opens the others in a new tab', () => {
         expect(renderMarkdown('[bad](javascript:alert(1))')).not.toContain('javascript');
         expect(renderMarkdown('<a href="javascript:alert(1)">bad</a>')).not.toContain('javascript');

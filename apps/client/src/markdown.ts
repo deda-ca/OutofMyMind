@@ -3,6 +3,7 @@
 //
 // - Scripts, event handlers, `javascript:` links, styles, forms and embedded content are removed.
 // - Links open in a new tab, without access to this page.
+// - A task (`- [ ] eggs`) shows a box: a span, since forms are removed. In a file it can be ticked (docs/files.md).
 // - Nothing is loaded from elsewhere: an image becomes a link to it, and media and SVG are removed (this is a private,
 //   local assistant).
 //
@@ -28,6 +29,14 @@ export function isLocalPath(href: string): boolean {
     return href !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('//');
 }
 
+/**
+ * A task's box (`- [ ]`, `- [x]`): a span, as `<input>` is removed. `tickable`: it can be focused, and the page ticks
+ * it (in a file, docs/files.md); else it only shows.
+ */
+function taskBox(checked: boolean, tickable: boolean): string {
+    return `<span class="md-task" role="checkbox" aria-checked="${checked}"${tickable ? ' tabindex="0"' : ' aria-disabled="true"'}></span> `;
+}
+
 /** Its own instance, so its options don't change marked anywhere else. A Markdown image is written as a link to it. */
 const marked = new Marked({
     gfm: true,
@@ -36,6 +45,9 @@ const marked = new Marked({
     renderer: {
         image({ href, text }) {
             return imageLink(href, text);
+        },
+        checkbox({ checked }) {
+            return taskBox(checked, false);
         }
     }
 });
@@ -43,7 +55,7 @@ const marked = new Marked({
 /**
  * The same, for a file in the files folder (docs/files.md): an image at a path there is left as an empty placeholder,
  * `<span class="md-image" data-src="…">`, which the page fills with the image it fetches itself. An image on the web is
- * still a link.
+ * still a link. A task's box can be ticked: the page changes its line.
  */
 const markedLocalImages = new Marked({
     gfm: true,
@@ -53,6 +65,9 @@ const markedLocalImages = new Marked({
         image({ href, text }) {
             if (!isLocalPath(href)) return imageLink(href, text);
             return `<span class="md-image" data-src="${escapeHtml(href)}" role="img" aria-label="${escapeHtml(text || href)}"></span>`;
+        },
+        checkbox({ checked }) {
+            return taskBox(checked, true);
         }
     }
 });
@@ -73,7 +88,7 @@ const PURIFY_OPTIONS = {
     FORBID_ATTR: ['style', 'srcset', 'background', 'poster']
 };
 
-/** A message's text as safe HTML. `localImages`: images at a path become placeholders (see `markedLocalImages`). */
+/** A message's text as safe HTML. `localImages`: a file's text: images at a path become placeholders, tasks can be ticked (see `markedLocalImages`). */
 export function renderMarkdown(text: string, options: { localImages?: boolean } = {}): string {
     const key = options.localImages ? `\u0000images\u0000${text}` : text;
     const hit = cache.get(key);
