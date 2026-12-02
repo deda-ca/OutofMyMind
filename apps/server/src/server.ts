@@ -137,6 +137,7 @@ export class Server {
         this.model.system.start();
         await this.model.auth.start();
         this.model.log.start();
+        this.model.debug.start();
         this.model.backup.start();
         this.model.maintenance.start();
         this.model.monitor.start();
@@ -223,6 +224,7 @@ export class Server {
         this.model.monitor.stop();
         this.model.maintenance.stop();
         await this.model.backup.stop();
+        this.model.debug.stop();
         this.model.log.stop();
         this.model.auth.stop();
         this.model.system.stop();

@@ -84,6 +84,7 @@ import {
     type Health,
     type LogQuery,
     type LogStreamHandlers,
+    type DebugStreamHandlers,
     type LogStreamQuery,
     type LogView,
     type SystemInfo,
@@ -716,6 +717,39 @@ export default class ApiClient {
             await readEventStream(response.body, signal, (name, data, id) => {
                 if (name === 'start') handlers.start(JSON.parse(data));
                 else if (name === 'record') handlers.record(JSON.parse(data), id == null ? null : Number(id));
+            });
+        }
+    };
+
+    /** System → Debug (docs/debug.md). */
+    debug = {
+        /**
+         * The live stream of what the models are sent and answer (Server-Sent Events): `start`, then each request and,
+         * once it ended, its response, until the access token expires or `signal` aborts. Nothing earlier is sent. Resolves
+         * when the stream ends; call again to reconnect. A failed connection is thrown as an {@link ApiError}
+         * (`429 api.debug.busy`: too many Debug pages listen).
+         */
+        stream: async (handlers: DebugStreamHandlers, signal: AbortSignal, retried = false): Promise<void> => {
+            const headers = { Accept: 'text/event-stream', Authorization: `Bearer ${await this.getAccessToken()}` };
+            let response: Response;
+            try {
+                response = await fetch(this.options.baseUrl + '/system/debug/stream', { headers, credentials: 'include', signal });
+            } catch {
+                if (signal.aborted) return;
+                throw new ApiError(0, 'api.error.network');
+            }
+            if (response.status === 401 && !retried) {
+                this.token = null;
+                return this.debug.stream(handlers, signal, true);
+            }
+            if (!response.ok || !response.body) {
+                const body = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
+                throw new ApiError(body?.statusCode ?? response.status, body?.key ?? 'api.error.network', body ?? {});
+            }
+            await readEventStream(response.body, signal, (name, data) => {
+                if (name === 'start') handlers.start?.();
+                else if (name === 'request') handlers.request(JSON.parse(data));
+                else if (name === 'response') handlers.response(JSON.parse(data));
             });
         }
     };

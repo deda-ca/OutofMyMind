@@ -31,6 +31,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'ai-voice': () => import('./pages/ai/VoicePage.vue'),
     'system-overview': () => import('./pages/system/OverviewPage.vue'),
     'system-log': () => import('./pages/system/LogPage.vue'),
+    'system-debug': () => import('./pages/system/DebugPage.vue'),
     'system-config': () => import('./pages/system/ConfigPage.vue'),
     'system-maintenance': () => import('./pages/system/MaintenancePage.vue')
 };

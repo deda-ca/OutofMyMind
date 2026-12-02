@@ -136,6 +136,8 @@ export class Routes {
         // The log viewer (docs/logger.md, Log viewer): the latest records or older ones from the files, and live records.
         authed.get('/system/log', this.log.list);
         authed.get('/system/log/stream', this.log.stream);
+        // System → Debug (docs/debug.md): each request to a model and its answer, live.
+        authed.get('/system/debug/stream', this.debug.stream);
         // The app-wide event stream (docs/notifications.md, The Jarvis screen): one per open screen.
         authed.get('/system/event', this.event.stream);
         // The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now".
@@ -1085,6 +1087,38 @@ export class Routes {
             });
             // The viewer left while the buffer was being refilled.
             if (ended) close();
+        }
+    };
+
+    /** System → Debug's handler (docs/debug.md). */
+    private readonly debug = {
+        /**
+         * GET /system/debug/stream: Server-Sent Events. `start`, then each request to a model as `request` and its answer,
+         * once it ended, as `response`. Nothing before it is sent: nothing is kept. It ends when the access token
+         * expires; the page reconnects. `429 api.debug.busy` past DEBUG_STREAMS.
+         */
+        stream: (request: Request, response: Response): void => {
+            let ended = false;
+            let keepalive: ReturnType<typeof setInterval> | undefined;
+            let expiry: ReturnType<typeof setTimeout> | undefined;
+            const write = (name: string, data: unknown) => {
+                if (!ended) response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+            };
+            const end = () => {
+                if (ended) return;
+                ended = true;
+                close?.();
+                clearInterval(keepalive);
+                clearTimeout(expiry);
+                response.end();
+            };
+            const close = this.model.debug.listen((event) => (event.type === 'request' ? write('request', event.request) : write('response', event.response)), end);
+            if (!close) throw new AppError(StatusCode.TooManyRequests, 'api.debug.busy');
+            response.writeHead(StatusCode.OK, SSE_HEADERS);
+            keepalive = setInterval(() => response.write(': keepalive\n\n'), LOG_STREAM_KEEPALIVE_MS);
+            expiry = setTimeout(end, Math.max(0, request.ctx!.expireAt.getTime() - Date.now()));
+            request.on('close', end);
+            write('start', {});
         }
     };
 

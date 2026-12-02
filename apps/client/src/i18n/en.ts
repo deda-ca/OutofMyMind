@@ -24,6 +24,9 @@ export default {
             streamBusy: 'Too many live log views are open. Close one and try again.',
             streamLevels: 'Unknown module or level: {pair}.'
         },
+        debug: {
+            busy: 'Too many Debug pages are capturing. Close one and try again.'
+        },
         backup: {
             running: 'A backup is already running. Wait for it to finish.',
             noSpace: 'There is not enough free disk space for a backup.'
@@ -176,6 +179,7 @@ export default {
             tool: 'Tools',
             overview: 'Overview',
             log: 'Logs',
+            debug: 'Debug',
             config: 'Configuration',
             maintenance: 'Maintenance',
             engine: 'Engines',
@@ -196,6 +200,7 @@ export default {
             tool: 'What Jarvis can do while it replies, and what each tool may change.',
             overview: "The server's status, and a card for each screen.",
             log: 'What the server has been doing.',
+            debug: 'What the models are sent and answer, live, exactly as it goes.',
             config: "The server's settings.",
             maintenance: 'Backups, the server, and its storage.',
             engine: 'The AI engines: start and stop them, their models and their output.',
@@ -418,6 +423,40 @@ export default {
             power: 'Power',
             next: 'Double-click to show less',
             show: 'Show the monitor'
+        },
+        debug: {
+            lead: 'Each request to a model and its answer, exactly as the server sends and receives them: the headers, the whole JSON body (system prompt, messages, tools), and the raw streamed reply. Keys are hidden and images are shown by their size. Nothing is saved: requests are captured only while this page is open with Capture on, and the list is gone when you leave.',
+            capture: 'Capture',
+            live: 'Live',
+            reconnecting: 'Reconnecting…',
+            clear: 'Clear',
+            off: 'Turn on Capture to see what the models are sent from now on.',
+            empty: 'Nothing yet. Talk or type to Jarvis, and each request to a model shows here.',
+            waiting: 'Waiting…',
+            stopped: 'Stopped',
+            noAnswer: 'No answer',
+            failed: 'Failed',
+            timing: '{first} ms to first byte · {total} ms in all',
+            counts: '{messages} messages · {tools} tools',
+            noUser: '(no user message)',
+            system: 'System prompt',
+            messages: 'Messages',
+            tools: 'Tools offered',
+            reply: 'Reply',
+            request: 'Request (HTTP and JSON)',
+            response: 'Response (HTTP and raw stream)',
+            none: 'None',
+            chars: '{count} characters',
+            bytes: '{count} bytes',
+            replyCount: '{chars} characters, {calls} tool calls',
+            thinking: 'Thinking',
+            text: 'Text',
+            toolCalls: 'Tool calls',
+            engineError: 'Error from the engine',
+            finish: 'Finish reason: {reason}',
+            copy: 'Copy',
+            copied: 'Copied',
+            truncated: 'This response was several MB, so only its start is shown.'
         },
         log: {
             search: 'Search',

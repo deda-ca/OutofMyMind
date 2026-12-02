@@ -27,6 +27,7 @@ import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
 import { EventModel } from './event.ts';
+import { DebugModel } from './debug.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { ScreenChannel } from '../channels/screen.ts';
@@ -38,6 +39,7 @@ import { VOICEPRINT_MODEL } from '../utility/voiceprint.ts';
 export * from './system.ts';
 export * from './auth.ts';
 export * from './log.ts';
+export * from './debug.ts';
 export * from './backup.ts';
 export * from './maintenance.ts';
 export * from './monitor.ts';
@@ -71,6 +73,8 @@ export interface Model {
     auth: AuthModel;
     /** The log viewer: the latest records, older ones from the files, and live streams (docs/logger.md). */
     log: LogModel;
+    /** System → Debug: each request to a model and its answer, live to the Debug pages listening (docs/debug.md). */
+    debug: DebugModel;
     /** The data folder's backups: the schedule, and "Back up now" (docs/backup.md). */
     backup: BackupModel;
     /** The Maintenance page's data: the backups, the server and the storage. */
@@ -125,7 +129,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const log = (module: LogModule) => rootLogger.child({ module });
     const system = new SystemModel({ logger: log('System'), config, version });
     // Built first: the config model tells it when the config file is saved.
-    const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine') });
+    // What the models are sent and answer, for System → Debug: nothing unless a Debug page listens.
+    const debug = new DebugModel({ logger: log('Debug') });
+    const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine'), debug });
     // The channels set up in the config file, sent on together: the Jarvis screens, and Telegram.
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
@@ -271,6 +277,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
         // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
         log: new LogModel({ logger: rootLogger, log: config.log }),
+        debug,
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),

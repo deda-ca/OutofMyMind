@@ -16,6 +16,7 @@ export const ICONS = {
     todo: 'fa-solid fa-list-check',
     overview: 'fa-solid fa-gauge',
     log: 'fa-solid fa-scroll',
+    debug: 'fa-solid fa-bug',
     config: 'fa-solid fa-sliders',
     maintenance: 'fa-solid fa-screwdriver-wrench',
     server: 'fa-solid fa-server',

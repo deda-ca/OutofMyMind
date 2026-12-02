@@ -339,6 +339,49 @@ export interface LogStreamHandlers {
     record(record: LogStreamRecord, seq: number | null): void;
 }
 
+/** System → Debug (docs/debug.md): a request to a model, as sent. */
+export interface DebugRequest {
+    id: number;
+    at: string;
+    /** The engine's name, and the model asked. */
+    engine: string;
+    model: string;
+    method: 'POST';
+    url: string;
+    /** Keys and tokens are hidden. */
+    headers: Record<string, string>;
+    /** The JSON body as sent; a data URL (an image) as `[image/jpeg, 240 KB]`. */
+    body: Record<string, unknown>;
+}
+
+/** Its answer, once it ended. */
+export interface DebugResponse {
+    id: number;
+    at: string;
+    /** 0: no answer (the engine couldn't be reached, or the request was stopped before one). */
+    status: number;
+    headers: Record<string, string>;
+    /** The body as received: for a streamed reply, the raw Server-Sent Events. */
+    raw: string;
+    /** `raw` was cut (it was several MB). */
+    truncated: boolean;
+    /** From sending to the first byte of the body; null when none came. */
+    firstByteMs: number | null;
+    durationMs: number;
+    /** `done`: as a reply ends; `stopped` (by the user, or a newer request); `noAnswer` (nothing for too long); `failed`. */
+    ended: 'done' | 'stopped' | 'noAnswer' | 'failed';
+    /** Why it failed, as the reply's error: its i18n key and values. */
+    error: { key: string; params: Record<string, string | number> } | null;
+}
+
+/** What the debug stream calls as it reads. */
+export interface DebugStreamHandlers {
+    /** Connected: what is asked from now on follows. */
+    start?(): void;
+    request(request: DebugRequest): void;
+    response(response: DebugResponse): void;
+}
+
 /** What an open screen is told on the app-wide event stream (docs/notifications.md, The Jarvis screen). */
 export interface ScreenEventHandlers {
     /** Connected: what is still ringing or waiting follows as `notification`s. */

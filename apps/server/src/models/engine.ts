@@ -42,6 +42,7 @@ import {
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
 import type { ChatTool } from '../tools/toolset.ts';
+import { debugCopy, type DebugExchange, type DebugTap } from './debug.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
 import { audiocppLive, realtimeLive, type LiveHandlers, type LiveTranscription } from '../utility/transcription.ts';
 import type {
@@ -127,6 +128,8 @@ export interface EngineContext {
     stopGraceMs?: number;
     /** How long a reply may go without a word. Tests shorten it. */
     chatIdleMs?: number;
+    /** System → Debug (docs/debug.md): each reply's request and answer, to the Debug pages listening. */
+    debug?: DebugTap;
 }
 
 /** What Jarvis knows about one engine while it runs. */
@@ -183,6 +186,7 @@ export class EngineModel {
     private readonly env: NodeJS.ProcessEnv;
     private readonly stopGraceMs: number;
     private readonly chatIdleMs: number;
+    private readonly debug: DebugTap | null;
     /** What llama.cpp says about each model (`/props`), by reference: its context size and its effort levels, and when it was asked. */
     private readonly modelProps = new Map<string, { size: number | null; levels: string[]; at: number }>();
     /** The engines, the default model, the voice models and the thinking budgets: as the config file says, read again by `reload()`. */
@@ -213,6 +217,7 @@ export class EngineModel {
         this.env = ctx.env ?? process.env;
         this.stopGraceMs = ctx.stopGraceMs ?? 10_000;
         this.chatIdleMs = ctx.chatIdleMs ?? CHAT_IDLE_MS;
+        this.debug = ctx.debug ?? null;
     }
 
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
@@ -400,6 +405,10 @@ export class EngineModel {
         };
         const both = AbortSignal.any([signal, idle.signal]);
         const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.replyFailed', { params: { name: engine.name, reason } });
+        // A Debug page listening (docs/debug.md): the request and its answer, as sent and received. Null: none listens.
+        let trace: DebugExchange | null = null;
+        // Why it failed, for the Debug page.
+        let failure: { key: string; params: Record<string, string | number> } | undefined;
 
         try {
             // How hard it thinks: on llama.cpp, what its template allows decides how it is asked (docs/effort-and-sampling.md).
@@ -409,29 +418,31 @@ export class EngineModel {
                 ...(options.effort ? effortFields(engine.kind, levels, options.effort, this.ai.thinkingBudgets) : {}),
                 ...(options.temperature !== undefined ? { temperature: options.temperature } : {})
             };
+            const url = `${engine.url}/v1/chat/completions`;
+            const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(engine.apiKey) };
+            const body = {
+                model,
+                messages,
+                stream: true,
+                stream_options: { include_usage: true },
+                ...tuning,
+                ...(options.tools?.length ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto' } : {})
+            };
+            trace = this.debug?.begin({ engine: engine.name, model, url, headers, body }) ?? null;
             let response: Response;
             try {
-                response = await fetch(`${engine.url}/v1/chat/completions`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(engine.apiKey) },
-                    body: JSON.stringify({
-                        model,
-                        messages,
-                        stream: true,
-                        stream_options: { include_usage: true },
-                        ...tuning,
-                        ...(options.tools?.length ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto' } : {})
-                    }),
-                    signal: both
-                });
+                response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: both });
             } catch (error) {
                 if (signal.aborted) return;
                 if (idle.signal.aborted) throw new AppError(StatusCode.GatewayTimeout, 'api.engine.noAnswer', { params: { name: engine.name } });
                 this.logger.warn({ engine: id, err: error }, 'The engine could not be reached for a reply.');
                 throw new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: engine.name, url: engine.url } });
             }
+            trace?.answered(response.status, response.headers);
             if (!response.ok || !response.body) {
-                const reason = engineErrorText(await response.text().catch(() => '')) || `HTTP ${response.status}`;
+                const text = await response.text().catch(() => '');
+                trace?.received(text);
+                const reason = engineErrorText(text) || `HTTP ${response.status}`;
                 this.logger.warn({ engine: id, model, status: response.status, reason }, 'The engine refused a reply.');
                 throw failed(reason);
             }
@@ -443,7 +454,7 @@ export class EngineModel {
             // model's process died (out of memory, a crash) or the connection broke.
             let finished = false;
             try {
-                for await (const data of sseData(response.body)) {
+                for await (const data of sseData(trace ? debugCopy(response.body, trace) : response.body)) {
                     awake();
                     if (data === '[DONE]') {
                         finished = true;
@@ -479,11 +490,21 @@ export class EngineModel {
                 throw new AppError(StatusCode.BadGateway, 'api.engine.replyCut', { params: { name: engine.name } });
             }
             const made = calls.filter((call) => call && call.function.name).map((call, index) => ({ ...call, id: call.id || `call_${index}` }));
+            // The reply is all here: its timing ends now, not after the context size is asked.
+            trace?.end('done');
             if (made.length) yield { toolCalls: made, cutOff };
             const contextSize = await this.contextSize(engine, model);
             yield { stats: contextSize === null ? stats : { ...stats, contextSize } };
+        } catch (error) {
+            failure = error instanceof AppError ? { key: error.key, params: { ...error.params } } : { key: 'api.engine.replyFailed', params: { name: engine.name, reason: (error as Error).message } };
+            throw error;
         } finally {
             clearTimeout(timer);
+            // Not ended above: stopped (the user, or a newer request), no word for too long, or failed.
+            if (trace) {
+                if (failure && !signal.aborted) trace.end(idle.signal.aborted ? 'noAnswer' : 'failed', failure);
+                else trace.end('stopped');
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { JsonDB } from '../../src/db/index.ts';
 import { EngineModel, type ChatOptions } from '../../src/models/engine.ts';
+import { DebugModel, type DebugEvent } from '../../src/models/debug.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
 import { readAiSettings } from '../../src/utility/engine.ts';
 import { VoiceWaitSchema, type EngineView } from '../../src/types/index.ts';
@@ -63,7 +64,7 @@ function writeEngines(engines: unknown[], extra: Record<string, unknown> = {}): 
 }
 
 /** An engine model on this test's folder, built as the server builds it: from the config file as it is. `stopOnExit` off by default, as in development. */
-function newModel(stopOnExit = false, options: { chatIdleMs?: number } = {}): EngineModel {
+function newModel(stopOnExit = false, options: { chatIdleMs?: number; debug?: DebugModel } = {}): EngineModel {
     const file = path.join(dir, 'config.jsonc');
     // No file: no engines.
     const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) }, engines: [] };
@@ -644,7 +645,7 @@ describe('EngineModel', () => {
             return { text, deltas, stats };
         }
 
-        async function running(options: string[] = [], modelOptions: { chatIdleMs?: number } = {}) {
+        async function running(options: string[] = [], modelOptions: { chatIdleMs?: number; debug?: DebugModel } = {}) {
             const port = await freePort();
             writeEngines([fake('llama', port, options)], { defaultModel: 'llama/fake-model' });
             const model = newModel(false, modelOptions);
@@ -661,6 +662,33 @@ describe('EngineModel', () => {
             expect(reply.deltas).toEqual(['One ', 'two ', 'three.']);
             expect(reply.stats).toEqual({ inputTokens: 20, outputTokens: 3, tokensPerSecond: 42.5, contextSize: 32768 });
             expect((await model.log('llama')).text).toContain('chat fake-model: 1 messages');
+        });
+
+        it('shows a Debug page listening the request as sent and the raw answer, and costs nothing with none', async () => {
+            const debug = new DebugModel({ logger: createLogger({ console: false }) });
+            const model = await running(['--reply', 'One two.'], { debug });
+            const events: DebugEvent[] = [];
+            await collect(model, 'llama/fake-model');
+            const stop = debug.listen(
+                (event) => events.push(event),
+                () => {}
+            )!;
+            expect((await collect(model, 'llama/fake-model')).text).toBe('One two.');
+            stop();
+            await collect(model, 'llama/fake-model');
+            expect(events.map((event) => event.type)).toEqual(['request', 'response']);
+            const [request, response] = events as [Extract<DebugEvent, { type: 'request' }>, Extract<DebugEvent, { type: 'response' }>];
+            expect(request.request).toMatchObject({
+                engine: 'Fake llama',
+                model: 'fake-model',
+                method: 'POST',
+                body: { model: 'fake-model', messages: [{ role: 'user', content: 'Hi' }], stream: true }
+            });
+            expect(request.request.url).toMatch(/\/v1\/chat\/completions$/);
+            expect(response.response).toMatchObject({ id: request.request.id, status: 200, ended: 'done', error: null, truncated: false });
+            expect(response.response.raw).toContain('data: [DONE]');
+            expect(response.response.raw).toContain('"content":"One "');
+            expect(response.response.firstByteMs).not.toBeNull();
         });
 
         /** The `tuning` lines the fake engine printed: the effort and temperature fields of each request, in order. */

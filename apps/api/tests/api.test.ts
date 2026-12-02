@@ -228,6 +228,19 @@ describe('log', () => {
         expect(handlers.todo).toHaveBeenCalledOnce();
     });
 
+    it('streams what the models are sent and answer (System → Debug)', async () => {
+        const request = { id: 1, at: '2026-12-02T10:00:00.000Z', engine: 'Llama', model: 'qwen', method: 'POST', url: 'u', headers: {}, body: { model: 'qwen' } };
+        const response = { id: 1, at: '2026-12-02T10:00:01.000Z', status: 200, headers: {}, raw: 'data: [DONE]', truncated: false, firstByteMs: 5, durationMs: 9, ended: 'done', error: null };
+        const seen = withToken(() => events(`event: start\ndata: {}\n\n: keepalive\n\nevent: request\ndata: ${JSON.stringify(request)}\n\nevent: response\ndata: ${JSON.stringify(response)}\n\n`));
+        const handlers = { start: vi.fn(), request: vi.fn(), response: vi.fn() };
+        await client().debug.stream(handlers, new AbortController().signal);
+        expect(seen[1]!.url).toBe(`${BASE}/system/debug/stream`);
+        expect(seen[1]!.headers.get('accept')).toBe('text/event-stream');
+        expect(handlers.start).toHaveBeenCalledOnce();
+        expect(handlers.request).toHaveBeenCalledWith(request);
+        expect(handlers.response).toHaveBeenCalledWith(response);
+    });
+
     it('throws the server error when the stream is refused', async () => {
         withToken(() => json({ statusCode: 429, key: 'api.log.streamBusy' }, 429));
         await expect(client().log.stream({ levels: { '*': 'info' } }, { start: vi.fn(), record: vi.fn() }, new AbortController().signal)).rejects.toMatchObject({

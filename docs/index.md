@@ -34,6 +34,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [The Jarvis bubble](bubble.md): one bubble on every screen to talk to Jarvis, dragged anywhere, with the microphone and the spoken reply; each message carries what is on the screen and what is selected, so "mark it done" means the to-do picked.
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
+- [Debug](debug.md): System → Debug: each request to a model and its answer, exactly as sent and received, live while the page is open with Capture on; nothing kept.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.
 - [API client](api-client.md): `@jarvis/api`, the typed client the web client uses.
 - [Deployment](deployment.md): `scripts/release.sh` (version, changelog, tag) and `scripts/deploy.sh` (uat and prod targets over SSH).

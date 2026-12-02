@@ -56,6 +56,7 @@ export const SECTIONS: AppSection[] = [
     section('system', 'menu.area.system', [
         { domain: 'overview', label: 'menu.item.overview', icon: ICONS.overview, description: 'menu.card.overview' },
         { domain: 'log', label: 'menu.item.log', icon: ICONS.log, description: 'menu.card.log' },
+        { domain: 'debug', label: 'menu.item.debug', icon: ICONS.debug, description: 'menu.card.debug' },
         { domain: 'config', label: 'menu.item.config', icon: ICONS.config, description: 'menu.card.config' },
         { domain: 'maintenance', label: 'menu.item.maintenance', icon: ICONS.maintenance, description: 'menu.card.maintenance' }
     ])
