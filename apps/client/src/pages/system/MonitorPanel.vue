@@ -7,7 +7,7 @@ import CoreStrip from './CoreStrip.vue';
 import MiniMeter from './MiniMeter.vue';
 
 // The monitor's bars (docs/monitor.md): each graphics card's memory and utilization with its temperature, power and PCIe
-// link, then the System's CPU with its cores, RAM and disk. `mini` drops the temperature/power/PCIe line, the cores and
+// link, then the System's RAM, CPU with its cores, and disk. `mini` drops the temperature/power/PCIe line, the cores and
 // the disk. It reads the machine only while it is mounted, so MiniMonitor mounts it only when it is not docked.
 
 defineProps<{ mini: boolean }>();
@@ -49,9 +49,9 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
             </div>
             <div class="d-flex flex-column gap-1">
                 <span class="mini-text fw-semibold">{{ t('system.monitor.system') }}</span>
+                <MiniMeter :label="t('system.monitor.miniRam')" :name="t('system.monitor.ram')" :percent="ram" theme="info" />
                 <MiniMeter :label="t('system.monitor.cpu')" :name="t('system.monitor.cpu')" :percent="view.system.cpu.overallPercent" :theme="loadTheme(view.system.cpu.overallPercent)" />
                 <CoreStrip v-if="!mini" compact :per-core="view.system.cpu.perCore" :core-count="view.system.cpu.coreCount" />
-                <MiniMeter :label="t('system.monitor.miniRam')" :name="t('system.monitor.ram')" :percent="ram" theme="info" />
                 <MiniMeter v-if="!mini" :label="t('system.monitor.miniDisk')" :name="t('system.monitor.disk')" :percent="disk" theme="accent" />
             </div>
         </template>
