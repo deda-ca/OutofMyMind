@@ -36,12 +36,17 @@ export class FilesProvider extends BuiltInProvider {
         'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the files folder: ![Soup](recipes/images/soup.jpg).';
     private readonly dir: string;
     private readonly attachments: (() => AttachmentBackend) | null;
+    private readonly onChange: (path: string) => void;
 
-    /** `attachments`: the files given in conversations, for `save_attachment`; without it there is no such tool (tests). */
-    constructor(dir: string, attachments?: () => AttachmentBackend) {
+    /**
+     * `attachments`: the files given in conversations, for `save_attachment`; without it there is no such tool (tests).
+     * `onChange`: a file was written, added to or deleted, by its path in the folder (the Files screen shows it again).
+     */
+    constructor(dir: string, attachments?: () => AttachmentBackend, onChange?: (path: string) => void) {
         super();
         this.dir = path.resolve(dir);
         this.attachments = attachments ?? null;
+        this.onChange = onChange ?? (() => {});
     }
 
     protected makeTools(): Tool[] {
@@ -80,6 +85,7 @@ export class FilesProvider extends BuiltInProvider {
                 await fs.mkdir(path.dirname(file), { recursive: true });
                 await writeAtomic(file, given.bytes);
                 const saved = this.relative(file);
+                this.onChange(saved);
                 const link = FILE_IMAGE_TYPES[path.extname(file).toLowerCase()] ? `![${path.basename(saved, path.extname(saved))}](${saved})` : `[${path.basename(saved)}](${saved})`;
                 return `${stat ? 'Replaced' : 'Saved'} ${given.attachment.name} (${given.attachment.type || 'unknown type'}, ${given.bytes.length} bytes) as ${saved}. Link it from a Markdown file with: ${link}`;
             }
@@ -150,6 +156,7 @@ export class FilesProvider extends BuiltInProvider {
                     const existed = await exists(file);
                     await fs.mkdir(path.dirname(file), { recursive: true });
                     await writeAtomic(file, content.endsWith('\n') || content === '' ? content : `${content}\n`);
+                    this.onChange(this.relative(file));
                     return `${existed ? 'Replaced' : 'Created'} ${this.relative(file)} (${lineCount(content)} lines).`;
                 }
             }),
@@ -168,6 +175,7 @@ export class FilesProvider extends BuiltInProvider {
                     this.checkSize(after);
                     await fs.mkdir(path.dirname(file), { recursive: true });
                     await writeAtomic(file, after);
+                    this.onChange(this.relative(file));
                     return `Added ${lineCount(content)} line${lineCount(content) === 1 ? '' : 's'} to ${this.relative(file)}${before === '' ? ' (a new file)' : ''}.`;
                 }
             }),
@@ -182,6 +190,7 @@ export class FilesProvider extends BuiltInProvider {
                     if (!stat) throw new ToolFailure(`There is no file "${this.relative(file)}". List the files to see their names.`);
                     if (!stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is not a file.`);
                     await fs.rm(file);
+                    this.onChange(this.relative(file));
                     return `Deleted ${this.relative(file)}.`;
                 }
             })

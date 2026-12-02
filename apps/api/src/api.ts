@@ -319,6 +319,7 @@ export default class ApiClient {
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
+                else if (name === 'file') handlers.file?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });

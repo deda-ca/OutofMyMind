@@ -423,5 +423,41 @@ export function createFileStore(api: FileApi) {
         await saving;
     }
 
-    return { state, loadList, open, edit, flush, reload, keepMine };
+    /**
+     * Jarvis changed file `path` (docs/files.md, A change made meanwhile): the list is read again, and so is the open
+     * file if it is the one. Shown, with nothing waiting to be saved: its new text is shown. Being edited, or with a change
+     * waiting: nothing more is saved and the page asks Reload or Keep mine at once, before more is typed over it; unless
+     * its text is what is here already.
+     */
+    async function changed(path: string, editing: boolean): Promise<void> {
+        await loadList();
+        if (state.file?.path !== path || state.image || state.conflict) return;
+        const token = openToken;
+        const still = () => token === openToken && state.file?.path === path && !state.conflict;
+        let fresh: FileContent;
+        try {
+            fresh = await api.read(path);
+        } catch (error) {
+            // Deleted: said when it is only shown; being edited, saving says so.
+            if (still() && !editing && !state.dirty) state.error = errorMessage(error);
+            return;
+        }
+        if (!still()) return;
+        if (fresh.text === state.text) {
+            // The same text: only when it changed, so the next save isn't refused.
+            state.file = { ...state.file!, bytes: fresh.bytes, updatedAt: fresh.updatedAt };
+            return;
+        }
+        if (!editing && !state.dirty) {
+            state.file = fresh;
+            state.text = fresh.text;
+            state.error = '';
+            return;
+        }
+        if (timer) clearTimeout(timer);
+        timer = null;
+        state.conflict = true;
+    }
+
+    return { state, loadList, open, edit, flush, reload, keepMine, changed };
 }

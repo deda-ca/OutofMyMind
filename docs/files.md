@@ -25,7 +25,15 @@ How: the route needs the access token, which an `<img>` can't send, so `renderMa
 
 ## A change made meanwhile
 
-Jarvis can write a file while it is open here. Each save sends `updatedAt`, when the file last changed as the page knows it; if the file changed since, the save is refused (`409 api.file.changed`), nothing more is saved, and the page asks: **Reload** (the file as it is now; what was typed is dropped) or **Keep mine** (saved over it, without `updatedAt`).
+Jarvis can write a file while it is open here. The Files tools tell the open screens which file they wrote, added to, saved an attachment as, or deleted (a `file` event on the event stream, [Notifications → The Jarvis screen](notifications.md); `onFileChange`, published in `models/index.ts`), and the page (`store.changed`):
+
+- reads the tree again, and forgets that image if it had fetched it;
+- **shown**, with nothing waiting to be saved: shows the file's new text (a deleted file says so);
+- **being edited**, or with a change waiting (a box just ticked): asks **Reload** or **Keep mine** at once, as below, and saves nothing more until then, so nothing more is typed over Jarvis's change. If the text is what is here already, only when it changed is taken.
+
+Only Jarvis's changes are told: a save from this page (or another screen) isn't, so another tab open on the file finds out at its next save, as below.
+
+Each save sends `updatedAt`, when the file last changed as the page knows it; if the file changed since, the save is refused (`409 api.file.changed`), nothing more is saved, and the page asks: **Reload** (the file as it is now; what was typed is dropped) or **Keep mine** (saved over it, without `updatedAt`).
 
 ## The rules
 

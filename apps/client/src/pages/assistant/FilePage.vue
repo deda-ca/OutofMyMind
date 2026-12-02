@@ -6,6 +6,7 @@ import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
 import ReadAloudText from '../../components/ReadAloudText.vue';
+import { onFileEvent } from '../../alerts.ts';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
 import type { ReadKey, ReadSource } from '../../components/read-aloud.ts';
 import { ICONS } from '../../icons.ts';
@@ -49,6 +50,12 @@ const { reader, voice } = useSpeech();
 onUnmounted(() => void store.flush());
 const images = createFileImages((at) => api.file.image(at));
 onUnmounted(images.clear);
+// Jarvis changed a file: the tree, and the open file if it is the one (docs/files.md, A change made meanwhile).
+const stopFileEvents = onFileEvent((at) => {
+    images.forget(at);
+    void store.changed(at, editing.value);
+});
+onUnmounted(stopFileEvents);
 
 const path = computed(() => state.file?.path ?? null);
 const title = computed(() => (path.value ? baseName(path.value) : t('menu.item.file')));

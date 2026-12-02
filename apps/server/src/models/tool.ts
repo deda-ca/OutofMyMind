@@ -45,6 +45,8 @@ export interface ToolContext {
     filesDir: string;
     /** The files given in conversations, for `files__save_attachment`: a getter, as they are made after the tools. */
     attachments?: () => AttachmentBackend;
+    /** A file in the files folder was changed by the Files tools, by its path there (docs/files.md). */
+    onFileChange?: (path: string) => void;
     /** The first version's Notes folder: renamed to `filesDir` at the first start (docs/tools.md, Built-in tools). */
     notesDir?: string;
     /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
@@ -119,6 +121,7 @@ export class ToolModel {
             builtInProviders({
                 filesDir: ctx.filesDir,
                 ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
+                ...(ctx.onFileChange ? { onFileChange: ctx.onFileChange } : {}),
                 ...(ctx.notify ? { notify: ctx.notify } : {}),
                 ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
                 ...(ctx.todo ? { todo: ctx.todo } : {}),

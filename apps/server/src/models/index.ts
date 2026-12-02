@@ -144,6 +144,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         filesDir: config.filesDir,
         // A file given in a conversation, saved into the files folder by files__save_attachment.
         attachments: () => attachment,
+        // Jarvis changed a file: the Files screen showing it shows it again (docs/files.md, A change made meanwhile).
+        onFileChange: (path) => event.publish({ type: 'file', path }),
         notesDir: config.notesDir,
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,

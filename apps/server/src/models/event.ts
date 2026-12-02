@@ -11,6 +11,8 @@ export type ScreenEvent =
     | { type: 'skill' }
     | { type: 'memory' }
     | { type: 'person' }
+    /** Jarvis changed a file in the files folder (wrote, added to, deleted it), by its path there. */
+    | { type: 'file'; path: string }
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
     | { type: 'transcript'; transcript: number | null; item: unknown }
     | { type: 'away'; notifications: unknown[] };

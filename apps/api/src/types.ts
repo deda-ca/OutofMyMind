@@ -355,6 +355,8 @@ export interface ScreenEventHandlers {
     memory?(): void;
     /** The people Jarvis knows by voice changed (named, let in, a clip learned): AI → People reloads. */
     person?(): void;
+    /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
+    file?(path: string): void;
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
     transcript?(transcript: Id | null, item: TranscriptItem | null): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */

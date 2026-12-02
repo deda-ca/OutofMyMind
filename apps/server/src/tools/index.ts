@@ -31,6 +31,8 @@ export interface BuiltInProviderContext {
     filesDir: string;
     /** The files given in conversations, for `files__save_attachment`: a getter too; without it there is no such tool (tests). */
     attachments?: () => AttachmentBackend;
+    /** A file in the files folder was changed by the Files tools, by its path there: told to the open screens. */
+    onFileChange?: (path: string) => void;
     /** The notifications, for the Notify tools; without it there are none (tests). */
     notify?: NotifyBackend;
     /** The schedules, for the Schedule tools: a getter, as they are made after the tools; without it there are none (tests). */
@@ -53,7 +55,7 @@ export interface BuiltInProviderContext {
  */
 export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
     return [
-        new FilesProvider(ctx.filesDir, ctx.attachments),
+        new FilesProvider(ctx.filesDir, ctx.attachments, ctx.onFileChange),
         new CalculatorProvider(),
         new ClockProvider(),
         ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),

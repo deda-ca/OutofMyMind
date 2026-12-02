@@ -161,6 +161,19 @@ describe('Files', () => {
         expect(fs.existsSync(path.join(dir, 'files/recipes/images/soup.jpg'))).toBe(false);
     });
 
+    it('says which file it changed (the Files screen shows it again), and not for reading', async () => {
+        const changed: string[] = [];
+        const told = new FilesProvider(path.join(dir, 'files'), undefined, (at) => changed.push(at));
+        await run(told, 'write', { path: 'shopping', content: '- milk' });
+        await run(told, 'append', { path: 'lists/todo', content: '- call' });
+        await run(told, 'read', { path: 'shopping' });
+        await run(told, 'list', {});
+        await run(told, 'delete', { path: 'shopping' });
+        // Refused: nothing changed.
+        await run(told, 'write', { path: 'cat.jpg', content: 'x' });
+        expect(changed).toEqual(['shopping.md', 'lists/todo.md', 'shopping.md']);
+    });
+
     describe('save_attachment', () => {
         const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
         const given = new Map([[7, { attachment: { name: 'soup-2026.JPG', type: 'image/jpeg', size: jpeg.length }, bytes: jpeg }]]);

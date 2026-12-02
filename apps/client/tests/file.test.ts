@@ -180,6 +180,49 @@ describe('the store', () => {
         expect(store.state.entries[0]!.bytes).toBe(9);
     });
 
+    it('shows the new text when Jarvis changes the open file, shown with nothing waiting', async () => {
+        const { api, files } = fakeApi();
+        const store = createFileStore(api);
+        await store.open('a.md');
+        files.set('a.md', { path: 'a.md', text: 'One. And two.', bytes: 13, updatedAt: '2026-12-02T10:09:00.000Z' });
+        await store.changed('a.md', false);
+        expect(store.state.text).toBe('One. And two.');
+        expect(store.state.file!.updatedAt).toBe('2026-12-02T10:09:00.000Z');
+        expect(store.state.conflict).toBe(false);
+        expect(api.list).toHaveBeenCalled();
+        // Another file: only the list.
+        const reads = api.read.mock.calls.length;
+        await store.changed('b.md', false);
+        expect(api.read).toHaveBeenCalledTimes(reads);
+        // Deleted: said.
+        files.delete('a.md');
+        await store.changed('a.md', false);
+        expect(store.state.error).not.toBe('');
+    });
+
+    it('asks Reload or Keep mine at once when Jarvis changes the file being edited, unless the text is the same', async () => {
+        vi.useFakeTimers();
+        const { api, files } = fakeApi();
+        const store = createFileStore(api);
+        await store.open('a.md');
+        // The same text: only when it changed is taken.
+        files.set('a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: '2026-12-02T10:07:00.000Z' });
+        await store.changed('a.md', true);
+        expect(store.state.conflict).toBe(false);
+        expect(store.state.file!.updatedAt).toBe('2026-12-02T10:07:00.000Z');
+
+        store.edit('One. Mine.');
+        files.set('a.md', { path: 'a.md', text: 'One. Theirs.', bytes: 12, updatedAt: '2026-12-02T10:08:00.000Z' });
+        await store.changed('a.md', true);
+        expect(store.state.conflict).toBe(true);
+        expect(store.state.text).toBe('One. Mine.');
+        await vi.advanceTimersByTimeAsync(FILE_SAVE_MS);
+        expect(api.save).not.toHaveBeenCalled();
+        await store.reload();
+        expect(store.state.text).toBe('One. Theirs.');
+        expect(store.state.conflict).toBe(false);
+    });
+
     it('stops saving when the file changed on the server, until Reload or Keep mine', async () => {
         const { api, files, setConflict } = fakeApi();
         const store = createFileStore(api);

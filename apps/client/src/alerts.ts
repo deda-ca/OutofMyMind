@@ -36,6 +36,15 @@ export const sound = beeper.state;
 type Listener = () => void;
 const listeners = { notification: new Set<Listener>(), schedule: new Set<Listener>(), todo: new Set<Listener>(), skill: new Set<Listener>(), memory: new Set<Listener>(), person: new Set<Listener>() };
 
+type FileListener = (path: string) => void;
+const fileListeners = new Set<FileListener>();
+
+/** Calls `listener` when Jarvis changes a file in the files folder, with its path there (docs/files.md). Returns how to stop. */
+export function onFileEvent(listener: FileListener): () => void {
+    fileListeners.add(listener);
+    return () => fileListeners.delete(listener);
+}
+
 type TranscriptListener = (transcript: number | null, item: TranscriptItem | null) => void;
 const transcriptListeners = new Set<TranscriptListener>();
 
@@ -313,6 +322,9 @@ export function startAlerts(): void {
                         },
                         person: () => {
                             for (const listener of listeners.person) listener();
+                        },
+                        file: (path) => {
+                            for (const listener of fileListeners) listener(path);
                         },
                         transcript: (transcript, item) => {
                             for (const listener of transcriptListeners) listener(transcript, item);
