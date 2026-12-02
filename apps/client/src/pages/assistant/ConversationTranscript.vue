@@ -146,7 +146,7 @@ function statsTitle(message: ShownMessage): string {
                 <div v-if="dividers.get(message._id)" class="text-center text-xs fg-2 my-3">{{ dividers.get(message._id) }}</div>
                 <div v-if="message.role === 'user'" class="d-flex justify-content-end mb-3">
                     <div
-                        class="user-bubble bg-subtle-primary rounded-3 px-3 py-2"
+                        class="user-bubble bg-subtle-primary rounded-7 px-5 py-4"
                         :class="{ 'is-pending': message.pending }"
                         :title="message.pending ? t('assistant.conversation.sending') : time(message.createdAt)"
                     >
@@ -168,15 +168,8 @@ function statsTitle(message: ShownMessage): string {
                                 />
                             </li>
                         </ul>
-                        <div v-if="message.screen" class="text-xs fg-2 mb-1 text-truncate" :title="t('assistant.conversation.screenTitle')">
-                            <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
-                            >{{ screenLine(message.screen) }}
-                        </div>
                         <div v-if="message.speaker" class="text-xs fw-semibold mb-1">
                             <i class="fa-solid fa-user me-1" aria-hidden="true"></i>{{ t('assistant.conversation.saidBy', { name: message.speaker.name }) }}
-                        </div>
-                        <div v-if="message.voice" class="text-xs fg-2 mb-1" :title="t('assistant.conversation.voiceTitle')">
-                            <i class="fa-solid fa-wave-square me-1" aria-hidden="true"></i>{{ voiceLine(message.voice) }}
                         </div>
                         <details v-if="message.heard?.length" class="text-xs fg-2 mb-1">
                             <summary><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ t('assistant.conversation.heard', { count: message.heard.length }) }}</summary>
@@ -188,20 +181,30 @@ function statsTitle(message: ShownMessage): string {
                             </ul>
                         </details>
                         <MarkdownText v-if="message.text" :text="message.text" />
-                        <div v-if="message.dictations?.length" class="d-flex align-items-center justify-content-end gap-1 text-xs fg-2">
-                            <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}
-                            <button
-                                v-if="!message.pending"
-                                type="button"
-                                class="btn-text btn-icon btn-sm"
-                                :class="{ 'fg-primary': hearing === message._id }"
-                                :title="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
-                                :aria-label="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
-                                :aria-pressed="hearing === message._id"
-                                @click="emit('hear', message)"
-                            >
-                                <i class="fa-solid" :class="hearing === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
-                            </button>
+                        <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
+                        <div v-if="message.voice || message.screen || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
+                            <span v-if="message.screen" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
+                                <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
+                                >{{ screenLine(message.screen) }}
+                            </span>
+                            <span v-if="message.voice" class="text-nowrap" :title="t('assistant.conversation.voiceTitle')">
+                                <i class="fa-solid fa-wave-square me-1" aria-hidden="true"></i>{{ voiceLine(message.voice) }}
+                            </span>
+                            <span v-if="message.dictations?.length" class="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
+                                <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}
+                                <button
+                                    v-if="!message.pending"
+                                    type="button"
+                                    class="btn-text btn-icon btn-sm"
+                                    :class="{ 'fg-primary': hearing === message._id }"
+                                    :title="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                    :aria-label="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                    :aria-pressed="hearing === message._id"
+                                    @click="emit('hear', message)"
+                                >
+                                    <i class="fa-solid" :class="hearing === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                                </button>
+                            </span>
                         </div>
                     </div>
                 </div>
