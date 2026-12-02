@@ -1,4 +1,5 @@
 import { ref, type Ref } from 'vue';
+import { routeToSpeaker, sinkId } from './speakers.ts';
 
 // Playing speech (docs/engines.md, Jarvis speaks; docs/read-aloud.md): each sentence's sound, as it arrives, scheduled
 // right after the one before with Web Audio, so there are no gaps. Each one played says when it starts and ends on the
@@ -57,6 +58,8 @@ const FADE_UP_S = 0.3;
 export class SpeechPlayer implements SoundPlayer {
     readonly playing = ref(false);
     private context: AudioContext | null = null;
+    /** The output the context was last sent to ('' the default), to send it again only when the choice changes. */
+    private sink = '';
     /** Every sound goes through it, for the fades of a pause. */
     private gain: GainNode | null = null;
     /** When the last scheduled sentence ends, on the context's clock. */
@@ -75,6 +78,13 @@ export class SpeechPlayer implements SoundPlayer {
             this.context = new AudioContext();
             this.gain = this.context.createGain();
             this.gain.connect(this.context.destination);
+            this.sink = '';
+        }
+        // The speaker menu's choice (components/speakers.ts): applies to what is scheduled from now on.
+        const sink = sinkId();
+        if (sink !== this.sink) {
+            this.sink = sink;
+            void routeToSpeaker(this.context);
         }
         if (this.context.state === 'suspended' && !this.paused) void this.context.resume();
     }

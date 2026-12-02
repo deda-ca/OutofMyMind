@@ -9,7 +9,7 @@ import { modelName } from '../assistant/common/conversation-format.ts';
 import { EFFORTS, effortKey, formatTemperature, isEffort, temperatureChoices } from '../assistant/common/tuning.ts';
 
 /**
- * The model, its effort and its temperature (docs/effort-and-sampling.md), as one small button showing all three, whose
+ * The model, its effort and its temperature (docs/effort-and-sampling.md), as one small borderless button showing all three, whose
  * bubble, above it, has the three pickers. Wherever a chat model is chosen: it knows nothing of where the choice is kept,
  * it shows what it is given and says what was picked. Effort and temperature are a setting's own or '' for the default,
  * and the default says what it comes to and from where ("Effort: High (Coder)").
@@ -97,7 +97,7 @@ function chooseTemperature(event: Event): void {
     <div class="d-inline-block model-picker">
         <button
             type="button"
-            class="btn-outline theme-secondary btn-sm model-button"
+            class="btn-text btn-sm model-button"
             data-bs-toggle="menu"
             data-bs-auto-close="outside"
             :data-bs-placement="props.placement ?? 'top-start'"

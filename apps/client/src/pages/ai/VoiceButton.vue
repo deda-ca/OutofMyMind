@@ -45,7 +45,7 @@ function opened(): void {
             :aria-label="props.iconOnly ? t('ai.voiceButton.label', { summary }) : undefined"
             @click="opened"
         >
-            <i class="fa-solid fa-sliders" aria-hidden="true"></i><span v-if="!props.iconOnly" class="ms-1 text-truncate">{{ summary }}</span>
+            <i class="fa-solid fa-headset" aria-hidden="true"></i><span v-if="!props.iconOnly" class="ms-1 text-truncate">{{ summary }}</span>
         </button>
         <div class="menu voice-menu p-3">
             <div class="voice-grid">

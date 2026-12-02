@@ -33,9 +33,9 @@ import type { ReadSource } from '../../components/read-aloud.ts';
 import { errorMessage } from '../../api/errors.ts';
 import type { ShownMessage } from './common/conversation.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
-import ListenButton from '../ai/ListenButton.vue';
 import HandsFreeButton from '../HandsFreeButton.vue';
 import { useHandsFree } from '../../hands-free.ts';
+import AgentButton from './AgentButton.vue';
 import ModelButton from '../ai/ModelButton.vue';
 import MicrophoneButton from './MicrophoneButton.vue';
 import { ttsCount } from '../ai/common/voice-settings.ts';
@@ -44,6 +44,8 @@ import { createDraftFiles } from './common/draft-files.ts';
 import { createImageCache } from './common/attachment-images.ts';
 import AttachmentChip from './AttachmentChip.vue';
 import { Dictation } from '../../components/dictation.ts';
+import { routeToSpeaker } from '../../components/speakers.ts';
+import SpeakerButton from './SpeakerButton.vue';
 import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './common/dictation-text.ts';
 import { plainSpokenWords } from '../../components/spoken-words.ts';
 
@@ -64,8 +66,6 @@ const reading = computed(() => ours(reader.key.value));
 const canSpeak = computed(() => voice.speaker() !== null);
 /** There is a speech-to-text model: the microphone shows (docs/dictation.md). */
 const canListen = computed(() => voice.listener() !== null);
-/** The listening model's button: when a model can listen, or one is chosen. */
-const showSttPicker = computed(() => ttsCount(voice.state.sttModels) > 0 || voice.listener() !== null);
 
 /** The voice button: when something speaks or listens. */
 const showVoiceButton = computed(() => (state.speak && (canSpeak.value || ttsCount(voice.state.ttsModels) > 0)) || canListen.value || ttsCount(voice.state.sttModels) > 0);
@@ -84,6 +84,8 @@ function source(key: ReadKey): ReadSource {
 // The speaker button: replies are spoken, or not. Remembered in this browser, and the bubble's too.
 // Hands-free (docs/hands-free.md): the same switch as the bubble's; while it is on, the hint says what it hears.
 const handsFree = useHandsFree();
+/** The round button (Stop, or the hands-free switch) shows beside the box. */
+const roundShown = computed(() => state.sending || reading.value || canListen.value || handsFree.status.value !== 'off');
 const handsFreeHint = computed(() => {
     const status = handsFree.status.value;
     if (status !== 'listening' && status !== 'waiting') return '';
@@ -194,8 +196,8 @@ const currentModel = computed(() => store.currentModel());
 const currentAgent = computed(() => store.currentAgent());
 const context = computed(() => contextUse(state.messages, currentModel.value));
 
-function chooseAgent(event: Event): void {
-    void store.chooseAgent(Number((event.target as HTMLSelectElement).value));
+function chooseAgent(id: Id): void {
+    void store.chooseAgent(id);
 }
 
 /** The header: the conversation's name (as in the list), or "New conversation". */
@@ -437,6 +439,7 @@ async function hear(message: ShownMessage): Promise<void> {
             heardUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
             heard = new Audio(heardUrl);
             const audio = heard;
+            await routeToSpeaker(audio);
             await new Promise<void>((resolve, reject) => {
                 audio.onended = () => resolve();
                 audio.onpause = () => resolve();
@@ -581,6 +584,7 @@ function onKeydown(event: KeyboardEvent): void {
                                 :busy="dictation.state.value === 'starting' || dictation.state.value === 'finishing'"
                                 @toggle="toggleMic"
                             />
+                            <SpeakerButton v-if="canSpeak" :on="state.speak" @toggle="toggleSpeak" />
                             <!-- The tooltip is on a wrapper: a disabled button shows none, and this one is disabled while there is nothing to read or the microphone is on. -->
                             <span v-if="canSpeak" class="d-inline-flex" :title="proofreadTitle">
                                 <button
@@ -610,26 +614,14 @@ function onKeydown(event: KeyboardEvent): void {
                     >
                         <i class="fa-solid fa-stop" aria-hidden="true"></i>
                     </button>
-                    <HandsFreeButton v-else-if="canListen || handsFree.status.value !== 'off'" round class="composer-round" />
+                    <HandsFreeButton v-else-if="roundShown" round class="composer-round" />
                 </div>
                 <div v-if="dragging" class="drop-hint rounded-2 d-flex align-items-center justify-content-center fg-emphasis-primary" aria-hidden="true">
                     <i class="fa-solid fa-file-circle-plus me-2"></i>{{ t('assistant.attachment.dropHere') }}
                 </div>
             </div>
-            <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
-                <template v-if="state.agents.length > 0">
-                    <label for="conversation-agent" class="visually-hidden">{{ t('assistant.conversation.agentLabel') }}</label>
-                    <select
-                        id="conversation-agent"
-                        class="form-control form-control-sm agent-picker"
-                        :value="currentAgent?._id ?? ''"
-                        :disabled="state.sending"
-                        :title="currentAgent?.description || t('assistant.conversation.agentTitle')"
-                        @change="chooseAgent"
-                    >
-                        <option v-for="agent in state.agents" :key="agent._id" :value="agent._id">{{ agent.icon ? `${agent.icon} ${agent.name}` : agent.name }}</option>
-                    </select>
-                </template>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-1" :class="{ 'under-box': roundShown }">
+                <AgentButton v-if="state.agents.length > 0" :agents="state.agents" :agent="currentAgent" :disabled="state.sending" @choose="chooseAgent" />
                 <ModelButton
                     id-prefix="conversation"
                     :models="state.models"
@@ -644,22 +636,10 @@ function onKeydown(event: KeyboardEvent): void {
                     @effort="store.chooseEffort"
                     @temperature="store.chooseTemperature"
                 />
+                <VoiceButton v-if="showVoiceButton" id-prefix="conversation" placement="top-start" />
                 <span v-if="handsFreeHint" class="flex-grow-1"></span>
                 <span v-else class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
-                <button
-                    v-if="canSpeak"
-                    type="button"
-                    class="btn-text btn-icon btn-sm"
-                    :aria-pressed="state.speak"
-                    :title="state.speak ? t('assistant.conversation.speakOn') : t('assistant.conversation.speakOff')"
-                    :aria-label="t('assistant.conversation.speakLabel')"
-                    @click="toggleSpeak"
-                >
-                    <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
-                </button>
-                <ListenButton v-if="showSttPicker" :disabled="listening" />
-                <VoiceButton v-if="showVoiceButton" id-prefix="conversation" />
                 <ContextMeter v-if="context && state.conversation" :use="context" :conversation-id="state.conversation._id" />
             </div>
         </form>
@@ -741,6 +721,11 @@ function onKeydown(event: KeyboardEvent): void {
     margin-right: auto;
 }
 
+/* The row under the box ends where the box does, not under the round button beside it: its width, its side margins (0.75rem each) and the gap (0.5rem). */
+.under-box {
+    margin-right: 6.5rem;
+}
+
 /* The round button beside the box (Stop, or the hands-free switch), centred beside the box. */
 .composer-round {
     flex: none;
@@ -768,10 +753,5 @@ function onKeydown(event: KeyboardEvent): void {
     border: 2px dashed var(--bs-primary-border);
     background: color-mix(in oklch, var(--bs-primary-bg-subtle) 90%, transparent);
     pointer-events: none;
-}
-
-.agent-picker {
-    width: auto;
-    max-width: min(22rem, 100%);
 }
 </style>

@@ -620,6 +620,16 @@ export default {
             none: 'This browser lists no microphones.',
             showNames: 'Show the microphones’ names (asks to use the microphone)'
         },
+        speaker: {
+            title: 'Choose the speaker Jarvis speaks on',
+            label: 'Speaker to speak on',
+            heading: 'Speaker',
+            default: 'The system’s default',
+            unnamed: 'Speaker {number}',
+            none: 'This browser lists no speakers.',
+            showNames: 'Show the speakers’ names (asks to use the microphone)',
+            unsupported: 'This browser can’t choose a speaker: Jarvis speaks on the system’s default.'
+        },
         dictation: {
             label: 'Microphone',
             startTitle: 'Speak: what you say is typed at the cursor as you say it (press again, or Esc, to stop; Enter sends)',
@@ -1354,13 +1364,6 @@ export default {
             sttDefault: 'Default: {name}',
             sttNone: 'None chosen',
             engineStatus: '{name} ({status})'
-        },
-        listenButton: {
-            heading: 'Listens with',
-            title: 'Listens with: {name} (click to change)',
-            none: 'no model chosen',
-            empty: 'No model that can listen is running. Start one on AI → Engines.',
-            library: 'Voices and models'
         },
         modelButton: {
             title: 'Model, effort and temperature: {summary}',
