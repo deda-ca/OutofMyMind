@@ -1,10 +1,15 @@
-import { endsTurn, hasName, isDismissal, isNameOnly, isNewConversation, listenMode } from '../utility/wake.ts';
-import type { Id, ListenState, PhraseUse } from '../types/index.ts';
+import { isEcho, echoWords } from '../utility/echo.ts';
+import { control, endsTurn, hasName, isDismissal, isNameOnly, isNewConversation, listenMode } from '../utility/wake.ts';
+import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction } from '../types/index.ts';
 
 // The rules of hands-free (docs/hands-free.md, The rules), ported from Jarvis v1's Assistant: idle until Jarvis's name is
 // heard, then a conversation in which what is said is for Jarvis without its name, until a dismissal or the follow-up
-// time runs out. A turn may be several phrases: words that stop mid-sentence wait a little longer for more. Plain logic:
-// the caller feeds it phrases and times, and runs a timer to `due()`.
+// time runs out. A turn may be several phrases: words that stop mid-sentence wait a little longer for more.
+//
+// While Jarvis talks (Interrupting, v1's timing): someone starting to talk turns it down at once; 0.4 s of speech pauses
+// it, and words that turn out to be its own echo let it go on at once; at the end of the phrase, a control (stop, go on,
+// say that again) is done, a request stops it (its name, or anything in a conversation), and anything else lets it go on. Plain logic: the caller feeds it phrases, what Jarvis says
+// and times, and runs a timer to `due()`.
 
 /** What the rules need to know of the settings, in milliseconds. */
 export interface ListenTimes {
@@ -23,7 +28,9 @@ export type ListenAction =
     /** Jarvis says a word back: "Yes?" (its name alone) or "Okay." (a dismissal, a mode, a new conversation). */
     | { type: 'say'; what: 'yes' | 'okay' }
     /** Start a new conversation. */
-    | { type: 'new' };
+    | { type: 'new' }
+    /** Do this to what Jarvis is saying (or writing: `stop`). */
+    | { type: 'playback'; action: PlaybackAction };
 
 /** The turn being said: phrases for Jarvis, waiting to see if more follows. */
 interface Turn {
@@ -33,18 +40,36 @@ interface Turn {
     sendAt: number | null;
 }
 
+/** This much speech while Jarvis talks pauses it (v1's barge-in time). */
+export const PAUSE_AFTER_MS = 400;
+/** What Jarvis said this long ago still counts for its echo. */
+const SAID_MS = 60_000;
+/** A word or two heard is its echo only if Jarvis said them this recently. */
+const RECENT_MS = 15_000;
+/** After Jarvis stops, what is heard is still checked for its echo for this long (a room echoes, the last sentence trails). */
+const TAIL_MS = 3000;
+
 export class ListenRules {
     private readonly times: () => ListenTimes;
     private state: ListenState = 'idle';
     /** Follow-ups off: every request needs the name. */
     private nameOnly = false;
-    /** Jarvis is writing or saying something (the browser says), or a request was just sent and the browser hasn't said yet. */
-    private busy = false;
+    /** A reply is being written (nothing may be heard of it yet). */
+    private writing = false;
+    /** What is being said: nothing, something, or something held. */
+    private playback: ListenPlayback = 'idle';
+    /** A request was just sent and the browser hasn't said what it is doing since. */
     private waiting = false;
+    /** What the phrase under way did to Jarvis talking: turned it down, paused it, or let it go on (its echo). */
+    private interrupting: 'none' | 'ducked' | 'paused' | 'echo' = 'none';
     /** The next phrase is for Jarvis without its name (the bubble was tapped). */
     private addressedNext = false;
     private turn: Turn | null = null;
     private followUpEndsAt: number | null = null;
+    /** What Jarvis said lately, for its echo. */
+    private said: { text: string; at: number }[] = [];
+    /** When Jarvis last stopped talking. */
+    private quietSince = -Infinity;
 
     constructor(times: () => ListenTimes) {
         this.times = times;
@@ -72,9 +97,30 @@ export class ListenRules {
         return actions;
     }
 
-    /** Someone started talking: a turn waiting for more waits for this phrase's words. */
-    phraseStarted(): void {
+    /** Someone started talking: a turn waiting for more waits for this phrase's words, and Jarvis talking is turned down. */
+    phraseStarted(): ListenAction[] {
         if (this.turn) this.turn.sendAt = null;
+        if (this.playback !== 'playing' || this.interrupting !== 'none') return [];
+        this.interrupting = 'ducked';
+        return [{ type: 'playback', action: 'duck' }];
+    }
+
+    /**
+     * The phrase under way, each frame and as its words come: its words so far, and how much of it is speech. While Jarvis
+     * is turned down, enough speech pauses it, unless the words so far are its own; paused, words that turn out to be its
+     * own echo let it go on at once.
+     */
+    hearing(text: string, speechMs: number, now: number): ListenAction[] {
+        const echo = echoWords(text).length > 0 && this.echo(text, now);
+        if (this.interrupting === 'ducked' && speechMs >= PAUSE_AFTER_MS && !echo) {
+            this.interrupting = 'paused';
+            return [{ type: 'playback', action: 'pause' }];
+        }
+        if (this.interrupting === 'paused' && echo && echoWords(text).length >= 3) {
+            this.interrupting = 'echo';
+            return [{ type: 'playback', action: 'resume' }];
+        }
+        return [];
     }
 
     /** The bubble was tapped: the next phrase is for Jarvis, whatever it says. */
@@ -82,15 +128,22 @@ export class ListenRules {
         this.addressedNext = true;
     }
 
-    /** Jarvis started or stopped writing or talking (the browser says). Stopped: the follow-up time starts. */
-    setBusy(busy: boolean, now: number): void {
-        this.busy = busy;
-        if (busy) {
-            this.followUpEndsAt = null;
-            return;
-        }
+    /** Jarvis says this (a sentence of a reply, or of a text read aloud), for its echo. */
+    saying(text: string, now: number): void {
+        this.said = [...this.said.filter((item) => now - item.at < SAID_MS), { text, at: now }];
+    }
+
+    /** What the browser is doing: writing a reply, and saying something (or holding it). Done: the follow-up time starts. */
+    setActivity(writing: boolean, playback: ListenPlayback, now: number): void {
+        const wasBusy = this.busy() || this.waiting;
+        if (this.playback === 'playing' && playback !== 'playing') this.quietSince = now;
+        this.writing = writing;
+        this.playback = playback;
         this.waiting = false;
-        if (this.state === 'conversation' && !this.turn) this.followUpEndsAt = now + this.times().followUp;
+        // Nothing to turn back up: what the phrase under way does at its end is about nothing.
+        if (playback === 'idle') this.interrupting = 'none';
+        if (this.busy()) this.followUpEndsAt = null;
+        else if (wasBusy && this.state === 'conversation' && !this.turn) this.followUpEndsAt = now + this.times().followUp;
     }
 
     /** A phrase ended, with its words (empty: nothing was made out). Returns what it was, and what to do. */
@@ -104,34 +157,75 @@ export class ListenRules {
             }
             return { use: words ? 'request' : 'ignored', actions: this.settle(now) };
         }
-        if (!words) return { use: 'ignored', actions: [] };
-        // Jarvis is talking: what is heard may be its own voice. Interrupting it comes later (step 3).
-        if (this.busy || this.waiting) return { use: 'ignored', actions: [] };
+        const interrupted = this.interrupting;
+        this.interrupting = 'none';
+        /** What Jarvis was doing goes on as it was. */
+        const goOn: ListenAction[] = interrupted === 'paused' ? [{ type: 'playback', action: 'resume' }] : interrupted === 'ducked' ? [{ type: 'playback', action: 'unduck' }] : [];
+        if (interrupted === 'echo') return { use: 'ignored', actions: [] };
+        if (!words) return { use: 'ignored', actions: goOn };
+        const sounding = this.playback !== 'idle' || interrupted !== 'none';
+        if ((sounding || now - this.quietSince < TAIL_MS) && this.echo(words, now)) return { use: 'ignored', actions: goOn };
+
+        // Stop, go on, say that again: while Jarvis talks, or holds; stop also while it writes.
+        const asked = control(words);
+        if (asked && (sounding || (asked === 'stop' && this.writing))) {
+            if (asked === 'stop') return { use: 'command', actions: [{ type: 'playback', action: this.playback === 'idle' && interrupted === 'none' ? 'stop' : 'pause' }] };
+            if (asked === 'continue') return { use: 'command', actions: [{ type: 'playback', action: 'resume' }] };
+            return { use: 'command', actions: [{ type: 'playback', action: 'repeat' }] };
+        }
 
         const addressed = this.addressedNext || hasName(words);
         this.addressedNext = false;
+        // A request was just sent: what comes before the browser says what it is doing is likely Jarvis.
+        if (this.waiting) return { use: 'ignored', actions: goOn };
+        /** What the phrase stops first, when it is for Jarvis: what it is saying, or writing. */
+        let first: ListenAction[] = [];
+        if (this.playback === 'playing' || interrupted !== 'none') {
+            // While it talks, a request (not its echo, checked above) stops it: its name, or anything in a conversation.
+            // Idle (a text read aloud), only its name.
+            if (!addressed && (this.state !== 'conversation' || this.nameOnly)) return { use: 'context', actions: goOn };
+            first = [{ type: 'playback', action: 'stop' }];
+        }
+
         const inConversation = this.state === 'conversation';
         const forJarvis = addressed || (inConversation && !this.nameOnly);
+        if (forJarvis && this.writing && first.length === 0) first = [{ type: 'playback', action: 'stop' }];
 
         if (inConversation && isDismissal(words, true)) {
             this.state = 'idle';
             this.followUpEndsAt = null;
-            return { use: 'command', actions: [{ type: 'say', what: 'okay' }] };
+            return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }] };
         }
-        if (!forJarvis || isDismissal(words, false)) return { use: 'context', actions: [] };
+        if (!forJarvis || isDismissal(words, false)) return { use: 'context', actions: first.length ? first : goOn };
 
         const mode = listenMode(words);
         if (mode) {
             this.nameOnly = mode === 'name-only';
-            return { use: 'command', actions: [{ type: 'say', what: 'okay' }, ...this.converse(now)] };
+            return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }, ...this.converse(now)] };
         }
-        if (isNewConversation(words)) return { use: 'command', actions: [{ type: 'new' }, { type: 'say', what: 'okay' }, ...this.converse(now)] };
-        if (isNameOnly(words)) return { use: 'command', actions: [{ type: 'say', what: 'yes' }, ...this.converse(now)] };
+        if (isNewConversation(words)) return { use: 'command', actions: [...first, { type: 'new' }, { type: 'say', what: 'okay' }, ...this.converse(now)] };
+        if (isNameOnly(words)) return { use: 'command', actions: [...first, { type: 'say', what: 'yes' }, ...this.converse(now)] };
 
         this.state = 'conversation';
         this.followUpEndsAt = null;
         this.turn = { texts: [words], phrases: [id], sendAt: null };
-        return { use: 'request', actions: this.settle(now) };
+        return { use: 'request', actions: [...first, ...this.settle(now)] };
+    }
+
+    /** Jarvis is writing or talking. */
+    private busy(): boolean {
+        return this.writing || this.playback === 'playing';
+    }
+
+    /** The words are what Jarvis said lately. */
+    private echo(text: string, now: number): boolean {
+        const said = this.said.filter((item) => now - item.at < SAID_MS);
+        const recent = said.filter((item) => now - item.at < RECENT_MS);
+        return isEcho(
+            text,
+            said.map((item) => item.text).join(' '),
+            recent.map((item) => item.text).join(' ')
+        );
     }
 
     /** In a conversation, waiting for what comes next. */

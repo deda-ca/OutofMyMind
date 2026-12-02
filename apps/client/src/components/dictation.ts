@@ -38,17 +38,19 @@ export const WORKLET = 'jarvis-pcm16k';
 /**
  * The AudioWorklet: the microphone's samples (at the context's rate, 44.1 or 48 kHz) to 16 kHz 16-bit, each output sample
  * the mean of the input samples it covers (a box filter, enough against aliasing for speech), posted 1,600 samples
- * (100 ms) at a time. A `flush` message posts what is left, marked `last`.
+ * (100 ms) at a time, or `processorOptions.chunk` (hands-free: 512, 32 ms, so the server hears speech sooner). A `flush`
+ * message posts what is left, marked `last`.
  */
 const WORKLET_SOURCE = `
 class Pcm16k extends AudioWorkletProcessor {
-    constructor() {
+    constructor(options) {
         super();
+        this.size = (options && options.processorOptions && options.processorOptions.chunk) || 1600;
         this.step = sampleRate / 16000;
         this.position = 0;
         this.sum = 0;
         this.count = 0;
-        this.out = new Int16Array(1600);
+        this.out = new Int16Array(this.size);
         this.length = 0;
         this.port.onmessage = (event) => {
             if (event.data !== 'flush') return;
@@ -72,7 +74,7 @@ class Pcm16k extends AudioWorkletProcessor {
             this.out[this.length++] = value < 0 ? value * 0x8000 : value * 0x7fff;
             if (this.length === this.out.length) {
                 this.port.postMessage({ pcm: this.out.buffer, last: false }, [this.out.buffer]);
-                this.out = new Int16Array(1600);
+                this.out = new Int16Array(this.size);
                 this.length = 0;
             }
         }

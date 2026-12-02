@@ -60,8 +60,8 @@ describe('a conversation', () => {
         rules.phrase(1, 'Jarvis, what time is it?', 0);
         // Sent: until the browser says Jarvis is done, what is heard is likely its voice.
         expect(rules.phrase(2, 'It is ten past three.', 500).use).toBe('ignored');
-        rules.setBusy(true, 600);
-        rules.setBusy(false, 5000);
+        rules.setActivity(false, 'playing', 600);
+        rules.setActivity(false, 'idle', 5000);
         expect(rules.snapshot().followUpEndsAt).toBe(35_000);
         expect(rules.phrase(3, 'And the date?', 6000).actions).toEqual([{ type: 'request', text: 'And the date?', phrases: [3] }]);
     });
@@ -69,13 +69,13 @@ describe('a conversation', () => {
     it('ends with a dismissal, or when nobody follows up', () => {
         const rules = make();
         rules.phrase(1, 'Jarvis, what time is it?', 0);
-        rules.setBusy(false, 1000);
+        rules.setActivity(false, 'idle', 1000);
         expect(rules.phrase(2, "Thanks, that's all.", 2000)).toEqual({ use: 'command', actions: [{ type: 'say', what: 'okay' }] });
         expect(rules.snapshot().state).toBe('idle');
 
         const quiet = make();
         quiet.phrase(1, 'Jarvis, what time is it?', 0);
-        quiet.setBusy(false, 1000);
+        quiet.setActivity(false, 'idle', 1000);
         expect(quiet.due()).toBe(31_000);
         quiet.tick(31_000);
         expect(quiet.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null });
@@ -87,12 +87,130 @@ describe('a conversation', () => {
         expect(rules.snapshot().nameOnly).toBe(true);
         expect(rules.phrase(2, 'What time is it?', 1000).use).toBe('context');
         expect(rules.phrase(3, 'Jarvis, what time is it?', 2000).use).toBe('request');
-        rules.setBusy(false, 3000);
+        rules.setActivity(false, 'idle', 3000);
         expect(rules.phrase(4, 'Jarvis, normal mode.', 4000).use).toBe('command');
         expect(rules.snapshot().nameOnly).toBe(false);
     });
 
     it('a new conversation', () => {
         expect(make().phrase(1, 'Jarvis, new conversation.', 0).actions).toEqual([{ type: 'new' }, { type: 'say', what: 'okay' }]);
+    });
+});
+
+describe('while Jarvis talks', () => {
+    /** In a conversation, Jarvis saying `said`. */
+    function talking(said = 'The weather today is sunny with a light breeze from the west.') {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, what is the weather?', 0);
+        rules.setActivity(false, 'playing', 1000);
+        rules.saying(said, 1000);
+        return rules;
+    }
+
+    it('someone talking turns it down at once, and 0.4 s of speech pauses it, before any words', () => {
+        const rules = talking();
+        expect(rules.phraseStarted()).toEqual([{ type: 'playback', action: 'duck' }]);
+        expect(rules.hearing('', 300, 1300)).toEqual([]);
+        expect(rules.hearing('', 400, 1400)).toEqual([{ type: 'playback', action: 'pause' }]);
+        expect(rules.hearing('Hold on a moment', 1500, 1700)).toEqual([]);
+    });
+
+    it('words already its own echo keep it from pausing; an echo found once paused lets it go on at once', () => {
+        const early = talking();
+        early.phraseStarted();
+        expect(early.hearing('sunny with a light', 500, 1500)).toEqual([]);
+
+        const late = talking();
+        late.phraseStarted();
+        expect(late.hearing('', 500, 1500)).toEqual([{ type: 'playback', action: 'pause' }]);
+        expect(late.hearing('sunny with a light breeze', 1200, 2000)).toEqual([{ type: 'playback', action: 'resume' }]);
+        // Its end: nothing more to do.
+        expect(late.phrase(2, 'sunny with a light breeze from the west', 2500)).toEqual({ use: 'ignored', actions: [] });
+    });
+
+    it('its own words heard back are its echo: it goes on', () => {
+        const rules = talking();
+        rules.phraseStarted();
+        expect(rules.phrase(2, 'today is sunny with a light breeze', 2000)).toEqual({ use: 'ignored', actions: [{ type: 'playback', action: 'unduck' }] });
+    });
+
+    it('stop holds it, go on goes on, and say that again says the last reply again', () => {
+        const rules = talking();
+        rules.phraseStarted();
+        expect(rules.phrase(2, 'Stop.', 2000)).toEqual({ use: 'command', actions: [{ type: 'playback', action: 'pause' }] });
+        rules.setActivity(false, 'paused', 2100);
+        expect(rules.phrase(3, 'Go on.', 5000)).toEqual({ use: 'command', actions: [{ type: 'playback', action: 'resume' }] });
+        rules.setActivity(false, 'playing', 5100);
+        rules.phraseStarted();
+        expect(rules.phrase(4, 'Say that again.', 6000).actions).toEqual([{ type: 'playback', action: 'repeat' }]);
+    });
+
+    it('its name stops it, and the phrase is a request', () => {
+        const rules = talking();
+        rules.phraseStarted();
+        rules.hearing('Jarvis, what', 500, 1500);
+        expect(rules.phrase(2, 'Jarvis, what about tomorrow?', 2000)).toEqual({
+            use: 'request',
+            actions: [
+                { type: 'playback', action: 'stop' },
+                { type: 'request', text: 'Jarvis, what about tomorrow?', phrases: [2] }
+            ]
+        });
+    });
+
+    it('in a conversation, anything said over it (not its echo) stops it and is a request', () => {
+        const rules = talking();
+        rules.phraseStarted();
+        rules.hearing('', 500, 1500);
+        expect(rules.phrase(2, 'Actually, what about tomorrow?', 2000).actions).toEqual([
+            { type: 'playback', action: 'stop' },
+            { type: 'request', text: 'Actually, what about tomorrow?', phrases: [2] }
+        ]);
+    });
+
+    it('idle (a text read aloud), anything without its name lets it go on', () => {
+        const rules = make();
+        rules.setActivity(false, 'playing', 0);
+        rules.saying('It was a bright cold day in April.', 0);
+        rules.phraseStarted();
+        rules.hearing('', 500, 500);
+        expect(rules.phrase(1, 'Can you pass the salt?', 2000)).toEqual({ use: 'context', actions: [{ type: 'playback', action: 'resume' }] });
+    });
+
+    it('a text read aloud is interrupted the same way, even when idle', () => {
+        const rules = make();
+        rules.setActivity(false, 'playing', 0);
+        rules.saying('It was a bright cold day in April, and the clocks were striking thirteen.', 0);
+        expect(rules.phraseStarted()).toEqual([{ type: 'playback', action: 'duck' }]);
+        expect(rules.phrase(1, 'Jarvis, what time is it?', 2000).actions).toEqual([
+            { type: 'playback', action: 'stop' },
+            { type: 'request', text: 'Jarvis, what time is it?', phrases: [1] }
+        ]);
+    });
+
+    it('its last words heard just after it stops are still its echo', () => {
+        const rules = talking('That is all for today.');
+        rules.setActivity(false, 'idle', 3000);
+        expect(rules.phrase(2, 'That is all for today.', 4000).use).toBe('ignored');
+        expect(rules.phrase(3, 'That is all for today.', 9000).use).toBe('request');
+    });
+});
+
+describe('while a reply is written', () => {
+    it('going on talking to Jarvis stops it, and the words are a new request', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, add milk.', 0);
+        rules.setActivity(true, 'idle', 100);
+        expect(rules.phrase(2, 'And eggs too.', 1500).actions).toEqual([
+            { type: 'playback', action: 'stop' },
+            { type: 'request', text: 'And eggs too.', phrases: [2] }
+        ]);
+    });
+
+    it('stop stops it', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, write me a poem.', 0);
+        rules.setActivity(true, 'idle', 100);
+        expect(rules.phrase(2, 'Stop.', 1500)).toEqual({ use: 'command', actions: [{ type: 'playback', action: 'stop' }] });
     });
 });

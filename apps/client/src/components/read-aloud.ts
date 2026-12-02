@@ -150,6 +150,8 @@ export class ReadAloud {
     readonly paused = ref(false);
     /** Why the last reading stopped, when saying a sentence failed; null when it didn't, cleared when another starts. */
     readonly error = shallowRef<unknown>(null);
+    /** The sentence queued to be said last, as text (hands-free knows its echo by it); a new object each time. */
+    readonly queued = shallowRef<{ text: string } | null>(null);
     /** Bumped when a text's words change on screen, so `spoken` can be watched. */
     private readonly changes = ref(0);
     private readonly player: SoundPlayer;
@@ -231,7 +233,7 @@ export class ReadAloud {
         // matching picks up again when the text is back on screen.
         if (to === from && !this.texts.has(session.key)) to = from + sentence.text.split(/\s+/).filter(Boolean).length;
         if (to > from) session.cursor = to;
-        this.schedule(session, from, to, sentence);
+        this.schedule(session, from, to, sentence, sentence.text);
     }
 
     /**
@@ -255,7 +257,7 @@ export class ReadAloud {
                 if (this.session !== session) return;
                 const sound = await this.speak(text, session.controller.signal);
                 if (this.session !== session) return;
-                this.schedule(session, from, to, sound);
+                this.schedule(session, from, to, sound, text);
             }
         } catch (error) {
             if (this.session !== session) return;
@@ -276,6 +278,16 @@ export class ReadAloud {
         this.paused.value = true;
         this.player.pause();
         this.save(true);
+    }
+
+    /** Sound is being played (or is queued to be): what is said can be heard. */
+    sounding(): boolean {
+        return this.player.playing.value;
+    }
+
+    /** How loud it is said, from 0 to 1 (hands-free turns it down while someone talks). */
+    volume(level: number): void {
+        this.player.volume?.(level);
     }
 
     /** Goes on from where `pause` held it. Call it from a click or a key. */
@@ -400,9 +412,10 @@ export class ReadAloud {
         if (session && mark && mark.key === session.key) session.source.progress?.(mark.sentence, now);
     }
 
-    private schedule(session: Session, from: number, to: number, sound: PcmSound): void {
+    private schedule(session: Session, from: number, to: number, sound: PcmSound, text: string): void {
         const clip = this.player.play(sound);
         if (!clip) return;
+        this.queued.value = { text };
         this.clips.push({ ...clip, key: session.key, from, to });
         void clip.ended.then(() => this.tick());
         this.tick();

@@ -158,20 +158,36 @@ describe('hands-free', () => {
         socket.close();
     });
 
-    it('acts on nothing while Jarvis talks', async () => {
+    it('while Jarvis talks, turns it down and pauses it for someone talking, and goes on when it was its own words', async () => {
         const { socket } = setup(['Jarvis?', 'It is three o’clock.']);
         await socket.next('ready');
         socket.audio(1000, true);
         socket.audio(1000, false);
         await socket.next('say');
-        socket.text({ type: 'busy', busy: true });
+        socket.text({ type: 'activity', writing: false, playback: 'playing' });
+        socket.text({ type: 'saying', text: 'It is three o’clock.' });
         socket.audio(1000, true);
+        expect(await socket.next('playback')).toEqual({ type: 'playback', action: 'duck' });
         socket.audio(1000, false);
         expect(await socket.next('heard', 2)).toMatchObject({ use: 'ignored' });
-        socket.text({ type: 'busy', busy: false });
-        // Busy, the follow-up time waits (3); done, it starts (4).
+        // Paused after 0.4 s of speech; its words, at the end, were its own: it goes on.
+        expect(socket.sent.filter((message) => message.type === 'playback').map((message) => message.action)).toEqual(['duck', 'pause', 'resume']);
+        socket.text({ type: 'activity', writing: false, playback: 'idle' });
+        // Talking, the follow-up time waits (3); done, it starts (4).
         expect((await socket.next('state', 3)).followUpEndsAt).toBe(null);
         expect((await socket.next('state', 4)).followUpEndsAt).toEqual(expect.any(Number));
+        socket.close();
+    });
+
+    it('its name while it talks stops it, and the phrase is a request', async () => {
+        const { socket } = setup(['Jarvis, stop reading and tell me the time.']);
+        await socket.next('ready');
+        socket.text({ type: 'activity', writing: false, playback: 'playing' });
+        socket.text({ type: 'saying', text: 'Chapter one. It was a bright cold day in April.' });
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('request')).toMatchObject({ text: 'Jarvis, stop reading and tell me the time.' });
+        expect(socket.sent.filter((message) => message.type === 'playback').map((message) => message.action)).toEqual(['duck', 'pause', 'stop']);
         socket.close();
     });
 

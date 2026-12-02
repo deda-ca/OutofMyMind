@@ -103,3 +103,23 @@ export function endsTurn(text: string): boolean {
     if (!/[.?!…]["'”’)\]]*$/.test(said)) return false;
     return !OPEN_ENDING.test(said.replace(/[.?!…"'”’)\]]+$/, '').trim());
 }
+
+/** A spoken control of what Jarvis is saying: stop (it can go on), go on, or say it again. */
+export type Control = 'stop' | 'continue' | 'repeat';
+
+const CONTROLS: [Control, RegExp][] = [
+    [
+        'stop',
+        /^(stop|stop (it|that|talking|there|please)|please stop|quiet|be quiet|quiet please|silence|shush|hush|shut up|enough|that'?s enough|ok(ay)? that'?s enough|pause|wait|wait a (second|sec|moment|minute)|hold on|hang on|one (second|sec|moment))$/
+    ],
+    ['continue', /^(continue|please continue|go on|go ahead|keep going|carry on|resume|proceed|keep talking|you can (continue|go on)|ok(ay)? (continue|go on|go ahead)|and then)$/],
+    ['repeat', /^(repeat|repeat (that|it|please)|please repeat|say (that|it) again|can you (repeat that|say that again)|come again|pardon|pardon me|what was that|what did you say|one more time|again)$/]
+];
+
+/** The control a short phrase is ("stop", "Jarvis, say that again"), or null. The name, "please", "okay" and punctuation don't count. */
+export function control(text: string): Control | null {
+    const said = bare(text);
+    if (!said || said.split(' ').length > 6) return null;
+    for (const [name, pattern] of CONTROLS) if (pattern.test(said)) return name;
+    return null;
+}

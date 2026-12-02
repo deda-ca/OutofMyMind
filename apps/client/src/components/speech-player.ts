@@ -32,6 +32,8 @@ export interface SoundPlayer {
     resume(): void;
     stop(): void;
     close(): void;
+    /** How loud, from 0 to 1, faded to over a moment (hands-free turns Jarvis down while someone talks). */
+    volume?(level: number): void;
 }
 
 /** Base64 16-bit little-endian PCM as one array of samples (-1 to 1) per channel. */
@@ -48,11 +50,18 @@ export function pcmChannels(base64: string, channels: number): Float32Array[] {
 
 /** A little silence before the first sentence, so its start isn't clipped while the audio device wakes. */
 const LEAD_IN_S = 0.05;
+/** How long turning down takes, and fading out before a pause holds the sound: quick, without a click (v1's times). */
+const FADE_DOWN_S = 0.08;
+/** How long coming back up takes: gentler. */
+const FADE_UP_S = 0.3;
 
 /** Plays sentences in order. One per page; `close` it when the page goes. */
 export class SpeechPlayer implements SoundPlayer {
     readonly playing = ref(false);
     private context: AudioContext | null = null;
+    /** Every sound goes through it, for `volume`. */
+    private gain: GainNode | null = null;
+    private level = 1;
     /** When the last scheduled sentence ends, on the context's clock. */
     private next = 0;
     /** What is scheduled, and how to say each has ended. */
@@ -65,7 +74,12 @@ export class SpeechPlayer implements SoundPlayer {
      * sentences arriving on their own then play.
      */
     unlock(): void {
-        this.context ??= new AudioContext();
+        if (!this.context) {
+            this.context = new AudioContext();
+            this.gain = this.context.createGain();
+            this.gain.gain.value = this.level;
+            this.gain.connect(this.context.destination);
+        }
         if (this.context.state === 'suspended' && !this.paused) void this.context.resume();
     }
 
@@ -78,7 +92,7 @@ export class SpeechPlayer implements SoundPlayer {
         samples.forEach((channel, index) => buffer.copyToChannel(channel as Float32Array<ArrayBuffer>, index));
         const source = context.createBufferSource();
         source.buffer = buffer;
-        source.connect(context.destination);
+        source.connect(this.gain ?? context.destination);
         const start = Math.max(this.next, context.currentTime + LEAD_IN_S);
         source.start(start);
         this.next = start + buffer.duration;
@@ -98,20 +112,53 @@ export class SpeechPlayer implements SoundPlayer {
         return this.context?.currentTime ?? 0;
     }
 
-    /** Holds everything where it is: the clock stops, so what is scheduled waits too. */
-    pause(): void {
-        this.paused = true;
-        void this.context?.suspend();
+    volume(level: number): void {
+        const up = level > this.level;
+        this.level = Math.max(0, Math.min(1, level));
+        if (!this.paused) this.fade(this.level, up ? FADE_UP_S : FADE_DOWN_S);
     }
 
+    /** Ramps the gain to `level` over `seconds`, from where it is now. */
+    private fade(level: number, seconds: number): void {
+        const gain = this.gain?.gain;
+        if (!gain || !this.context) return;
+        const now = this.context.currentTime;
+        gain.cancelScheduledValues(now);
+        gain.setValueAtTime(gain.value, now);
+        gain.linearRampToValueAtTime(level, now + seconds);
+    }
+
+    /** Holds everything where it is, after a quick fade (no click): the clock stops, so what is scheduled waits too. */
+    pause(): void {
+        if (this.paused) return;
+        this.paused = true;
+        const context = this.context;
+        if (!context) return;
+        this.fade(0, FADE_DOWN_S);
+        setTimeout(() => {
+            if (this.paused && this.context === context) void context.suspend();
+        }, FADE_DOWN_S * 1000 + 10);
+    }
+
+    /** Goes on from where it was held, fading back in. */
     resume(): void {
+        if (!this.paused) return;
         this.paused = false;
-        void this.context?.resume();
+        const context = this.context;
+        if (!context) return;
+        void context.resume().then(() => {
+            if (!this.paused) this.fade(this.level, FADE_UP_S);
+        });
     }
 
     /** Stops what is playing and drops what is queued. A pause ends: the next `unlock` starts the clock again. */
     stop(): void {
         this.paused = false;
+        // Whatever comes next starts at the volume asked for, not faded out by a pause.
+        if (this.gain && this.context) {
+            this.gain.gain.cancelScheduledValues(this.context.currentTime);
+            this.gain.gain.setValueAtTime(this.level, this.context.currentTime);
+        }
         for (const [source, done] of this.sources) {
             source.onended = null;
             source.stop();
@@ -126,5 +173,6 @@ export class SpeechPlayer implements SoundPlayer {
         this.stop();
         void this.context?.close();
         this.context = null;
+        this.gain = null;
     }
 }

@@ -80,7 +80,8 @@ function handsFree(): HandsFree {
         {
             request: (text: string, recordings: Id[]) => void done.push(`request ${text} ${recordings.join(',')}`),
             say: (text: string) => void done.push(`say ${text}`),
-            newConversation: () => void done.push('new')
+            newConversation: () => void done.push('new'),
+            playback: (action) => void done.push(`playback ${action}`)
         }
     );
 }
@@ -121,12 +122,19 @@ describe('HandsFree', () => {
         socket.say({ type: 'state', state: 'conversation', nameOnly: false, followUpEndsAt: null });
         socket.say({ type: 'say', what: 'yes' });
         socket.say({ type: 'new' });
-        expect(done).toEqual(['request Jarvis, what time is it? 4', `say ${t('ui.handsFree.yes')}`, 'new']);
+        socket.say({ type: 'playback', action: 'duck' });
+        expect(done).toEqual(['request Jarvis, what time is it? 4', `say ${t('ui.handsFree.yes')}`, 'new', 'playback duck']);
         expect(ear.state.value).toBe('conversation');
-        // A request makes it busy at once; the app says when it isn't.
-        ear.setBusy(false);
+        // What the app is doing, and what it says, go to the server.
+        ear.setActivity(true, 'playing');
+        ear.saying('It is three.');
         ear.addressed();
-        expect(socket.texts()).toEqual([{ type: 'busy', busy: false }, { type: 'busy', busy: true }, { type: 'busy', busy: false }, { type: 'addressed' }]);
+        expect(socket.texts()).toEqual([
+            { type: 'activity', writing: false, playback: 'idle' },
+            { type: 'activity', writing: true, playback: 'playing' },
+            { type: 'saying', text: 'It is three.' },
+            { type: 'addressed' }
+        ]);
 
         ear.stop();
         expect(socket.texts().at(-1)).toEqual({ type: 'stop' });

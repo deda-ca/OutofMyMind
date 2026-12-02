@@ -1087,8 +1087,18 @@ export type ListenState = 'idle' | 'conversation';
 /** What a heard phrase was: part of a request, a command, words not for Jarvis, or nothing to act on. */
 export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
 
+/** What is being said in the browser: nothing, something, or something held (paused). */
+export type ListenPlayback = 'idle' | 'playing' | 'paused';
+
+/** What to do to what Jarvis is saying: turn it down or up, pause or go on, stop it (and the reply being written), or say the last reply again. */
+export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
+
 /** A message on the hands-free socket, from the browser. */
-export type ListenClientMessage = { type: 'busy'; busy: boolean } | { type: 'addressed' } | { type: 'stop' };
+export type ListenClientMessage =
+    | { type: 'activity'; writing: boolean; playback: ListenPlayback }
+    | { type: 'saying'; text: string }
+    | { type: 'addressed' }
+    | { type: 'stop' };
 
 /** A message on the hands-free socket, from the server (docs/hands-free.md). */
 export type ListenMessage =
@@ -1108,6 +1118,8 @@ export type ListenMessage =
     | { type: 'say'; what: 'yes' | 'okay' }
     /** Start a new conversation. */
     | { type: 'new' }
+    /** Do this to what Jarvis is saying. */
+    | { type: 'playback'; action: PlaybackAction }
     /** One phrase went wrong; listening goes on. */
     | { type: 'warning'; key: string; params: Record<string, string | number> }
     /** It failed; the socket closes. */

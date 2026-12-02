@@ -1,6 +1,6 @@
 # Hands-free: talking with Jarvis
 
-> **Status: steps 1 and 2 built (2026-12-01).** Dictation keeps a model's pieces of words together, and hands-free listens for anyone's voice: the wake word, follow-ups, dismissals, the end of a turn by its words, and the recordings ([the order of work](#order-of-work)). Interrupting and knowing who speaks come next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
+> **Status: steps 1 to 3 built (2026-12-01).** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is ([the order of work](#order-of-work)). Knowing who speaks comes next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
 
 Today you talk to Jarvis by tapping the microphone, speaking, and sending. Hands-free is a **natural conversation**: Jarvis listens all the time, answers when you say its name, keeps listening for follow-ups, can be **cut off by talking over it**, and **knows who is speaking**. It acts for **you only**, recognised by your voice, until you tell it otherwise; everyone else is heard, recognised over time, and given to it as context.
 
@@ -67,7 +67,7 @@ flowchart LR
 
 ### When you have finished talking
 
-A fixed pause either cuts you off mid-thought or makes Jarvis slow. Instead, **the pause depends on the words so far**. A phrase ends after `listen.pause` (700 ms). If its words finish a sentence (Nemotron punctuates), the turn is sent. If they stop mid-sentence (no full stop, or a last word such as "and", "so", "um", "the"), the turn waits up to `listen.pauseMid` (1.5 s) for more, and a phrase that starts meanwhile is part of the same turn, name or not (`endsTurn`, `utility/wake.ts`). Step 3 adds v1's rescue: **if you go on talking before the reply has said anything, the reply is cancelled** and starts again with all of what you said.
+A fixed pause either cuts you off mid-thought or makes Jarvis slow. Instead, **the pause depends on the words so far**. A phrase ends after `listen.pause` (700 ms). If its words finish a sentence (Nemotron punctuates), the turn is sent. If they stop mid-sentence (no full stop, or a last word such as "and", "so", "um", "the"), the turn waits up to `listen.pauseMid` (1.5 s) for more, and a phrase that starts meanwhile is part of the same turn, name or not (`endsTurn`, `utility/wake.ts`). And v1's rescue, in step 3: **if you go on talking to Jarvis while its reply is being written** (nothing said yet), the reply is stopped (kept as stopped) and what you said is a new request.
 
 ### The rules (v1's, ported)
 
@@ -88,23 +88,31 @@ Matched in code on the text, never by the model, so they are fast and always wor
 - **Someone else joins in** (surely not you, more than 30 s after your last request): you're talking with them now, so Jarvis goes idle and waits for its name. Not right after your request: a short phrase's voiceprint is often wrong.
 - A ringing timer or alarm is stopped by **anyone** saying "stop" (it rings in the room), as in v1.
 
-The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built in step 2: the name, follow-ups, dismissals, name-only mode, a new conversation, and "Jarvis" alone answered "Yes?". The controls (stop, go on, repeat) come with interrupting (step 3), and who said it with voiceprints (steps 4 and 5).
+The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built: the name, follow-ups, dismissals, name-only mode, a new conversation, "Jarvis" alone answered "Yes?", and (step 3) the controls and interrupting. Who said it comes with voiceprints (steps 4 and 5).
 
-- **While Jarvis writes or talks, nothing heard is acted on**: it may be its own voice. The browser says when it is busy (a reply being written, or anything being said); a request sent counts as busy until the browser says otherwise. Interrupting comes in step 3.
+- **The browser says what it is doing** (`activity`: a reply being written; something being said, or held) and **each sentence it is about to say** (`saying`), whatever says it: a reply, ▶, Read aloud. A request just sent counts as busy until the browser says what it is doing.
 - **A tap on the bubble** while hands-free listens makes the next phrase for Jarvis without its name.
 - Later (step 5), the message also carries who said it and what others said since the last message (`heard`), shown in the transcript as a small line and given to the model as a block, as the screen is.
 
 ### Interrupting
 
-v1's three steps (`bargeIn.ts`), moved to the server, with a voice check that **removes the need for headphones**:
+v1's three steps (`bargeIn.ts`), moved to the server (`ListenRules`), with an echo check that **removes the need for headphones**. Anything said counts, a reply or a text in [Read aloud](reading.md):
 
-1. **Maybe speech** while Jarvis talks: the browser **lowers its voice** at once (`duck`, through the app's one reader).
-2. After about **1 s of speech**, a voiceprint of it: **you** (or someone granted) → `pause`, and what you say is handled as a phrase. **Jarvis's own voice, someone else or a noise** → `resume` (back to full volume).
-3. The phrase was a control (stop, go on, repeat) or a new request: done as above. It wasn't for Jarvis: it goes on.
+1. **Someone starts talking** while Jarvis talks: it is **turned down** at once (`duck`: to 30% in 80 ms).
+2. After **0.4 s of speech** (v1's time, counted on each 32 ms frame of the voice detection, not on words): it is **paused** (`pause`: faded out in 80 ms, then held), unless the words heard so far are its own. If the words that follow turn out to be its echo, it **goes on at once** (`resume`, faded back in over 0.3 s).
+3. At the end of the phrase:
+    - **its own words** (its echo): it goes on, nothing done;
+    - **stop** ("stop", "wait", "hold on"): it stays paused; **go on** ("go on", "continue"): it goes on (`resume`); **say that again**: the last reply is said again (`repeat`). No name needed while it talks or is held;
+    - **a request**: it is stopped (`stop`: what is said, and the reply being written) and the phrase is handled as any other. In a conversation, **anything said** over it is a request (as v1 did before the owner's voice was trained); idle (a text read aloud with no conversation going), only **its name**;
+    - **anything else**: it goes on (`resume` or `unduck`).
 
-**Jarvis's echo.** The browser's echo cancellation is on, but whether it removes a voice played through Web Audio varies by browser and device, so it isn't relied on. Two checks instead: **Jarvis's own voice is a known voice** (the chosen voice's recording from the [library](voices.md) is enrolled automatically, so its echo matches "Jarvis" and never interrupts), and heard text that **matches the sentence being said** is dropped. v1 needed headphones for this.
+- **While a reply is written** (nothing said yet), what you say in the conversation stops it, and is a new request; "stop" stops it.
+- In hands-free the browser sends **32 ms of audio at a time** (dictation sends 100 ms), so the server hears speech starting sooner.
+- Measured on a recording from here played over a "talking" Jarvis: turned down as the phrase started, **paused 0.38 s later**, on again at its end (no conversation, no name); with Jarvis "saying" those same words, paused, then on again 0.6 s later once the words showed it was its echo.
 
-The reader already has `pause()` and `resume()` ([Read aloud](read-aloud.md#in-read-aloud)); ducking is a volume on the `SpeechPlayer`.
+**Jarvis's echo.** The browser's echo cancellation is on, but whether it removes a voice played through Web Audio varies by browser and device, so it isn't relied on. Instead, the browser tells the server each sentence as it is queued (`saying`), and a phrase that is **Jarvis's words in a row** (half of the phrase, three words at least; a word or two only if just said) is its echo (`isEcho`, `utility/echo.ts`). It is checked while Jarvis talks and for 3 s after. Pausing first and checking the words after means an echo the browser didn't cancel costs a short hold (about 0.6 s), not a missed interruption. In step 4, **Jarvis's own voice becomes a known voice** too (the chosen voice's recording from the [library](voices.md)), so its echo is known by its voice as well as its words. v1 needed headphones.
+
+The reader's `pause()` and `resume()` ([Read aloud](read-aloud.md#in-read-aloud)) hold and go on; its `volume()` fades the `SpeechPlayer`'s gain; `sounding()` (sound queued or playing) and `paused` are what the browser reports; `queued` is each sentence's text as it is queued.
 
 ## Who is speaking
 
@@ -175,20 +183,22 @@ Under Memory in the AI menu (domain `person`).
 
 `GET /api/v1/assistant/listen`, a WebSocket signed in as the dictation socket is (the access token in the protocol list, `api.listen.open()`). Binary messages are 16 kHz mono 16-bit PCM, sent 100 ms at a time for as long as hands-free is on.
 
-| Direction        | Message                                                      | Meaning                                                                                     |
-| ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| browser → Jarvis | `{ "type": "busy", "busy" }`                                 | Jarvis is writing or saying something (or has stopped): nothing heard meanwhile is acted on |
-| browser → Jarvis | `{ "type": "addressed" }`                                    | the bubble was tapped: the next phrase is for Jarvis without its name                       |
-| browser → Jarvis | `{ "type": "stop" }`                                         | off: the phrase under way ends, and the socket closes                                       |
-| Jarvis → browser | `{ "type": "ready", "model" }`                               | listening, with this speech-to-text model                                                   |
-| Jarvis → browser | `{ "type": "state", "state", "nameOnly", "followUpEndsAt" }` | idle or in a conversation; follow-ups off; when the conversation ends unless followed up    |
-| Jarvis → browser | `{ "type": "speech", "on" }`                                 | someone started or stopped talking                                                          |
-| Jarvis → browser | `{ "type": "hearing", "text" }`                              | the words of the phrase being said, so far                                                  |
-| Jarvis → browser | `{ "type": "heard", "text", "use", "recording" }`            | a phrase ended: its words, what it was, its recording when kept                             |
-| Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                     |
-| Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                      |
-| Jarvis → browser | `{ "type": "new" }`                                          | start a new conversation                                                                    |
-| Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key      |
+| Direction        | Message                                                      | Meaning                                                                                              |
+| ---------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| browser → Jarvis | `{ "type": "activity", "writing", "playback" }`              | a reply is being written; something is being said (`playing`), held (`paused`) or not (`idle`)       |
+| browser → Jarvis | `{ "type": "saying", "text" }`                               | a sentence about to be said: its echo is known                                                       |
+| browser → Jarvis | `{ "type": "addressed" }`                                    | the bubble was tapped: the next phrase is for Jarvis without its name                                |
+| browser → Jarvis | `{ "type": "stop" }`                                         | off: the phrase under way ends, and the socket closes                                                |
+| Jarvis → browser | `{ "type": "ready", "model" }`                               | listening, with this speech-to-text model                                                            |
+| Jarvis → browser | `{ "type": "state", "state", "nameOnly", "followUpEndsAt" }` | idle or in a conversation; follow-ups off; when the conversation ends unless followed up             |
+| Jarvis → browser | `{ "type": "speech", "on" }`                                 | someone started or stopped talking                                                                   |
+| Jarvis → browser | `{ "type": "hearing", "text" }`                              | the words of the phrase being said, so far                                                           |
+| Jarvis → browser | `{ "type": "heard", "text", "use", "recording" }`            | a phrase ended: its words, what it was, its recording when kept                                      |
+| Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                              |
+| Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                               |
+| Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `duck`, `unduck`, `pause`, `resume`, `stop` (and the reply being written), `repeat` |
+| Jarvis → browser | `{ "type": "new" }`                                          | start a new conversation                                                                             |
+| Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
 - **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
 - Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `followUp`.
@@ -220,7 +230,7 @@ Under Memory in the AI menu (domain `person`).
 
 1. ✅ **Dictation keeps the model's pieces of words together.** Nemotron sends pieces of words ("ad", "d those two"), and the message box put a space between them.
 2. ✅ **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
-3. **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply not yet started is cancelled when you go on talking; the echo checks.
+3. ✅ **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
 4. **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known; the tags in the transcript, and the similarity in the bubble for tuning.
 5. **Other people.** Naming (on screen and `people__name`), libraries that learn, corrections, others' words as context (`heard`), grants, the People screen's history and Restore.
 
@@ -241,6 +251,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 
 ## Later
 
+- **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how loud when turned down, how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, `DUCK_LEVEL`, the fades). The defaults are accepted as they are (2026-12-01).
 - **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
 - **Grouping unknown voices** ("Speaker A", "Speaker B") before they are named, and "might be the same person" (v1 M3).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).

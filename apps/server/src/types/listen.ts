@@ -6,13 +6,24 @@ import type { Id } from './common.ts';
 /** Idle: listening for the name. Conversation: what is said is for Jarvis without it. */
 export type ListenState = 'idle' | 'conversation';
 
+/** What is being said in the browser: nothing, something, or something held (paused). */
+export type ListenPlayback = 'idle' | 'playing' | 'paused';
+
+/**
+ * What to do to what Jarvis is saying: turn it down (someone started talking) or back up; pause it (they talked over it, or
+ * said "stop") or go on; stop it, and the reply being written (a new request); say the last reply again.
+ */
+export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
+
 /** What a phrase was: part of a request, a command handled by the rules, words not for Jarvis, or nothing to act on. */
 export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
 
 /** A text message from the browser. */
 export type ListenClientMessage =
-    /** Jarvis is writing or saying something (true), or has stopped (false): nothing heard meanwhile is acted on. */
-    | { type: 'busy'; busy: boolean }
+    /** What the browser is doing: writing a reply, and saying something (or holding it). Sent when it changes. */
+    | { type: 'activity'; writing: boolean; playback: ListenPlayback }
+    /** A sentence Jarvis is about to say (a reply, or a text read aloud): its echo is known for what it is. */
+    | { type: 'saying'; text: string }
     /** The bubble was tapped: the next phrase is for Jarvis without its name. */
     | { type: 'addressed' }
     /** Hands-free off: the phrase under way ends, then the socket closes. */
@@ -36,6 +47,8 @@ export type ListenServerMessage =
     | { type: 'say'; what: 'yes' | 'okay' }
     /** Start a new conversation. */
     | { type: 'new' }
+    /** Do this to what Jarvis is saying (and, for `stop`, the reply being written). */
+    | { type: 'playback'; action: PlaybackAction }
     /** Something went wrong with one phrase; listening goes on. An i18n key and its params. */
     | { type: 'warning'; key: string; params: Record<string, string | number> }
     /** It failed: an i18n key and its params. The socket closes. */

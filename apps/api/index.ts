@@ -94,6 +94,8 @@ export type {
     DictationMessage,
     ListenClientMessage,
     ListenMessage,
+    ListenPlayback,
+    PlaybackAction,
     ListenState,
     PhraseUse,
     EngineFileIssue,

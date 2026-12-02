@@ -1,13 +1,14 @@
 import { ref, shallowRef, type Ref } from 'vue';
-import type { Id, ListenClientMessage, ListenMessage, ListenState, PhraseUse } from '@jarvis/api';
+import type { Id, ListenClientMessage, ListenMessage, ListenPlayback, ListenState, PhraseUse, PlaybackAction } from '@jarvis/api';
 import { has, t } from '../i18n/index.ts';
 import { WORKLET, microphoneError, pcmWorkletUrl } from './dictation.ts';
 import { audioConstraints } from './microphones.ts';
 
 // Hands-free in the browser (docs/hands-free.md): the microphone kept open, its sound sent as dictation's is (16 kHz mono
 // 16-bit, 100 ms at a time) over the hands-free socket, and what the server decides carried out: a request sent to Jarvis,
-// a word said back, a new conversation. The browser decides nothing; it says when Jarvis is busy (writing or talking), so
-// what is heard then isn't taken as a request.
+// a word said back, a new conversation, what Jarvis is saying turned down, paused or stopped. The browser decides nothing;
+// it says what it is doing (writing a reply, saying something) and the sentences it says, so the server knows Jarvis's
+// own voice when the microphone hears it.
 
 /** Off; opening the microphone and the socket; listening; waiting for a click (the browser holds the sound until one); paused while a dictation has the microphone. */
 export type HandsFreeStatus = 'off' | 'starting' | 'listening' | 'waiting' | 'paused';
@@ -26,6 +27,8 @@ export interface HandsFreeActions {
     say(text: string): void;
     /** Start a new conversation. */
     newConversation(): void;
+    /** Do this to what Jarvis is saying (or, `stop`, writing too). */
+    playback(action: PlaybackAction): void;
 }
 
 /** What it needs: the socket (`api.listen.open`), and, for the tests, the microphone and the audio context. */
@@ -74,7 +77,8 @@ export class HandsFree {
     private held = false;
     /** Increased by each start and end, so a start overtaken by an end gives up. */
     private run = 0;
-    private busy = false;
+    /** What the browser is doing, told to the server when it changes and whenever the socket opens. */
+    private activity: { writing: boolean; playback: ListenPlayback } = { writing: false, playback: 'idle' };
     private resumeOnGesture: (() => void) | null = null;
 
     constructor(deps: HandsFreeDeps, actions: HandsFreeActions) {
@@ -112,10 +116,15 @@ export class HandsFree {
         }
     }
 
-    /** Jarvis started or stopped writing or talking: told to the server, which acts on nothing meanwhile. */
-    setBusy(busy: boolean): void {
-        this.busy = busy;
-        this.send({ type: 'busy', busy });
+    /** What the browser is doing: writing a reply, saying something (or holding it). Also after each request, so the server knows it was taken. */
+    setActivity(writing: boolean, playback: ListenPlayback): void {
+        this.activity = { writing, playback };
+        this.send({ type: 'activity', writing, playback });
+    }
+
+    /** A sentence Jarvis is about to say: its echo is known for what it is. */
+    saying(text: string): void {
+        this.send({ type: 'saying', text });
     }
 
     /** The next phrase is for Jarvis without its name (the bubble was tapped). */
@@ -137,7 +146,14 @@ export class HandsFree {
             this.context = this.deps.audioContext?.() ?? new AudioContext();
             await this.context.audioWorklet.addModule(pcmWorkletUrl());
             if (run !== this.run) return this.release();
-            this.node = new AudioWorkletNode(this.context, WORKLET, { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
+            // 32 ms at a time (dictation sends 100 ms): the server hears someone start talking over Jarvis sooner.
+            this.node = new AudioWorkletNode(this.context, WORKLET, {
+                numberOfInputs: 1,
+                numberOfOutputs: 0,
+                channelCount: 1,
+                channelCountMode: 'explicit',
+                processorOptions: { chunk: 512 }
+            });
             this.node.port.onmessage = (event: MessageEvent<{ pcm: ArrayBuffer }>) => this.audio(event.data.pcm);
             this.context.createMediaStreamSource(this.stream).connect(this.node);
         } catch (error) {
@@ -158,7 +174,7 @@ export class HandsFree {
         }
         if (run !== this.run) return void socket.close();
         this.socket = socket;
-        socket.onopen = () => this.send({ type: 'busy', busy: this.busy });
+        socket.onopen = () => this.send({ type: 'activity', ...this.activity });
         socket.onmessage = (event: MessageEvent) => {
             if (this.socket !== socket || typeof event.data !== 'string') return;
             try {
@@ -202,9 +218,10 @@ export class HandsFree {
                 this.heard.value = [...this.heard.value, { text: message.text, use: message.use }].slice(-HEARD_LINES);
                 break;
             case 'request':
-                // Busy from now: the reply is on its way (the store says so too, a moment later).
-                this.setBusy(true);
                 this.actions.request(message.text, message.recordings);
+                break;
+            case 'playback':
+                this.actions.playback(message.action);
                 break;
             case 'say':
                 this.actions.say(t(message.what === 'yes' ? 'ui.handsFree.yes' : 'ui.handsFree.okay'));

@@ -56,6 +56,11 @@ export class Phrases {
         return this.active;
     }
 
+    /** How much of the phrase under way is speech, in milliseconds (0 when none is). */
+    get speechMs(): number {
+        return this.active ? (this.speechSamples / this.options.rate) * 1000 : 0;
+    }
+
     /** The next frame and how likely it is speech (0 to 1). */
     feed(frame: Int16Array, probability: number): PhraseEvent[] {
         const speech = probability >= this.options.speechThreshold;

@@ -136,6 +136,7 @@ export class ListenModel {
             for (const action of actions) {
                 if (action.type === 'request') send({ type: 'request', text: action.text, recordings: action.phrases.filter((id) => kept.get(id)) });
                 else if (action.type === 'say') send({ type: 'say', what: action.what });
+                else if (action.type === 'playback') send({ type: 'playback', action: action.action });
                 else send({ type: 'new' });
             }
             tellState();
@@ -166,13 +167,16 @@ export class ListenModel {
                 heard = { id: generateId(), at: new Date(), audio: [event.audio], text: '', transcription: null, failed: null };
                 const phrase = heard;
                 send({ type: 'speech', on: true });
-                rules.phraseStarted();
-                void after([]);
+                void after(rules.phraseStarted());
                 try {
                     phrase.transcription = this.engines.listen(model!, {
                         text: (text) => {
                             phrase.text += text;
-                            if (heard === phrase) send({ type: 'hearing', text: phrase.text.trim() });
+                            if (heard !== phrase) return;
+                            send({ type: 'hearing', text: phrase.text.trim() });
+                            // Jarvis talking is paused once the words are someone's, not its own.
+                            const actions = rules.hearing(phrase.text, phrases.speechMs, Date.now());
+                            if (actions.length) void after(actions);
                         },
                         partial: () => undefined
                     }).transcription;
@@ -204,6 +208,11 @@ export class ListenModel {
             const probability = await vad!.score(frame);
             if (over) return;
             for (const event of phrases.feed(frame, probability)) onPhrase(event);
+            // Each frame of a phrase: enough speech pauses Jarvis talking (interrupting), without waiting for words.
+            if (heard && phrases.inPhrase) {
+                const actions = rules.hearing(heard.text, phrases.speechMs, Date.now());
+                if (actions.length) void after(actions);
+            }
         };
 
         const onAudio = (pcm: Int16Array) => {
@@ -227,16 +236,17 @@ export class ListenModel {
                 else onAudio(pcm);
                 return;
             }
-            let message: { type?: unknown; busy?: unknown };
+            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown };
             try {
-                message = JSON.parse(String(data)) as { type?: unknown; busy?: unknown };
+                message = JSON.parse(String(data)) as typeof message;
             } catch {
                 return;
             }
-            if (message?.type === 'busy' && typeof message.busy === 'boolean') {
-                rules.setBusy(message.busy, Date.now());
+            if (message?.type === 'activity' && typeof message.writing === 'boolean' && (message.playback === 'idle' || message.playback === 'playing' || message.playback === 'paused')) {
+                rules.setActivity(message.writing, message.playback, Date.now());
                 void after([]);
-            } else if (message?.type === 'addressed') rules.addressed();
+            } else if (message?.type === 'saying' && typeof message.text === 'string') rules.saying(message.text.slice(0, 2000), Date.now());
+            else if (message?.type === 'addressed') rules.addressed();
             else if (message?.type === 'stop') end();
         });
         socket.on('close', end);

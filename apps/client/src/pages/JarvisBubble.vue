@@ -9,6 +9,7 @@ import { BUBBLE_SIZE, DRAG_SLOP, besideBubble, parsePlace, pixelsToPlace, placeT
 import { Dictation } from '../components/dictation.ts';
 import { useModalHost } from '../components/modal-host.ts';
 import type { ReadSource } from '../components/read-aloud.ts';
+import { messageKey } from './assistant/common/conversation.ts';
 import { LIVE, ensureConversation, openConversation, setSpeak, useConversations } from '../conversations.ts';
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
@@ -401,6 +402,15 @@ function newConversation(): void {
     box.value?.focus();
 }
 
+/** "Say that again": the last reply, said again as its ▶ in Conversations does. */
+async function repeat(): Promise<void> {
+    const last = [...state.messages].reverse().find((message) => message.role === 'assistant');
+    if (!last || !canSpeak.value) return;
+    const feed = reader.follow({ ...source(), key: messageKey(last._id) });
+    await store.replay(last._id);
+    feed.end();
+}
+
 function toggleSpeak(): void {
     setSpeak(!state.speak);
     if (!state.speak && speaking.value) reader.stop();
@@ -433,7 +443,7 @@ onMounted(() => {
     window.addEventListener('keydown', onKeydown);
     void voice.load();
     // Hands-free's requests are sent from here, the bubble being on every screen; and it is back on if it was.
-    onHandsFree({ request: (text, recordings) => send(text, recordings), newConversation });
+    onHandsFree({ request: (text, recordings) => send(text, recordings), newConversation, repeat });
     restoreHandsFree();
 });
 onUnmounted(() => {
