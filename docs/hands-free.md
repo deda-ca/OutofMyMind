@@ -71,22 +71,40 @@ A fixed pause either cuts you off mid-thought or makes Jarvis slow. Instead, **t
 
 ### The rules (v1's, ported)
 
-Matched in code on the text, never by the model, so they are fast and always work. v1's `wake.ts` and `controls.ts` are ported as they are (plain functions, tested):
+Matched in code on the text, never by the model, so they are fast and always work. v1's `wake.ts` and `controls.ts` are ported, their words now [settings](#the-phrases) (`ListenPhrases`, tested):
 
-| Heard                                     | From                                           | Does                                                  |
-| ----------------------------------------- | ---------------------------------------------- | ----------------------------------------------------- |
-| "Jarvis, …" / an agent's name             | owner (or granted)                             | starts a conversation; the request goes to that agent |
-| anything, in a conversation               | owner (or granted)                             | a request (unless "only when I say your name")        |
-| "stop", "wait", "hold on"                 | anyone but a voice that is surely someone else | stops speaking (can go on)                            |
-| "go on", "continue"                       | same                                           | goes on from the sentence it stopped at               |
-| "say that again", "pardon"                | same                                           | repeats the last reply                                |
-| "thanks, Jarvis", "that's all", "goodbye" | owner                                          | "Okay." and back to idle                              |
-| "new conversation", "start over"          | owner                                          | starts a new conversation                             |
-| anything else                             | others                                         | context for the next request; never a request         |
+| Heard                                                                        | From                                           | Does                                                  |
+| ---------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------- |
+| "Jarvis, …" / an agent's name                                                | owner (or granted)                             | starts a conversation; the request goes to that agent |
+| anything, in a conversation                                                  | owner (or granted)                             | a request (unless "only when I say your name")        |
+| "stop", "wait", "hold on"                                                    | anyone but a voice that is surely someone else | stops speaking (can go on)                            |
+| "go on", "continue"                                                          | same                                           | goes on from the sentence it stopped at               |
+| "say that again", "pardon"                                                   | same                                           | repeats the last reply                                |
+| "thanks, Jarvis", "that's all", "goodbye", "(please) stop listening (to me)" | owner                                          | "Okay." and back to idle                              |
+| "new conversation", "start over"                                             | owner                                          | starts a new conversation                             |
+| anything else                                                                | others                                         | context for the next request; never a request         |
 
 - Controls are short ("stop" is too short for a reliable voiceprint), so only a voice that is **surely** someone else is ignored for them.
 - **Someone else joins in** (surely not you, more than 30 s after your last request): you're talking with them now, so Jarvis goes idle and waits for its name. Not right after your request: a short phrase's voiceprint is often wrong.
 - A ringing timer or alarm is stopped by **anyone** saying "stop" (it rings in the room), as in v1.
+- **The model can end a conversation too** (`people__dismiss`). The phrases above are fixed, and "I'm not talking to you", "not you", "ignore that", a bare "stop" once Jarvis is quiet, or you plainly talking to someone else have too many forms to list. Those go to the model as a request, as anything in a conversation does; its instructions say to call `people__dismiss` and answer only "Okay.". The tool ends the conversation in every open hands-free session (one user) and drops a turn being said, so the follow-up time doesn't start when the reply ends. It costs a reply's time, and the first wrong answer isn't saved: Jarvis may have answered once before it was told. The fixed phrases stay, as the fast path.
+
+### The phrases
+
+Every word the rules act on is a setting, `listen.phrases` (`config.jsonc`, or the config editor), applied on save: so you can add the ones you say, or write them for another language. The defaults are English, and they are in `config.example.jsonc`. A list you set **replaces** its default, so copy the default and add to it.
+
+| List                         | What it is                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| `names`                      | the wake words: Jarvis's name, and how the speech-to-text model mishears it    |
+| `fillers`                    | words that don't count around a phrase ("please", "okay", "now")               |
+| `dismiss`                    | end a conversation, alone or with the name ("that's all", "stop listening")    |
+| `dismissWithName`            | end it only with the name or after a dismissal ("thanks, Jarvis")              |
+| `stop`, `continue`, `repeat` | the controls of what Jarvis is saying                                          |
+| `newConversation`            | start a new conversation                                                       |
+| `nameOnly`, `followUps`      | the two modes                                                                  |
+| `openEndings`                | last words that leave a sentence open ("and", "um"): the turn waits `pauseMid` |
+
+A phrase is matched **whole**, on its words: lower case, with punctuation and apostrophes taken out ("That's all." is "thats all"), and without the name and the fillers. So "Okay Jarvis, stop it please." is the control `stop it`, and "Stop the music in the kitchen" is a request. A dismissal may be several in a row ("okay, thank you, goodbye"), and never has a question mark. A phrase can hold choices: `(a|b)` is one of them, `[a|b]` one of them or nothing; `stop [it|that|talking]` is four phrases. A badly made one (a bracket not closed) is refused on save with where it is. Letters of any language work; Jarvis's own words ("Yes?", "Okay.") are the client's, in `en.ts`.
 
 The rules are `ListenRules` (`models/listen-rules.ts`): plain logic fed phrases and times, tested with its own clock; `ListenModel` runs a session and its timer. Built: the name, follow-ups, dismissals, name-only mode, a new conversation, "Jarvis" alone answered "Yes?", the controls and interrupting (step 3), and who may ask (steps 4 and 5).
 
@@ -185,15 +203,16 @@ Built (`pages/ai/PeoplePage.vue`, `TrainVoiceDialog.vue`), reloaded when Jarvis 
 
 👥 People (`tools/people.ts`), a built-in provider that, like Memory, **every agent has**:
 
-| Tool             | Does                                                                                                    | Effect |
-| ---------------- | ------------------------------------------------------------------------------------------------------- | ------ |
-| `people__recent` | what was said lately and by whom (default 10 minutes): how "her" and "the person speaking" are resolved | read   |
-| `people__list`   | the people, their clips, last heard, whether they may ask                                               | read   |
-| `people__name`   | names the latest voice not known (and its phrases then)                                                 | write  |
-| `people__grant`  | `once` or `always`                                                                                      | write  |
-| `people__revoke` | ends a person's grant                                                                                   | write  |
+| Tool              | Does                                                                                                     | Effect |
+| ----------------- | -------------------------------------------------------------------------------------------------------- | ------ |
+| `people__recent`  | what was said lately and by whom (default 10 minutes): how "her" and "the person speaking" are resolved  | read   |
+| `people__list`    | the people, their clips, last heard, whether they may ask                                                | read   |
+| `people__name`    | names the latest voice not known (and its phrases then)                                                  | write  |
+| `people__grant`   | `once` or `always`                                                                                       | write  |
+| `people__revoke`  | ends a person's grant                                                                                    | write  |
+| `people__dismiss` | ends the hands-free conversation ("I'm not talking to you"): Jarvis waits for its name again (The rules) | read   |
 
-The write tools are yours only: a reply to a person you let in is read-only (above).
+The write tools are yours only: a reply to a person you let in is read-only (above). `people__dismiss` changes no data, so it is offered for them too.
 
 ## The socket
 
@@ -221,14 +240,14 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 
 ## Code
 
-| Layer      | Where                                                                                                                                                                                                                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`; `types/person.ts`: `VoiceClip`, `SpeakerTag`, `PeopleView`, `TrainClip`                                                                                                                                                            |
-| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (the name, dismissals, modes, controls, `endsTurn`, from v1), `utility/echo.ts`, `utility/voiceprint.ts` (CAM++ and its features, from v1); `cli/fetch-models.ts` (`npm run fetch-models`) |
-| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`)                                        |
-| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                         |
-| API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                        |
-| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                                                                    |
+| Layer      | Where                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`; `types/person.ts`: `VoiceClip`, `SpeakerTag`, `PeopleView`, `TrainClip`                                                                                                                                                                                                                |
+| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (`ListenPhrases`: the name, dismissals, modes, controls, `endsTurn`, from v1, their words from `listen.phrases`), `utility/echo.ts`, `utility/voiceprint.ts` (CAM++ and its features, from v1); `cli/fetch-models.ts` (`npm run fetch-models`) |
+| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`)                                                                                            |
+| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                                                                             |
+| API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                                                                            |
+| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                                                                                                                        |
 
 ## Routes
 

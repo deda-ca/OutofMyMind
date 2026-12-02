@@ -52,6 +52,7 @@ import {
     VoiceCreateSchema,
     VoiceNameParamSchema,
     VoiceSpeakSchema,
+    VoicePrepareSchema,
     VoiceUpdateSchema,
     ReadingCreateSchema,
     ReadingUpdateSchema,
@@ -224,6 +225,7 @@ export class Routes {
         authed.post('/ai/voice', this.voice.add);
         authed.put('/ai/voice/choice', this.voice.choose);
         authed.post('/ai/voice/speak', this.voice.speak);
+        authed.post('/ai/voice/prepare', this.voice.prepare);
         authed.get('/ai/voice/:name/audio', this.voice.audio);
         authed.put('/ai/voice/:name', this.voice.update);
         authed.delete('/ai/voice/:name', this.voice.delete);
@@ -876,7 +878,7 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /ai/voice/speak: `{ text, voice? }`. The words said, as `{ rate, channels, pcm }`. The client closing the connection stops it. */
+        /** POST /ai/voice/speak: `{ text, voice?, cache? }`. The words said, as `{ rate, channels, pcm }`. The client closing the connection stops it. */
         speak: async (request: Request, response: Response): Promise<void> => {
             const input = VoiceSpeakSchema.parse(request.body);
             const controller = new AbortController();
@@ -884,6 +886,12 @@ export class Routes {
                 if (!response.writableEnded) controller.abort();
             });
             response.json(await this.model.voice.try(input, controller.signal));
+        },
+
+        /** POST /ai/voice/prepare: `{ texts }`. Says them ahead into the speech cache, in the background; `{ added }` were not waiting already. */
+        prepare: (request: Request, response: Response): void => {
+            const { texts } = VoicePrepareSchema.parse(request.body);
+            response.json({ added: this.model.voice.prepare(texts) });
         },
 
         /** GET /ai/voice/:name/audio: the recording, as a WAV. */

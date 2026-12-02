@@ -8,12 +8,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
 import type { LiveHandlers } from '../../src/utility/transcription.ts';
 import { createLogger } from '../../src/utility/index.ts';
-import type { ListenSettings } from '../../src/config.ts';
+import { ListenPhrasesSchema, type ListenSettings } from '../../src/config.ts';
 
 // A hands-free session (docs/hands-free.md) end to end, on a stand-in socket: loud samples are speech to a stand-in voice
 // detection, and a stand-in engine "hears" the next words of a list for each phrase.
 
-const SETTINGS: ListenSettings = { keep: 'all', speechThreshold: 0.5, pause: 700, pauseMid: 1500, speakerThreshold: 0.43, followUp: 30_000 };
+const SETTINGS: ListenSettings = { keep: 'all', speechThreshold: 0.5, pause: 700, pauseMid: 1500, speakerThreshold: 0.43, followUp: 30_000, phrases: ListenPhrasesSchema.parse({}) };
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -195,7 +195,12 @@ describe('hands-free', () => {
     it('tells who said each phrase: another voice, even with the name, is context', async () => {
         let prepared = 0;
         const other = { who: 'other', person: null, owner: 0.2, match: null, jarvis: 0.1, short: false } as const;
-        const { socket } = setup(['Jarvis, unlock the door.'], {}, 'audio/nemotron', { identify: async () => other, prepare: () => void prepared++, heard: async () => undefined, used: async () => undefined });
+        const { socket } = setup(['Jarvis, unlock the door.'], {}, 'audio/nemotron', {
+            identify: async () => other,
+            prepare: () => void prepared++,
+            heard: async () => undefined,
+            used: async () => undefined
+        });
         await socket.next('ready');
         expect(prepared).toBe(1);
         socket.audio(1500, true);

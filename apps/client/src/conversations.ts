@@ -4,6 +4,8 @@ import { api } from './api/index.ts';
 import type { ReadKey } from './components/read-aloud.ts';
 import { useSpeech } from './speech.ts';
 import { createConversationStore, messageKey, type ConversationStore } from './pages/assistant/common/conversation.ts';
+import { WaitingLines } from './components/waiting-lines.ts';
+import { thinkingLines, waitingLine } from './waiting.ts';
 
 // The conversation with Jarvis, for the whole app: one store, used by Conversations and by the bubble (docs/bubble.md),
 // so the bubble talks into the conversation open there, and a reply goes on being written, and said, while another page
@@ -13,6 +15,44 @@ import { createConversationStore, messageKey, type ConversationStore } from './p
 /** The reply being written, to the reader, until it is saved with its id. */
 export const LIVE: ReadKey = messageKey('live');
 
+/**
+ * Waiting lines: while a spoken reply (one the reader follows) hasn't started, lines are said into it, naming the tool it
+ * waits on; the thinking lines are said ahead into the speech cache whenever the voice or the speech model changes.
+ */
+function startWaitingLines(store: ConversationStore): void {
+    const { reader, voice } = useSpeech();
+    const following = () => reader.following() && reader.key.value === LIVE;
+    const lines = new WaitingLines({
+        times: () => voice.state.wait,
+        line: waitingLine,
+        open: following,
+        sounding: () => reader.sounding(),
+        say: async (text, current) => {
+            const spoken = await api.voice.speakCached(text);
+            if (current()) reader.interject(LIVE, { ...spoken, text });
+        }
+    });
+    waiting = lines;
+    watch(
+        () => store.state.sending,
+        (sending) => (sending && following() ? lines.start() : lines.end())
+    );
+    watch(
+        () => store.state.streamingTools.map((call) => `${call.round}:${call.id}:${call.status}`).join('|'),
+        () => lines.tools(store.state.streamingTools)
+    );
+    let prepare: ReturnType<typeof setTimeout> | null = null;
+    watch(
+        () => [voice.speaker(), voice.state.voice, voice.state.loaded],
+        () => {
+            if (prepare) clearTimeout(prepare);
+            if (!voice.state.loaded || !voice.speaker()) return;
+            prepare = setTimeout(() => void api.voice.prepare(thinkingLines()).catch(() => undefined), PREPARE_AFTER_MS);
+        },
+        { immediate: true }
+    );
+}
+
 /** The speaker button's choice (replies spoken or not), remembered in this browser. */
 const SPEAK_KEY = 'jarvis.speak';
 
@@ -20,6 +60,10 @@ const SPEAK_KEY = 'jarvis.speak';
 const LAST_KEY = 'jarvis.conversation';
 
 let shared: ConversationStore | null = null;
+/** Said while a spoken reply hasn't started (docs/voices.md, Waiting lines). */
+let waiting: WaitingLines | null = null;
+/** How long after the voice or the speech model changes the thinking lines are said ahead (the change is saved first). */
+const PREPARE_AFTER_MS = 3000;
 /** A conversation was opened (or New pressed) since the app started: the store's open conversation is the one to use. */
 let opened = false;
 
@@ -31,9 +75,17 @@ export function useConversations(): ConversationStore {
         api.conversation,
         api.engine,
         api.agent,
-        { audio: (audio) => speech.reader.feed(audio), replied: (message) => speech.reader.rekey(LIVE, messageKey(message._id)) },
+        {
+            audio: (audio) => {
+                speech.reader.feed(audio);
+                // The reply is heard: no waiting line over it.
+                waiting?.answered();
+            },
+            replied: (message) => speech.reader.rekey(LIVE, messageKey(message._id))
+        },
         speech.voice
     );
+    startWaitingLines(shared);
     try {
         shared.state.speak = localStorage.getItem(SPEAK_KEY) !== 'off';
     } catch {

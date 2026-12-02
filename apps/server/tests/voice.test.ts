@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startTestServer, type TestServer } from './helpers.ts';
+import { VoiceWaitSchema } from '../src/types/index.ts';
 
 // The voice routes (docs/voices.md) on a real server, speaking through the fake engine (tests/fixtures/fake-engine.ts),
 // run as a llama.cpp engine Jarvis only talks to.
@@ -80,7 +81,17 @@ const keyOf = async (response: Response) => ((await response.json()) as { key: s
 describe('voice routes', () => {
     it('adds a voice, lists it, serves its recording, and deletes it', async () => {
         await setup();
-        expect(await (await call('')).json()).toEqual({ dir: path.join(t.dir, 'voices'), voices: [], model: null, defaultModel: 'fake/tts', voice: null, speed: 1, stt: null, sttDefault: null });
+        expect(await (await call('')).json()).toEqual({
+            dir: path.join(t.dir, 'voices'),
+            voices: [],
+            model: null,
+            defaultModel: 'fake/tts',
+            voice: null,
+            speed: 1,
+            stt: null,
+            sttDefault: null,
+            wait: VoiceWaitSchema.parse({})
+        });
 
         // A recording of 4 MB, as base64: past the default body limit.
         const big = wav(2 * 1024 * 1024);
@@ -96,6 +107,12 @@ describe('voice routes', () => {
 
         expect((await call('/Zoe%20Bright', { method: 'DELETE' })).status).toBe(200);
         expect(await keyOf(await call('/Zoe%20Bright', { method: 'DELETE' }))).toBe('api.voice.notFound');
+    });
+
+    it('takes texts to say ahead, checked', async () => {
+        await setup();
+        expect(await (await call('/prepare', { method: 'POST', body: { texts: ['One moment.', 'One moment.', 'Just a second.'] } })).json()).toEqual({ added: 2 });
+        expect(await keyOf(await call('/prepare', { method: 'POST', body: { texts: [] } }))).toBe('api.error.validation');
     });
 
     it('refuses a bad name, a taken one, a recording that is not a WAV, and a call without a token', async () => {

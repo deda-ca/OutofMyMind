@@ -120,6 +120,23 @@ describe('ReadAloud', () => {
         expect(read.key.value).toBeNull();
     });
 
+    it('says a waiting line in the stream it follows, before the reply, without moving through the text', async () => {
+        const { read, player } = reader();
+        read.attach('live', SAMPLE);
+        const feed = read.follow('live');
+        expect(read.interject('other', { text: 'One moment.', ...sound(1) })).toBe(false);
+        expect(read.interject('live', { text: 'One moment.', ...sound(1) })).toBe(true);
+        expect(read.queued.value).toEqual({ text: 'One moment.' });
+        read.feed({ text: 'One two.', ...sound(2) });
+        expect(player.played.map((played) => played.rate)).toEqual([1, 2]);
+        // The reply's first sentence is still the first words, said after the line.
+        await player.at(1.5);
+        read.tick();
+        expect(read.mark.value).toEqual({ key: 'live', word: 0, sentence: 0 });
+        feed.end();
+        expect(read.interject('live', { text: 'Still here.', ...sound(1) })).toBe(false);
+    });
+
     it('follows a reply once it is saved under its id', () => {
         const { read } = reader();
         read.attach('live', SAMPLE);

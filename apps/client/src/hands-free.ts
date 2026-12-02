@@ -49,7 +49,8 @@ async function say(text: string): Promise<void> {
     const { reader } = useSpeech();
     const feed = reader.follow({ key: SAY_KEY, title: text });
     try {
-        reader.feed({ ...(await api.voice.speak(text)), text });
+        // Said often: kept in the speech cache, so it comes at once.
+        reader.feed({ ...(await api.voice.speakCached(text)), text });
     } catch {
         // Not said: the state shows anyway.
     } finally {

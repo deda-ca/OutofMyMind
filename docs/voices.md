@@ -67,16 +67,42 @@ Each reply's stats line has a **▶** button: Jarvis says that reply again, with
 - While it plays, its button is **■**, which stops it; so do the main Stop button, another ▶, sending a message, turning the speaker off and opening another conversation. Stopping closes the stream, which cancels the engine's request.
 - The buttons show when there is a speech model.
 
+## Waiting lines
+
+While a spoken reply hasn't started, Jarvis says short lines that grow more sorry the longer it waits, and name the tool it waits on ("Checking Schedule.", then "Schedule is taking longer than I expected."). The bubble shows the tool too, in place of "Thinking…".
+
+- **Two clocks**, each with three stages and then a line every so often, set in `ai.voice.wait` (applied on save; a stage of 0 is none):
+
+    | Waiting on         | From                                      | First | Second | Third | Then every |
+    | ------------------ | ----------------------------------------- | ----- | ------ | ----- | ---------- |
+    | The model thinking | the request, or a tool finishing          | 4 s   | 8 s    | 15 s  | 20 s       |
+    | A tool             | its start (its lines name its tool group) | 2 s   | 6 s    | 10 s  | 20 s       |
+
+    A new wait (a tool starting, the model thinking again) starts its own clock. Held past a stage (by a sound, or the gap), the later stage is said, not the ones it passed.
+
+- **Only for a reply that is spoken** (the reader follows it: hands-free, or the speaker on), and **never over a sound** or within 4 s of the last line. A line is said into the reply's own reading (`ReadAloud.interject`), so the reply's first sentence comes after it, and hands-free knows it as Jarvis's echo. Once the reply is heard, the lines stop until a tool starts.
+- **The words** are in `en.ts` (`waiting`): a pool of 10 lines per kind and stage, `{tool}` for the tool group's name. Each pool goes round in a **shuffled loop**, kept in the browser, so no line comes again before the rest, and a new round doesn't start with the one the last ended on. A line is added by adding a key.
+- Code: `components/waiting-lines.ts` (`WaitingLines`, `nextInPool`: plain logic, tested on a fake clock), `waiting.ts` (the pools), started with the app's conversation store (`conversations.ts`).
+
+## The speech cache
+
+The same few words said often are kept: `POST /ai/voice/speak { cache: true }` says them from `<voices>/.cache/<key>.wav` when they are there, else says them and keeps them. The key is the speech model, the voice (and when its files changed) and the text; the WAV is at the model's own speed, so the speed is applied as it is played. Choosing another voice or model, or changing or deleting the chosen voice, empties it.
+
+- **The thinking lines are said ahead**: when the speech model or the voice is known, and again 3 s after either changes, the browser sends them to `POST /ai/voice/prepare`, which says the ones not kept yet in the background, one after another, so they play at once. The tool lines are said when first needed (they name the tool), and kept from then on.
+- **"Yes?" and "Okay."** (hands-free) go through it too.
+- The `.cache` folder starts with a dot, so it is never taken for a voice.
+
 ## Routes (area `ai`, domain `voice`, on the `authed` router)
 
 | Method & path               | Body                                         | Answer                                                                                                                                                                                                                              |
 | --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed }`                                                                                                                                                                                |
+| `GET /ai/voice`             |                                              | `{ dir, voices, model, defaultModel, voice, speed, stt, sttDefault, wait }` (`wait`: `ai.voice.wait`, in ms)                                                                                                                        |
 | `POST /ai/voice`            | `{ name, transcript, audio }` (WAV, base64)  | `201 { success: true }`. `409 nameTaken`, `413 tooLarge`, `422 badAudio`                                                                                                                                                            |
 | `PUT /ai/voice/choice`      | `{ model?, voice?, speed? }` (null: default) | `{ success: true }`. `404 notFound` for a voice not in the library                                                                                                                                                                  |
-| `POST /ai/voice/speak`      | `{ text, voice? }`                           | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model and speed. **Try**, and each sentence [read aloud](read-aloud.md) from a word. The client closing the connection cancels it |
+| `POST /ai/voice/prepare`    | `{ texts }` (1 to 200)                       | `{ added }`: said ahead into [the speech cache](#the-speech-cache) in the background, with the chosen voice; texts kept or waiting already are skipped                                                                              |
+| `POST /ai/voice/speak`      | `{ text, voice?, cache? }`                   | `{ rate, channels, pcm }`: the words said with that voice (absent: the chosen one) and the chosen model and speed. **Try**, and each sentence [read aloud](read-aloud.md) from a word. The client closing the connection cancels it |
 | `GET /ai/voice/:name/audio` |                                              | the recording (`audio/wav`)                                                                                                                                                                                                         |
-| `PUT /ai/voice/:name`       | `{ transcript?, audio? }`                    | `{ success: true }`. Changes the transcript and/or the recording; the name stays. `404 notFound`, `413 tooLarge`, `422 badAudio`                                                                                                  |
+| `PUT /ai/voice/:name`       | `{ transcript?, audio? }`                    | `{ success: true }`. Changes the transcript and/or the recording; the name stays. `404 notFound`, `413 tooLarge`, `422 badAudio`                                                                                                    |
 | `DELETE /ai/voice/:name`    |                                              | `{ success: true }`                                                                                                                                                                                                                 |
 
 `/api/v1/ai/voice` takes JSON bodies up to 8 MB (a 5 MB recording as base64). Error keys: `api.voice.notFound`, `nameTaken`, `tooLarge`, `badAudio`, and `api.conversation.messageNotFound` for replaying a message that isn't a reply.

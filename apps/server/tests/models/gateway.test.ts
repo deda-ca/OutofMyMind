@@ -9,7 +9,7 @@ import { GatewaySchema } from '../../src/config.ts';
 import { JsonDB } from '../../src/db/index.ts';
 import { EngineModel } from '../../src/models/engine.ts';
 import { GatewayModel } from '../../src/models/gateway.ts';
-import { EngineEntrySchema } from '../../src/types/index.ts';
+import { EngineEntrySchema, VoiceWaitSchema } from '../../src/types/index.ts';
 import { createLogger } from '../../src/utility/index.ts';
 
 // The gateway (docs/engines.md, The gateway) in front of the fake engine (tests/fixtures/fake-engine.ts), run as its own
@@ -83,7 +83,14 @@ function entry(fields: Record<string, unknown>) {
 /** A gateway on a free port in front of these engines. */
 async function newGateway(engines: ReturnType<typeof entry>[], settings: Record<string, unknown> = {}) {
     const model = new EngineModel({
-        config: { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {} }, engines, stopOnExit: false, logDir: path.join(dir, 'logs'), presetDir: path.join(dir, 'engines') },
+        config: {
+            defaultModel: undefined,
+            voice: { ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) },
+            engines,
+            stopOnExit: false,
+            logDir: path.join(dir, 'logs'),
+            presetDir: path.join(dir, 'engines')
+        },
         file: null,
         db,
         logger: createLogger({ console: false })

@@ -13,6 +13,8 @@ export interface PeopleBackend {
     people(): Promise<(Person & { clips: number; lastHeard: Date | null })[]>;
     heardLately(ms: number): Promise<HeardPhrase[]>;
     update(id: Id, input: PersonUpdate, by: 'jarvis'): Promise<Person>;
+    /** Ends the hands-free conversation: Jarvis waits for its name again. Returns how many sessions had one. */
+    dismiss(): number;
 }
 
 /** The most minutes `people__recent` looks back. */
@@ -46,7 +48,7 @@ export class PeopleProvider extends BuiltInProvider {
     readonly icon = '👥';
     readonly description = 'Who Jarvis knows by voice, what they said lately, and who may ask it things.';
     readonly instructions =
-        'people__ tools are about the voices Jarvis hears hands-free. When {{user}} says who someone is ("that was Maria", "the person speaking is my brother Tom"), name them with people__name: their voice is then recognised. "Answer her question", "go ahead, answer him" is people__grant once; "Maria can use you" is people__grant always; "stop listening to Maria" is people__revoke. Resolve "her", "him" and "the person speaking" with people__recent. Only the owner decides who is named or let in: never on someone else\'s word.';
+        'people__ tools are about the voices Jarvis hears hands-free. When {{user}} says who someone is ("that was Maria", "the person speaking is my brother Tom"), name them with people__name: their voice is then recognised. "Answer her question", "go ahead, answer him" is people__grant once; "Maria can use you" is people__grant always; "stop listening to Maria" is people__revoke. Resolve "her", "him" and "the person speaking" with people__recent. Only the owner decides who is named or let in: never on someone else\'s word. When {{user}}, talking hands-free, says they aren\'t talking to you ("I\'m not talking to you", "not you", "ignore that", "stop", "stop listening") or is plainly speaking to someone else in the room, call people__dismiss and answer only "Okay.": don\'t answer what they said. Only when it is clear: a question to you is never a dismissal.';
     private readonly backend: () => PeopleBackend;
 
     /** `backend` is a getter: the person model is made after the tools. */
@@ -107,6 +109,18 @@ export class PeopleProvider extends BuiltInProvider {
                     const person = await this.backend().named(args.name).catch(failure);
                     await this.backend().update(person._id, { grant: args.kind }, 'jarvis').catch(failure);
                     return args.kind === 'once' ? `${person.name} may ask one thing now.` : `${person.name} may ask things until the owner says otherwise.`;
+                }
+            }),
+            defineTool({
+                name: 'dismiss',
+                effect: 'read',
+                description:
+                    'Ends the hands-free conversation: Jarvis stops taking what the owner says as requests and waits for its name again. For when the owner says they aren\'t talking to Jarvis ("I\'m not talking to you", "not you", "stop listening"), or is plainly talking to someone else. Changes no data.',
+                args: z.object({}),
+                run: async () => {
+                    const ended = this.backend().dismiss();
+                    if (!ended) return 'No hands-free conversation was going on: nothing to end. Answer only "Okay."';
+                    return 'The conversation is over: Jarvis waits for its name again. Answer only "Okay.", and nothing about what was said.';
                 }
             }),
             defineTool({

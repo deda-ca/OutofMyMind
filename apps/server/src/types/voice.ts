@@ -1,5 +1,5 @@
 import z from 'zod';
-import { ModelRefSchema } from './engine.ts';
+import { ModelRefSchema, type VoiceWait } from './engine.ts';
 import { SPEED_MAX, SPEED_MIN } from '../utility/speech.ts';
 
 // The voices Jarvis speaks with (docs/voices.md): a library of recordings in the data folder, each a WAV and what it
@@ -63,8 +63,20 @@ export type VoiceChoiceUpdate = z.infer<typeof VoiceChoiceUpdateSchema>;
 /** `POST /ai/voice/speak`: a few words said with a voice (absent: the chosen one; null: none from the library), to try it. */
 export const VoiceSpeakSchema = z.object({
     text: z.string().trim().min(1).max(500),
-    voice: VoiceNameSchema.nullable().optional()
+    voice: VoiceNameSchema.nullable().optional(),
+    /** Kept, and said from what was kept the next time (docs/voices.md, The speech cache): for the same few words said often. The chosen voice only. */
+    cache: z.boolean().optional()
 });
+
+/** The most texts one `POST /ai/voice/prepare` may ask for. */
+export const VOICE_PREPARE_MAX = 200;
+
+/** `POST /ai/voice/prepare`: the texts to say ahead, into the speech cache, with the chosen voice. */
+export const VoicePrepareSchema = z.object({
+    texts: z.array(z.string().trim().min(1).max(500)).min(1).max(VOICE_PREPARE_MAX)
+});
+
+export type VoicePrepare = z.infer<typeof VoicePrepareSchema>;
 
 export type VoiceSpeak = z.infer<typeof VoiceSpeakSchema>;
 
@@ -99,6 +111,8 @@ export interface VoiceListView {
     stt: string | null;
     /** The default speech-to-text model (`ai.voice.stt`); null when none is set. */
     sttDefault: string | null;
+    /** When the waiting lines are said (`ai.voice.wait`), in milliseconds. */
+    wait: VoiceWait;
 }
 
 /** `POST /ai/voice/speak`: the words, as 16-bit little-endian PCM, base64. */

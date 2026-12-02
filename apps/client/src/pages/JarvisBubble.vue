@@ -441,11 +441,19 @@ function toggleSpeak(): void {
     if (!state.speak && speaking.value) reader.stop();
 }
 
-/** Beside the bubble while the panel is closed: the reply as it comes. */
+/** The tool the reply is waiting on, as a line ("📅 Schedule: list…"); empty when none is running. */
+const toolLine = computed(() => {
+    if (!state.sending) return '';
+    const call = [...state.streamingTools].reverse().find((item) => item.status === 'running');
+    return call ? t('ui.bubble.usingTool', { icon: call.providerIcon, provider: call.providerName || call.provider, tool: call.tool }).trim() : '';
+});
+
+/** Beside the bubble while the panel is closed: the reply as it comes, or the tool it is waiting on. */
 const caption = computed(() => {
     if (panelOpen.value) return '';
     if (phase.value === 'idle' && handsFree.hearing.value) return handsFree.hearing.value;
     if (phase.value === 'idle' && forYou.value) return t('ui.bubble.forYou');
+    if (toolLine.value) return toolLine.value;
     if (phase.value === 'thinking') return t('ui.bubble.thinking');
     if (phase.value === 'writing') return state.streaming.length > 160 ? `…${state.streaming.slice(-160)}` : state.streaming;
     return micError.value || '';
@@ -539,7 +547,8 @@ onUnmounted(() => {
                     <MarkdownText v-else :text="message.text" />
                 </div>
                 <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
-                <p v-else-if="state.sending" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
+                <p v-if="toolLine" class="fg-2 mb-0" role="status">{{ toolLine }}</p>
+                <p v-else-if="state.sending && !state.streaming" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
             </div>
             <div v-if="handsFreeLine" class="px-2 pb-1 text-xs fg-2 text-truncate" role="status" aria-live="polite">
                 <i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeLine }}

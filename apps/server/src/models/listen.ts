@@ -12,6 +12,7 @@ import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, HEARD_TEXT_MAX, type HeardL
 import type { DictationEngines, DictationVoice } from './dictation.ts';
 import { ListenRules, UNKNOWN_SPEAKER, type ListenAction } from './listen-rules.ts';
 import { SHORT_SPEECH_MS } from './person.ts';
+import { ListenPhrases } from '../utility/wake.ts';
 
 /** Who is speaking (the person model): a phrase's speech tagged, and Jarvis's own voice learned ahead. */
 export interface ListenPeople {
@@ -103,8 +104,12 @@ export class ListenModel {
     private readonly vad: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     private readonly people: ListenPeople | null;
     private settings: ListenSettings;
+    /** The phrases of the settings, ready to match. */
+    private phrases: ListenPhrases;
     /** The sessions open, so a shutdown ends them. */
     private readonly running = new Set<() => void>();
+    /** The sessions open, each ending its conversation (`dismiss`): true when it had one. */
+    private readonly dismissing = new Set<() => boolean>();
 
     constructor(ctx: ListenContext) {
         this.logger = ctx.logger;
@@ -112,6 +117,7 @@ export class ListenModel {
         this.engines = ctx.engines;
         this.voice = ctx.voice;
         this.settings = ctx.settings;
+        this.phrases = new ListenPhrases(ctx.settings.phrases);
         this.file = ctx.file ?? null;
         this.env = ctx.env ?? process.env;
         this.vad = ctx.vad ?? (() => Vad.create());
@@ -133,13 +139,26 @@ export class ListenModel {
         for (const end of [...this.running]) end();
     }
 
+    /**
+     * Ends the hands-free conversation (`people__dismiss`, when the model hears "I'm not talking to you"): every open
+     * session waits for Jarvis's name again. One user, so every session is theirs. Returns how many had a conversation.
+     */
+    public dismiss(): number {
+        let ended = 0;
+        for (const dismiss of this.dismissing) if (dismiss()) ended++;
+        if (ended) this.logger.info({ sessions: ended }, 'The model ended the hands-free conversation.');
+        return ended;
+    }
+
     /** Reads the `listen` section of the config file again (the config editor's save). An invalid one leaves the settings as they were. */
     public reload(): void {
         if (!this.file) return;
         try {
             const parsed = ListenSettingsSchema.safeParse(readConfigFile(this.file, this.env).listen ?? {});
-            if (parsed.success) this.settings = parsed.data;
-            else this.logger.warn({ issues: parsed.error.issues.map((issue) => issue.message) }, 'The listen settings are not valid; the previous ones stay.');
+            if (parsed.success) {
+                this.settings = parsed.data;
+                this.phrases = new ListenPhrases(parsed.data.phrases);
+            } else this.logger.warn({ issues: parsed.error.issues.map((issue) => issue.message) }, 'The listen settings are not valid; the previous ones stay.');
         } catch (error) {
             this.logger.warn({ error: (error as Error).message }, 'The listen settings could not be read; the previous ones stay.');
         }
@@ -151,7 +170,10 @@ export class ListenModel {
         const send = (message: ListenServerMessage) => {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
         };
-        const rules = new ListenRules(() => ({ pause: this.settings.pause, pauseMid: this.settings.pauseMid, followUp: this.settings.followUp }));
+        const rules = new ListenRules(
+            () => ({ pause: this.settings.pause, pauseMid: this.settings.pauseMid, followUp: this.settings.followUp }),
+            () => this.phrases
+        );
         const phrases = new Phrases({ rate: DICTATION_SAMPLE_RATE, speechThreshold: this.settings.speechThreshold, pauseMs: this.settings.pause });
         let model: string | null = null;
         let vad: { score(frame: Int16Array): Promise<number> } | null = null;
@@ -211,10 +233,17 @@ export class ListenModel {
             }
         };
 
+        const dismiss = () => {
+            const was = rules.dismiss();
+            void after([]);
+            return was;
+        };
+
         const end = () => {
             if (over) return;
             over = true;
             this.running.delete(end);
+            this.dismissing.delete(dismiss);
             if (timer) clearTimeout(timer);
             // The phrase under way is ended as said, so its recording is kept.
             for (const event of phrases.flush()) onPhrase(event);
@@ -222,6 +251,7 @@ export class ListenModel {
             void endings.then(() => this.logger.info({ phrases: count, ms: Date.now() - session }, 'Hands-free ended.'));
         };
         this.running.add(end);
+        this.dismissing.add(dismiss);
 
         /** A phrase's start, audio, end or discard. */
         const onPhrase = (event: PhraseEvent) => {

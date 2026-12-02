@@ -23,7 +23,7 @@ import {
     splitModelRef,
     withLoadOnStartup
 } from '../../src/utility/engine.ts';
-import { EngineEntrySchema, LlamaPresetUpdateSchema, normalizePreset, type LlamaPresetStored } from '../../src/types/index.ts';
+import { EngineEntrySchema, LlamaPresetUpdateSchema, VoiceWaitSchema, normalizePreset, type LlamaPresetStored } from '../../src/types/index.ts';
 
 // The engine settings in the config file, and the engine kinds (docs/engines.md).
 
@@ -146,7 +146,7 @@ describe('the engine helpers', () => {
     it("doesn't warn about a port given with = or host:port", () => {
         const ai = {
             defaultModel: undefined,
-            voice: { ttsOptions: {}, sttOptions: {} },
+            voice: { ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) },
             engines: [
                 engine({ id: 'a', url: 'http://127.0.0.1:8080', command: '/a', args: ['--port=8080'] }),
                 engine({ id: 'b', url: 'http://127.0.0.1:8081', command: '/b', args: ['--listen', '127.0.0.1:8081'] })

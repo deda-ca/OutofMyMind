@@ -533,6 +533,10 @@ export default class ApiClient {
          */
         speak: (text: string, voice?: string | null, signal?: AbortSignal): Promise<VoiceSpoken> =>
             this.fetch<VoiceSpoken>('POST', '/ai/voice/speak', voice === undefined ? { text } : { text, voice }, signal ? { signal } : {}),
+        /** A few words said with the chosen voice, kept in the speech cache (docs/voices.md): said again from there, at once. */
+        speakCached: (text: string, signal?: AbortSignal): Promise<VoiceSpoken> => this.fetch<VoiceSpoken>('POST', '/ai/voice/speak', { text, cache: true }, signal ? { signal } : {}),
+        /** Says texts ahead into the speech cache, in the background, with the chosen voice: `added` were not waiting already. */
+        prepare: (texts: string[]): Promise<{ added: number }> => this.fetch<{ added: number }>('POST', '/ai/voice/prepare', { texts }),
         /** A voice's recording, as a WAV. */
         audio: (name: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/voice/${encodeURIComponent(name)}/audio`, undefined, { binary: true }),
         delete: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/voice/${encodeURIComponent(name)}`)

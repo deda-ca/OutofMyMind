@@ -237,6 +237,18 @@ export class ReadAloud {
     }
 
     /**
+     * A sentence that isn't part of the text, said in the stream being followed (`key`), in line with its sentences: a
+     * waiting line (docs/voices.md), so the reply's first sentence comes after it. Nothing on screen is marked. False when
+     * that stream isn't being followed any more (stopped, or ended), so it isn't said.
+     */
+    interject(key: ReadKey, sentence: SpokenSentence): boolean {
+        const session = this.session;
+        if (!session?.fed || !session.open || session.key !== key) return false;
+        this.schedule(session, session.cursor, session.cursor, sentence, sentence.text);
+        return true;
+    }
+
+    /**
      * Reads text `source` from word `word` to its end, sentence by sentence. Whatever was being read stops. Call it from a
      * click or a key. It goes on when the text leaves the screen, from its words as last seen.
      */

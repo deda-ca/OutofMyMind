@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type EngineListView, type VoiceListView } from '@jarvis/api';
 import { createVoiceSettings, ttsCount } from '../src/pages/ai/common/voice-settings.ts';
+import { DEFAULT_WAIT } from '../src/components/waiting-lines.ts';
 
-const view: VoiceListView = { dir: '/v', voices: [], model: null, defaultModel: 'llama/tts', voice: 'zoe', speed: 1.2, stt: null, sttDefault: null };
+const view: VoiceListView = { dir: '/v', voices: [], model: null, defaultModel: 'llama/tts', voice: 'zoe', speed: 1.2, stt: null, sttDefault: null, wait: DEFAULT_WAIT };
 const model = (ref: string, task: 'chat' | 'stt' | 'tts' | null, listens: boolean) => ({
     ref,
     id: ref.split('/')[1],

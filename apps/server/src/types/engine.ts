@@ -57,6 +57,50 @@ const Duration = z
     }, 'Expected a duration above zero, e.g. "90s" or "5min"')
     .transform((value) => parseDuration(value));
 
+/** A duration as text (`'4s'`), in milliseconds, where 0 means off. */
+const OffDuration = z
+    .string()
+    .trim()
+    .refine((value) => {
+        try {
+            return parseDuration(value) >= 0;
+        } catch {
+            return false;
+        }
+    }, 'Expected a duration, e.g. "4s", or 0 for off')
+    .transform((value) => parseDuration(value));
+
+/** When the waiting lines are said for one kind of wait (docs/voices.md, Waiting lines): three stages from its start, then again. */
+function waitStages(defaults: { first: string; second: string; third: string; every: string }, what: string) {
+    const stage = (value: string, description: string) => OffDuration.default(parseDuration(value)).meta({ kind: 'duration', default: value, description });
+    return z
+        .object({
+            first: stage(defaults.first, `The first line, this long after ${what} ("One moment."). 0: none.`),
+            second: stage(defaults.second, `The second, "taking longer than I expected". 0: none.`),
+            third: stage(defaults.third, `The third, "please bear with me". 0: none.`),
+            every: stage(defaults.every, 'After the third, a "still working" line this often. 0: none.')
+        })
+        .strict()
+        .refine((stages) => {
+            const set = [stages.first, stages.second, stages.third].filter((value) => value > 0);
+            return set.every((value, index) => index === 0 || value > set[index - 1]!);
+        }, 'The stages must come one after another: first, then second, then third');
+}
+
+/** The waiting lines' times (docs/voices.md, Waiting lines): while the model thinks, and while a tool runs. */
+export const VoiceWaitSchema = z
+    .object({
+        thinking: waitStages({ first: '4s', second: '8s', third: '15s', every: '20s' }, 'a request is sent, or a tool has finished, while the model thinks').prefault({}).meta({
+            description: 'While the model thinks: from when the request is sent, or a tool finishes.'
+        }),
+        tool: waitStages({ first: '2s', second: '6s', third: '10s', every: '20s' }, 'a tool starts').prefault({}).meta({
+            description: 'While a tool runs: from when it starts. Its lines name it ("The Schedule is taking longer than I expected").'
+        })
+    })
+    .strict();
+
+export type VoiceWait = z.infer<typeof VoiceWaitSchema>;
+
 /** One engine in the `ai.engines` list. */
 export const EngineEntrySchema = z
     .object({
@@ -153,7 +197,11 @@ export const VoiceSettingsSchema = z
                 kind: 'json',
                 description: 'Added to every live transcription on audio.cpp (as query parameters): language, and a prompt with names and words to expect.',
                 example: { language: 'English' }
-            })
+            }),
+        wait: VoiceWaitSchema.prefault({}).meta({
+            description:
+                'What Jarvis says while a spoken reply hasn’t started: lines that grow more sorry the longer it waits, and name the tool it waits on (docs/voices.md, Waiting lines). Applied on save.'
+        })
     })
     .strict();
 

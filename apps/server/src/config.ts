@@ -9,6 +9,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
+import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
 import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
@@ -389,6 +390,43 @@ export type MemorySettings = z.infer<typeof MemorySettingsSchema>;
 /** What hands-free keeps of what it hears (docs/hands-free.md, Recordings). */
 export const LISTEN_KEEP = ['all', 'addressed'] as const;
 
+/** The most phrases in one list, and the longest phrase. */
+const PHRASES_MAX = 500;
+const PHRASE_MAX = 200;
+
+/** A list of phrases (docs/hands-free.md, The phrases): each one checked, as its `(a|b)` and `[a]` choices must be well made. */
+function phraseList(fallback: readonly string[], description: string, min = 0) {
+    return z
+        .array(z.string().trim().min(1).max(PHRASE_MAX))
+        .min(min)
+        .max(PHRASES_MAX)
+        .superRefine((list, ctx) => {
+            for (const [index, phrase] of list.entries()) {
+                const problem = phraseProblem(phrase);
+                if (problem) ctx.addIssue({ code: 'custom', message: problem, path: [index] });
+            }
+        })
+        .default([...fallback])
+        .meta({ description });
+}
+
+/** What hands-free acts on (docs/hands-free.md, The phrases): the defaults are English; a list set here replaces its default. */
+export const ListenPhrasesSchema = z
+    .object({
+        names: phraseList(DEFAULT_PHRASES.names, 'The wake words: Jarvis’s name, and how the speech-to-text model sometimes spells it. At least one. Applied on save.', 1),
+        fillers: phraseList(DEFAULT_PHRASES.fillers, 'Words that don’t count around a phrase ("please", "okay"), so "okay, stop please" is "stop". Applied on save.'),
+        dismiss: phraseList(DEFAULT_PHRASES.dismiss, 'End a conversation, alone or with the name ("that’s all", "stop listening"). Applied on save.'),
+        dismissWithName: phraseList(DEFAULT_PHRASES.dismissWithName, 'End a conversation only with the name or after a dismiss phrase ("thanks, Jarvis"). Applied on save.'),
+        stop: phraseList(DEFAULT_PHRASES.stop, 'Stop what Jarvis is saying, or writing; it can go on. Applied on save.'),
+        continue: phraseList(DEFAULT_PHRASES.continue, 'Go on from where Jarvis stopped. Applied on save.'),
+        repeat: phraseList(DEFAULT_PHRASES.repeat, 'Say the last reply again. Applied on save.'),
+        newConversation: phraseList(DEFAULT_PHRASES.newConversation, 'Start a new conversation. Applied on save.'),
+        nameOnly: phraseList(DEFAULT_PHRASES.nameOnly, 'Answer only to the name: no follow-ups. Applied on save.'),
+        followUps: phraseList(DEFAULT_PHRASES.followUps, 'Listen for follow-ups again. Applied on save.'),
+        openEndings: phraseList(DEFAULT_PHRASES.openEndings, 'Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.')
+    })
+    .strict();
+
 /** Hands-free (docs/hands-free.md): what it keeps, when you have finished talking, and how long it listens for follow-ups. */
 export const ListenSettingsSchema = z
     .object({
@@ -409,6 +447,10 @@ export const ListenSettingsSchema = z
         }),
         followUp: duration('30s').meta({
             description: 'How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied on save.'
+        }),
+        phrases: ListenPhrasesSchema.prefault({}).meta({
+            description:
+                'The words hands-free acts on: the wake words, dismissals, stop, go on, say that again, the modes. Matched whole, without punctuation, the name or fillers; "(a|b)" is a choice, "[a]" optional. A list set here replaces its default (English). Applied on save.'
         })
     })
     .strict()

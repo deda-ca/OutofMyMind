@@ -41,7 +41,7 @@ describe('the Memory tools', () => {
         expect(none.prompt()).toMatch(/Memory: memory__ tools keep what \{\{user\}\} asks/);
         // A reply that may only read keeps lookup, not saving.
         const readOnly = await model.tool.toolset({ _id: agent._id, tools: [], skills: [] }, undefined, undefined, { recall: true, readOnly: true });
-        expect(readOnly.names.sort()).toEqual(['memory__recall', 'people__list', 'people__recent']);
+        expect(readOnly.names.sort()).toEqual(['memory__recall', 'people__dismiss', 'people__list', 'people__recent']);
     });
 
     it("is one provider on the Tools screen, with each tool's effect", async () => {

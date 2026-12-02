@@ -43,7 +43,10 @@ describe('a turn', () => {
         expect(rules.due()).toBe(800);
         rules.phraseStarted();
         expect(rules.due()).toBe(null);
-        expect(rules.phrase(2, 'eggs to the list.', 2000)).toEqual({ use: 'request', actions: [{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 2], speaker: expect.anything() }] });
+        expect(rules.phrase(2, 'eggs to the list.', 2000)).toEqual({
+            use: 'request',
+            actions: [{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 2], speaker: expect.anything() }]
+        });
     });
 
     it('is sent when nothing more is said', () => {
@@ -79,6 +82,19 @@ describe('a conversation', () => {
         expect(quiet.due()).toBe(31_000);
         quiet.tick(31_000);
         expect(quiet.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null });
+    });
+
+    it('the model can end it (people__dismiss): no follow-up time when the reply ends, and a turn being said is dropped', () => {
+        const rules = make();
+        rules.phrase(1, "Jarvis, I'm not talking to you.", 0);
+        rules.setActivity(true, 'idle', 500);
+        rules.phrase(2, 'So anyway, the', 600);
+        expect(rules.dismiss()).toBe(true);
+        expect(rules.due()).toBe(null);
+        rules.setActivity(false, 'idle', 2000);
+        expect(rules.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null });
+        expect(rules.phrase(3, 'Pass the salt, please.', 3000).use).toBe('context');
+        expect(rules.dismiss()).toBe(false);
     });
 
     it('name-only: every request needs the name, until normal mode', () => {

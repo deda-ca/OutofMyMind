@@ -1,11 +1,12 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { changeTempo, parseWav, type PcmAudio } from '../utility/speech.ts';
+import { changeTempo, parseWav, wavHeader, type PcmAudio } from '../utility/speech.ts';
 import { VOICE_AUDIO_MAX } from '../types/index.ts';
-import type { VoiceChoice, VoiceChoiceUpdate, VoiceCreate, VoiceInfo, VoiceListView, VoiceSample, VoiceSpeak, VoiceSpoken, VoiceUpdate } from '../types/index.ts';
+import type { VoiceChoice, VoiceChoiceUpdate, VoiceCreate, VoiceInfo, VoiceListView, VoiceSample, VoiceSpeak, VoiceSpoken, VoiceUpdate, VoiceWait } from '../types/index.ts';
 
 /** A voice's recording and transcript, in its folder. */
 const AUDIO_FILE = 'reference.wav';
@@ -14,10 +15,15 @@ const TRANSCRIPT_FILE = 'transcript.txt';
 /** How long trying a voice may take. */
 const TRY_TIMEOUT_MS = 60_000;
 
+/** The speech cache's folder in the library: a dot folder, so it is never taken for a voice. */
+const CACHE_DIR = '.cache';
+
 /** What the voice model needs from the engines. */
 export interface VoiceEngines {
     /** The default speech model (`ai.voice.tts`) and speech-to-text model (`ai.voice.stt`). */
     voice(): { tts: string | null; stt: string | null };
+    /** When the waiting lines are said (`ai.voice.wait`), as the config file says now. */
+    voiceWait(): VoiceWait;
     speak(text: string, signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null }): Promise<PcmAudio>;
 }
 
@@ -43,6 +49,10 @@ export class VoiceModel {
     private readonly engines: VoiceEngines;
     /** The recordings read, by name, with the time their files changed, so each sentence doesn't read them again. */
     private readonly samples = new Map<string, { changed: number; sample: VoiceSample }>();
+    /** What `prepare` is saying ahead: aborted when the voice or the model changes (the cache is emptied then). */
+    private preparing: AbortController | null = null;
+    /** The texts waiting to be said ahead, in order. */
+    private readonly toPrepare: string[] = [];
 
     constructor(ctx: VoiceContext) {
         this.logger = ctx.logger;
@@ -58,6 +68,8 @@ export class VoiceModel {
     }
 
     public stop(): void {
+        this.preparing?.abort();
+        this.toPrepare.length = 0;
         this.samples.clear();
     }
 
@@ -70,7 +82,17 @@ export class VoiceModel {
             if (info) voices.push(info);
         }
         const defaults = this.engines.voice();
-        return { dir: this.dir, voices, model: choice.model, defaultModel: defaults.tts, voice: choice.voice, speed: choice.speed, stt: choice.stt, sttDefault: defaults.stt };
+        return {
+            dir: this.dir,
+            voices,
+            model: choice.model,
+            defaultModel: defaults.tts,
+            voice: choice.voice,
+            speed: choice.speed,
+            stt: choice.stt,
+            sttDefault: defaults.stt,
+            wait: this.engines.voiceWait()
+        };
     }
 
     /** Adds a voice: its recording (a 16-bit PCM WAV, base64) and transcript. `409 nameTaken`, `413 tooLarge`, `422 badAudio`. */
@@ -100,6 +122,7 @@ export class VoiceModel {
         if (wav) await fs.writeFile(path.join(folder, AUDIO_FILE), wav);
         if (input.transcript !== undefined) await fs.writeFile(path.join(folder, TRANSCRIPT_FILE), `${input.transcript}\n`);
         this.samples.delete(found);
+        if ((await this.db.ai.voiceChoice.get()).voice === found) await this.clearCache();
         this.logger.info({ voice: found, audio: wav !== null, transcript: input.transcript !== undefined }, 'Voice updated.');
     }
 
@@ -109,7 +132,10 @@ export class VoiceModel {
         await fs.rm(path.join(this.dir, found), { recursive: true, force: true });
         this.samples.delete(found);
         const choice = await this.db.ai.voiceChoice.get();
-        if (choice.voice === found) await this.db.ai.voiceChoice.set({ ...choice, voice: null });
+        if (choice.voice === found) {
+            await this.db.ai.voiceChoice.set({ ...choice, voice: null });
+            await this.clearCache();
+        }
         this.logger.info({ voice: found }, 'Voice deleted.');
     }
 
@@ -130,6 +156,8 @@ export class VoiceModel {
         if (update.stt !== undefined) next.stt = update.stt;
         if (update.voice !== undefined) next.voice = update.voice === null ? null : await this.require(update.voice);
         await this.db.ai.voiceChoice.set(next);
+        // What was said ahead was said with the old voice or model: it goes (the speed is applied as it is played).
+        if (next.voice !== choice.voice || next.model !== choice.model) await this.clearCache();
     }
 
     /**
@@ -153,16 +181,98 @@ export class VoiceModel {
      */
     public async try(input: VoiceSpeak, signal?: AbortSignal): Promise<VoiceSpoken> {
         const choice = await this.db.ai.voiceChoice.get();
-        const name = input.voice === undefined ? choice.voice : input.voice;
-        const voice = name === null ? null : await this.sample(await this.require(name));
-        const audio = changeTempo(
-            await this.engines.speak(input.text, signal ? AbortSignal.any([signal, AbortSignal.timeout(TRY_TIMEOUT_MS)]) : AbortSignal.timeout(TRY_TIMEOUT_MS), { model: choice.model, voice }),
-            choice.speed
-        );
+        const timeout = signal ? AbortSignal.any([signal, AbortSignal.timeout(TRY_TIMEOUT_MS)]) : AbortSignal.timeout(TRY_TIMEOUT_MS);
+        const said =
+            input.cache && input.voice === undefined
+                ? await this.cached(input.text, timeout)
+                : await this.say(input.text, input.voice === undefined ? choice.voice : input.voice, choice.model, timeout);
+        const audio = changeTempo(said, choice.speed);
         return { rate: audio.rate, channels: audio.channels, pcm: audio.pcm.toString('base64') };
     }
 
+    /**
+     * Says texts ahead into the speech cache, with the chosen voice and model, one after another in the background (docs/voices.md,
+     * The speech cache): the waiting lines, so they play at once. Texts already kept or waiting are skipped. Returns how many were added.
+     */
+    public prepare(texts: string[]): number {
+        const waiting = new Set(this.toPrepare);
+        const fresh = [...new Set(texts)].filter((text) => !waiting.has(text));
+        this.toPrepare.push(...fresh);
+        if (!this.preparing && this.toPrepare.length) void this.prepareAll();
+        return fresh.length;
+    }
+
     // Internals.
+
+    /** Says the texts waiting, one at a time, until none is left or it is aborted. A text that fails is skipped (and logged). */
+    private async prepareAll(): Promise<void> {
+        const controller = new AbortController();
+        this.preparing = controller;
+        let said = 0;
+        try {
+            while (this.toPrepare.length && !controller.signal.aborted) {
+                const text = this.toPrepare.shift()!;
+                try {
+                    if (await this.cached(text, AbortSignal.any([controller.signal, AbortSignal.timeout(TRY_TIMEOUT_MS)]), true)) said++;
+                } catch (error) {
+                    if (controller.signal.aborted) break;
+                    this.logger.warn({ text, err: error }, 'A text could not be said ahead.');
+                }
+            }
+        } finally {
+            if (this.preparing === controller) this.preparing = null;
+            if (said) this.logger.info({ said }, 'Texts said ahead into the speech cache.');
+        }
+    }
+
+    /** Some text said with a voice (null: the engine's own) and model, at the model's own speed. */
+    private async say(text: string, name: string | null, model: string | null, signal: AbortSignal): Promise<PcmAudio> {
+        const voice = name === null ? null : await this.sample(await this.require(name));
+        return this.engines.speak(text, signal, { model, voice });
+    }
+
+    /**
+     * Some text with the chosen voice and model, from the speech cache, else said and kept there (as a WAV, at the model's
+     * own speed). The key is the model, the voice (and when its files changed) and the text. `ahead`: only fill the cache,
+     * returning null when it was there already.
+     */
+    private async cached(text: string, signal: AbortSignal): Promise<PcmAudio>;
+    private async cached(text: string, signal: AbortSignal, ahead: true): Promise<PcmAudio | null>;
+    private async cached(text: string, signal: AbortSignal, ahead = false): Promise<PcmAudio | null> {
+        const choice = await this.db.ai.voiceChoice.get();
+        const model = choice.model ?? this.engines.voice().tts;
+        const changed = choice.voice === null ? 0 : (await this.sample(await this.require(choice.voice)), this.samples.get(choice.voice)?.changed ?? 0);
+        const key = crypto
+            .createHash('sha256')
+            .update(JSON.stringify([model, choice.voice, changed, text]))
+            .digest('hex');
+        const file = path.join(this.dir, CACHE_DIR, `${key}.wav`);
+        try {
+            const wav = await fs.readFile(file);
+            return ahead ? null : parseWav(wav);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.logger.warn({ file, err: error }, 'A kept sentence could not be read; it is said again.');
+        }
+        const audio = await this.say(text, choice.voice, choice.model, signal);
+        try {
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            // Written beside it, then renamed: a half-written file is never played.
+            const temporary = `${file}.${process.pid}.tmp`;
+            await fs.writeFile(temporary, Buffer.concat([wavHeader(audio.pcm.length, audio.rate, audio.channels), audio.pcm]));
+            await fs.rename(temporary, file);
+        } catch (error) {
+            this.logger.warn({ file, err: error }, 'A sentence could not be kept in the speech cache.');
+        }
+        return audio;
+    }
+
+    /** Empties the speech cache, and stops saying texts ahead: the voice or the model changed. */
+    private async clearCache(): Promise<void> {
+        this.preparing?.abort();
+        this.toPrepare.length = 0;
+        await fs.rm(path.join(this.dir, CACHE_DIR), { recursive: true, force: true });
+        this.logger.info('The speech cache was emptied: the voice or the speech model changed.');
+    }
 
     /** The recording from base64, checked: up to 5 MB and a 16-bit PCM WAV with sound. */
     private checkWav(base64: string): Buffer {

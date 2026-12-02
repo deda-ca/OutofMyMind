@@ -1,5 +1,5 @@
 import { isEcho, echoWords } from '../utility/echo.ts';
-import { control, endsTurn, hasName, isDismissal, isNameOnly, isNewConversation, listenMode } from '../utility/wake.ts';
+import { ListenPhrases } from '../utility/wake.ts';
 import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '../types/index.ts';
 
 // The rules of hands-free (docs/hands-free.md, The rules), ported from Jarvis v1's Assistant: idle until Jarvis's name is
@@ -58,6 +58,9 @@ const TAIL_MS = 3000;
 /** Someone else talking this long after the owner's last request means the owner is talking with them: Jarvis waits for its name (v1's). */
 const OWNER_STILL_TALKING_MS = 30_000;
 
+/** The default (English) phrases, for rules made without settings (tests). */
+const DEFAULT_LISTEN_PHRASES = new ListenPhrases();
+
 /** A phrase whose speaker isn't known (no voiceprint): treated as the owner's. */
 export const UNKNOWN_SPEAKER: SpeakerTag = { who: 'unknown', person: null, owner: null, match: null, jarvis: null, short: true };
 
@@ -78,6 +81,8 @@ function whose(speaker: SpeakerTag): string {
 
 export class ListenRules {
     private readonly times: () => ListenTimes;
+    /** The phrases it acts on (`listen.phrases`): a getter, as the settings can change. */
+    private readonly phrases: () => ListenPhrases;
     private state: ListenState = 'idle';
     /** Follow-ups off: every request needs the name. */
     private nameOnly = false;
@@ -100,8 +105,9 @@ export class ListenRules {
     /** When Jarvis last stopped talking. */
     private quietSince = -Infinity;
 
-    constructor(times: () => ListenTimes) {
+    constructor(times: () => ListenTimes, phrases: () => ListenPhrases = () => DEFAULT_LISTEN_PHRASES) {
         this.times = times;
+        this.phrases = phrases;
     }
 
     /** Where things stand, for the browser. */
@@ -169,6 +175,19 @@ export class ListenRules {
         this.addressedNext = true;
     }
 
+    /**
+     * The model ended the conversation (`people__dismiss`: "I'm not talking to you"): Jarvis waits for its name again, and a
+     * turn being said is dropped. Returns whether there was a conversation to end.
+     */
+    dismiss(): boolean {
+        const was = this.state === 'conversation' || this.turn !== null;
+        this.state = 'idle';
+        this.followUpEndsAt = null;
+        this.turn = null;
+        this.addressedNext = false;
+        return was;
+    }
+
     /** Jarvis says this (a sentence of a reply, or of a text read aloud), for its echo. */
     saying(text: string, now: number): void {
         this.said = [...this.said.filter((item) => now - item.at < SAID_MS), { text, at: now }];
@@ -213,14 +232,14 @@ export class ListenRules {
         if ((sounding || now - this.quietSince < TAIL_MS) && this.echo(words, now)) return { use: 'ignored', actions: goOn };
 
         // Stop, go on, say that again: while Jarvis talks, or holds; stop also while it writes.
-        const asked = control(words);
+        const asked = this.phrases().control(words);
         if (asked && !notOwner(speaker) && (sounding || (asked === 'stop' && this.writing))) {
             if (asked === 'stop') return { use: 'command', actions: [{ type: 'playback', action: this.playback === 'idle' && interrupted === 'none' ? 'stop' : 'pause' }] };
             if (asked === 'continue') return { use: 'command', actions: [{ type: 'playback', action: 'resume' }] };
             return { use: 'command', actions: [{ type: 'playback', action: 'repeat' }] };
         }
 
-        const addressed = this.addressedNext || hasName(words);
+        const addressed = this.addressedNext || this.phrases().hasName(words);
         this.addressedNext = false;
         // A request was just sent: what comes before the browser says what it is doing is likely Jarvis.
         if (this.waiting) return { use: 'ignored', actions: goOn };
@@ -245,20 +264,20 @@ export class ListenRules {
         const forJarvis = addressed || (inConversation && !this.nameOnly);
         if (forJarvis && this.writing && first.length === 0) first = [{ type: 'playback', action: 'stop' }];
 
-        if (inConversation && isDismissal(words, true)) {
+        if (inConversation && this.phrases().isDismissal(words, true)) {
             this.state = 'idle';
             this.followUpEndsAt = null;
             return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }] };
         }
-        if (!forJarvis || isDismissal(words, false)) return { use: 'context', actions: first.length ? first : goOn };
+        if (!forJarvis || this.phrases().isDismissal(words, false)) return { use: 'context', actions: first.length ? first : goOn };
 
-        const mode = listenMode(words);
+        const mode = this.phrases().listenMode(words);
         if (mode) {
             this.nameOnly = mode === 'name-only';
             return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }, ...this.converse(now)] };
         }
-        if (isNewConversation(words)) return { use: 'command', actions: [...first, { type: 'new' }, { type: 'say', what: 'okay' }, ...this.converse(now)] };
-        if (isNameOnly(words)) return { use: 'command', actions: [...first, { type: 'say', what: 'yes' }, ...this.converse(now)] };
+        if (this.phrases().isNewConversation(words)) return { use: 'command', actions: [...first, { type: 'new' }, { type: 'say', what: 'okay' }, ...this.converse(now)] };
+        if (this.phrases().isNameOnly(words)) return { use: 'command', actions: [...first, { type: 'say', what: 'yes' }, ...this.converse(now)] };
 
         this.state = 'conversation';
         this.followUpEndsAt = null;
@@ -288,7 +307,7 @@ export class ListenRules {
     /** The turn so far: sent if its words end it, else it waits for the rest of the mid-sentence pause. */
     private settle(now: number): ListenAction[] {
         const turn = this.turn!;
-        if (endsTurn(turn.texts.join(' '))) return [this.send(now)];
+        if (this.phrases().endsTurn(turn.texts.join(' '))) return [this.send(now)];
         const { pause, pauseMid } = this.times();
         turn.sendAt = now + Math.max(0, pauseMid - pause);
         return [];

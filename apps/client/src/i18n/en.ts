@@ -198,6 +198,7 @@ export default {
             open: 'Jarvis: no listening model is set, so type instead (drag to move)',
             listening: 'Listening… tap to send what is in the box',
             thinking: 'Thinking…',
+            usingTool: '{icon} {provider}: {tool}…',
             stopReply: 'Stop the reply',
             stopSpeaking: 'Stop speaking',
             openPanel: 'Show the conversation',
@@ -1101,6 +1102,107 @@ export default {
             statsMinutes: 'about {minutes} min left',
             statsUnderMinute: 'under a minute left',
             statsWords: '{words} words'
+        }
+    },
+    // What Jarvis says while a spoken reply hasn’t started (docs/voices.md, Waiting lines): a pool per kind of wait and
+    // stage, said in a shuffled loop, so none comes again before the rest. Add a line to a pool by adding a key. {tool}: the
+    // tool group it waits on (“Schedule”).
+    waiting: {
+        thinkingFirst: {
+            l1: 'One moment.',
+            l2: 'Just a second.',
+            l3: 'Let me think.',
+            l4: 'Give me a moment.',
+            l5: 'Working on it.',
+            l6: 'Bear with me a second.',
+            l7: 'Hmm, let me see.',
+            l8: 'One second.',
+            l9: 'Let me look into that.',
+            l10: 'On it.'
+        },
+        thinkingSecond: {
+            l1: 'This is taking a bit longer than I expected.',
+            l2: 'Still thinking, sorry.',
+            l3: 'Taking a little longer than usual.',
+            l4: 'Nearly there, I think.',
+            l5: 'This one needs a bit more thought.',
+            l6: 'Sorry, I’m a bit slow on this one.',
+            l7: 'Still working it out.',
+            l8: 'Just a little longer.',
+            l9: 'Hang on, almost there.',
+            l10: 'Give me a few more seconds.'
+        },
+        thinkingThird: {
+            l1: 'This is taking really long, please bear with me.',
+            l2: 'Sorry, this is taking a while.',
+            l3: 'Still going, thanks for your patience.',
+            l4: 'This one’s slow, bear with me.',
+            l5: 'I haven’t forgotten you, I’m still working.',
+            l6: 'Sorry for the wait, nearly there.',
+            l7: 'This is taking much longer than I’d like, hang in there.',
+            l8: 'Still at it, please bear with me.',
+            l9: 'Thanks for waiting, this is a big one.',
+            l10: 'Apologies, this is slow going.'
+        },
+        thinkingEvery: {
+            l1: 'Still working on it.',
+            l2: 'Still here, still thinking.',
+            l3: 'Not done yet, sorry.',
+            l4: 'Still going.',
+            l5: 'Still on it.',
+            l6: 'Thanks for your patience.',
+            l7: 'Still thinking it through.',
+            l8: 'Almost, I hope.',
+            l9: 'Still working, sorry for the wait.',
+            l10: 'Hang in there.'
+        },
+        toolFirst: {
+            l1: 'Let me check {tool}.',
+            l2: 'Checking {tool}.',
+            l3: 'One moment, asking {tool}.',
+            l4: 'Looking in {tool}.',
+            l5: 'Using {tool}, one second.',
+            l6: 'Let me look that up in {tool}.',
+            l7: 'Asking {tool} now.',
+            l8: 'Getting that from {tool}.',
+            l9: 'Give me a second with {tool}.',
+            l10: 'Checking with {tool}.'
+        },
+        toolSecond: {
+            l1: '{tool} is taking longer than I expected.',
+            l2: 'Still waiting on {tool}.',
+            l3: '{tool} is a bit slow right now.',
+            l4: 'Hang on, {tool} hasn’t answered yet.',
+            l5: '{tool} is taking its time.',
+            l6: 'Sorry, {tool} is slow today.',
+            l7: 'Still waiting for {tool} to answer.',
+            l8: '{tool} needs a few more seconds.',
+            l9: '{tool} is being slow, one moment.',
+            l10: 'Nearly there, I’m waiting on {tool}.'
+        },
+        toolThird: {
+            l1: '{tool} is taking really long, please bear with me.',
+            l2: 'Sorry, {tool} is very slow.',
+            l3: 'Still waiting on {tool}, thanks for your patience.',
+            l4: '{tool} is taking ages, bear with me.',
+            l5: 'I’m still waiting for {tool}, sorry.',
+            l6: '{tool} is really dragging, hang in there.',
+            l7: 'This is slow, {tool} hasn’t answered yet.',
+            l8: 'Sorry for the wait, {tool} is struggling.',
+            l9: '{tool} is taking much longer than it should.',
+            l10: 'Still on {tool}, please bear with me.'
+        },
+        toolEvery: {
+            l1: 'Still waiting on {tool}.',
+            l2: '{tool} still hasn’t answered.',
+            l3: 'Still on {tool}.',
+            l4: 'Still waiting on {tool}, sorry.',
+            l5: '{tool} is still working.',
+            l6: 'Still with {tool}, sorry.',
+            l7: 'No answer from {tool} yet.',
+            l8: 'Still waiting for {tool}.',
+            l9: '{tool} is still going.',
+            l10: 'Still waiting, {tool} is slow.'
         }
     },
     ai: {

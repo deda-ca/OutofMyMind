@@ -1583,6 +1583,22 @@ export interface VoiceListView {
     stt: string | null;
     /** The default speech-to-text model (`ai.voice.stt`); null when none is set. */
     sttDefault: string | null;
+    /** When the waiting lines are said (`ai.voice.wait`), in milliseconds. */
+    wait: VoiceWait;
+}
+
+/** When one kind of waiting line is said, in milliseconds from the wait's start (0: never); `every`, again after the third. */
+export interface VoiceWaitStages {
+    first: number;
+    second: number;
+    third: number;
+    every: number;
+}
+
+/** The waiting lines' times (docs/voices.md, Waiting lines): while the model thinks, and while a tool runs. */
+export interface VoiceWait {
+    thinking: VoiceWaitStages;
+    tool: VoiceWaitStages;
 }
 
 /** Body of `POST /ai/voice`: the name, what the recording says, and the recording (a 16-bit PCM WAV, base64, up to 5 MB). */

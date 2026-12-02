@@ -1,9 +1,10 @@
 import { reactive } from 'vue';
-import type { ApiClient, VoiceInfo } from '@jarvis/api';
+import type { ApiClient, VoiceInfo, VoiceWait } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t } from '../../../i18n/index.ts';
 import { modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
 import { STATUS_LABELS } from './engine.ts';
+import { DEFAULT_WAIT } from '../../../components/waiting-lines.ts';
 
 // What speaks, for a screen that reads aloud (docs/voices.md): the voice, the speed and the speech model chosen; and what
 // listens, the speech-to-text model dictation streams to (docs/dictation.md). The choice is one for the whole app
@@ -53,6 +54,8 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
         sttChoice: null as string | null,
         sttDefault: null as string | null,
         sttModels: [] as ModelGroup[],
+        /** When the waiting lines are said (`ai.voice.wait`). */
+        wait: DEFAULT_WAIT as VoiceWait,
         /** Loaded at least once. */
         loaded: false,
         error: ''
@@ -80,6 +83,7 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
             state.sttChoice = view.stt;
             state.sttDefault = view.sttDefault;
             state.sttModels = modelGroups(engines, 'stt');
+            state.wait = view.wait;
             state.error = '';
         } catch (error) {
             state.error = errorMessage(error);

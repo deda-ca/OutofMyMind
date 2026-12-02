@@ -8,7 +8,7 @@ import { JsonDB } from '../../src/db/index.ts';
 import { EngineModel, type ChatOptions } from '../../src/models/engine.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
 import { readAiSettings } from '../../src/utility/engine.ts';
-import type { EngineView } from '../../src/types/index.ts';
+import { VoiceWaitSchema, type EngineView } from '../../src/types/index.ts';
 
 // The engine model against real processes: the fake engine (tests/fixtures/fake-engine.ts), started by a real Node.
 // Each test cleans up every process it started, even when it fails.
@@ -66,7 +66,7 @@ function writeEngines(engines: unknown[], extra: Record<string, unknown> = {}): 
 function newModel(stopOnExit = false, options: { chatIdleMs?: number } = {}): EngineModel {
     const file = path.join(dir, 'config.jsonc');
     // No file: no engines.
-    const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {} }, engines: [] };
+    const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) }, engines: [] };
     const model = new EngineModel({
         config: {
             defaultModel: ai.defaultModel,

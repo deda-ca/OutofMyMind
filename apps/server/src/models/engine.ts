@@ -65,7 +65,8 @@ import type {
     LlamaPresetSaved,
     LlamaPresetUpdate,
     LlamaPresetView,
-    VoiceSample
+    VoiceSample,
+    VoiceWait
 } from '../types/index.ts';
 import { AudioPresetUpdateSchema, DICTATION_SAMPLE_RATE, LlamaPresetUpdateSchema } from '../types/index.ts';
 
@@ -489,6 +490,11 @@ export class EngineModel {
     /** The speech models (`ai.voice`), as the config file says now: what the client offers (the speaker, later the microphone). */
     public voice(): { stt: string | null; tts: string | null } {
         return { stt: this.ai.voice.stt ?? null, tts: this.ai.voice.tts ?? null };
+    }
+
+    /** When the waiting lines are said (`ai.voice.wait`), as the config file says now. */
+    public voiceWait(): VoiceWait {
+        return structuredClone(this.ai.voice.wait);
     }
 
     /**

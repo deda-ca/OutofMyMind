@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JsonDB } from '../../src/db/index.ts';
 import { VoiceModel, type VoiceEngines } from '../../src/models/voice.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
-import type { VoiceSample } from '../../src/types/index.ts';
+import { VoiceWaitSchema, type VoiceSample } from '../../src/types/index.ts';
 import type { PcmAudio } from '../../src/utility/speech.ts';
 
 let dir: string;
@@ -46,6 +46,9 @@ class FakeEngines implements VoiceEngines {
     said: { text: string; model: string | null | undefined; voice: VoiceSample | null | undefined }[] = [];
     voice() {
         return { tts: 'audio/Qwen3-TTS', stt: 'audio/Qwen3-ASR' };
+    }
+    voiceWait() {
+        return VoiceWaitSchema.parse({});
     }
     async speak(text: string, _signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null }): Promise<PcmAudio> {
         this.said.push({ text, model: options.model, voice: options.voice });
@@ -175,7 +178,7 @@ describe('VoiceModel', () => {
         expect(Buffer.from((await voices.try({ text: 'Try.' })).pcm, 'base64').length).toBe(Math.round(24000 / 1.25) * 2);
     });
 
-    it('changes a voice\'s transcript and recording, keeping its name', async () => {
+    it("changes a voice's transcript and recording, keeping its name", async () => {
         const { voices } = await model();
         await voices.add({ name: 'zoe', transcript: 'I am Zoe.', audio: wav(10).toString('base64') });
         await voices.update('Zoe', { transcript: 'I am still Zoe.' });
@@ -197,6 +200,39 @@ describe('VoiceModel', () => {
         expect(await db.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: null, speed: 1, stt: null });
         expect(await keyOf(voices.delete('zoe'))).toBe('api.voice.notFound');
         expect(await keyOf(voices.audio('zoe'))).toBe('api.voice.notFound');
+    });
+
+    it('keeps what it said when asked to (the speech cache), and says it from there the next time', async () => {
+        const { voices, engines } = await model();
+        await voices.add({ name: 'zoe', transcript: 'I am Zoe.', audio: wav(10).toString('base64') });
+        await voices.choose({ voice: 'zoe' });
+        const first = await voices.try({ text: 'Hold on.', cache: true });
+        expect(await voices.try({ text: 'Hold on.', cache: true })).toEqual(first);
+        expect(engines.said.map(({ text }) => text)).toEqual(['Hold on.']);
+        // Not asked to: said again.
+        await voices.try({ text: 'Hold on.' });
+        expect(engines.said).toHaveLength(2);
+        // Another voice or model: what was kept goes.
+        await voices.choose({ model: 'llama/Qwen3-TTS' });
+        expect(fs.existsSync(path.join(voiceDir(), '.cache'))).toBe(false);
+        await voices.try({ text: 'Hold on.', cache: true });
+        expect(engines.said.map(({ text, model }) => [text, model])).toEqual([
+            ['Hold on.', null],
+            ['Hold on.', null],
+            ['Hold on.', 'llama/Qwen3-TTS']
+        ]);
+        // The cache isn't a voice.
+        expect((await voices.list()).voices.map((voice) => voice.name)).toEqual(['zoe']);
+    });
+
+    it('says texts ahead, into the speech cache, once each', async () => {
+        const { voices, engines } = await model();
+        expect(voices.prepare(['One moment.', 'Just a second.', 'One moment.'])).toBe(2);
+        await vi.waitFor(() => expect(engines.said).toHaveLength(2));
+        expect(voices.prepare(['One moment.'])).toBe(1);
+        await vi.waitFor(() => expect(fs.readdirSync(path.join(voiceDir(), '.cache')).filter((file) => file.endsWith('.wav'))).toHaveLength(2));
+        await voices.try({ text: 'Just a second.', cache: true });
+        expect(engines.said.map(({ text }) => text)).toEqual(['One moment.', 'Just a second.']);
     });
 
     it('reads a recording again when its file changes', async () => {

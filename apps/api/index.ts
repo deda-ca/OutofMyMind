@@ -172,5 +172,7 @@ export type {
     VoiceCreate,
     VoiceInfo,
     VoiceListView,
+    VoiceWait,
+    VoiceWaitStages,
     VoiceSpoken
 } from './src/types.ts';

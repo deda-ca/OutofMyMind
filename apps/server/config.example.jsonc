@@ -142,7 +142,35 @@
             "ttsOptions": {},
             // Added to every live transcription on audio.cpp (as query parameters): language, and a prompt with names
             // and words to expect.
-            "sttOptions": {}
+            "sttOptions": {},
+            // What Jarvis says while a spoken reply hasn’t started: lines that grow more sorry the longer it waits, and
+            // name the tool it waits on (docs/voices.md, Waiting lines). Applied on save.
+            "wait": {
+                // While the model thinks: from when the request is sent, or a tool finishes.
+                "thinking": {
+                    // The first line, this long after a request is sent, or a tool has finished, while the model thinks
+                    // ("One moment."). 0: none.
+                    "first": "4s",
+                    // The second, "taking longer than I expected". 0: none.
+                    "second": "8s",
+                    // The third, "please bear with me". 0: none.
+                    "third": "15s",
+                    // After the third, a "still working" line this often. 0: none.
+                    "every": "20s"
+                },
+                // While a tool runs: from when it starts. Its lines name it ("The Schedule is taking longer than I
+                // expected").
+                "tool": {
+                    // The first line, this long after a tool starts ("One moment."). 0: none.
+                    "first": "2s",
+                    // The second, "taking longer than I expected". 0: none.
+                    "second": "6s",
+                    // The third, "please bear with me". 0: none.
+                    "third": "10s",
+                    // After the third, a "still working" line this often. 0: none.
+                    "every": "20s"
+                }
+            }
         },
         // The engines Jarvis starts and talks to: llama.cpp, Basalt, audio.cpp, or anything that serves the OpenAI API.
         "engines": [
@@ -268,7 +296,150 @@
         "speakerThreshold": 0.43,
         // How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied
         // on save.
-        "followUp": "30s"
+        "followUp": "30s",
+        // The words hands-free acts on: the wake words, dismissals, stop, go on, say that again, the modes. Matched
+        // whole, without punctuation, the name or fillers; "(a|b)" is a choice, "[a]" optional. A list set here
+        // replaces its default (English). Applied on save.
+        "phrases": {
+            // The wake words: Jarvis’s name, and how the speech-to-text model sometimes spells it. At least one.
+            // Applied on save.
+            "names": ["jarvis", "jervis", "javis"],
+            // Words that don’t count around a phrase ("please", "okay"), so "okay, stop please" is "stop". Applied on
+            // save.
+            "fillers": [
+                "please",
+                "now",
+                "for now",
+                "from now on",
+                "ok",
+                "okay",
+                "hey",
+                "hi",
+                "oh",
+                "so",
+                "well",
+                "um",
+                "uh",
+                "alright",
+                "all right"
+            ],
+            // End a conversation, alone or with the name ("that’s all", "stop listening"). Applied on save.
+            "dismiss": [
+                "that's all",
+                "that is all",
+                "that'll be all",
+                "goodbye",
+                "bye",
+                "never mind",
+                "nevermind",
+                "[you can] stop listening [to me]",
+                "go to sleep",
+                "dismissed",
+                "i'm done",
+                "we're done"
+            ],
+            // End a conversation only with the name or after a dismiss phrase ("thanks, Jarvis"). Applied on save.
+            "dismissWithName": ["thanks", "thank you", "cheers", "good night", "sleep", "you can go"],
+            // Stop what Jarvis is saying, or writing; it can go on. Applied on save.
+            "stop": [
+                "stop [it|that|talking|there]",
+                "quiet",
+                "be quiet",
+                "silence",
+                "shush",
+                "hush",
+                "shut up",
+                "[that's] enough",
+                "pause",
+                "wait",
+                "wait a (second|sec|moment|minute)",
+                "hold on",
+                "hang on",
+                "one (second|sec|moment)"
+            ],
+            // Go on from where Jarvis stopped. Applied on save.
+            "continue": [
+                "continue",
+                "go on",
+                "go ahead",
+                "keep going",
+                "carry on",
+                "resume",
+                "proceed",
+                "keep talking",
+                "you can (continue|go on)",
+                "and then"
+            ],
+            // Say the last reply again. Applied on save.
+            "repeat": [
+                "repeat [that|it]",
+                "say (that|it) again",
+                "can you (repeat that|say that again)",
+                "come again",
+                "pardon [me]",
+                "what was that",
+                "what did you say",
+                "one more time",
+                "again"
+            ],
+            // Start a new conversation. Applied on save.
+            "newConversation": [
+                "[let's|let us|can we|can you] [start|begin|open|make|create] [a] (new|fresh) (session|conversation|chat)",
+                "[let's] start (over|afresh|fresh)"
+            ],
+            // Answer only to the name: no follow-ups. Applied on save.
+            "nameOnly": [
+                "only [answer|respond|listen] (when|if) i (say|use|call) your name",
+                "[use] wake word only",
+                "wake word mode",
+                "name only [mode]",
+                "only when called",
+                "stand by",
+                "standby",
+                "wait (until|till) i (say|call) your name"
+            ],
+            // Listen for follow-ups again. Applied on save.
+            "followUps": [
+                "normal mode",
+                "back to normal",
+                "follow ups on",
+                "[you can] listen [for follow ups] again",
+                "[turn] follow ups [back] on",
+                "end wake word [only] [mode]"
+            ],
+            // Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.
+            "openEndings": [
+                "and",
+                "or",
+                "but",
+                "so",
+                "because",
+                "then",
+                "um",
+                "umm",
+                "uh",
+                "uhh",
+                "er",
+                "erm",
+                "hmm",
+                "like",
+                "the",
+                "a",
+                "an",
+                "to",
+                "of",
+                "with",
+                "for",
+                "if",
+                "that",
+                "which",
+                "is",
+                "are",
+                "i",
+                "my",
+                "your"
+            ]
+        }
     },
 
     // What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder,
