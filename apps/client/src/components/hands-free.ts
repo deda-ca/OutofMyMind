@@ -230,7 +230,7 @@ export class HandsFree {
                 this.actions.playback(message.action);
                 break;
             case 'say':
-                this.actions.say(t(message.what === 'yes' ? 'ui.handsFree.yes' : 'ui.handsFree.okay'));
+                this.actions.say(t(message.what === 'yes' ? 'ui.handsFree.yes' : message.what === 'ended' ? 'ui.handsFree.meetingEnded' : 'ui.handsFree.okay'));
                 break;
             case 'new':
                 this.actions.newConversation();

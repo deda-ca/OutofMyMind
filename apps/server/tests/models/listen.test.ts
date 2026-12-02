@@ -239,7 +239,8 @@ describe('the transcript (docs/scribe.md)', () => {
                 records.push(value);
                 on = value;
             },
-            isOn: async () => on
+            state: async () => ({ on, meeting: false }),
+            endMeeting: async () => undefined
         };
         const { socket, dir } = setup(['Pass the salt.', 'Off the record.', 'A secret.'], {}, 'audio/nemotron', undefined, scribe);
         await socket.next('ready');

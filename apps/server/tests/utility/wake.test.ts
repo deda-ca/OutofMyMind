@@ -84,6 +84,13 @@ describe('commands', () => {
         expect(phrases.record('Jarvis, take notes again.')).toBe('on');
         expect(phrases.record('Was that said off the record or not?')).toBe(null);
     });
+
+    it('the end of a meeting (docs/scribe.md)', () => {
+        expect(phrases.isMeetingEnd('Jarvis, end the meeting.')).toBe(true);
+        expect(phrases.isMeetingEnd('The meeting is over.')).toBe(true);
+        expect(phrases.isMeetingEnd("Okay, that's it for this meeting.")).toBe(true);
+        expect(phrases.isMeetingEnd('When does the meeting end?')).toBe(false);
+    });
 });
 
 describe('the end of a turn', () => {

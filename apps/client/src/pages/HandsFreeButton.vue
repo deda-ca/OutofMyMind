@@ -25,7 +25,13 @@ const title = computed(() => {
         case 'paused':
             return t('ui.handsFree.paused');
         default:
-            return `${t('ui.handsFree.turnOff')}. ${scribe.on ? t('ui.handsFree.writing') : t('ui.handsFree.offRecord')}`;
+            return [
+                t('ui.handsFree.turnOff'),
+                scribe.on ? t('ui.handsFree.writing') : t('ui.handsFree.offRecord'),
+                scribe.meeting ? t('ui.handsFree.inMeeting', { title: scribe.meeting.title ?? '' }) : ''
+            ]
+                .filter(Boolean)
+                .join('. ');
     }
 });
 
@@ -45,7 +51,7 @@ function toggle(): void {
         @click="toggle"
     >
         <i class="fa-solid" :class="status === 'starting' ? 'fa-spinner fa-spin' : 'fa-ear-listen'" aria-hidden="true"></i>
-        <span v-if="on && status !== 'starting'" class="record-dot" :class="{ 'is-off': !scribe.on }" aria-hidden="true"></span>
+        <span v-if="on && status !== 'starting'" class="record-dot" :class="{ 'is-off': !scribe.on, 'is-meeting': scribe.meeting && scribe.on }" aria-hidden="true"></span>
     </button>
 </template>
 
@@ -62,6 +68,12 @@ function toggle(): void {
     height: 0.4rem;
     border-radius: 50%;
     background: var(--bs-primary-fg);
+}
+
+.record-dot.is-meeting {
+    width: 0.5rem;
+    height: 0.5rem;
+    background: var(--bs-danger-fg);
 }
 
 .record-dot.is-off {

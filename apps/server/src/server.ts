@@ -200,6 +200,7 @@ export class Server {
         // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
         await this.model.dictation.stop();
         await this.model.listen.stop();
+        this.model.transcript.stop();
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();

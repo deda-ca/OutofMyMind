@@ -63,6 +63,7 @@ import {
     DICTATION_PROTOCOL,
     DICTATION_TOKEN_PREFIX,
     LineSpeakerUpdateSchema,
+    MeetingStartSchema,
     RecordUpdateSchema,
     TranscriptListQuerySchema,
     TranscriptUpdateSchema
@@ -213,6 +214,8 @@ export class Routes {
         authed.get('/assistant/transcript', this.transcript.list);
         authed.get('/assistant/transcript/record', this.transcript.recordState);
         authed.put('/assistant/transcript/record', this.transcript.record);
+        authed.post('/assistant/transcript/meeting', this.transcript.startMeeting);
+        authed.post('/assistant/transcript/meeting/end', this.transcript.endMeeting);
         authed.get('/assistant/transcript/:id', this.transcript.get);
         authed.put('/assistant/transcript/:id', this.transcript.update);
         authed.put('/assistant/transcript/:id/line/:line', this.transcript.setSpeaker);
@@ -529,7 +532,19 @@ export class Routes {
             response.json({ success: true, line });
         },
 
-        /** GET /assistant/transcript/record: whether Jarvis is writing (on the record), or off until when. */
+        /** POST /assistant/transcript/meeting: `{ title }`: starts a meeting. `409 meetingOpen`. */
+        startMeeting: async (request: Request, response: Response): Promise<void> => {
+            const meeting = await this.model.transcript.startMeeting(MeetingStartSchema.parse(request.body).title, 'user');
+            response.status(StatusCode.Created).json({ success: true, _id: meeting._id });
+        },
+
+        /** POST /assistant/transcript/meeting/end: ends the meeting going on. `409 noMeeting`. */
+        endMeeting: async (_request: Request, response: Response): Promise<void> => {
+            await this.model.transcript.endMeeting('user');
+            response.json({ success: true });
+        },
+
+        /** GET /assistant/transcript/record: whether Jarvis is writing (on the record), or off until when; and the meeting going on. */
         recordState: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.transcript.record());
         },

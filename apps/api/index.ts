@@ -103,6 +103,7 @@ export type {
     MergeTarget,
     TranscriptKind,
     TranscriptSummary,
+    MeetingMark,
     ShownSpeaker,
     TranscriptLine,
     TranscriptItem,

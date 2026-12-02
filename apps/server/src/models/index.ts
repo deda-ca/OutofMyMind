@@ -176,7 +176,12 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             search: (query, options) => transcript.search(query, options),
             read: (id, from, to) => transcript.read(id, from, to),
             byDay: (day) => transcript.byDay(day),
-            named: (name) => person.named(name)
+            named: (name) => person.named(name),
+            startMeeting: (title, by) => transcript.startMeeting(title, by),
+            endMeeting: (by) => transcript.endMeeting(by),
+            meeting: () => transcript.meeting(),
+            lastMeeting: () => transcript.lastMeeting(),
+            setMinutes: (id, text, by) => transcript.setMinutes(id, text, by)
         }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({

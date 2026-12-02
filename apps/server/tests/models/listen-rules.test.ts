@@ -344,3 +344,27 @@ describe('off the record (docs/scribe.md)', () => {
         expect(rules.phrase(1, 'Off the record.', 0, zoe).actions).not.toContainEqual({ type: 'record', on: false });
     });
 });
+
+describe('a meeting (docs/scribe.md)', () => {
+    const owner = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false } as const;
+
+    it('Jarvis answers nothing, its name included; "end the meeting" ends it; off the record still works', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, start a meeting about the budget.', 0, owner);
+        rules.tick(10_000);
+        rules.setActivity(false, 'idle', 15_000);
+        rules.setMeeting(true);
+        expect(rules.snapshot().state).toBe('idle');
+        expect(rules.phrase(2, 'Jarvis, what time is it?', 20_000, owner)).toEqual({ use: 'context', actions: [] });
+        expect(rules.phrase(3, 'Jarvis.', 21_000, owner)).toEqual({ use: 'context', actions: [] });
+        expect(rules.phrase(4, 'Off the record.', 22_000, owner).actions).toContainEqual({ type: 'record', on: false });
+        expect(rules.phrase(5, 'Jarvis, end the meeting.', 23_000, owner)).toEqual({ use: 'command', actions: [{ type: 'endMeeting' }, { type: 'say', what: 'ended' }] });
+    });
+
+    it('a tap on the bubble still asks', () => {
+        const rules = make();
+        rules.setMeeting(true);
+        rules.addressed();
+        expect(rules.phrase(1, 'What time is it?', 0, owner).use).toBe('request');
+    });
+});

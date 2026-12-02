@@ -1274,7 +1274,7 @@ export type ListenMessage =
     /** Send this to Jarvis, with the recordings it was said in. */
     | { type: 'request'; text: string; recordings: Id[]; speaker?: MessageSpeaker; voice?: MessageVoice; heard: HeardLine[] }
     /** Say "Yes?" or "Okay.". */
-    | { type: 'say'; what: 'yes' | 'okay' }
+    | { type: 'say'; what: 'yes' | 'okay' | 'ended' }
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying. */
@@ -1709,8 +1709,21 @@ export interface TranscriptSummary {
     people: Id[];
     /** Their names as they are now (ignored ones left out). */
     names: string[];
+    /** A meeting going on: what is heard goes to it. */
+    open: boolean;
+    /** The minutes (Markdown), when written. */
+    minutes: { text: string; at: string; by: 'user' | 'jarvis' } | null;
     deletedAt: string | null;
-    history: { at: string; action: 'created' | 'renamed' | 'deleted' | 'restored'; title?: string | null; by: 'user' | 'jarvis' }[];
+    history: { at: string; action: 'created' | 'renamed' | 'deleted' | 'restored' | 'ended' | 'minutes'; title?: string | null; minutes?: string | null; by: 'user' | 'jarvis' }[];
+}
+
+/** A meeting, as a day's transcript and the record show it. */
+export interface MeetingMark {
+    _id: Id;
+    title: string | null;
+    startedAt: string;
+    endedAt: string;
+    open: boolean;
 }
 
 /** Who said a line, as shown: whom they are now, with their name (null for the owner, Jarvis, and a voice put to nobody). */
@@ -1739,8 +1752,8 @@ export interface TranscriptLine {
     changed: boolean;
 }
 
-/** An item of the sheet: a line, or off/back on the record. */
-export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: string; mark: 'off' | 'on' };
+/** An item of the sheet: a line, off/back on the record, or a meeting (in a day's). */
+export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: string; mark: 'off' | 'on' } | { type: 'meeting'; at: string; meeting: MeetingMark };
 
 /** One transcript, as the sheet shows it. */
 export interface TranscriptView {
@@ -1748,10 +1761,11 @@ export interface TranscriptView {
     items: TranscriptItem[];
 }
 
-/** On the record (Jarvis writes), or off until when (the next day). */
+/** On the record (Jarvis writes), or off until when (the next day); and the meeting going on. */
 export interface RecordState {
     on: boolean;
     offUntil: string | null;
+    meeting: MeetingMark | null;
 }
 
 /** The transcripts, newest first (deleted ones too), and whether Jarvis is writing. */

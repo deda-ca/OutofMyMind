@@ -1,11 +1,12 @@
 import { reactive } from 'vue';
+import type { MeetingMark } from '@jarvis/api';
 import { api } from './api/index.ts';
 import { onTranscriptEvent } from './alerts.ts';
 
 // Whether Jarvis is writing the transcripts (docs/scribe.md): on the record, or off until the next day. One state for the
 // app, shown by the hands-free ear and on Transcripts, kept up to date by the event stream.
 
-export const scribe = reactive({ on: true, offUntil: null as string | null, loaded: false });
+export const scribe = reactive({ on: true, offUntil: null as string | null, meeting: null as MeetingMark | null, loaded: false });
 
 let watching = false;
 
@@ -24,7 +25,7 @@ export function useScribe(): typeof scribe {
         watching = true;
         void loadRecord();
         onTranscriptEvent((transcript, item) => {
-            if (transcript === null || item?.type === 'mark') void loadRecord();
+            if (transcript === null || item?.type === 'mark' || item?.type === 'meeting') void loadRecord();
         });
     }
     return scribe;

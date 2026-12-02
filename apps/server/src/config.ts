@@ -425,6 +425,7 @@ export const ListenPhrasesSchema = z
         followUps: phraseList(DEFAULT_PHRASES.followUps, 'Listen for follow-ups again. Applied on save.'),
         offRecord: phraseList(DEFAULT_PHRASES.offRecord, 'Stop writing the transcript (docs/scribe.md): off the record until said otherwise, or the next day. Applied on save.'),
         onRecord: phraseList(DEFAULT_PHRASES.onRecord, 'Write the transcript again: back on the record. Applied on save.'),
+        meetingEnd: phraseList(DEFAULT_PHRASES.meetingEnd, 'End the meeting going on (docs/scribe.md): during a meeting, the one thing said to Jarvis it acts on. Applied on save.'),
         openEndings: phraseList(DEFAULT_PHRASES.openEndings, 'Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.')
     })
     .strict();

@@ -1,7 +1,7 @@
 import z from 'zod';
 
 import { AppError } from '../utility/index.ts';
-import { PERSON_NAME_MAX, type Id, type Person, type TranscriptLine, type TranscriptSummary } from '../types/index.ts';
+import { MINUTES_MAX, PERSON_NAME_MAX, TRANSCRIPT_TITLE_MAX, type Id, type Person, type Transcript, type TranscriptLine, type TranscriptSummary } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 
 /** What the Transcript tools need: the transcript model's reads, and the people by name. */
@@ -12,6 +12,16 @@ export interface TranscriptBackend {
     byDay(day?: string): Promise<TranscriptSummary | null>;
     /** A person by name; `404 api.person.notFound`. */
     named(name: string): Promise<Person>;
+    /** `409 api.transcript.meetingOpen` while one is going on. */
+    startMeeting(title: string, by: 'jarvis'): Promise<TranscriptSummary>;
+    /** `409 api.transcript.noMeeting` when none is. */
+    endMeeting(by: 'jarvis'): Promise<TranscriptSummary>;
+    /** The meeting going on. */
+    meeting(): Promise<Transcript | null>;
+    /** The latest meeting (going on or not); null when there was none. */
+    lastMeeting(): Promise<TranscriptSummary | null>;
+    /** `404 api.transcript.notFound`. */
+    setMinutes(id: Id, text: string, by: 'jarvis'): Promise<TranscriptSummary>;
 }
 
 /** The most lines `transcript__read` gives at once: the last ones, when there are more. */
@@ -59,9 +69,9 @@ export class TranscriptProvider extends BuiltInProvider {
     readonly id = 'transcript';
     readonly name = 'Transcripts';
     readonly icon = '📝';
-    readonly description = 'What was said near Jarvis, day by day, with who said it: searched and read.';
+    readonly description = 'What was said near Jarvis, day by day and meeting by meeting, with who said it: searched and read; meetings started and ended; the minutes.';
     readonly instructions =
-        'transcript__ tools read what Jarvis heard and wrote down while it listened hands-free: every phrase, by anyone, with who said it ("Speaker 3" until named), and what Jarvis answered. For "what did Zoe say about…", "what did we decide this morning", "who mentioned…", search with transcript__search, then read around it with transcript__read. Quote what was said; say when a speaker is a guess.';
+        'transcript__ tools read what Jarvis heard and wrote down while it listened hands-free: every phrase, by anyone, with who said it ("Speaker 3" until named), and what Jarvis answered. For "what did Zoe say about…", "what did we decide this morning", "who mentioned…", search with transcript__search, then read around it with transcript__read. Quote what was said; say when a speaker is a guess. "Start a meeting about the budget": transcript__meeting_start with a short title ("Budget"), then answer only "Meeting started: Budget." (during a meeting you hear everything but answer nothing, unless the bubble is tapped). "Write up the minutes": transcript__read the meeting (or the day) whole, write the minutes (a summary, the decisions, the action items with who and by when), save them with transcript__minutes, answer with them, and offer to add the action items as to-dos.';
     private readonly backend: () => TranscriptBackend;
 
     /** `backend` is a getter: the transcript model is made after the tools. */
@@ -103,6 +113,52 @@ export class TranscriptProvider extends BuiltInProvider {
                     });
                     if (!found.length) return `Nothing found for "${args.words}".`;
                     return found.map((item) => `${heading(item.transcript)}\n${item.lines.map(line).join('\n')}`).join('\n\n');
+                }
+            }),
+            defineTool({
+                name: 'meeting_start',
+                effect: 'write',
+                description:
+                    'Starts a meeting, when the owner asks ("start a meeting about the budget"): what is heard goes to a transcript of its own, with this title, until it ends ("end the meeting", or 30 minutes with nothing said). During it, Jarvis answers nothing unless the bubble is tapped.',
+                args: z.object({ title: z.string().trim().min(1).max(TRANSCRIPT_TITLE_MAX).describe('A short title: "Budget", "Weekly review".') }),
+                run: async (args) => {
+                    const open = await this.backend().meeting();
+                    if (open)
+                        throw new ToolFailure(`A meeting is going on already: "${open.title ?? ''}" (transcript ${open._id}). End it first (transcript__meeting_end), if the owner wants a new one.`);
+                    const meeting = await this.backend().startMeeting(args.title, 'jarvis');
+                    return `The meeting "${meeting.title ?? ''}" started (transcript ${meeting._id}). Answer only "Meeting started: ${meeting.title ?? ''}."`;
+                }
+            }),
+            defineTool({
+                name: 'meeting_end',
+                effect: 'write',
+                description: "Ends the meeting going on: what is heard goes to the day's transcript again, and Jarvis answers as usual.",
+                args: z.object({}),
+                run: async () => {
+                    if (!(await this.backend().meeting())) return 'No meeting is going on: nothing to end.';
+                    const meeting = await this.backend().endMeeting('jarvis');
+                    return `The meeting "${meeting.title ?? ''}" ended (transcript ${meeting._id}, ${meeting.lines} lines).`;
+                }
+            }),
+            defineTool({
+                name: 'minutes',
+                effect: 'write',
+                description:
+                    "Saves the minutes you wrote of a transcript (the latest meeting's by default): shown at its top on the Transcripts screen. Minutes saved before are kept in its history. Markdown.",
+                args: z.object({
+                    text: z.string().trim().min(1).max(MINUTES_MAX).describe('The minutes: a summary, the decisions, the action items (who, what, by when).'),
+                    transcript: z.number().int().positive().optional().describe('The transcript, by number; default: the latest meeting.')
+                }),
+                run: async (args) => {
+                    const id = args.transcript ?? (await this.backend().lastMeeting())?._id;
+                    if (id === undefined) throw new ToolFailure("There was no meeting: give the transcript's number (transcript__read tells it).");
+                    const saved = await this.backend()
+                        .setMinutes(id, args.text, 'jarvis')
+                        .catch((error: unknown) => {
+                            if (error instanceof AppError) throw new ToolFailure('There is no transcript by that number.');
+                            throw error;
+                        });
+                    return `The minutes were saved with ${heading(saved)}.`;
                 }
             }),
             defineTool({

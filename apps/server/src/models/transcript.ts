@@ -3,6 +3,7 @@ import { AppError, StatusCode, generateId, type Logger } from '../utility/index.
 import {
     TRANSCRIPT_TEXT_MAX,
     type Id,
+    type MeetingMark,
     type LineSpeaker,
     type LineSpeakerUpdate,
     type RecordState,
@@ -48,6 +49,10 @@ export interface HeardEntry {
 
 /** A sentence Jarvis said twice within this long (two screens saying it) is written once. */
 const SAID_TWICE_MS = 5000;
+/** A meeting with nothing said for this long has ended (it was forgotten). */
+export const MEETING_IDLE_MS = 30 * 60_000;
+/** How often an idle meeting is looked for. */
+const MEETING_CHECK_MS = 60_000;
 /** The most lines a search returns, and the lines around each. */
 const SEARCH_MAX = 30;
 const AROUND = 1;
@@ -72,6 +77,11 @@ export function lineSpeaker(tag: SpeakerTag | null): LineSpeaker | null {
     return { who: 'other', person: null, score: tag.match, sure: false };
 }
 
+/** A meeting, as a day's transcript and the record show it. */
+function mark(meeting: Transcript): MeetingMark {
+    return { _id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, endedAt: meeting.endedAt, open: meeting.open };
+}
+
 /** The words of a search, as matched: lower case, one space. */
 const words = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -92,6 +102,8 @@ export class TranscriptModel {
     private adding: Promise<unknown> = Promise.resolve();
     /** The last sentence Jarvis said, to write it once. */
     private lastSaid: { text: string; at: number } | null = null;
+    /** Looks for a meeting left idle, while the server runs. */
+    private idleTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor(ctx: TranscriptContext) {
         this.logger = ctx.logger;
@@ -111,29 +123,129 @@ export class TranscriptModel {
             const lines = rows.reduce((max, row) => (row.type === 'line' ? Math.max(max, row.line) : max), 0);
             if (lines !== transcript.lines) await this.db.assistant.transcript.replaceOne({ ...transcript, lines }, { soon: true });
         }
+        await this.endIdleMeeting();
+        this.idleTimer = setInterval(() => void this.endIdleMeeting().catch((error: unknown) => this.logger.warn({ err: error }, 'An idle meeting could not be ended.')), MEETING_CHECK_MS);
+        this.idleTimer.unref();
         this.logger.debug('Transcript model started.');
     }
 
-    /** On the record (writing) now, or off until when. */
+    /** Stops looking for idle meetings. */
+    public stop(): void {
+        if (this.idleTimer) clearInterval(this.idleTimer);
+        this.idleTimer = null;
+    }
+
+    /**
+     * Starts a meeting (docs/scribe.md, Using it): a transcript of its own, with a title, where what is heard goes until it
+     * ends; today's transcript marks where it started. `409 meetingOpen` while one is going on.
+     */
+    public async startMeeting(title: string, by: 'user' | 'jarvis'): Promise<TranscriptSummary> {
+        if (await this.meeting()) throw new AppError(StatusCode.Conflict, 'api.transcript.meetingOpen');
+        const at = this.now();
+        const meeting: Transcript = {
+            _id: generateId(),
+            kind: 'meeting',
+            date: localDay(at),
+            title: title.trim(),
+            startedAt: at,
+            endedAt: at,
+            lines: 0,
+            people: [],
+            open: true,
+            minutes: null,
+            deletedAt: null,
+            history: [{ at, action: 'created', title: title.trim(), by }]
+        };
+        await this.db.assistant.transcript.insertOne(meeting);
+        const day = (await this.today(at, true))!;
+        const row: TranscriptRow = { type: 'meeting', at, meeting: meeting._id };
+        await this.db.assistant.transcript.append(day._id, row);
+        this.logger.info({ transcript: meeting._id, title, by }, 'A meeting started.');
+        this.onChange(day._id, { type: 'meeting', at, meeting: mark(meeting) });
+        this.onChange(null, null);
+        return this.summary(meeting);
+    }
+
+    /**
+     * Ends the meeting going on: what is heard goes to the day's transcript again. `ended` is when (now, or its last line
+     * for one left idle). `409 noMeeting` when there is none.
+     */
+    public async endMeeting(by: 'user' | 'jarvis', ended?: Date): Promise<TranscriptSummary> {
+        const meeting = await this.meeting();
+        if (!meeting) throw new AppError(StatusCode.Conflict, 'api.transcript.noMeeting');
+        const at = ended ?? this.now();
+        meeting.open = false;
+        meeting.endedAt = at;
+        meeting.history.push({ at: this.now(), action: 'ended', by });
+        await this.db.assistant.transcript.replaceOne(meeting);
+        this.logger.info({ transcript: meeting._id, by }, 'A meeting ended.');
+        this.onChange(meeting._id, null);
+        this.onChange(null, null);
+        return this.summary(meeting);
+    }
+
+    /** The latest meeting, going on or not (not deleted); null when there was none. */
+    public async lastMeeting(): Promise<TranscriptSummary | null> {
+        const meetings = (await this.db.assistant.transcript.findAll()).filter((item) => item.kind === 'meeting' && !item.deletedAt);
+        const last = meetings.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
+        return last ? this.summary(last) : null;
+    }
+
+    /** The meeting going on, if one is. */
+    public async meeting(): Promise<Transcript | null> {
+        return (await this.db.assistant.transcript.findAll()).find((item) => item.kind === 'meeting' && item.open && !item.deletedAt) ?? null;
+    }
+
+    /** Ends a meeting with nothing said for `MEETING_IDLE_MS` (forgotten), as of its last line. */
+    public async endIdleMeeting(): Promise<boolean> {
+        const meeting = await this.meeting();
+        if (!meeting || this.now().getTime() - meeting.endedAt.getTime() < MEETING_IDLE_MS) return false;
+        await this.endMeeting('jarvis', meeting.endedAt);
+        return true;
+    }
+
+    /**
+     * Saves the minutes of a transcript (`transcript__minutes`): the model's write-up. The minutes it replaces stay in its
+     * history. `404 notFound`.
+     */
+    public async setMinutes(id: Id, text: string, by: 'user' | 'jarvis'): Promise<TranscriptSummary> {
+        const transcript = await this.require(id);
+        const at = this.now();
+        transcript.history.push({ at, action: 'minutes', minutes: transcript.minutes?.text ?? null, by });
+        transcript.minutes = { text, at, by };
+        await this.db.assistant.transcript.replaceOne(transcript);
+        this.onChange(id, null);
+        this.onChange(null, null);
+        return this.summary(transcript);
+    }
+
+    /** The transcript a line said now goes to: the meeting going on, or the day's (made when there is none and `create`). */
+    private async target(at: Date, create: boolean): Promise<Transcript | null> {
+        return (await this.meeting()) ?? (await this.today(at, create));
+    }
+
+    /** On the record (writing) now, or off until when; and the meeting going on. */
     public async record(): Promise<RecordState> {
         const { offUntil } = await this.db.assistant.scribe.get();
         const off = offUntil !== null && offUntil.getTime() > this.now().getTime();
-        return { on: !off, offUntil: off ? offUntil : null };
+        const meeting = await this.meeting();
+        return { on: !off, offUntil: off ? offUntil : null, meeting: meeting ? mark(meeting) : null };
     }
 
-    /** On the record now: Jarvis writes, and hands-free keeps and learns from what it hears. */
-    public async isOn(): Promise<boolean> {
-        return (await this.record()).on;
+    /** For hands-free: on the record now (it keeps and learns from what it hears), and in a meeting (Jarvis doesn't answer). */
+    public async state(): Promise<{ on: boolean; meeting: boolean }> {
+        const record = await this.record();
+        return { on: record.on, meeting: record.meeting !== null };
     }
 
-    /** Off the record (until the next day), or back on. A mark is written where it happened, in today's transcript. */
+    /** Off the record (until the next day), or back on. A mark is written where it happened: in the meeting, or today's transcript. */
     public async setRecord(on: boolean): Promise<RecordState> {
         const was = await this.record();
         if (was.on === on) return was;
         const now = this.now();
         await this.db.assistant.scribe.set({ offUntil: on ? null : nextMidnight(now) });
         this.logger.info({ on }, on ? 'Back on the record.' : 'Off the record.');
-        const today = await this.today(now, false);
+        const today = await this.target(now, false);
         if (today) {
             const row: TranscriptRow = { type: 'mark', at: now, mark: on ? 'on' : 'off' };
             await this.db.assistant.transcript.append(today._id, row);
@@ -260,11 +372,14 @@ export class TranscriptModel {
 
     // Internals.
 
-    /** Adds a line to today's transcript (made with its first line), one after another so their numbers follow. */
+    /**
+     * Adds a line to the meeting going on, or today's transcript (made with its first line), one after another so their
+     * numbers follow.
+     */
     private add(line: Omit<TranscriptLineRow, 'type' | 'line'>): Promise<void> {
         const run = this.adding.then(async () => {
             if (!(await this.record()).on) return;
-            const transcript = (await this.today(line.at, true))!;
+            const transcript = (await this.target(line.at, true))!;
             const row: TranscriptLineRow = { type: 'line', line: transcript.lines + 1, ...line, text: line.text.slice(0, TRANSCRIPT_TEXT_MAX) };
             await this.db.assistant.transcript.append(transcript._id, row);
             const people = line.speaker.person !== null && !transcript.people.includes(line.speaker.person) ? [...transcript.people, line.speaker.person] : transcript.people;
@@ -290,6 +405,8 @@ export class TranscriptModel {
             endedAt: at,
             lines: 0,
             people: [],
+            open: false,
+            minutes: null,
             deletedAt: null,
             history: [{ at, action: 'created', title: null, by: 'jarvis' }]
         };
@@ -316,13 +433,16 @@ export class TranscriptModel {
         return [...lines.values()];
     }
 
-    /** The sheet: the lines and the marks, in order. */
+    /** The sheet: the lines, the marks and the meetings, in order. */
     private async items(id: Id): Promise<TranscriptItem[]> {
         const lines = new Map((await this.lines(id)).map((line) => [line.line, line]));
         const items: TranscriptItem[] = [];
         for (const row of (await this.db.assistant.transcript.rows(id)).rows) {
             if (row.type === 'mark') items.push(row);
-            else if (row.type === 'line') items.push({ ...this.shown(lines.get(row.line)!), type: 'line' });
+            else if (row.type === 'meeting') {
+                const meeting = await this.db.assistant.transcript.findOne(row.meeting);
+                if (meeting && !meeting.deletedAt) items.push({ type: 'meeting', at: row.at, meeting: mark(meeting) });
+            } else if (row.type === 'line') items.push({ ...this.shown(lines.get(row.line)!), type: 'line' });
         }
         return items;
     }

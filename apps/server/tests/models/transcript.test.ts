@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { JsonDB } from '../../src/db/index.ts';
-import { TranscriptModel, localDay, type TranscriptPeople } from '../../src/models/transcript.ts';
+import { MEETING_IDLE_MS, TranscriptModel, localDay, type TranscriptPeople } from '../../src/models/transcript.ts';
 import { createLogger } from '../../src/utility/index.ts';
 import type { Id, SpeakerTag, TranscriptItem } from '../../src/types/index.ts';
 
@@ -60,7 +60,7 @@ describe('a day’s transcript', () => {
         const today = (await transcripts.byDay())!;
         expect(today).toMatchObject({ kind: 'day', date: '2026-12-01', lines: 5, people: [8], names: ['Zoe'] });
         const view = await transcripts.get(today._id);
-        expect(view.items.map((item) => (item.type === 'line' ? [item.line, item.speaker.who, item.speaker.name, item.speaker.sure, item.text] : item.mark))).toEqual([
+        expect(view.items.map((item) => (item.type === 'line' ? [item.line, item.speaker.who, item.speaker.name, item.speaker.sure, item.text] : item.type))).toEqual([
             [1, 'owner', null, true, 'Jarvis, what time is it?'],
             [2, 'jarvis', null, true, 'It is ten o’clock.'],
             // Speaker 2 was merged into Zoe: shown as Zoe.
@@ -95,7 +95,7 @@ describe('a day’s transcript', () => {
         await transcripts.setRecord(true);
         await transcripts.heard({ at: clock, text: 'After.', tag: owner, recording: null, use: 'context' });
         const view = await transcripts.get((await transcripts.byDay())!._id);
-        expect(view.items.map((item) => (item.type === 'line' ? item.text : item.mark))).toEqual(['Before.', 'off', 'on', 'After.']);
+        expect(view.items.map((item) => (item.type === 'line' ? item.text : item.type === 'mark' ? item.mark : item.type))).toEqual(['Before.', 'off', 'on', 'After.']);
 
         // Forgotten off: the next day is on the record again.
         await transcripts.setRecord(false);
@@ -201,5 +201,63 @@ describe('search and read', () => {
             [2, 'Two.'],
             [3, 'Three.']
         ]);
+    });
+});
+
+describe('meetings', () => {
+    it('a meeting is a transcript of its own, with a title: lines go to it until it ends; the day marks where it was', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Before the meeting.', tag: owner, recording: null, use: 'context' });
+        const meeting = await transcripts.startMeeting('Budget', 'jarvis');
+        expect(meeting).toMatchObject({ kind: 'meeting', title: 'Budget', open: true, date: '2026-12-01' });
+        expect(await transcripts.state()).toEqual({ on: true, meeting: true });
+        await expect(transcripts.startMeeting('Another', 'user')).rejects.toMatchObject({ key: 'api.transcript.meetingOpen' });
+        clock = new Date(2026, 11, 1, 10, 5);
+        await transcripts.heard({ at: clock, text: 'The budget is tight.', tag: person(7, 'Zoe'), recording: null, use: 'context' });
+        await transcripts.said('Noted.');
+        clock = new Date(2026, 11, 1, 10, 30);
+        expect(await transcripts.endMeeting('jarvis')).toMatchObject({ open: false, lines: 2, endedAt: clock });
+        await expect(transcripts.endMeeting('jarvis')).rejects.toMatchObject({ key: 'api.transcript.noMeeting' });
+        await transcripts.heard({ at: clock, text: 'After the meeting.', tag: owner, recording: null, use: 'context' });
+
+        const day = (await transcripts.byDay())!;
+        const items = (await transcripts.get(day._id)).items;
+        expect(items.map((item) => (item.type === 'line' ? item.text : item.type === 'meeting' ? `meeting ${item.meeting.title}` : item.mark))).toEqual([
+            'Before the meeting.',
+            'meeting Budget',
+            'After the meeting.'
+        ]);
+        expect((await transcripts.get(meeting._id)).items.map((item) => (item.type === 'line' ? item.text : item.type))).toEqual(['The budget is tight.', 'Noted.']);
+        expect((await transcripts.get(meeting._id)).transcript.names).toEqual(['Zoe']);
+        expect((await transcripts.list()).record.meeting).toBe(null);
+    });
+
+    it('a meeting with nothing said for 30 minutes ends as of its last line; one goes on past midnight', async () => {
+        const transcripts = model();
+        clock = new Date(2026, 11, 1, 23, 50);
+        const meeting = await transcripts.startMeeting('Late', 'user');
+        clock = new Date(2026, 11, 2, 0, 10);
+        await transcripts.heard({ at: clock, text: 'Still going.', tag: owner, recording: null, use: 'context' });
+        expect((await transcripts.get(meeting._id)).items).toHaveLength(1);
+        expect(await transcripts.byDay('2026-12-02')).toBe(null);
+        clock = new Date(clock.getTime() + MEETING_IDLE_MS - 1000);
+        expect(await transcripts.endIdleMeeting()).toBe(false);
+        clock = new Date(clock.getTime() + 2000);
+        expect(await transcripts.endIdleMeeting()).toBe(true);
+        expect(await transcripts.get(meeting._id)).toMatchObject({ transcript: { open: false, endedAt: new Date(2026, 11, 2, 0, 10) } });
+    });
+
+    it('the minutes are saved with it; those they replace stay in its history; off the record marks the meeting', async () => {
+        const transcripts = model();
+        const meeting = await transcripts.startMeeting('Budget', 'user');
+        await transcripts.setRecord(false);
+        await transcripts.setRecord(true);
+        expect((await transcripts.get(meeting._id)).items.map((item) => (item.type === 'mark' ? item.mark : item.type))).toEqual(['off', 'on']);
+        await transcripts.endMeeting('user');
+        expect(await transcripts.lastMeeting()).toMatchObject({ _id: meeting._id });
+        await transcripts.setMinutes(meeting._id, '- Spend less.', 'jarvis');
+        const saved = await transcripts.setMinutes(meeting._id, '- Spend much less.', 'jarvis');
+        expect(saved.minutes).toMatchObject({ text: '- Spend much less.', by: 'jarvis' });
+        expect(saved.history.filter((entry) => entry.action === 'minutes').map((entry) => entry.minutes)).toEqual([null, '- Spend less.']);
     });
 });

@@ -33,6 +33,8 @@ export interface PhraseSettings {
     offRecord: string[];
     /** Write it again: back on the record. */
     onRecord: string[];
+    /** End the meeting going on: the one thing said to Jarvis that it acts on during a meeting (docs/scribe.md). */
+    meetingEnd: string[];
     /** A last word that leaves a sentence open: the speaker is still thinking. */
     openEndings: string[];
 }
@@ -75,6 +77,12 @@ export const DEFAULT_PHRASES: PhraseSettings = {
     followUps: ['normal mode', 'back to normal', 'follow ups on', '[you can] listen [for follow ups] again', '[turn] follow ups [back] on', 'end wake word [only] [mode]'],
     offRecord: ["[this is|this is all|we're|we are|let's go|let us go|go] off the record", 'stop (taking|making|writing) notes', "(don't|do not) (write|take) (this|that) down"],
     onRecord: ["[we're|we are|let's go|let us go|go] [back] on the record", '(take|start taking|resume taking|start making) notes [again]', '(you can|start) (write|writing) [again]'],
+    meetingEnd: [
+        '(end|close|stop|finish) [the|this] meeting',
+        '[the|this] meeting is (over|done|finished|closed)',
+        "(that's|that is) (it|all) for (the|this) meeting",
+        "(we're|we are) done with [the|this] meeting"
+    ],
     openEndings: [
         'and',
         'or',
@@ -229,6 +237,7 @@ export class ListenPhrases {
     private readonly followUps: Set<string>;
     private readonly offRecord: Set<string>;
     private readonly onRecord: Set<string>;
+    private readonly meetingEnd: Set<string>;
     private readonly openEndings: Set<string>;
 
     /** Throws on a malformed phrase: the settings' check (`phraseProblem`) finds them first. */
@@ -248,6 +257,7 @@ export class ListenPhrases {
         this.followUps = phraseSet(settings.followUps);
         this.offRecord = phraseSet(settings.offRecord);
         this.onRecord = phraseSet(settings.onRecord);
+        this.meetingEnd = phraseSet(settings.meetingEnd);
         this.openEndings = phraseSet(settings.openEndings);
     }
 
@@ -308,6 +318,11 @@ export class ListenPhrases {
         if (this.offRecord.has(said)) return 'off';
         if (this.onRecord.has(said)) return 'on';
         return null;
+    }
+
+    /** "Jarvis, end the meeting", "the meeting is over" (docs/scribe.md). */
+    isMeetingEnd(text: string): boolean {
+        return this.meetingEnd.has(this.core(text).join(' '));
     }
 
     /**

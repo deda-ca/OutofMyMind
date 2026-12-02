@@ -9,13 +9,19 @@ import { IdSchema, IsoDate } from './common.ts';
 export const TRANSCRIPT_TITLE_MAX = 120;
 /** The longest line kept (a phrase, or a sentence Jarvis said). */
 export const TRANSCRIPT_TEXT_MAX = 4000;
+/** The longest minutes. */
+export const MINUTES_MAX = 20_000;
 
 /** What a transcript is: a day's, or a meeting's. */
 export const TRANSCRIPT_KINDS = ['day', 'meeting'] as const;
 export type TranscriptKind = (typeof TRANSCRIPT_KINDS)[number];
 
 /** What changed about a transcript (its record). */
-export const TRANSCRIPT_ACTIONS = ['created', 'renamed', 'deleted', 'restored'] as const;
+export const TRANSCRIPT_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 'ended', 'minutes'] as const;
+
+/** The minutes of a transcript: the model's write-up (decisions, action items), saved by `transcript__minutes`. */
+export const MinutesSchema = z.object({ text: z.string().max(MINUTES_MAX), at: IsoDate, by: z.enum(['user', 'jarvis']) });
+export type Minutes = z.infer<typeof MinutesSchema>;
 
 /** A transcript, as the list holds it (db.json). Its lines are in its file; the counts here are kept as lines are added. */
 export const TranscriptSchema = z.object({
@@ -32,8 +38,21 @@ export const TranscriptSchema = z.object({
     lines: z.number().int().nonnegative(),
     /** The people heard in it (as they were tagged; shown as whom they are now). */
     people: z.array(IdSchema),
+    /** A meeting going on: what is heard goes to it, not to the day's (step 3). */
+    open: z.boolean().default(false),
+    /** The minutes, when written (the last ones; earlier ones are in the history). */
+    minutes: MinutesSchema.nullable().default(null),
     deletedAt: IsoDate.nullable(),
-    history: z.array(z.object({ at: IsoDate, action: z.enum(TRANSCRIPT_ACTIONS), title: z.string().nullable().optional(), by: z.enum(['user', 'jarvis']) }))
+    history: z.array(
+        z.object({
+            at: IsoDate,
+            action: z.enum(TRANSCRIPT_ACTIONS),
+            title: z.string().nullable().optional(),
+            /** The minutes replaced (a `minutes` change), so none is lost. */
+            minutes: z.string().nullable().optional(),
+            by: z.enum(['user', 'jarvis'])
+        })
+    )
 });
 export type Transcript = z.infer<typeof TranscriptSchema>;
 
@@ -65,6 +84,8 @@ export const TranscriptRowSchema = z.discriminatedUnion('type', [
     }),
     /** Off the record from here (`off`), or back on it (`on`). */
     z.object({ type: z.literal('mark'), at: IsoDate, mark: z.enum(['off', 'on']) }),
+    /** In a day's transcript: a meeting started here (its own transcript). */
+    z.object({ type: z.literal('meeting'), at: IsoDate, meeting: IdSchema }),
     /** A line's speaker changed (by hand, or by Find matches): what it was, and what it is. */
     z.object({ type: z.literal('speaker'), at: IsoDate, line: z.number().int().positive(), from: LineSpeakerSchema, to: LineSpeakerSchema, by: z.enum(['user', 'jarvis']) })
 ]);
@@ -128,8 +149,17 @@ export interface TranscriptLine {
     changed: boolean;
 }
 
-/** An item of the sheet: a line, or off/back on the record. */
-export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: Date; mark: 'off' | 'on' };
+/** A meeting, as a day's transcript shows where it happened. */
+export interface MeetingMark {
+    _id: number;
+    title: string | null;
+    startedAt: Date;
+    endedAt: Date;
+    open: boolean;
+}
+
+/** An item of the sheet: a line, off/back on the record, or a meeting (in a day's). */
+export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: Date; mark: 'off' | 'on' } | { type: 'meeting'; at: Date; meeting: MeetingMark };
 
 /** A transcript, with the people in it by name (as they are now). */
 export interface TranscriptSummary extends Transcript {
@@ -148,9 +178,13 @@ export interface TranscriptList {
     record: RecordState;
 }
 
-/** On the record (writing), or off until a time (the next day), and since when. */
+/** On the record (writing), or off until a time (the next day); and the meeting going on, if one is. */
 export interface RecordState {
     on: boolean;
     /** Off: until when (the next local midnight). */
     offUntil: Date | null;
+    meeting: MeetingMark | null;
 }
+
+/** Starting a meeting: its title. */
+export const MeetingStartSchema = z.object({ title: z.string().trim().min(1).max(TRANSCRIPT_TITLE_MAX) });

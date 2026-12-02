@@ -482,7 +482,11 @@ export default class ApiClient {
         update: (id: Id, input: TranscriptUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/transcript/${id}`, input),
         /** Who said a line (undone by giving it back). `404 api.transcript.lineNotFound`, `404 api.person.notFound`. */
         setSpeaker: (id: Id, line: number, input: LineSpeakerUpdate): Promise<SuccessResponse & { line: TranscriptLine }> => this.fetch('PUT', `/assistant/transcript/${id}/line/${line}`, input),
-        /** Whether Jarvis is writing (on the record), or off until when. */
+        /** Starts a meeting: what is heard goes to a transcript of its own until it ends. `409 api.transcript.meetingOpen`. */
+        startMeeting: (title: string): Promise<SuccessResponse & { _id: Id }> => this.fetch('POST', '/assistant/transcript/meeting', { title }),
+        /** Ends the meeting going on. `409 api.transcript.noMeeting`. */
+        endMeeting: (): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/assistant/transcript/meeting/end'),
+        /** Whether Jarvis is writing (on the record), or off until when; and the meeting going on. */
         recordState: (): Promise<RecordState> => this.fetch<RecordState>('GET', '/assistant/transcript/record'),
         /** Off the record (until the next day), or back on. */
         record: (on: boolean): Promise<RecordState> => this.fetch<RecordState>('PUT', '/assistant/transcript/record', { on })

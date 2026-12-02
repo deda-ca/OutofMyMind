@@ -420,6 +420,14 @@
                 "(take|start taking|resume taking|start making) notes [again]",
                 "(you can|start) (write|writing) [again]"
             ],
+            // End the meeting going on (docs/scribe.md): during a meeting, the one thing said to Jarvis it acts on.
+            // Applied on save.
+            "meetingEnd": [
+                "(end|close|stop|finish) [the|this] meeting",
+                "[the|this] meeting is (over|done|finished|closed)",
+                "(that's|that is) (it|all) for (the|this) meeting",
+                "(we're|we are) done with [the|this] meeting"
+            ],
             // Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.
             "openEndings": [
                 "and",

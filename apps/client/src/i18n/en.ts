@@ -116,7 +116,9 @@ export default {
         },
         transcript: {
             notFound: 'That transcript no longer exists.',
-            lineNotFound: 'That line no longer exists.'
+            lineNotFound: 'That line no longer exists.',
+            meetingOpen: 'A meeting is going on already: end it first.',
+            noMeeting: 'No meeting is going on.'
         },
         listen: {
             noVad: 'Hands-free couldn’t start: the voice detection didn’t load ({reason}).',
@@ -247,7 +249,9 @@ export default {
             last: 'last: {who}',
             lastScores: 'last: {who} (you {owner}, Jarvis {jarvis})',
             writing: 'Jarvis is writing down what it hears (Transcripts)',
-            offRecord: 'Off the record: Jarvis isn’t writing anything down until you say “back on the record”, or tomorrow'
+            offRecord: 'Off the record: Jarvis isn’t writing anything down until you say “back on the record”, or tomorrow',
+            inMeeting: 'In the meeting “{title}”: Jarvis writes and doesn’t answer (tap the bubble to ask; say “end the meeting”)',
+            meetingEnded: 'Meeting ended.'
         },
         readAloudBar: {
             label: 'Reading aloud',
@@ -922,6 +926,14 @@ export default {
             close: 'Close',
             live: 'Live',
             liveTitle: 'New lines appear as they are said',
+            startMeeting: 'Start a meeting',
+            startMeetingTitle: 'What is heard goes to a transcript of its own, with a title, until it ends; Jarvis doesn’t answer meanwhile (or say “Jarvis, start a meeting about…”)',
+            startMeetingPrompt: 'What is the meeting about? (its title)',
+            endMeeting: 'End the meeting',
+            meetingGoing: 'Meeting: {title}, since {from}',
+            meetingItem: 'Meeting: {title}, {from} to {to}',
+            minutes: 'Minutes',
+            minutesHint: 'No minutes yet: ask Jarvis to “write up the minutes”.',
             jumpLatest: 'Go to the latest'
         },
         memory: {

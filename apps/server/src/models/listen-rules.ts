@@ -30,14 +30,16 @@ export interface ListenTimes {
 export type ListenAction =
     /** Send this to Jarvis: the turn's words, the phrases they were said in, and who said them. */
     | { type: 'request'; text: string; phrases: Id[]; speaker: SpeakerTag }
-    /** Jarvis says a word back: "Yes?" (its name alone) or "Okay." (a dismissal, a mode, a new conversation). */
-    | { type: 'say'; what: 'yes' | 'okay' }
+    /** Jarvis says a word back: "Yes?" (its name alone), "Okay." (a dismissal, a mode, a new conversation), "Meeting ended." */
+    | { type: 'say'; what: 'yes' | 'okay' | 'ended' }
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying (or writing: `stop`). */
     | { type: 'playback'; action: PlaybackAction }
     /** Off the record (false), or back on (true): the transcript (docs/scribe.md). */
-    | { type: 'record'; on: boolean };
+    | { type: 'record'; on: boolean }
+    /** End the meeting going on. */
+    | { type: 'endMeeting' };
 
 /** The turn being said: phrases for Jarvis, waiting to see if more follows. */
 interface Turn {
@@ -88,6 +90,8 @@ export class ListenRules {
     private state: ListenState = 'idle';
     /** Follow-ups off: every request needs the name. */
     private nameOnly = false;
+    /** A meeting is going on (docs/scribe.md): Jarvis answers nothing, its name included, but a tap on the bubble. */
+    private meeting = false;
     /** A reply is being written (nothing may be heard of it yet). */
     private writing = false;
     /** What is being said: nothing, something, or something held. */
@@ -190,6 +194,19 @@ export class ListenRules {
         return was;
     }
 
+    /**
+     * A meeting started or ended. Starting one ends the conversation (Jarvis is quiet until it ends); after it, hands-free
+     * is as it was (its mode kept).
+     */
+    setMeeting(on: boolean): void {
+        if (on === this.meeting) return;
+        this.meeting = on;
+        if (on) {
+            this.state = 'idle';
+            this.followUpEndsAt = null;
+        }
+    }
+
     /** Jarvis says this (a sentence of a reply, or of a text read aloud), for its echo. */
     saying(text: string, now: number): void {
         this.said = [...this.said.filter((item) => now - item.at < SAID_MS), { text, at: now }];
@@ -241,7 +258,8 @@ export class ListenRules {
             return { use: 'command', actions: [{ type: 'playback', action: 'repeat' }] };
         }
 
-        const addressed = this.addressedNext || this.phrases().hasName(words);
+        const tapped = this.addressedNext;
+        const addressed = tapped || this.phrases().hasName(words);
         this.addressedNext = false;
         // A request was just sent: what comes before the browser says what it is doing is likely Jarvis.
         if (this.waiting) return { use: 'ignored', actions: goOn };
@@ -256,6 +274,11 @@ export class ListenRules {
         // Off the record, back on: the owner's, with or without the name, whatever Jarvis is doing.
         const record = this.phrases().record(words);
         if (record && (speaker.who === 'owner' || speaker.who === 'unknown')) return { use: 'command', actions: [...goOn, { type: 'record', on: record === 'on' }, { type: 'say', what: 'okay' }] };
+        // In a meeting, Jarvis answers nothing but "end the meeting" (and a tap on the bubble, which goes on as a request).
+        if (this.meeting && !tapped) {
+            if (this.phrases().isMeetingEnd(words)) return { use: 'command', actions: [...goOn, { type: 'endMeeting' }, { type: 'say', what: 'ended' }] };
+            return { use: 'context', actions: goOn };
+        }
         /** What the phrase stops first, when it is for Jarvis: what it is saying, or writing. */
         let first: ListenAction[] = [];
         if (this.playback === 'playing' || interrupted !== 'none') {

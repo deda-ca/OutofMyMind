@@ -5,6 +5,7 @@ import { ApiError, type Id, type PersonView, type ShownSpeaker, type TranscriptI
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { onScreenEvent, onTranscriptEvent } from '../../alerts.ts';
+import MarkdownText from '../../components/MarkdownText.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
@@ -27,10 +28,15 @@ const query = ref('');
 const sheet = useTemplateRef<HTMLElement>('sheet');
 
 const routeId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
-const shown = computed(() => transcripts.value.filter((item) => !item.deletedAt));
+/** Newest day first; a day's meetings after it, in the order they started. */
+const shown = computed(() =>
+    transcripts.value
+        .filter((item) => !item.deletedAt)
+        .sort((a, b) => b.date.localeCompare(a.date) || Number(a.kind === 'meeting') - Number(b.kind === 'meeting') || a.startedAt.localeCompare(b.startedAt))
+);
 const deleted = computed(() => transcripts.value.filter((item) => item.deletedAt));
 /** The transcript open: the one in the address, else the newest. */
-const openId = computed<Id | null>(() => routeId.value ?? shown.value[0]?._id ?? null);
+const openId = computed<Id | null>(() => routeId.value ?? scribe.meeting?._id ?? shown.value[0]?._id ?? null);
 
 async function loadList(): Promise<void> {
     try {
@@ -274,6 +280,29 @@ async function change(task: () => Promise<unknown>): Promise<void> {
     await loadList();
     await loadView();
 }
+// Meetings: started (with a title) and ended here, as by voice.
+const time = (at: string) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+function meetingText(meeting: { title: string | null; startedAt: string; endedAt: string; open: boolean }): string {
+    const title = meeting.title ?? '';
+    return meeting.open
+        ? t('assistant.transcript.meetingGoing', { title, from: time(meeting.startedAt) })
+        : t('assistant.transcript.meetingItem', { title, from: time(meeting.startedAt), to: time(meeting.endedAt) });
+}
+async function startMeeting(): Promise<void> {
+    const title = window.prompt(t('assistant.transcript.startMeetingPrompt'), '')?.trim();
+    if (!title) return;
+    try {
+        const { _id } = await api.transcript.startMeeting(title);
+        await loadList();
+        open(_id);
+    } catch (caught) {
+        error.value = errorMessage(caught);
+    }
+}
+async function endMeeting(): Promise<void> {
+    await change(() => api.transcript.endMeeting());
+}
+
 async function toggleRecord(): Promise<void> {
     try {
         await setRecord(!scribe.on);
@@ -310,6 +339,13 @@ async function toggleRecord(): Promise<void> {
             <button type="button" class="btn-outline theme-secondary btn-sm" :title="scribe.on ? t('assistant.transcript.goOffTitle') : ''" @click="toggleRecord">
                 <i class="fa-solid me-1" :class="scribe.on ? 'fa-eye-slash' : 'fa-eye'" aria-hidden="true"></i>{{ scribe.on ? t('assistant.transcript.goOff') : t('assistant.transcript.goOn') }}
             </button>
+            <button v-if="!scribe.meeting" type="button" class="btn-outline theme-secondary btn-sm" :title="t('assistant.transcript.startMeetingTitle')" @click="startMeeting">
+                <i class="fa-solid fa-people-group me-1" aria-hidden="true"></i>{{ t('assistant.transcript.startMeeting') }}
+            </button>
+            <template v-else>
+                <span class="text-sm fw-semibold"><i class="fa-solid fa-people-group me-1 meeting-on" aria-hidden="true"></i>{{ meetingText(scribe.meeting) }}</span>
+                <button type="button" class="btn-solid theme-primary btn-sm" @click="endMeeting">{{ t('assistant.transcript.endMeeting') }}</button>
+            </template>
             <span class="flex-grow-1"></span>
             <button v-if="view && !atEnd" type="button" class="btn-text btn-sm" @click="scrollToEnd">
                 <i class="fa-solid fa-arrow-down me-1" aria-hidden="true"></i>{{ t('assistant.transcript.jumpLatest') }}
@@ -331,9 +367,12 @@ async function toggleRecord(): Promise<void> {
                 </div>
                 <p v-if="loaded && !shown.length" class="text-sm fg-2 m-3">{{ t('assistant.transcript.empty') }}</p>
                 <ul class="list-group list-group-flush">
-                    <li v-for="item in shown" :key="item._id" class="list-group-item transcript-item" :class="{ 'is-active': item._id === openId }">
+                    <li v-for="item in shown" :key="item._id" class="list-group-item transcript-item" :class="{ 'is-active': item._id === openId, 'is-meeting': item.kind === 'meeting' }">
                         <button type="button" class="transcript-open text-start w-100" :aria-current="item._id === openId ? 'true' : undefined" @click="open(item._id)">
-                            <span class="d-block text-truncate fw-semibold">{{ nameOf(item) }}</span>
+                            <span class="d-block text-truncate fw-semibold"
+                                ><i v-if="item.kind === 'meeting'" class="fa-solid fa-people-group text-xs me-1" :class="{ 'meeting-on': item.open }" aria-hidden="true"></i
+                                >{{ item.kind === 'meeting' ? meetingText(item) : nameOf(item) }}</span
+                            >
                             <span class="d-block text-xs fg-2 text-truncate"
                                 >{{ t('assistant.transcript.lines', { count: item.lines }) }}{{ item.names.length ? ` · ${item.names.join(', ')}` : '' }}</span
                             >
@@ -354,10 +393,22 @@ async function toggleRecord(): Promise<void> {
             <section ref="sheet" class="transcript-sheet min-h-0 overflow-auto" :aria-label="title" @scroll="onScroll">
                 <p v-if="!loaded" class="fg-2 m-3">{{ t('assistant.transcript.loading') }}</p>
                 <p v-else-if="view && !view.items.length" class="fg-2 m-3">{{ t('assistant.transcript.noLines') }}</p>
+                <div v-if="view?.transcript.minutes" class="card my-2">
+                    <div class="card-header text-sm fw-semibold">{{ t('assistant.transcript.minutes') }}</div>
+                    <div class="card-body text-sm">
+                        <MarkdownText :text="view.transcript.minutes.text" />
+                    </div>
+                </div>
+                <p v-else-if="view?.transcript.kind === 'meeting' && !view.transcript.open" class="text-xs fg-2 my-2">{{ t('assistant.transcript.minutesHint') }}</p>
                 <ol v-if="view" class="list-unstyled mb-0">
                     <template v-for="(item, index) in view.items" :key="item.type === 'line' ? `l${item.line}` : `m${index}`">
                         <li v-if="item.type === 'mark'" class="transcript-mark text-xs fg-2 text-center my-2">
                             <span>{{ item.mark === 'off' ? t('assistant.transcript.markOff') : t('assistant.transcript.markOn') }} · {{ clock(item.at) }}</span>
+                        </li>
+                        <li v-else-if="item.type === 'meeting'" class="transcript-mark text-sm text-center my-2">
+                            <button type="button" class="btn-text btn-sm" @click="open(item.meeting._id)">
+                                <i class="fa-solid fa-people-group me-1" :class="{ 'meeting-on': item.meeting.open }" aria-hidden="true"></i>{{ meetingText(item.meeting) }}
+                            </button>
                         </li>
                         <li v-else class="transcript-line" :class="{ 'is-first': startsGroup(index), 'is-ignored': item.speaker.ignored, 'is-jarvis': item.speaker.who === 'jarvis' }">
                             <span class="transcript-time text-xs fg-2">{{ clock(item.at) }}</span>
@@ -446,6 +497,14 @@ async function toggleRecord(): Promise<void> {
         border-bottom: 0;
         border-right: 1px solid var(--bs-border-color);
     }
+}
+
+.transcript-item.is-meeting {
+    padding-left: 1.75rem;
+}
+
+.meeting-on {
+    color: var(--bs-danger-fg);
 }
 
 .transcript-item.is-active {

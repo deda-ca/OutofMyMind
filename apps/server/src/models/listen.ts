@@ -43,8 +43,10 @@ export interface ListenScribe {
     heard(entry: { at: Date; text: string; tag: SpeakerTag | null; recording: Id | null; use: 'request' | 'command' | 'context' }): Promise<void>;
     said(text: string): Promise<void>;
     setRecord(on: boolean): Promise<unknown>;
-    /** On the record: off, nothing heard is kept, learned from, or made a speaker. */
-    isOn(): Promise<boolean>;
+    /** On the record (off: nothing heard is kept, learned from, or made a speaker), and in a meeting (Jarvis answers nothing). */
+    state(): Promise<{ on: boolean; meeting: boolean }>;
+    /** "End the meeting". */
+    endMeeting(by: 'jarvis'): Promise<unknown>;
 }
 
 /** The most lines of what others said carried to the next request. */
@@ -234,6 +236,7 @@ export class ListenModel {
                     heardSince = [];
                     if (person) void this.people?.used(person._id).catch((error: unknown) => this.logger.warn({ err: error }, 'A grant could not be used up.'));
                 } else if (action.type === 'record') void this.scribe?.setRecord(action.on).catch((error: unknown) => this.logger.warn({ err: error }, 'The record could not be set.'));
+                else if (action.type === 'endMeeting') void this.scribe?.endMeeting('jarvis').catch((error: unknown) => this.logger.warn({ err: error }, 'The meeting could not be ended.'));
                 else if (action.type === 'say') send({ type: 'say', what: action.what });
                 else if (action.type === 'playback') send({ type: 'playback', action: action.action });
                 else send({ type: 'new' });
@@ -438,7 +441,9 @@ export class ListenModel {
         }
         const text = phrase.text.replace(/\s+/g, ' ').trim();
         // Off the record (docs/scribe.md): the phrase is acted on, but not kept, learned from, or made a new speaker.
-        const onRecord = this.scribe ? await this.scribe.isOn().catch(() => true) : true;
+        const scribed = this.scribe ? await this.scribe.state().catch(() => ({ on: true, meeting: false })) : { on: true, meeting: false };
+        const onRecord = scribed.on;
+        rules.setMeeting(scribed.meeting);
         let speaker: SpeakerTag | null = null;
         if (text && this.people) {
             try {

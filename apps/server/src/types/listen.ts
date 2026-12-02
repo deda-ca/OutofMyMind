@@ -52,7 +52,7 @@ export type ListenServerMessage =
      */
     | { type: 'request'; text: string; recordings: Id[]; speaker?: MessageSpeaker; voice?: MessageVoice; heard: HeardLine[] }
     /** Say a word back: `yes` ("Yes?") or `okay` ("Okay."). */
-    | { type: 'say'; what: 'yes' | 'okay' }
+    | { type: 'say'; what: 'yes' | 'okay' | 'ended' }
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying (and, for `stop`, the reply being written). */
