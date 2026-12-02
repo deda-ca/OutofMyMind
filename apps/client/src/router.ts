@@ -22,6 +22,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'ai-person': () => import('./pages/ai/PeoplePage.vue'),
     'ai-tool': () => import('./pages/assistant/ToolPage.vue'),
     'assistant-reading': () => import('./pages/app/ReadingPage.vue'),
+    'assistant-file': () => import('./pages/assistant/FilePage.vue'),
     'assistant-transcript': () => import('./pages/assistant/TranscriptPage.vue'),
     'assistant-notification': () => import('./pages/assistant/NotificationPage.vue'),
     'assistant-schedule': () => import('./pages/assistant/SchedulePage.vue'),

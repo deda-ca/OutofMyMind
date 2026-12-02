@@ -11,6 +11,7 @@ import {
     type MemoryBackend,
     type PeopleBackend,
     type TranscriptBackend,
+    type AttachmentBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -42,6 +43,8 @@ export interface ToolContext {
     db: JsonDB;
     /** The Files tools' folder. */
     filesDir: string;
+    /** The files given in conversations, for `files__save_attachment`: a getter, as they are made after the tools. */
+    attachments?: () => AttachmentBackend;
     /** The first version's Notes folder: renamed to `filesDir` at the first start (docs/tools.md, Built-in tools). */
     notesDir?: string;
     /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
@@ -115,6 +118,7 @@ export class ToolModel {
             ctx.builtIn ??
             builtInProviders({
                 filesDir: ctx.filesDir,
+                ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
                 ...(ctx.notify ? { notify: ctx.notify } : {}),
                 ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
                 ...(ctx.todo ? { todo: ctx.todo } : {}),

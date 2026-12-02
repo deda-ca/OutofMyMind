@@ -56,6 +56,8 @@ import {
     VoicePrepareSchema,
     VoiceUpdateSchema,
     ReadingCreateSchema,
+    FileReadQuerySchema,
+    FileSaveSchema,
     ReadingUpdateSchema,
     AttachmentUploadQuerySchema,
     LogStreamQuerySchema,
@@ -265,6 +267,12 @@ export class Routes {
         authed.get('/app/reading/:id', this.reading.get);
         authed.put('/app/reading/:id', this.reading.update);
         authed.delete('/app/reading/:id', this.reading.delete);
+
+        // Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md).
+        authed.get('/assistant/file', this.file.list);
+        authed.get('/assistant/file/content', this.file.read);
+        authed.get('/assistant/file/image', this.file.image);
+        authed.put('/assistant/file/content', this.file.save);
 
         return router;
     }
@@ -859,6 +867,32 @@ export class Routes {
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.reading.delete(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
+        }
+    };
+
+    /** The files Jarvis keeps, for the Files screen (docs/files.md). */
+    private readonly file = {
+        /** GET /assistant/file: every file and folder, by path. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.file.list());
+        },
+
+        /** GET /assistant/file/content?path=: a file's text, and when it last changed. */
+        read: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.file.read(FileReadQuerySchema.parse(request.query).path));
+        },
+
+        /** GET /assistant/file/image?path=: an image's bytes, to show in a file. */
+        image: async (request: Request, response: Response): Promise<void> => {
+            const { type, bytes } = await this.model.file.image(FileReadQuerySchema.parse(request.query).path);
+            response.set('X-Content-Type-Options', 'nosniff');
+            response.type(type).send(bytes);
+        },
+
+        /** PUT /assistant/file/content: `{ path, text, updatedAt? }`; `409 api.file.changed` when it changed since `updatedAt`. */
+        save: async (request: Request, response: Response): Promise<void> => {
+            const saved = await this.model.file.save(FileSaveSchema.parse(request.body));
+            response.json({ success: true, ...saved });
         }
     };
 

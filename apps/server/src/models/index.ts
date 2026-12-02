@@ -15,6 +15,7 @@ import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
 import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
+import { FileModel } from './file.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
 import { ListenModel } from './listen.ts';
@@ -46,6 +47,7 @@ export * from './engine.ts';
 export * from './agent.ts';
 export * from './voice.ts';
 export * from './reading.ts';
+export * from './file.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './listen.ts';
@@ -87,6 +89,8 @@ export interface Model {
     voice: VoiceModel;
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading: ReadingModel;
+    /** Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md). */
+    file: FileModel;
     /** The files given to Jarvis in conversations (docs/attachments.md). */
     attachment: AttachmentModel;
     /** The microphone in the message box: speech typed as it is said, and kept as recordings (docs/dictation.md). */
@@ -138,6 +142,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         logger: log('Tool'),
         db,
         filesDir: config.filesDir,
+        // A file given in a conversation, saved into the files folder by files__save_attachment.
+        attachments: () => attachment,
         notesDir: config.notesDir,
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,
@@ -197,6 +203,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Every sentence is spoken through it, with the chosen model and voice.
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
+    // The files Jarvis keeps with its Files tool, for the Files screen: the same folder.
+    const file = new FileModel({ logger: log('File'), dir: config.filesDir });
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
     // Who is speaking: the owner's clips (trained from dictations), and Jarvis's own voice, learned from its speech model.
@@ -281,6 +289,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         engine,
         voice,
         reading: new ReadingModel({ logger: log('Reading'), db }),
+        file,
         attachment,
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),

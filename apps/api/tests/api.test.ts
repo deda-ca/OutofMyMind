@@ -729,6 +729,25 @@ describe('reading', () => {
     });
 });
 
+describe('file', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body, the path in the query', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.file.list();
+        await api.file.read('recipes/soup & bread.md');
+        await api.file.image('recipes/images/soup.jpg');
+        await api.file.save({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' });
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/file`, undefined],
+            ['GET', `${BASE}/assistant/file/content?path=recipes%2Fsoup%20%26%20bread.md`, undefined],
+            ['GET', `${BASE}/assistant/file/image?path=recipes%2Fimages%2Fsoup.jpg`, undefined],
+            ['PUT', `${BASE}/assistant/file/content`, JSON.stringify({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' })]
+        ]);
+    });
+});
+
 describe('attachment', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
     const file = { _id: 4, name: 'notes 1.md', type: 'text/markdown', size: 6, kind: 'text', createdAt: '2026-11-30T12:00:00.000Z' };

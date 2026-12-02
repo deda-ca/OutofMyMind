@@ -18,6 +18,16 @@ function escapeHtml(text: string): string {
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/** An image as a link to it: nothing is loaded from elsewhere. */
+function imageLink(href: string, text: string): string {
+    return `<a href="${escapeHtml(href)}">${escapeHtml(text || href)}</a>`;
+}
+
+/** A path, not an address: no scheme (`https:`, `data:`), not `//host`. */
+export function isLocalPath(href: string): boolean {
+    return href !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('//');
+}
+
 /** Its own instance, so its options don't change marked anywhere else. A Markdown image is written as a link to it. */
 const marked = new Marked({
     gfm: true,
@@ -25,7 +35,24 @@ const marked = new Marked({
     async: false,
     renderer: {
         image({ href, text }) {
-            return `<a href="${escapeHtml(href)}">${escapeHtml(text || href)}</a>`;
+            return imageLink(href, text);
+        }
+    }
+});
+
+/**
+ * The same, for a file in the files folder (docs/files.md): an image at a path there is left as an empty placeholder,
+ * `<span class="md-image" data-src="…">`, which the page fills with the image it fetches itself. An image on the web is
+ * still a link.
+ */
+const markedLocalImages = new Marked({
+    gfm: true,
+    breaks: true,
+    async: false,
+    renderer: {
+        image({ href, text }) {
+            if (!isLocalPath(href)) return imageLink(href, text);
+            return `<span class="md-image" data-src="${escapeHtml(href)}" role="img" aria-label="${escapeHtml(text || href)}"></span>`;
         }
     }
 });
@@ -46,12 +73,13 @@ const PURIFY_OPTIONS = {
     FORBID_ATTR: ['style', 'srcset', 'background', 'poster']
 };
 
-/** A message's text as safe HTML. */
-export function renderMarkdown(text: string): string {
-    const hit = cache.get(text);
+/** A message's text as safe HTML. `localImages`: images at a path become placeholders (see `markedLocalImages`). */
+export function renderMarkdown(text: string, options: { localImages?: boolean } = {}): string {
+    const key = options.localImages ? `\u0000images\u0000${text}` : text;
+    const hit = cache.get(key);
     if (hit !== undefined) return hit;
-    const html = purify.sanitize(marked.parse(text) as string, PURIFY_OPTIONS);
-    cache.set(text, html);
+    const html = purify.sanitize((options.localImages ? markedLocalImages : marked).parse(text) as string, PURIFY_OPTIONS);
+    cache.set(key, html);
     if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
     return html;
 }

@@ -17,8 +17,11 @@ const props = defineProps<{
     readKey: ReadKey;
     /** A double click reads from the word clicked. Off: a double click selects, as usual. */
     seekable?: boolean;
+    /** Images at a path are left as placeholders for the page to fill (docs/files.md). */
+    localImages?: boolean;
 }>();
-const emit = defineEmits<{ seek: [word: number] }>();
+/** `seek`: a word was double-clicked. `rendered`: the text is on screen again (its HTML was replaced). */
+const emit = defineEmits<{ seek: [word: number]; rendered: [root: HTMLElement] }>();
 
 const root = useTemplateRef<HTMLDivElement>('root');
 let spoken: SpokenWords | null = null;
@@ -37,6 +40,7 @@ function wrap(): void {
     wordShown = null;
     props.reader.attach(props.readKey, spoken);
     paint();
+    emit('rendered', element);
 }
 
 /** Highlights the reader's sentence and word, when they are in this text. */
@@ -117,7 +121,7 @@ onBeforeUnmount(() => {
 
 <template>
     <div ref="root" class="read-aloud" @dblclick="onDblclick">
-        <MarkdownText :text="text" />
+        <MarkdownText :text="text" :local-images="localImages" />
     </div>
 </template>
 

@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type FileContent, type FileEntry } from '@jarvis/api';
+import {
+    EXPANDED_KEY,
+    FILE_SAVE_MS,
+    buildTree,
+    createFileStore,
+    fileScreen,
+    folderPaths,
+    isImage,
+    isMarkdown,
+    normalizePath,
+    resolveFilePath,
+    loadExpanded,
+    parentFolders,
+    saveExpanded,
+    viewText,
+    visibleRows,
+    type FileApi
+} from '../src/pages/assistant/common/file.ts';
+
+const at = '2026-12-02T10:00:00.000Z';
+const file = (path: string, bytes = 5): FileEntry => ({ path, folder: false, bytes, updatedAt: at });
+const folder = (path: string): FileEntry => ({ path, folder: true, bytes: 0, updatedAt: at });
+
+describe('the tree', () => {
+    const entries = [file('zeta.md'), folder('recipes'), file('recipes/soup.md'), file('recipes/bread.md'), file('notes/deep/idea.md'), file('Alpha.md'), folder('empty')];
+
+    it('puts folders first, then files, by name; a parent missing from the list is made', () => {
+        const tree = buildTree(entries);
+        expect(tree.map((node) => node.path)).toEqual(['empty', 'notes', 'recipes', 'Alpha.md', 'zeta.md']);
+        expect(tree[2]!.children.map((node) => node.name)).toEqual(['bread.md', 'soup.md']);
+        expect(tree[1]!.children[0]!.children[0]!.path).toBe('notes/deep/idea.md');
+    });
+
+    it('shows the children of the folders open, with their depth', () => {
+        const tree = buildTree(entries);
+        expect(visibleRows(tree, new Set()).map((row) => row.node.path)).toEqual(['empty', 'notes', 'recipes', 'Alpha.md', 'zeta.md']);
+        // A folder open inside a closed one stays hidden.
+        const rows = visibleRows(tree, new Set(['notes/deep', 'recipes']));
+        expect(rows.map((row) => [row.node.path, row.depth])).toEqual([
+            ['empty', 0],
+            ['notes', 0],
+            ['recipes', 0],
+            ['recipes/bread.md', 1],
+            ['recipes/soup.md', 1],
+            ['Alpha.md', 0],
+            ['zeta.md', 0]
+        ]);
+        expect(folderPaths(tree)).toEqual(['empty', 'notes', 'notes/deep', 'recipes']);
+        expect(parentFolders('notes/deep/idea.md')).toEqual(['notes', 'notes/deep']);
+        expect(parentFolders('top.md')).toEqual([]);
+    });
+
+    it('remembers the folders open, and survives a bad value', () => {
+        const store = new Map<string, string>();
+        const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) };
+        saveExpanded(new Set(['recipes', 'notes']), storage);
+        expect(store.get(EXPANDED_KEY)).toBe('["notes","recipes"]');
+        expect(loadExpanded(storage)).toEqual(new Set(['notes', 'recipes']));
+        store.set(EXPANDED_KEY, '{oops');
+        expect(loadExpanded(storage)).toEqual(new Set());
+        store.set(EXPANDED_KEY, '[1, "a"]');
+        expect(loadExpanded(storage)).toEqual(new Set(['a']));
+    });
+});
+
+describe('links and images in a file', () => {
+    const has = (path: string) => ['recipes/soup.md', 'recipes/images/soup.jpg', 'notes/hello.md', 'top.md', 'with space.md'].includes(path);
+
+    it('finds the file from the file’s own folder first, then from the top', () => {
+        expect(resolveFilePath('recipes/soup.md', 'images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
+        // As Jarvis writes it: from the top of the files folder.
+        expect(resolveFilePath('recipes/soup.md', 'recipes/images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
+        expect(resolveFilePath('recipes/soup.md', '../notes/hello.md', has)).toBe('notes/hello.md');
+        expect(resolveFilePath('recipes/soup.md', './images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
+        expect(resolveFilePath('recipes/soup.md', '/top.md', has)).toBe('top.md');
+        expect(resolveFilePath('top.md', 'notes/hello.md#greeting', has)).toBe('notes/hello.md');
+        expect(resolveFilePath('top.md', 'with%20space.md', has)).toBe('with space.md');
+    });
+
+    it('leaves addresses alone and finds nothing outside the folder or missing', () => {
+        expect(resolveFilePath('top.md', 'https://example.com/top.md', has)).toBeNull();
+        expect(resolveFilePath('top.md', '//example.com/top.md', has)).toBeNull();
+        expect(resolveFilePath('top.md', '../top.md', has)).toBeNull();
+        expect(resolveFilePath('top.md', 'nope.md', has)).toBeNull();
+        expect(resolveFilePath('top.md', '#part', has)).toBeNull();
+        expect(normalizePath('a/./b/../c.md')).toBe('a/c.md');
+        expect(normalizePath('../x')).toBeNull();
+        expect(isImage('a/b.JPG')).toBe(true);
+        expect(isImage('a/b.svg')).toBe(false);
+    });
+});
+
+describe('the viewer', () => {
+    it('shows Markdown and plain text as they are, anything else as written in a code block', () => {
+        expect(isMarkdown('a/notes.md')).toBe(true);
+        expect(isMarkdown('README')).toBe(true);
+        expect(isMarkdown('list.TXT')).toBe(true);
+        expect(isMarkdown('budget.csv')).toBe(false);
+        expect(viewText('a.md', '# Hi')).toBe('# Hi');
+        expect(viewText('b.csv', 'a,b\n1,2\n')).toBe('```\na,b\n1,2\n```');
+        // A fence longer than any run of backticks in it.
+        expect(viewText('c.json', 'x ```` y')).toBe('`````\nx ```` y\n`````');
+    });
+
+    it('tells the bubble which file is open, by its path', () => {
+        const open: FileContent = { path: 'recipes/soup.md', text: 'Leek.', bytes: 5, updatedAt: at };
+        const screen = fileScreen(open, 'Leek.', false);
+        expect(screen.app).toBe('file');
+        expect(screen.title).toContain('recipes/soup.md');
+        expect(screen.view).toContain('Open file: recipes/soup.md');
+        expect(screen.view).toContain('Leek.');
+        expect(fileScreen(null, '', false).view).toBe('No file is open.');
+    });
+});
+
+describe('the store', () => {
+    afterEach(() => vi.useRealTimers());
+
+    function fakeApi() {
+        const files = new Map<string, FileContent>([['a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: at }]]);
+        let conflict = false;
+        const api = {
+            list: vi.fn(async () => [file('a.md', 4), file('pics/cat.jpg', 2048)]),
+            image: vi.fn(async () => new ArrayBuffer(2)),
+            read: vi.fn(async (path: string) => {
+                const found = files.get(path);
+                if (!found) throw new ApiError(404, 'api.file.notFound');
+                return { ...found };
+            }),
+            save: vi.fn(async (input: { path: string; text: string; updatedAt?: string }) => {
+                if (conflict && input.updatedAt) throw new ApiError(409, 'api.file.changed');
+                const updatedAt = '2026-12-02T10:05:00.000Z';
+                files.set(input.path, { path: input.path, text: input.text, bytes: input.text.length, updatedAt });
+                return { success: true as const, bytes: input.text.length, updatedAt };
+            })
+        } satisfies FileApi;
+        return { api, files, setConflict: (value: boolean) => (conflict = value) };
+    }
+
+    it('opens a file, saves edits shortly after the last keystroke, with when it last changed', async () => {
+        vi.useFakeTimers();
+        const { api } = fakeApi();
+        const store = createFileStore(api);
+        await store.loadList();
+        await store.open('a.md');
+        expect(store.state.text).toBe('One.');
+        store.edit('One. Two');
+        store.edit('One. Two.');
+        expect(api.save).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(FILE_SAVE_MS);
+        expect(api.save).toHaveBeenCalledTimes(1);
+        expect(api.save).toHaveBeenCalledWith({ path: 'a.md', text: 'One. Two.', updatedAt: at });
+        expect(store.state.dirty).toBe(false);
+        expect(store.state.file!.updatedAt).toBe('2026-12-02T10:05:00.000Z');
+        expect(store.state.entries[0]!.bytes).toBe(9);
+    });
+
+    it('stops saving when the file changed on the server, until Reload or Keep mine', async () => {
+        const { api, files, setConflict } = fakeApi();
+        const store = createFileStore(api);
+        await store.open('a.md');
+        setConflict(true);
+        store.edit('Mine.');
+        await store.flush();
+        expect(store.state.conflict).toBe(true);
+        expect(store.state.error).toBe('');
+        // More typing waits.
+        store.edit('Mine, more.');
+        await store.flush();
+        expect(api.save).toHaveBeenCalledTimes(1);
+
+        await store.keepMine();
+        expect(api.save).toHaveBeenLastCalledWith({ path: 'a.md', text: 'Mine, more.' });
+        expect(store.state.conflict).toBe(false);
+        expect(files.get('a.md')!.text).toBe('Mine, more.');
+
+        // Reload drops what was typed.
+        store.edit('Dropped.');
+        await store.flush();
+        expect(store.state.conflict).toBe(true);
+        files.set('a.md', { path: 'a.md', text: 'Theirs.', bytes: 7, updatedAt: at });
+        await store.reload();
+        expect(store.state.conflict).toBe(false);
+        expect(store.state.text).toBe('Theirs.');
+        await store.flush();
+        expect(files.get('a.md')!.text).toBe('Theirs.');
+    });
+
+    it('opens an image without reading it as text, and never edits it', async () => {
+        const { api } = fakeApi();
+        const store = createFileStore(api);
+        await store.loadList();
+        await store.open('pics/cat.jpg');
+        expect(api.read).not.toHaveBeenCalled();
+        expect(store.state.image).toBe(true);
+        expect(store.state.file).toMatchObject({ path: 'pics/cat.jpg', bytes: 2048 });
+        store.edit('x');
+        await store.flush();
+        expect(api.save).not.toHaveBeenCalled();
+        await store.open('a.md');
+        expect(store.state.image).toBe(false);
+    });
+
+    it('says when a file is missing', async () => {
+        const { api } = fakeApi();
+        const store = createFileStore(api);
+        await store.open('gone.md');
+        expect(store.state.file).toBeNull();
+        expect(store.state.error).not.toBe('');
+    });
+});

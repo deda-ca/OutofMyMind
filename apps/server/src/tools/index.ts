@@ -1,6 +1,6 @@
 import { CalculatorProvider } from './calculator.ts';
 import { ClockProvider } from './clock.ts';
-import { FilesProvider } from './files.ts';
+import { FilesProvider, type AttachmentBackend } from './files.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
 import { MemoryProvider, type MemoryBackend } from './memory.ts';
 import { PeopleProvider, type PeopleBackend } from './people.ts';
@@ -29,6 +29,8 @@ export * from './toolset.ts';
 export interface BuiltInProviderContext {
     /** The Files tools' folder. */
     filesDir: string;
+    /** The files given in conversations, for `files__save_attachment`: a getter too; without it there is no such tool (tests). */
+    attachments?: () => AttachmentBackend;
     /** The notifications, for the Notify tools; without it there are none (tests). */
     notify?: NotifyBackend;
     /** The schedules, for the Schedule tools: a getter, as they are made after the tools; without it there are none (tests). */
@@ -51,7 +53,7 @@ export interface BuiltInProviderContext {
  */
 export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
     return [
-        new FilesProvider(ctx.filesDir),
+        new FilesProvider(ctx.filesDir, ctx.attachments),
         new CalculatorProvider(),
         new ClockProvider(),
         ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),

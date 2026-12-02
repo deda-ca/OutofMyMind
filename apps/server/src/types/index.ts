@@ -24,3 +24,4 @@ export * from './memory.ts';
 export * from './listen.ts';
 export * from './person.ts';
 export * from './transcript.ts';
+export * from './file.ts';

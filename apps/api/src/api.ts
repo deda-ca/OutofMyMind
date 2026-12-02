@@ -95,7 +95,11 @@ import {
     type Reading,
     type ReadingCreate,
     type ReadingSummary,
-    type ReadingUpdate
+    type ReadingUpdate,
+    type FileContent,
+    type FileEntry,
+    type FileSave,
+    type FileSaved
 } from './types.ts';
 
 /** How long before an access token expires to get a new one. */
@@ -662,6 +666,18 @@ export default class ApiClient {
         /** A new text goes back to the first sentence, unless `sentence` comes with it. */
         update: (id: Id, input: ReadingUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/app/reading/${id}`, input),
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/app/reading/${id}`)
+    };
+
+    /** Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md). */
+    file = {
+        /** Every file and folder, by path. */
+        list: (): Promise<FileEntry[]> => this.fetch<FileEntry[]>('GET', '/assistant/file'),
+        /** A file's text. `404 api.file.notFound`, `422 api.file.tooLarge` or `api.file.notText`. */
+        read: (path: string): Promise<FileContent> => this.fetch<FileContent>('GET', '/assistant/file/content', undefined, { query: { path } }),
+        /** An image's bytes, to show in a file. `422 api.file.notImage`. */
+        image: (path: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', '/assistant/file/image', undefined, { query: { path }, binary: true }),
+        /** Saves its text. `409 api.file.changed` when it changed since `updatedAt`. */
+        save: (input: FileSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/file/content', input)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

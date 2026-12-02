@@ -44,4 +44,18 @@ describe('renderMarkdown', () => {
         expect(html).not.toContain('<b');
         expect(html).toContain('&lt;b onmouseover=alert(1)&gt;x&lt;/b&gt;</a>');
     });
+
+    it('leaves an image at a path as a placeholder for a file, and one on the web as a link', () => {
+        const local = renderMarkdown('![Soup](recipes/images/soup.jpg) and ![web](https://example.com/a.png)', { localImages: true });
+        expect(local).toContain('<span class="md-image" data-src="recipes/images/soup.jpg" role="img" aria-label="Soup"></span>');
+        expect(local).toContain('<a href="https://example.com/a.png"');
+        expect(local).not.toContain('<img');
+        // Messages keep every image a link.
+        expect(renderMarkdown('![Soup](recipes/images/soup.jpg)')).toContain('<a href="recipes/images/soup.jpg"');
+        // A quote in the path can't end the attribute.
+        const quoted = renderMarkdown('![x](<a" onerror="b.png>)', { localImages: true });
+        const holder = new DOMParser().parseFromString(quoted, 'text/html').querySelector('.md-image')!;
+        expect(holder.getAttributeNames().sort()).toEqual(['aria-label', 'class', 'data-src', 'role']);
+        expect(holder.getAttribute('data-src')).toBe('a" onerror="b.png');
+    });
 });

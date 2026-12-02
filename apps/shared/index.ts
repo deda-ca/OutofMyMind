@@ -35,6 +35,7 @@ export const LOG_MODULES = [
     'Agent',
     'Voice',
     'Reading',
+    'File',
     'Attachment',
     'Dictation',
     'Gateway',

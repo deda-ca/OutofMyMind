@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AppError, StatusCode } from '../../src/utility/error.ts';
 import { CalculatorProvider, ClockProvider, FilesProvider, evaluate, formatNumber, moveNotesFolder, type ToolProvider } from '../../src/tools/index.ts';
 
 // The built-in tools (docs/tools.md, Built-in tools), called as the model would: arguments as an object, unchecked.
@@ -149,6 +150,70 @@ describe('Files', () => {
         fs.writeFileSync(path.join(dir, 'files/photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x10]));
         expect(await run(files, 'read', { path: 'photo.jpg' })).toMatchObject({ isError: true, text: 'photo.jpg is not a text file.' });
         expect(await run(files, 'append', { path: 'photo.jpg', content: 'x' })).toMatchObject({ isError: true });
+    });
+
+    it('won’t write text where an image should be', async () => {
+        for (const tool of ['write', 'append']) {
+            const refused = await run(files, tool, { path: 'recipes/images/soup.jpg', content: '[Image stored: soup.jpg]' });
+            expect(refused.isError, tool).toBe(true);
+            expect(refused.text).toContain('is an image');
+        }
+        expect(fs.existsSync(path.join(dir, 'files/recipes/images/soup.jpg'))).toBe(false);
+    });
+
+    describe('save_attachment', () => {
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+        const given = new Map([[7, { attachment: { name: 'soup-2026.JPG', type: 'image/jpeg', size: jpeg.length }, bytes: jpeg }]]);
+        const withAttachments = () =>
+            new FilesProvider(path.join(dir, 'files'), () => ({
+                content: async (id: number) => {
+                    const found = given.get(id);
+                    if (!found) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
+                    return found;
+                }
+            }));
+
+        it('is offered only with the attachments, and writes', () => {
+            expect(files.tools().some((tool) => tool.name === 'save_attachment')).toBe(false);
+            expect(
+                withAttachments()
+                    .tools()
+                    .find((tool) => tool.name === 'save_attachment')
+            ).toMatchObject({ effect: 'write', external: false });
+        });
+
+        it('copies the file byte for byte, and says how to link it', async () => {
+            const provider = withAttachments();
+            const saved = await run(provider, 'save_attachment', { attachment: 7, path: 'recipes/images/soup.jpg' });
+            expect(saved).toEqual({ isError: false, text: expect.stringContaining('as recipes/images/soup.jpg') });
+            expect(saved.text).toContain('![soup](recipes/images/soup.jpg)');
+            expect(fs.readFileSync(path.join(dir, 'files/recipes/images/soup.jpg'))).toEqual(jpeg);
+            // Without an extension: the file's own.
+            expect((await run(provider, 'save_attachment', { attachment: 7, path: 'photos/lunch' })).text).toContain('as photos/lunch.jpg');
+        });
+
+        it('replaces a file only when told to', async () => {
+            const provider = withAttachments();
+            fs.mkdirSync(path.join(dir, 'files/recipes/images'), { recursive: true });
+            fs.writeFileSync(path.join(dir, 'files/recipes/images/soup.jpg'), '[Image stored: soup.jpg]');
+            const refused = await run(provider, 'save_attachment', { attachment: 7, path: 'recipes/images/soup.jpg' });
+            expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('exists already') });
+            expect(fs.readFileSync(path.join(dir, 'files/recipes/images/soup.jpg'), 'utf8')).toBe('[Image stored: soup.jpg]');
+            expect((await run(provider, 'save_attachment', { attachment: 7, path: 'recipes/images/soup.jpg', replace: true })).text).toMatch(/^Replaced/);
+            expect(fs.readFileSync(path.join(dir, 'files/recipes/images/soup.jpg'))).toEqual(jpeg);
+        });
+
+        it('says when the file isn’t kept, and never leaves the folder', async () => {
+            const provider = withAttachments();
+            expect(await run(provider, 'save_attachment', { attachment: 99, path: 'a.jpg' })).toMatchObject({ isError: true, text: expect.stringContaining('There is no file 99') });
+            fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+            fs.symlinkSync(dir, path.join(dir, 'files/out'));
+            for (const bad of ['../a.jpg', '/tmp/a.jpg', 'out/a.jpg', '.hidden.jpg']) {
+                expect((await run(provider, 'save_attachment', { attachment: 7, path: bad })).isError, bad).toBe(true);
+            }
+            expect(fs.existsSync(path.join(dir, 'a.jpg'))).toBe(false);
+            expect((await run(provider, 'save_attachment', { attachment: 7, path: 'x.jpg', replace: 'yes' })).isError).toBe(true);
+        });
     });
 
     it('takes over the notes folder of the first version, once', async () => {

@@ -3,8 +3,8 @@ import { computed } from 'vue';
 import { renderMarkdown } from '../markdown.ts';
 
 /** Text formatted as Markdown (headings, lists, bold, code, tables, links), sized to sit in a conversation, not read like a document. */
-const props = defineProps<{ text: string }>();
-const html = computed(() => renderMarkdown(props.text));
+const props = defineProps<{ text: string; /** Images at a path are left as placeholders for the page to fill (docs/files.md). */ localImages?: boolean }>();
+const html = computed(() => renderMarkdown(props.text, { localImages: props.localImages }));
 </script>
 
 <template>

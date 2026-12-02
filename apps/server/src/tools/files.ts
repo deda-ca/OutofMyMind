@@ -3,28 +3,29 @@ import path from 'node:path';
 import z from 'zod';
 
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
+import { isAppError, StatusCode } from '../utility/error.ts';
+import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FolderPathError, exists, isText, relativeInFolder, resolveInFolder, walkFolder, writeAtomic, type FolderEntry } from '../utility/files-folder.ts';
 
-/** The largest file, in bytes. */
-export const FILE_MAX_BYTES = 256 * 1024;
+export { FILE_MAX_BYTES };
 /** The most files `list` names. */
 const LIST_MAX = 200;
 /** The most matching lines `search` gives. */
 const SEARCH_MAX = 40;
 
-const FilePath = z.string().trim().min(1).max(200).describe('The file, relative to the files folder: "shopping" or "recipes/soup.md". Without an extension, ".md" is added.');
-
-/** A file found by `walk`. */
-interface FileEntry {
-    file: string;
-    name: string;
-    bytes: number;
-    changed: Date;
+/** A file given in a conversation, as the Files tools need it (the attachment model's `content`). */
+export interface AttachmentBackend {
+    /** Its description and bytes; throws `AppError` 404 when it isn't kept. */
+    content(id: number): Promise<{ attachment: { name: string; type: string; size: number }; bytes: Buffer }>;
 }
+
+const FilePath = z.string().trim().min(1).max(200).describe('The file, relative to the files folder: "shopping" or "recipes/soup.md". Without an extension, ".md" is added.');
 
 /**
  * 📁 Files (docs/tools.md, Built-in tools): text files in the data folder's `files/` (a sub-folder each is fine). A path
  * from the model is relative to that folder and can't leave it: no `..`, no absolute path, no symbolic link out, no
- * name starting with a dot. Only text (UTF-8) is read and written.
+ * name starting with a dot. Only text (UTF-8) is read and written, except by `save_attachment`, which copies a file given
+ * in the conversation (a photo, a PDF) into the folder as it is: `write` and `append` refuse an image's name, so the
+ * model can't leave a note where an image should be.
  */
 export class FilesProvider extends BuiltInProvider {
     readonly id = 'files';
@@ -32,15 +33,61 @@ export class FilesProvider extends BuiltInProvider {
     readonly icon = '📁';
     readonly description = 'Text files Jarvis keeps for you: lists, notes, plans. In the data folder, under files/.';
     readonly instructions =
-        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk").';
+        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the files folder: ![Soup](recipes/images/soup.jpg).';
     private readonly dir: string;
+    private readonly attachments: (() => AttachmentBackend) | null;
 
-    constructor(dir: string) {
+    /** `attachments`: the files given in conversations, for `save_attachment`; without it there is no such tool (tests). */
+    constructor(dir: string, attachments?: () => AttachmentBackend) {
         super();
         this.dir = path.resolve(dir);
+        this.attachments = attachments ?? null;
     }
 
     protected makeTools(): Tool[] {
+        return [...this.textTools(), ...(this.attachments ? [this.saveAttachmentTool(this.attachments)] : [])];
+    }
+
+    /**
+     * `save_attachment`: a file given in the conversation, copied into the folder byte for byte. A file there already is
+     * replaced only with `replace` (the copy can't be undone). Without an extension, the given file's is used.
+     */
+    private saveAttachmentTool(attachments: () => AttachmentBackend): Tool {
+        return defineTool({
+            name: 'save_attachment',
+            effect: 'write',
+            description:
+                'Saves a file the user gave in the conversation (an image, a PDF, any file) into the files folder exactly as it is: name it by the id in its <file> block. Use it to keep a photo with a recipe or note, then link it in Markdown. Creates the folder if needed.',
+            args: z.object({
+                attachment: z.number().int().positive().describe('The id in the file\'s <file id="…"> block.'),
+                path: z.string().trim().min(1).max(200).describe('Where to save it, relative to the files folder: "recipes/images/soup.jpg". Without an extension, the file\'s own is used.'),
+                replace: z.boolean().optional().describe('Replace a file already there. Only when asked to: the file there is lost.')
+            }),
+            run: async ({ attachment: id, path: name, replace }) => {
+                let given: Awaited<ReturnType<AttachmentBackend['content']>>;
+                try {
+                    given = await attachments().content(id);
+                } catch (error) {
+                    if (isAppError(error, StatusCode.NotFound)) throw new ToolFailure(`There is no file ${id} kept from a conversation: use the id in its <file id="…"> block.`);
+                    throw error;
+                }
+                const clean = name.replace(/\\/g, '/');
+                const withExt = path.extname(clean) !== '' ? clean : `${clean}${path.extname(given.attachment.name).toLowerCase()}`;
+                const file = await this.resolve(withExt, { folder: true });
+                const stat = await fs.lstat(file).catch(() => null);
+                if (stat && !stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is a folder: give a file name in it.`);
+                if (stat && !replace) throw new ToolFailure(`${this.relative(file)} exists already. Pick another name, or pass replace: true if the user asked to replace it.`);
+                await fs.mkdir(path.dirname(file), { recursive: true });
+                await writeAtomic(file, given.bytes);
+                const saved = this.relative(file);
+                const link = FILE_IMAGE_TYPES[path.extname(file).toLowerCase()] ? `![${path.basename(saved, path.extname(saved))}](${saved})` : `[${path.basename(saved)}](${saved})`;
+                return `${stat ? 'Replaced' : 'Saved'} ${given.attachment.name} (${given.attachment.type || 'unknown type'}, ${given.bytes.length} bytes) as ${saved}. Link it from a Markdown file with: ${link}`;
+            }
+        });
+    }
+
+    /** The text tools: list, read, search, write, append, delete. */
+    private textTools(): Tool[] {
         return [
             defineTool({
                 name: 'list',
@@ -98,6 +145,7 @@ export class FilesProvider extends BuiltInProvider {
                 args: z.object({ path: FilePath, content: z.string().max(FILE_MAX_BYTES).describe('The whole file.') }),
                 run: async ({ path: name, content }) => {
                     const file = await this.resolve(name);
+                    this.checkNotImage(file);
                     this.checkSize(content);
                     const existed = await exists(file);
                     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -112,6 +160,7 @@ export class FilesProvider extends BuiltInProvider {
                 args: z.object({ path: FilePath, content: z.string().min(1).max(FILE_MAX_BYTES).describe('The text to add, e.g. "- eggs".') }),
                 run: async ({ path: name, content }) => {
                     const file = await this.resolve(name);
+                    this.checkNotImage(file);
                     const before = (await exists(file)) ? await this.readText(file) : '';
                     // Always on a line of its own: a model often leaves the last line without its newline.
                     const joined = before === '' || before.endsWith('\n') ? before : `${before}\n`;
@@ -142,17 +191,15 @@ export class FilesProvider extends BuiltInProvider {
     /** A file's or folder's path from the model, as a path in the files folder. Throws `ToolFailure` for one outside it. */
     private async resolve(name: string, options: { folder?: boolean } = {}): Promise<string> {
         const clean = name.replace(/\\/g, '/').replace(/^\.\/+/, '');
-        if (path.isAbsolute(clean) || clean.split('/').some((part) => part === '..')) throw new ToolFailure(`"${name}" is outside the files folder: use a path like "shopping" or "recipes/soup".`);
-        if (clean.split('/').some((part) => part.startsWith('.') && part !== '')) throw new ToolFailure(`"${name}": names can't start with a dot.`);
         const withExt = options.folder || path.extname(clean) !== '' ? clean : `${clean}.md`;
-        const file = path.resolve(this.dir, withExt);
-        if (file !== this.dir && !file.startsWith(this.dir + path.sep)) throw new ToolFailure(`"${name}" is outside the files folder.`);
-        await fs.mkdir(this.dir, { recursive: true });
-        // A symbolic link must not lead out: check the nearest part that exists.
-        const real = await fs.realpath(await nearestExisting(file));
-        const root = await fs.realpath(this.dir);
-        if (real !== root && !real.startsWith(root + path.sep)) throw new ToolFailure(`"${name}" leads outside the files folder.`);
-        return file;
+        try {
+            return await resolveInFolder(this.dir, withExt);
+        } catch (error) {
+            if (!(error instanceof FolderPathError)) throw error;
+            if (error.problem === 'dot') throw new ToolFailure(`"${name}": names can't start with a dot.`);
+            if (error.problem === 'link') throw new ToolFailure(`"${name}" leads outside the files folder.`);
+            throw new ToolFailure(`"${name}" is outside the files folder: use a path like "shopping" or "recipes/soup".`);
+        }
     }
 
     /** A file's text; `ToolFailure` when it is missing, too large, or not text. */
@@ -169,34 +216,23 @@ export class FilesProvider extends BuiltInProvider {
     }
 
     private relative(file: string): string {
-        return path.relative(this.dir, file).split(path.sep).join('/');
+        return relativeInFolder(this.dir, file);
+    }
+
+    /** Text can't be an image: the model is pointed at `save_attachment` instead. */
+    private checkNotImage(file: string): void {
+        if (!FILE_IMAGE_TYPES[path.extname(file).toLowerCase()]) return;
+        const how = this.attachments ? 'To keep an image given in the conversation, use save_attachment with the id in its <file> block.' : 'Images can’t be written here.';
+        throw new ToolFailure(`${this.relative(file)} is an image, and write and append only write text: nothing was written. ${how}`);
     }
 
     private checkSize(text: string): void {
         if (Buffer.byteLength(text) > FILE_MAX_BYTES) throw new ToolFailure(`A file can be at most ${FILE_MAX_BYTES / 1024} KB: split it into several files.`);
     }
 
-    /** The files under a folder, not following symbolic links (Node's recursive `readdir` does), nor into dot folders. */
-    private async walk(base: string): Promise<FileEntry[]> {
-        const files: FileEntry[] = [];
-        const visit = async (folder: string, depth: number): Promise<void> => {
-            if (depth > 20) return;
-            const entries = await fs.readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === 'ENOENT') return [];
-                throw error;
-            });
-            for (const entry of entries) {
-                if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
-                const file = path.join(folder, entry.name);
-                if (entry.isDirectory()) await visit(file, depth + 1);
-                else if (entry.isFile() && !entry.name.endsWith('.tmp')) {
-                    const stat = await fs.stat(file);
-                    files.push({ file, name: this.relative(file), bytes: stat.size, changed: stat.mtime });
-                }
-            }
-        };
-        await visit(base, 0);
-        return files;
+    /** The files under a folder (`walkFolder`). */
+    private walk(base: string): Promise<FolderEntry[]> {
+        return walkFolder(this.dir, base);
     }
 }
 
@@ -208,36 +244,6 @@ export async function moveNotesFolder(notesDir: string, filesDir: string): Promi
     if ((await exists(filesDir)) || !(await exists(notesDir))) return false;
     await fs.rename(notesDir, filesDir);
     return true;
-}
-
-/** Text, as far as can be told: no NUL characters, and no replacement characters from bytes that aren't UTF-8. */
-function isText(text: string): boolean {
-    return !text.includes('\u0000') && !text.includes('�');
-}
-
-async function exists(file: string): Promise<boolean> {
-    return fs.access(file).then(
-        () => true,
-        () => false
-    );
-}
-
-/** The file, or the nearest folder above it that exists. */
-async function nearestExisting(file: string): Promise<string> {
-    let at = file;
-    while (!(await exists(at))) {
-        const up = path.dirname(at);
-        if (up === at) return at;
-        at = up;
-    }
-    return at;
-}
-
-/** Writes to a temporary file renamed over the file, so a crash can't leave half of it. */
-async function writeAtomic(file: string, text: string): Promise<void> {
-    const temporary = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, text, 'utf8');
-    await fs.rename(temporary, file);
 }
 
 function lineCount(text: string): number {

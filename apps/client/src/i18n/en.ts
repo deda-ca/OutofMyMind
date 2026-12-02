@@ -93,6 +93,14 @@ export default {
         reading: {
             notFound: 'That text no longer exists.'
         },
+        file: {
+            notFound: 'There is no file “{name}” any more.',
+            badPath: '“{name}” is not in the files folder.',
+            tooLarge: 'That file is too large: a file can be up to {size} KB.',
+            notText: 'That is not a text file, so it can’t be shown.',
+            notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
+            changed: '“{name}” changed since it was opened (Jarvis may have written to it).'
+        },
         voice: {
             notFound: 'There is no voice “{name}”.',
             nameTaken: 'There is already a voice named “{name}”.',
@@ -173,6 +181,7 @@ export default {
             engine: 'Engines',
             voice: 'Voices',
             reading: 'Read aloud',
+            file: 'Files',
             transcript: 'Transcripts',
             notification: 'Notifications',
             schedule: 'Schedules',
@@ -192,6 +201,7 @@ export default {
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
+            file: 'The files Jarvis keeps for you: browse them, read them aloud, and edit them.',
             transcript: 'Everything Jarvis heard while it listened, day by day, with who said it.',
             notification: 'What Jarvis sent to your phone, and whether you got it.',
             schedule: 'Timers, alarms, reminders and tasks: what’s coming, and what happened.',
@@ -453,6 +463,26 @@ export default {
         }
     },
     assistant: {
+        file: {
+            treeTitle: 'Files',
+            treeLabel: 'The files',
+            noFiles: 'No files yet. Jarvis keeps them here when you ask it to write something down.',
+            pick: 'Pick a file on the right to open it.',
+            empty: 'This file is empty. Edit it to write in it.',
+            expandAll: 'Open every folder',
+            collapseAll: 'Close every folder',
+            refresh: 'Load the files again (to see what Jarvis just wrote)',
+            editTitle: 'Change the file: it is saved as you type',
+            doneTitle: 'Show the file, ready to read',
+            textLabel: 'The text of {name}',
+            saving: 'Saving…',
+            hint: 'Double-click a word to read from there. Keys: Space plays or pauses, ← and → move a sentence, + and − change the text size.',
+            conflictChoice: 'Reload it (what you typed is dropped), or keep yours (saved over it).',
+            reload: 'Reload',
+            keepMine: 'Keep mine',
+            imageMissing: 'The image “{path}” isn’t in the files folder.',
+            linkMissing: 'There is no file “{path}” in the files folder.'
+        },
         conversation: {
             listTitle: 'Conversations',
             newButton: 'New',

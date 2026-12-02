@@ -1689,6 +1689,39 @@ export type ReadingCreate = Partial<Pick<Reading, 'title' | 'text'>>;
 /** Body of `PUT /app/reading/:id`: a new text goes back to the first sentence, unless `sentence` comes with it. */
 export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>> & { pinned?: boolean };
 
+// Files (docs/files.md): the text files Jarvis keeps in the data folder's files/, browsed, read aloud and edited.
+
+/** A file or folder in the tree, by its path in the files folder: `recipes/soup.md`. */
+export interface FileEntry {
+    path: string;
+    folder: boolean;
+    /** A file's size in bytes; 0 for a folder. */
+    bytes: number;
+    updatedAt: string;
+}
+
+/** An open file: its text, and when it last changed (sent back when saving). */
+export interface FileContent {
+    path: string;
+    text: string;
+    bytes: number;
+    updatedAt: string;
+}
+
+/** Body of `PUT /assistant/file/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over whatever is there. */
+export interface FileSave {
+    path: string;
+    text: string;
+    updatedAt?: string;
+}
+
+/** A file saved: its size and when it changed now. */
+export interface FileSaved {
+    success: true;
+    bytes: number;
+    updatedAt: string;
+}
+
 // Transcripts (docs/scribe.md): everything hands-free hears, a day at a time, with who said it.
 
 /** A day's transcript, or a meeting's. */
