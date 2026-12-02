@@ -214,3 +214,66 @@ describe('while a reply is written', () => {
         expect(rules.phrase(2, 'Stop.', 1500)).toEqual({ use: 'command', actions: [{ type: 'playback', action: 'stop' }] });
     });
 });
+
+describe('who is speaking', () => {
+    const owner = { who: 'owner', owner: 0.7, jarvis: 0.1, short: false } as const;
+    const other = { who: 'other', owner: 0.2, jarvis: 0.1, short: false } as const;
+    const jarvis = { who: 'jarvis', owner: 0.1, jarvis: 0.8, short: false } as const;
+
+    it('only the owner’s voice makes requests: others are context, even with the name', () => {
+        const rules = make();
+        expect(rules.phrase(1, 'Jarvis, unlock the door.', 0, other)).toEqual({ use: 'context', actions: [] });
+        expect(rules.snapshot().state).toBe('idle');
+        expect(rules.phrase(2, 'Jarvis, what time is it?', 1000, owner).use).toBe('request');
+    });
+
+    it('Jarvis’s own voice heard back is ignored', () => {
+        const rules = make();
+        expect(rules.phrase(1, 'Jarvis, here is the weather.', 0, jarvis)).toEqual({ use: 'ignored', actions: [] });
+    });
+
+    it('while it talks, the owner’s voice interrupts and another’s lets it go on, as soon as the voice is told', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, what is the weather?', 0, owner);
+        rules.setActivity(false, 'playing', 1000);
+        rules.phraseStarted();
+        rules.hearing('', 500, 1500);
+        expect(rules.holding).toBe(true);
+        // A second in: someone else. It goes on now; their words are context at the end.
+        expect(rules.early(other)).toEqual([{ type: 'playback', action: 'resume' }]);
+        expect(rules.phrase(2, 'Is he talking to that thing again?', 3000, other)).toEqual({ use: 'context', actions: [] });
+
+        rules.phraseStarted();
+        rules.hearing('', 500, 4000);
+        expect(rules.early(owner)).toEqual([]);
+        expect(rules.phrase(3, 'And tomorrow?', 5000, owner).actions).toEqual([
+            { type: 'playback', action: 'stop' },
+            { type: 'request', text: 'And tomorrow?', phrases: [3] }
+        ]);
+    });
+
+    it('a short phrase’s voice is a guess: a control still works', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, read me the news.', 0, owner);
+        rules.setActivity(false, 'playing', 1000);
+        rules.phraseStarted();
+        expect(rules.phrase(2, 'Stop.', 2000, { ...other, short: true }).actions).toEqual([{ type: 'playback', action: 'pause' }]);
+    });
+
+    it('someone else talking well after the owner’s last request: Jarvis waits for its name again', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, what time is it?', 0, owner);
+        rules.setActivity(false, 'idle', 1000);
+        rules.phrase(2, 'Did you see the game?', 10_000, other);
+        expect(rules.snapshot().state).toBe('conversation');
+        rules.phrase(3, 'It was great last night.', 40_000, other);
+        expect(rules.snapshot().state).toBe('idle');
+    });
+
+    it('someone else talking while the owner pauses mid-sentence isn’t part of the owner’s turn', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis, add milk and', 0, owner);
+        expect(rules.phrase(2, 'Do we need anything?', 500, other).use).toBe('context');
+        expect(rules.phrase(3, 'eggs to the list.', 1000, owner).actions).toEqual([{ type: 'request', text: 'Jarvis, add milk and eggs to the list.', phrases: [1, 3] }]);
+    });
+});

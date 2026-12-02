@@ -364,8 +364,18 @@ const handsFreeLine = computed(() => {
     if (handsFree.hearing.value) return handsFree.hearing.value;
     if (handsFree.speech.value) return t('ui.handsFree.hearing');
     if (forYou.value) return t('ui.bubble.forYou');
-    if (handsFree.state.value === 'conversation') return handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation');
-    return t('ui.handsFree.idle');
+    const status = handsFree.state.value === 'conversation' ? (handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation')) : t('ui.handsFree.idle');
+    const last = lastSpeaker.value;
+    return last ? `${status} · ${last}` : status;
+});
+
+/** Who said the last phrase, and how close to each voice: for tuning the voice match (docs/hands-free.md). */
+const lastSpeaker = computed(() => {
+    const speaker = handsFree.heard.value.at(-1)?.speaker;
+    if (!speaker) return '';
+    const who = t(speaker.who === 'owner' ? 'ui.handsFree.whoOwner' : speaker.who === 'jarvis' ? 'ui.handsFree.whoJarvis' : speaker.who === 'other' ? 'ui.handsFree.whoOther' : 'ui.handsFree.whoUnknown');
+    if (speaker.owner === null) return t('ui.handsFree.last', { who });
+    return t('ui.handsFree.lastScores', { who, owner: speaker.owner.toFixed(2), jarvis: speaker.jarvis === null ? '–' : speaker.jarvis.toFixed(2) });
 });
 // The tap's "for you" lasts until something is heard.
 watch(

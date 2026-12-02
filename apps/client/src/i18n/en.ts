@@ -106,6 +106,9 @@ export default {
             stopped: 'Listening stopped: the server is shutting down.',
             notFound: 'That recording no longer exists.'
         },
+        person: {
+            clipNotFound: 'That voice clip no longer exists.'
+        },
         listen: {
             noVad: 'Hands-free couldn’t start: the voice detection didn’t load ({reason}).',
             phraseFailed: 'A phrase couldn’t be made out: {reason}'
@@ -150,6 +153,7 @@ export default {
             agent: 'Agents',
             skill: 'Skills',
             memory: 'Memory',
+            person: 'People',
             tool: 'Tools',
             overview: 'Overview',
             log: 'Logs',
@@ -167,6 +171,7 @@ export default {
             agent: 'Who replies: named instructions, with the instructions they share.',
             skill: 'How Jarvis does a task: instructions, with any templates, and the tools it needs.',
             memory: 'What you have told Jarvis to remember: rules, preferences and facts, with every change kept.',
+            person: 'The voices Jarvis knows: train yours, so only you can give it commands hands-free.',
             tool: 'What Jarvis can do while it replies, and what each tool may change.',
             overview: "The server's status, and a card for each screen.",
             log: 'What the server has been doing.',
@@ -221,7 +226,13 @@ export default {
             nameOnly: 'Listening only when you say “Jarvis”',
             hearing: 'Hearing…',
             yes: 'Yes?',
-            okay: 'Okay.'
+            okay: 'Okay.',
+            whoOwner: 'you',
+            whoJarvis: 'Jarvis itself',
+            whoOther: 'someone else',
+            whoUnknown: 'any voice',
+            last: 'last: {who}',
+            lastScores: 'last: {who} (you {owner}, Jarvis {jarvis})'
         },
         readAloudBar: {
             label: 'Reading aloud',
@@ -1112,6 +1123,66 @@ export default {
             title: 'Voice, speed, and the models that speak and listen',
             label: 'Voice, speed, and the models that speak and listen: {summary}',
             library: 'The voice library'
+        },
+        person: {
+            loading: 'Loading…',
+            you: 'Your voice',
+            youHint: 'Read a few sentences aloud, so Jarvis knows your voice. Then, hands-free, only your voice gives it commands: everyone else is heard as context. Train on each microphone you use (a headset and a speakerphone sound different).',
+            disabled: 'Voices can’t be told apart: the voiceprint model isn’t in the data folder ({file}). Put it there (npm run fetch-models copies or downloads it), then restart the server. Until then, every voice counts as yours.',
+            untrained: 'Not trained yet: every voice counts as yours.',
+            trained: 'Trained: {count} clips. A phrase is yours when it is at least {threshold} like them.',
+            train: 'Train my voice',
+            trainMore: 'Add more',
+            clips: 'Clips',
+            sentence: 'Said',
+            device: 'Microphone',
+            length: 'Length',
+            match: 'Match',
+            added: 'Added',
+            actions: 'Actions',
+            seconds: '{seconds} s',
+            unknownDevice: 'Unknown',
+            first: 'first',
+            play: 'Play',
+            remove: 'Remove',
+            restore: 'Restore',
+            removed: 'Removed',
+            removedHint: 'Removed clips aren’t matched against; Restore brings one back.',
+            jarvis: 'Jarvis’s own voice',
+            jarvisHint: 'So Jarvis knows its own voice when the microphone hears it, it learns it from its speech model ({model}, voice {voice}) the first time hands-free listens, and again when either changes.',
+            jarvisUnknown: 'Not learned yet: it is, the first time hands-free listens.',
+            defaultName: 'the default'
+        },
+        personTrain: {
+            title: 'Train my voice',
+            hint: 'Read each sentence aloud, at your usual pace, with the microphone you will use. Press Record, read it, then Stop.',
+            progress: 'Sentence {at} of {count}',
+            record: 'Record',
+            stop: 'Stop',
+            skip: 'Skip',
+            listening: 'Listening… read the sentence, then press Stop.',
+            checking: 'Checking…',
+            kept: 'Kept. {similarity}',
+            keptFirst: 'Kept: the first clip.',
+            keptLike: 'It is {similarity} like your other clips.',
+            tooShort: 'Too short ({seconds} s of speech): read the whole sentence, then press Stop.',
+            notSame: 'That didn’t sound like your other clips ({similarity}). Try again, or Skip.',
+            noModel: 'The voiceprint model isn’t on the server.',
+            done: 'Done: {count} clips kept. You can close this, or go on for more.',
+            again: 'Go on',
+            close: 'Close',
+            noMic: 'Training needs a listening model (AI → Voices).'
+        },
+        // The sentences read to train a voice (v1's): ordinary speech, with a range of sounds.
+        personPrompts: {
+            p1: 'The quick brown fox jumps over the lazy dog near the riverbank.',
+            p2: 'Could you remind me to call the dentist tomorrow morning at nine?',
+            p3: 'I think we should leave early, before the traffic gets really bad.',
+            p4: 'She sells seashells by the seashore every summer afternoon.',
+            p5: 'What is the weather going to be like this weekend in Ottawa?',
+            p6: 'Please add milk, eggs, bread and a bag of coffee to the shopping list.',
+            p7: 'My favourite way to relax is a long walk followed by a good book.',
+            p8: 'Turn the music down a little and dim the lights in the living room.'
         },
         voice: {
             loading: 'Loading the voices…',

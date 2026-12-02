@@ -1,5 +1,5 @@
 import { ref, shallowRef, type Ref } from 'vue';
-import type { Id, ListenClientMessage, ListenMessage, ListenPlayback, ListenState, PhraseUse, PlaybackAction } from '@jarvis/api';
+import type { Id, ListenClientMessage, ListenMessage, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '@jarvis/api';
 import { has, t } from '../i18n/index.ts';
 import { WORKLET, microphoneError, pcmWorkletUrl } from './dictation.ts';
 import { audioConstraints } from './microphones.ts';
@@ -17,6 +17,8 @@ export type HandsFreeStatus = 'off' | 'starting' | 'listening' | 'waiting' | 'pa
 export interface HeardLine {
     text: string;
     use: PhraseUse;
+    /** Who said it; null when voices aren't told apart. */
+    speaker: SpeakerTag | null;
 }
 
 /** What hands-free does with what the server decides. */
@@ -215,7 +217,7 @@ export class HandsFree {
                 break;
             case 'heard':
                 this.hearing.value = '';
-                this.heard.value = [...this.heard.value, { text: message.text, use: message.use }].slice(-HEARD_LINES);
+                this.heard.value = [...this.heard.value, { text: message.text, use: message.use, speaker: message.speaker ?? null }].slice(-HEARD_LINES);
                 break;
             case 'request':
                 this.actions.request(message.text, message.recordings);

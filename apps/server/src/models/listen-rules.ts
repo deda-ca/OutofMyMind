@@ -1,6 +1,6 @@
 import { isEcho, echoWords } from '../utility/echo.ts';
 import { control, endsTurn, hasName, isDismissal, isNameOnly, isNewConversation, listenMode } from '../utility/wake.ts';
-import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction } from '../types/index.ts';
+import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '../types/index.ts';
 
 // The rules of hands-free (docs/hands-free.md, The rules), ported from Jarvis v1's Assistant: idle until Jarvis's name is
 // heard, then a conversation in which what is said is for Jarvis without its name, until a dismissal or the follow-up
@@ -8,7 +8,11 @@ import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction } from 
 //
 // While Jarvis talks (Interrupting, v1's timing): someone starting to talk turns it down at once; 0.4 s of speech pauses
 // it, and words that turn out to be its own echo let it go on at once; at the end of the phrase, a control (stop, go on,
-// say that again) is done, a request stops it (its name, or anything in a conversation), and anything else lets it go on. Plain logic: the caller feeds it phrases, what Jarvis says
+// say that again) is done, a request stops it (its name, or anything in a conversation), and anything else lets it go on.
+//
+// Who is speaking (step 4): with the owner's voice trained, only the owner makes requests, and a voice that is surely
+// someone else is context (and lets Jarvis go on at once when it was talking); Jarvis's own voice heard back is ignored.
+// Untrained (or with no voiceprint model), every voice counts as the owner's, as in v1. Plain logic: the caller feeds it phrases, what Jarvis says
 // and times, and runs a timer to `due()`.
 
 /** What the rules need to know of the settings, in milliseconds. */
@@ -48,6 +52,16 @@ const SAID_MS = 60_000;
 const RECENT_MS = 15_000;
 /** After Jarvis stops, what is heard is still checked for its echo for this long (a room echoes, the last sentence trails). */
 const TAIL_MS = 3000;
+/** Someone else talking this long after the owner's last request means the owner is talking with them: Jarvis waits for its name (v1's). */
+const OWNER_STILL_TALKING_MS = 30_000;
+
+/** A phrase whose speaker isn't known (no voiceprint): treated as the owner's. */
+export const UNKNOWN_SPEAKER: SpeakerTag = { who: 'unknown', owner: null, jarvis: null, short: true };
+
+/** The voice is surely not the owner's: someone else, said long enough to tell, or Jarvis's own. */
+function notOwner(speaker: SpeakerTag): boolean {
+    return speaker.who === 'jarvis' || (speaker.who === 'other' && !speaker.short);
+}
 
 export class ListenRules {
     private readonly times: () => ListenTimes;
@@ -60,8 +74,10 @@ export class ListenRules {
     private playback: ListenPlayback = 'idle';
     /** A request was just sent and the browser hasn't said what it is doing since. */
     private waiting = false;
-    /** What the phrase under way did to Jarvis talking: turned it down, paused it, or let it go on (its echo). */
-    private interrupting: 'none' | 'ducked' | 'paused' | 'echo' = 'none';
+    /** What the phrase under way did to Jarvis talking: turned it down, paused it, or let it go on (its echo, or not the owner). */
+    private interrupting: 'none' | 'ducked' | 'paused' | 'echo' | 'released' = 'none';
+    /** When the owner's last request was sent. */
+    private lastRequestAt = -Infinity;
     /** The next phrase is for Jarvis without its name (the bubble was tapped). */
     private addressedNext = false;
     private turn: Turn | null = null;
@@ -89,7 +105,7 @@ export class ListenRules {
     /** Time passed: a turn nobody went on with is sent, a conversation nobody followed up ends. */
     tick(now: number): ListenAction[] {
         const actions: ListenAction[] = [];
-        if (this.turn?.sendAt !== null && this.turn?.sendAt !== undefined && now >= this.turn.sendAt) actions.push(this.send());
+        if (this.turn?.sendAt !== null && this.turn?.sendAt !== undefined && now >= this.turn.sendAt) actions.push(this.send(now));
         if (this.followUpEndsAt !== null && now >= this.followUpEndsAt && !this.turn) {
             this.followUpEndsAt = null;
             this.state = 'idle';
@@ -123,6 +139,18 @@ export class ListenRules {
         return [];
     }
 
+    /** Jarvis is paused by the phrase under way: whose voice it is decides whether it goes on (`early`). */
+    get holding(): boolean {
+        return this.interrupting === 'paused';
+    }
+
+    /** Who is talking over Jarvis, from the first second of the phrase: not the owner (or its own voice) lets it go on at once. */
+    early(speaker: SpeakerTag): ListenAction[] {
+        if (this.interrupting !== 'paused' || !notOwner(speaker)) return [];
+        this.interrupting = 'released';
+        return [{ type: 'playback', action: 'resume' }];
+    }
+
     /** The bubble was tapped: the next phrase is for Jarvis, whatever it says. */
     addressed(): void {
         this.addressedNext = true;
@@ -146,9 +174,11 @@ export class ListenRules {
         else if (wasBusy && this.state === 'conversation' && !this.turn) this.followUpEndsAt = now + this.times().followUp;
     }
 
-    /** A phrase ended, with its words (empty: nothing was made out). Returns what it was, and what to do. */
-    phrase(id: Id, text: string, now: number): { use: PhraseUse; actions: ListenAction[] } {
+    /** A phrase ended, with its words (empty: nothing was made out) and who said it. Returns what it was, and what to do. */
+    phrase(id: Id, text: string, now: number, speaker: SpeakerTag = UNKNOWN_SPEAKER): { use: PhraseUse; actions: ListenAction[] } {
         const words = text.trim();
+        // Someone else talking while the owner pauses to think isn't part of the owner's turn.
+        if (this.turn && notOwner(speaker)) return { use: speaker.who === 'jarvis' ? 'ignored' : 'context', actions: [] };
         if (this.turn) {
             // The turn goes on: what follows a pause to think is part of it, name or not.
             if (words) {
@@ -163,12 +193,14 @@ export class ListenRules {
         const goOn: ListenAction[] = interrupted === 'paused' ? [{ type: 'playback', action: 'resume' }] : interrupted === 'ducked' ? [{ type: 'playback', action: 'unduck' }] : [];
         if (interrupted === 'echo') return { use: 'ignored', actions: [] };
         if (!words) return { use: 'ignored', actions: goOn };
+        // Jarvis's own voice heard back.
+        if (speaker.who === 'jarvis') return { use: 'ignored', actions: goOn };
         const sounding = this.playback !== 'idle' || interrupted !== 'none';
         if ((sounding || now - this.quietSince < TAIL_MS) && this.echo(words, now)) return { use: 'ignored', actions: goOn };
 
         // Stop, go on, say that again: while Jarvis talks, or holds; stop also while it writes.
         const asked = control(words);
-        if (asked && (sounding || (asked === 'stop' && this.writing))) {
+        if (asked && !notOwner(speaker) && (sounding || (asked === 'stop' && this.writing))) {
             if (asked === 'stop') return { use: 'command', actions: [{ type: 'playback', action: this.playback === 'idle' && interrupted === 'none' ? 'stop' : 'pause' }] };
             if (asked === 'continue') return { use: 'command', actions: [{ type: 'playback', action: 'resume' }] };
             return { use: 'command', actions: [{ type: 'playback', action: 'repeat' }] };
@@ -178,6 +210,14 @@ export class ListenRules {
         this.addressedNext = false;
         // A request was just sent: what comes before the browser says what it is doing is likely Jarvis.
         if (this.waiting) return { use: 'ignored', actions: goOn };
+        // Someone else: context, never a request. Joining in well after the owner's last request, they are talking together now.
+        if (speaker.who === 'other' && speaker.owner !== null) {
+            if (this.state === 'conversation' && !speaker.short && now - this.lastRequestAt > OWNER_STILL_TALKING_MS) {
+                this.state = 'idle';
+                this.followUpEndsAt = null;
+            }
+            return { use: 'context', actions: goOn };
+        }
         /** What the phrase stops first, when it is for Jarvis: what it is saying, or writing. */
         let first: ListenAction[] = [];
         if (this.playback === 'playing' || interrupted !== 'none') {
@@ -238,16 +278,17 @@ export class ListenRules {
     /** The turn so far: sent if its words end it, else it waits for the rest of the mid-sentence pause. */
     private settle(now: number): ListenAction[] {
         const turn = this.turn!;
-        if (endsTurn(turn.texts.join(' '))) return [this.send()];
+        if (endsTurn(turn.texts.join(' '))) return [this.send(now)];
         const { pause, pauseMid } = this.times();
         turn.sendAt = now + Math.max(0, pauseMid - pause);
         return [];
     }
 
-    private send(): ListenAction {
+    private send(now: number): ListenAction {
         const turn = this.turn!;
         this.turn = null;
         this.waiting = true;
+        this.lastRequestAt = now;
         this.followUpEndsAt = null;
         return { type: 'request', text: turn.texts.join(' '), phrases: turn.phrases };
     }

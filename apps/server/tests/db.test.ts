@@ -57,7 +57,7 @@ describe('the file', () => {
             user: null,
             keys: [],
             sessions: [],
-            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
+            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [] },
             assistant: {
                 agents: [],
                 sharedPrompt: null,

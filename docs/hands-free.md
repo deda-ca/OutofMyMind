@@ -1,6 +1,6 @@
 # Hands-free: talking with Jarvis
 
-> **Status: steps 1 to 3 built (2026-12-01).** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is ([the order of work](#order-of-work)). Knowing who speaks comes next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
+> **Status: steps 1 to 4 built (2026-12-01).** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is; and it knows your voice, trained on AI → People, so only you give it commands ([the order of work](#order-of-work)). Other people come next. It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
 
 Today you talk to Jarvis by tapping the microphone, speaking, and sending. Hands-free is a **natural conversation**: Jarvis listens all the time, answers when you say its name, keeps listening for follow-ups, can be **cut off by talking over it**, and **knows who is speaking**. It acts for **you only**, recognised by your voice, until you tell it otherwise; everyone else is heard, recognised over time, and given to it as context.
 
@@ -120,14 +120,18 @@ The reader's `pause()` and `resume()` ([Read aloud](read-aloud.md#in-read-aloud)
 
 A **voiceprint** is 512 numbers computed from a few seconds of speech: two clips of one person give similar numbers, whatever they say. Matching a phrase compares its voiceprint with the clips of each known person (the mean of the 3 closest, v1's rule), and takes the best above the threshold.
 
-- **3D-Speaker CAM++** (28 MB, Apache-2.0), on **ONNX Runtime** (`onnxruntime-node`), with v1's Kaldi-style features in TypeScript (`features.ts`, `voiceprint.ts`, ported with their tests). v1 measured it at 0.1% equal error rate on LibriSpeech, about 130 ms per phrase on one CPU thread, unaffected by compression and little by noise ([evaluation](../../jarvis/docs/speaker-model-eval.md)). sherpa-onnx is not used: its voiceprints were wrong on this machine.
-- **Each phrase gets a tag**: the owner, a person, **unknown**, or **unsure** (too short, a mix of voices, too close to call), with its similarity. Under about 1 s, a phrase takes the tag of the phrases around it when that is clear.
-- **Commands go by the final tag** (the whole phrase), never the early guess.
-- Settings: `listen.speakerThreshold` (0.43), `listen.learnThreshold` (0.55: only clear matches add clips).
+- **3D-Speaker CAM++** (28 MB, Apache-2.0), on **ONNX Runtime** (`onnxruntime-node`), with v1's Kaldi-style features in TypeScript (`utility/voiceprint.ts`). v1 measured it at 0.1% equal error rate on LibriSpeech, about 130 ms per phrase on one CPU thread, unaffected by compression and little by noise ([evaluation](../../jarvis/docs/speaker-model-eval.md)). sherpa-onnx is not used: its voiceprints were wrong on this machine.
+- **The model file is kept in the data folder**, `<data>/models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` (28 MB), and read only from there: Jarvis never depends on a download (or on the file staying published) to run, and the [backups](backup.md) keep it with everything else. `npm run fetch-models` puts it there, checked against its SHA-256: from a file you have (`--from`, offline), or downloaded once. It is loaded the first time it is needed, not at every start. **Without it, voices aren't told apart**: every phrase is `unknown`, which counts as the owner's, as before this step, and AI → People says where the file goes.
+- **Each phrase gets a tag** (`SpeakerTag`): `owner` (at least `listen.speakerThreshold`, 0.43, like the owner's clips), `jarvis` (as close to Jarvis's own voice, and closer than to the owner's), `other`, or `unknown` (no model, no voiceprint, or the owner hasn't trained); with both similarities, and `short` under 1 s of speech (a guess). The voiceprint is of the phrase's speech, without the pause that ended it.
+- **Commands go by the phrase's tag**, from the whole phrase: only `owner` (or `unknown`) makes requests; `other` is context, even with the name; `jarvis` is ignored. A short phrase's voice is a guess, so a control ("stop") works unless the voice is surely someone else's. While someone holds Jarvis paused, their voice is checked **a second in**: another's (or Jarvis's own) lets it go on at once, not at the phrase's end.
+- **Someone else joins in** well after your last request (30 s, v1's): you're talking with them now, so Jarvis goes idle and waits for its name. Someone else talking while you pause mid-sentence isn't part of your turn.
+- **Measured here**, with four of your dictations as training: two others of yours scored 0.77 and 0.67, the two recordings of another voice 0.24 and 0.20; each in about 120 to 180 ms.
 
 ### Training your voice
 
-On **AI → People**, **Train my voice**: read about 8 short sentences shown on screen (30 to 60 seconds). Each recording is checked (long enough, not too noisy, consistent with the others) and becomes one of your clips. Do it **on each device** you use (the computer's microphone and a phone or speakerphone sound different to the model); after that, confident matches keep your clips up to date. **Until you have trained, anyone's voice counts as yours**, as in v1, so hands-free works from step 2.
+On **AI → People**, **Train my voice**: 8 sentences (v1's) shown one at a time; for each, **Record**, read it, **Stop**. The recording is a [dictation](dictation.md) (so its words show as it is read, and it is kept), and the server checks it (`POST /ai/person/owner/clip { dictation, text, device }`): its speech is found with the voice detection (the silence around it trimmed), it needs **1.5 s of speech**, and, after the first, it must be at least **the threshold less 0.1** like your other clips (v1's rule). Kept, it becomes a clip; refused, the dialog says why (too short, or not like the others, with the similarity) and you read it again or skip. **Add more** runs the sentences again: do it **on each microphone** you use (a headset and a speakerphone sound different to the model); each clip records the microphone's name. **Until you have trained, anyone's voice counts as yours**, as in v1, so hands-free works from step 2. (Clips aren't added from conversation yet: [Later](#later).)
+
+**Jarvis's own voice** isn't trained: the first time hands-free listens, Jarvis's speech model says two sample sentences with the voice chosen, and their voiceprint is its voice; learned again when the voice or the model changes (`PersonModel.prepare`), and not stored. Its echo is then known by its voice as well as its words.
 
 ### Other people
 
@@ -159,15 +163,24 @@ Kept with the person (who, kind, when, by which request), shown on AI → People
 
 Under Memory in the AI menu (domain `person`).
 
-- **You**: trained or not, clips per device, **Train my voice** and **Add a device**, your clips (play, remove).
+Built (step 4) (`pages/ai/PeoplePage.vue`, `TrainVoiceDialog.vue`):
+
+- **Your voice**: trained or not (and the threshold), **Train my voice** / **Add more**, and your clips as a table: what was said, the microphone, its length, how close it was to the clips before it, when, and **Play**, **Remove** / **Restore**. A removed clip isn't matched against and stays listed, struck through.
+- **Jarvis's own voice**: the voice and model it was learned from, or that it will be.
+- Without the voiceprint model, it says so, and training is off.
+- **The bubble** shows, after each phrase, who said it and how close it was to you and to Jarvis ("last: you (you 0.71, Jarvis 0.05)"), for tuning `listen.speakerThreshold`.
+
+Next (step 5):
+
 - **People**: each with their clips (play, remove), when last heard, and grants (end them). **Rename**, **Delete**.
 - **Recently heard, not known**: voices from the last days that match nobody, grouped per phrase for now, each with **Name** (a new person, or add to one).
 - **Undo:** as with Memory, nothing is deleted. A deleted person is hidden and can be restored, with its clips; every change (name, clips, grants) is kept in a history with Restore ([undo for every app](bubble.md#later)).
 
 ### Data
 
-- **`db.json`** (through `JsonDB` queries, [Adding data](database.md#adding-data)): people (`id`, `name`, `owner`, `deleted`, history), clips (`id`, `person`, `recording`, `device`, `at`, `seconds`, `similarity`), grants, phrases' tags.
-- **Files**: clips' audio and voiceprints are binary, so they live as files, as [voices](voices.md#the-library-a-folder-per-voice) do: `<data>/people/<id>/<clip>.wav` and `<clip>.f32` (512 floats). Voiceprints are stored, not recomputed at start (130 ms each). Because every recording is kept, they can all be recomputed with a better model later, without training again.
+- **`db.json`** (through `JsonDB` queries, `db.ai.voiceClip.*`, [Adding data](database.md#adding-data)): `ai.voiceClips`, each `{ _id, person: "owner", text, device, seconds, similarity, createdAt, deletedAt }`. Step 5 adds people (`id`, `name`, `deleted`, history), other people's clips, and grants.
+- **Files**: clips' audio and voiceprints are binary, so they live as files, as [voices](voices.md#the-library-a-folder-per-voice) do: `<data>/people/<id>.wav` (the speech, 16 kHz) and `<id>.f32` (512 floats). Voiceprints are stored, not recomputed at start (130 ms each); the owner's are read into memory at start. Because every recording is kept, they can all be recomputed with a better model later, without training again.
+- **A phrase's tag** is in its recording's `<id>.json` (`speaker`), beside its words.
 
 ### Tools for the model
 
@@ -193,7 +206,7 @@ Under Memory in the AI menu (domain `person`).
 | Jarvis → browser | `{ "type": "state", "state", "nameOnly", "followUpEndsAt" }` | idle or in a conversation; follow-ups off; when the conversation ends unless followed up             |
 | Jarvis → browser | `{ "type": "speech", "on" }`                                 | someone started or stopped talking                                                                   |
 | Jarvis → browser | `{ "type": "hearing", "text" }`                              | the words of the phrase being said, so far                                                           |
-| Jarvis → browser | `{ "type": "heard", "text", "use", "recording" }`            | a phrase ended: its words, what it was, its recording when kept                                      |
+| Jarvis → browser | `{ "type": "heard", "text", "use", "recording", "speaker" }` | a phrase ended: its words, what it was, its recording when kept, who said it (`SpeakerTag`, or null) |
 | Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                              |
 | Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                               |
 | Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `duck`, `unduck`, `pause`, `resume`, `stop` (and the reply being written), `repeat` |
@@ -201,37 +214,35 @@ Under Memory in the AI menu (domain `person`).
 | Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
 - **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
-- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `followUp`.
+- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`.
 
 ## Code
 
-| Layer      | Where                                                                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`                                                                                                      |
-| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (the name, dismissals, modes, `endsTurn`, from v1)          |
-| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the recordings); `models/listen-rules.ts`: `ListenRules`             |
-| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket                                                                                         |
-| API client | `api.listen.open()`                                                                                                                                                       |
-| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations |
+| Layer      | Where                                                                                                                                                                                                                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`; `types/person.ts`: `VoiceClip`, `SpeakerTag`, `PeopleView`, `TrainClip`                                                                                                                                                            |
+| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (the name, dismissals, modes, controls, `endsTurn`, from v1), `utility/echo.ts`, `utility/voiceprint.ts` (CAM++ and its features, from v1); `cli/fetch-models.ts` (`npm run fetch-models`) |
+| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`)                                        |
+| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                         |
+| API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                        |
+| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                                                                    |
 
-## Routes (sketch, steps 4 and 5)
+## Routes (sketch, step 5)
 
-| Method & path                                    | Does                                                |
-| ------------------------------------------------ | --------------------------------------------------- |
-| `GET /ai/person`                                 | you, people, recent unknown voices                  |
-| `POST /ai/person`                                | a new person (`name`, from phrases)                 |
-| `PUT /ai/person/:id`, `DELETE`, `POST …/restore` | rename, hide, restore                               |
-| `POST /ai/person/owner/clip`                     | a training recording (checked, then kept as a clip) |
-| `DELETE /ai/person/:id/clip/:clip`               | removes a clip                                      |
-| `POST /ai/person/:id/grant`, `DELETE …/grant`    | grants                                              |
-| `PUT /assistant/recording/:id/speaker`           | corrects a phrase's tag                             |
+| Method & path                                    | Does                                |
+| ------------------------------------------------ | ----------------------------------- |
+| `GET /ai/person`                                 | also: people, recent unknown voices |
+| `POST /ai/person`                                | a new person (`name`, from phrases) |
+| `PUT /ai/person/:id`, `DELETE`, `POST …/restore` | rename, hide, restore               |
+| `POST /ai/person/:id/grant`, `DELETE …/grant`    | grants                              |
+| `PUT /assistant/recording/:id/speaker`           | corrects a phrase's tag             |
 
 ## Order of work
 
 1. ✅ **Dictation keeps the model's pieces of words together.** Nemotron sends pieces of words ("ad", "d those two"), and the message box put a space between them.
 2. ✅ **Hands-free, for anyone's voice.** Voice detection on the server, phrases with their words, the end of a turn by the words, the rules (wake word, follow-ups, dismissal, name-only mode, new conversation), sending when you finish, the toggle in the bubble and Conversations, the recordings (`listen.keep`).
 3. ✅ **Interrupting.** Duck, pause and resume through the reader; stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
-4. **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known; the tags in the transcript, and the similarity in the bubble for tuning.
+4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning. (A tag on a message in the transcript waits for step 5: until others can be granted, every message is yours.)
 5. **Other people.** Naming (on screen and `people__name`), libraries that learn, corrections, others' words as context (`heard`), grants, the People screen's history and Restore.
 
 After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only you can ask it.
@@ -251,6 +262,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 
 ## Later
 
+- **Your clips kept up to date from conversation** (v1's "adapting"): a phrase clearly yours (well above the threshold, long enough) added as a clip, within a cap, so your voice on a new microphone is learned without training again.
 - **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how loud when turned down, how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, `DUCK_LEVEL`, the fades). The defaults are accepted as they are (2026-12-01).
 - **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
 - **Grouping unknown voices** ("Speaker A", "Speaker B") before they are named, and "might be the same person" (v1 M3).

@@ -405,6 +405,12 @@ export const ListenSettingsSchema = z
         pauseMid: duration('1500ms').meta({
             description: 'The pause that ends your turn when the words so far stop mid-sentence ("and", "um", a comma), so a pause to think doesn’t send (at least pause, up to 6s). Applied on save.'
         }),
+        speakerThreshold: num(0.2, 0.9)
+            .default(0.43)
+            .meta({
+                description:
+                    'How close a phrase must be to your voice clips (0.2 to 0.9) to be yours, and to Jarvis’s voice to be its own. Higher lets fewer others through and may miss you. v1 measured 0.43. Applied on save.'
+            }),
         followUp: duration('30s').meta({
             description: 'How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied on save.'
         })
@@ -577,6 +583,10 @@ const DATA_PATHS = {
     attachments: 'attachments',
     /** What the user said to the microphone: a WAV per dictation (docs/dictation.md). */
     dictations: 'dictations',
+    /** The clips of known voices: a WAV and a voiceprint each (docs/hands-free.md, Who is speaking). */
+    people: 'people',
+    /** Model files Jarvis runs itself, kept with the data so they never depend on a download: the voiceprint model (docs/hands-free.md). */
+    models: 'models',
     /** The Files tools' files (docs/tools.md, Built-in tools). */
     files: 'files',
     /** The first version's notes: renamed to `files` at the first start. */
@@ -757,6 +767,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         attachmentDir: path.join(dataDir, DATA_PATHS.attachments),
         /** The recordings of what was dictated: a WAV each (docs/dictation.md). */
         dictationDir: path.join(dataDir, DATA_PATHS.dictations),
+        peopleDir: path.join(dataDir, DATA_PATHS.people),
+        modelsDir: path.join(dataDir, DATA_PATHS.models),
         /** The Files tools' folder (docs/tools.md). */
         filesDir: path.join(dataDir, DATA_PATHS.files),
         /** The first version's Notes folder, renamed to `filesDir` at the first start. */

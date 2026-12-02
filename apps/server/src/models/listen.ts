@@ -8,9 +8,16 @@ import { Phrases, type PhraseEvent } from '../utility/phrases.ts';
 import { wavHeader } from '../utility/speech.ts';
 import type { LiveTranscription } from '../utility/transcription.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
-import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, type Id, type ListenServerMessage, type PhraseUse } from '../types/index.ts';
+import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, type Id, type ListenServerMessage, type PhraseUse, type SpeakerTag } from '../types/index.ts';
 import type { DictationEngines, DictationVoice } from './dictation.ts';
-import { ListenRules, type ListenAction } from './listen-rules.ts';
+import { ListenRules, UNKNOWN_SPEAKER, type ListenAction } from './listen-rules.ts';
+import { SHORT_SPEECH_MS } from './person.ts';
+
+/** Who is speaking (the person model): a phrase's speech tagged, and Jarvis's own voice learned ahead. */
+export interface ListenPeople {
+    identify(pcm: Int16Array, speechMs: number): Promise<SpeakerTag>;
+    prepare(): void;
+}
 
 /** What the listen model receives. */
 export interface ListenContext {
@@ -25,6 +32,8 @@ export interface ListenContext {
     env?: NodeJS.ProcessEnv;
     /** The voice detection; tests give their own. */
     vad?: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
+    /** Who is speaking; absent (tests), every voice counts as the owner's. */
+    people?: ListenPeople;
 }
 
 /** How long a phrase's last words may take once its audio has ended. */
@@ -39,6 +48,23 @@ interface Heard {
     transcription: LiveTranscription | null;
     /** The transcription couldn't start or failed: why. */
     failed: string | null;
+    /** How much of it was speech, and how much silence ended it (not part of the voice). Set when it ends. */
+    speechMs: number;
+    trailing: number;
+    /** Its voice was checked while it held Jarvis paused. */
+    checked: boolean;
+}
+
+/** The parts of a phrase's audio as one, less `trailing` samples at the end. */
+function joined(parts: Int16Array[], trailing = 0): Int16Array {
+    const length = parts.reduce((sum, part) => sum + part.length, 0);
+    const out = new Int16Array(length);
+    let at = 0;
+    for (const part of parts) {
+        out.set(part, at);
+        at += part.length;
+    }
+    return out.subarray(0, Math.max(0, length - trailing));
 }
 
 /**
@@ -55,6 +81,7 @@ export class ListenModel {
     private readonly file: string | null;
     private readonly env: NodeJS.ProcessEnv;
     private readonly vad: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
+    private readonly people: ListenPeople | null;
     private settings: ListenSettings;
     /** The sessions open, so a shutdown ends them. */
     private readonly running = new Set<() => void>();
@@ -68,6 +95,7 @@ export class ListenModel {
         this.file = ctx.file ?? null;
         this.env = ctx.env ?? process.env;
         this.vad = ctx.vad ?? (() => Vad.create());
+        this.people = ctx.people ?? null;
     }
 
     /** The settings now. */
@@ -164,7 +192,7 @@ export class ListenModel {
         /** A phrase's start, audio, end or discard. */
         const onPhrase = (event: PhraseEvent) => {
             if (event.type === 'start') {
-                heard = { id: generateId(), at: new Date(), audio: [event.audio], text: '', transcription: null, failed: null };
+                heard = { id: generateId(), at: new Date(), audio: [event.audio], text: '', transcription: null, failed: null, speechMs: 0, trailing: 0, checked: false };
                 const phrase = heard;
                 send({ type: 'speech', on: true });
                 void after(rules.phraseStarted());
@@ -200,6 +228,8 @@ export class ListenModel {
                 return;
             }
             count++;
+            phrase.speechMs = event.speechMs;
+            phrase.trailing = event.reason === 'pause' ? Math.round((this.settings.pause / 1000) * DICTATION_SAMPLE_RATE) : 0;
             phrase.transcription?.end();
             endings = endings.then(() => this.finish(phrase, rules, kept, send, after));
         };
@@ -209,9 +239,21 @@ export class ListenModel {
             if (over) return;
             for (const event of phrases.feed(frame, probability)) onPhrase(event);
             // Each frame of a phrase: enough speech pauses Jarvis talking (interrupting), without waiting for words.
-            if (heard && phrases.inPhrase) {
-                const actions = rules.hearing(heard.text, phrases.speechMs, Date.now());
+            const phrase = heard;
+            if (phrase && phrases.inPhrase) {
+                const actions = rules.hearing(phrase.text, phrases.speechMs, Date.now());
                 if (actions.length) void after(actions);
+                // Holding Jarvis paused, a second in: whose voice it is, so another's lets it go on now, not at the phrase's end.
+                if (this.people && rules.holding && !phrase.checked && phrases.speechMs >= SHORT_SPEECH_MS) {
+                    phrase.checked = true;
+                    void this.people
+                        .identify(joined(phrase.audio), phrases.speechMs)
+                        .then((speaker) => {
+                            const released = rules.early(speaker);
+                            if (released.length) void after(released);
+                        })
+                        .catch((error: unknown) => this.logger.warn({ err: error }, 'A voice could not be checked.'));
+                }
             }
         };
 
@@ -272,6 +314,8 @@ export class ListenModel {
             if (over) return;
             await fs.mkdir(this.dir, { recursive: true });
             this.logger.info({ model }, 'Hands-free started.');
+            // Jarvis's own voice, learned ahead, so its echo is known by its voice too.
+            this.people?.prepare();
             send({ type: 'ready', model });
             tellState();
             for (const pcm of early.splice(0)) onAudio(pcm);
@@ -306,26 +350,34 @@ export class ListenModel {
             send({ type: 'warning', key: 'api.listen.phraseFailed', params: { reason: phrase.failed } });
         }
         const text = phrase.text.replace(/\s+/g, ' ').trim();
-        const { use, actions } = rules.phrase(phrase.id, text, Date.now());
+        let speaker: SpeakerTag | null = null;
+        if (text && this.people) {
+            try {
+                speaker = await this.people.identify(joined(phrase.audio, phrase.trailing), phrase.speechMs);
+            } catch (error) {
+                this.logger.warn({ phrase: phrase.id, err: error }, 'A phrase’s voice could not be told.');
+            }
+        }
+        const { use, actions } = rules.phrase(phrase.id, text, Date.now(), speaker ?? UNKNOWN_SPEAKER);
         const keep = text !== '' && (this.settings.keep === 'all' || use === 'request' || use === 'command');
         if (keep) {
             try {
-                await this.save(phrase, text, use);
+                await this.save(phrase, text, use, speaker);
                 kept.set(phrase.id, true);
             } catch (error) {
                 this.logger.warn({ phrase: phrase.id, err: error }, 'A phrase could not be kept.');
             }
         }
-        if (text) send({ type: 'heard', text, use, recording: keep && kept.get(phrase.id) ? phrase.id : null });
+        if (text) send({ type: 'heard', text, use, recording: keep && kept.get(phrase.id) ? phrase.id : null, speaker });
         await after(actions);
     }
 
     /** Keeps a phrase: its audio as a WAV (as a dictation is, so a message links it), and its words and what it was beside it. */
-    private async save(phrase: Heard, text: string, use: PhraseUse): Promise<void> {
+    private async save(phrase: Heard, text: string, use: PhraseUse, speaker: SpeakerTag | null): Promise<void> {
         const bytes = phrase.audio.reduce((sum, part) => sum + part.byteLength, 0);
         const pcm = Buffer.concat([wavHeader(bytes, DICTATION_SAMPLE_RATE), ...phrase.audio.map((part) => Buffer.from(part.buffer, part.byteOffset, part.byteLength))]);
         await fs.writeFile(path.join(this.dir, `${phrase.id}.wav`), pcm);
-        await fs.writeFile(path.join(this.dir, `${phrase.id}.json`), `${JSON.stringify({ text, at: phrase.at.toISOString(), use, source: 'hands-free' }, null, 4)}\n`);
+        await fs.writeFile(path.join(this.dir, `${phrase.id}.json`), `${JSON.stringify({ text, at: phrase.at.toISOString(), use, speaker, source: 'hands-free' }, null, 4)}\n`);
     }
 }
 

@@ -4,6 +4,7 @@ export const ICONS = {
     agent: 'fa-solid fa-robot',
     skill: 'fa-solid fa-book',
     memory: 'fa-solid fa-memory',
+    person: 'fa-solid fa-user-check',
     tool: 'fa-solid fa-toolbox',
     engine: 'fa-solid fa-brain',
     voice: 'fa-solid fa-microphone-lines',

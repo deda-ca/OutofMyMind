@@ -1087,6 +1087,57 @@ export type ListenState = 'idle' | 'conversation';
 /** What a heard phrase was: part of a request, a command, words not for Jarvis, or nothing to act on. */
 export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
 
+/** A clip of a known voice (docs/hands-free.md, Who is speaking): only the owner's for now. Removed ones keep `deletedAt`. */
+export interface VoiceClip {
+    _id: Id;
+    person: 'owner';
+    /** What was said in it. */
+    text: string;
+    /** The microphone it was recorded with; null when unknown. */
+    device: string | null;
+    /** Its speech, in seconds. */
+    seconds: number;
+    /** How close it was to the clips before it; null for the first. */
+    similarity: number | null;
+    createdAt: string;
+    deletedAt: string | null;
+}
+
+/** A training recording: the dictation of a sentence read aloud. */
+export interface TrainClip {
+    dictation: Id;
+    text?: string;
+    device?: string | null;
+}
+
+/** What a training recording came to: a clip, or why not. */
+export type TrainResult = { kept: true; clip: VoiceClip } | { kept: false; reason: 'tooShort' | 'notSame' | 'noModel'; similarity: number | null; seconds: number };
+
+/** AI → People. */
+export interface PeopleView {
+    /** Voices can be told apart (the voiceprint model is there). */
+    enabled: boolean;
+    /** Where the voiceprint model is looked for (in the data folder). */
+    modelFile: string;
+    /** The voice match threshold. */
+    threshold: number;
+    /** The owner's clips, newest first, removed ones too. */
+    clips: VoiceClip[];
+    /** Jarvis's own voice, once learned: the voice and model it was learned from. */
+    jarvis: { voice: string | null; model: string | null } | null;
+}
+
+/** Who said a phrase, as hands-free tells it. */
+export interface SpeakerTag {
+    who: 'owner' | 'jarvis' | 'other' | 'unknown';
+    /** How close to the owner's clips; null when there are none or no voiceprint. */
+    owner: number | null;
+    /** How close to Jarvis's own voice; null when it isn't known. */
+    jarvis: number | null;
+    /** Under a second of speech: a guess. */
+    short: boolean;
+}
+
 /** What is being said in the browser: nothing, something, or something held (paused). */
 export type ListenPlayback = 'idle' | 'playing' | 'paused';
 
@@ -1111,7 +1162,7 @@ export type ListenMessage =
     /** The words of the phrase being said, so far. */
     | { type: 'hearing'; text: string }
     /** A phrase ended: its words, what it was, and its recording when kept. */
-    | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null }
+    | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null; speaker: SpeakerTag | null }
     /** Send this to Jarvis, with the recordings it was said in. */
     | { type: 'request'; text: string; recordings: Id[] }
     /** Say "Yes?" or "Okay.". */

@@ -116,8 +116,9 @@ describe('HandsFree', () => {
         expect(ear.speech.value).toBe(true);
         expect(ear.hearing.value).toBe('Jarvis, what');
         socket.say({ type: 'speech', on: false });
-        socket.say({ type: 'heard', text: 'Jarvis, what time is it?', use: 'request', recording: 4 });
-        expect(ear.heard.value).toEqual([{ text: 'Jarvis, what time is it?', use: 'request' }]);
+        const speaker = { who: 'owner', owner: 0.71, jarvis: 0.05, short: false };
+        socket.say({ type: 'heard', text: 'Jarvis, what time is it?', use: 'request', recording: 4, speaker });
+        expect(ear.heard.value).toEqual([{ text: 'Jarvis, what time is it?', use: 'request', speaker }]);
         socket.say({ type: 'request', text: 'Jarvis, what time is it?', recordings: [4] });
         socket.say({ type: 'state', state: 'conversation', nameOnly: false, followUpEndsAt: null });
         socket.say({ type: 'say', what: 'yes' });

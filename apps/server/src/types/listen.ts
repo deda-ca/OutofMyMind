@@ -1,4 +1,5 @@
 import type { Id } from './common.ts';
+import type { SpeakerTag } from './person.ts';
 
 // Hands-free (docs/hands-free.md): the microphone stays open over a WebSocket, and Jarvis decides what is said to it. The
 // audio is the dictation socket's (16 kHz mono 16-bit PCM, binary); the rest is these messages.
@@ -39,8 +40,8 @@ export type ListenServerMessage =
     | { type: 'speech'; on: boolean }
     /** The words of the phrase being said, so far (all of them, each time). */
     | { type: 'hearing'; text: string }
-    /** A phrase ended: its words and what it was; its recording's id when it is kept. */
-    | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null }
+    /** A phrase ended: its words, what it was, and who said it (null: not told); its recording's id when it is kept. */
+    | { type: 'heard'; text: string; use: PhraseUse; recording: Id | null; speaker: SpeakerTag | null }
     /** Send this to Jarvis, as a message: the words, and the recordings they were said in. */
     | { type: 'request'; text: string; recordings: Id[] }
     /** Say a word back: `yes` ("Yes?") or `okay` ("Okay."). */

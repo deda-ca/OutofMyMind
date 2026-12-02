@@ -147,6 +147,7 @@ export class Server {
         await this.model.attachment.start();
         await this.model.dictation.start();
         await this.model.listen.start();
+        await this.model.person.start();
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
         await this.model.gateway.start();
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.

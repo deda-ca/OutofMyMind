@@ -63,6 +63,7 @@ Holds `JARVIS_CONFIG_FILE` and the secrets the file refers to (`apps/server/.env
 | `listen.keep` | `all` | What hands-free keeps as recordings, with their words: `all` (every phrase anyone says) or `addressed` (only what was said to Jarvis). Applied on save. See [Hands-free](hands-free.md#recordings). |
 | `listen.speechThreshold` | `0.5` | How sure the voice detection must be that a moment is speech (0.1 to 0.95). Applied on save. |
 | `listen.pause`, `.pauseMid` | `700ms`, `1500ms` | The pause that ends a phrase (and a turn after a finished sentence), and the one that ends a turn whose words stop mid-sentence. Applied on save. See [Hands-free](hands-free.md#when-you-have-finished-talking). |
+| `listen.speakerThreshold` | `0.43` | How close a phrase must be to your voice clips to be yours (and to Jarvis's voice to be its own), 0.2 to 0.9. v1 measured 0.43. Applied on save. See [Hands-free](hands-free.md#voiceprints). |
 | `listen.followUp` | `30s` | How long Jarvis listens for a follow-up without its name, from when it stops talking. Applied on save. |
 | `schedule.snooze` | `5min` | How long Snooze puts a timer, alarm or reminder off, when it doesn't say. |
 | `restart`      | `auto`         | How Restart server brings the server back: `auto`, `exit` (use it under systemd, with `Restart=always`) or `relaunch`. See [Restart](restart.md). |

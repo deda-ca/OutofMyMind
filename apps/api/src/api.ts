@@ -52,6 +52,9 @@ import {
     type Notification,
     type MemoryCreate,
     type MemoryListView,
+    type PeopleView,
+    type TrainClip,
+    type TrainResult,
     type MemoryUpdate,
     type SkillListView,
     type SkillUpdate,
@@ -565,6 +568,20 @@ export default class ApiClient {
         },
         /** A dictation's recording, as a WAV. `404 api.dictation.notFound`. */
         audio: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/assistant/dictation/${id}/audio`, undefined, { binary: true })
+    };
+
+    /** AI → People (docs/hands-free.md, Who is speaking): the voices Jarvis knows. */
+    person = {
+        /** Whether voices are told apart, the threshold, the owner's clips (removed ones too), and Jarvis's own voice. */
+        view: (): Promise<PeopleView> => this.fetch<PeopleView>('GET', '/ai/person'),
+        /** A sentence read aloud (its dictation), kept as a clip of the owner's voice, or why not. `404 api.dictation.notFound`. */
+        train: (input: TrainClip): Promise<TrainResult> => this.fetch<TrainResult>('POST', '/ai/person/owner/clip', input),
+        /** A clip, as a WAV. `404 api.person.clipNotFound`. */
+        audio: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/ai/person/clip/${id}/audio`, undefined, { binary: true }),
+        /** Removes a clip: not matched against, restorable. */
+        remove: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/person/clip/${id}`),
+        /** A removed clip back. */
+        restore: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/clip/${id}/restore`)
     };
 
     /** Hands-free (docs/hands-free.md): the microphone kept open, and Jarvis deciding what is said to it. */

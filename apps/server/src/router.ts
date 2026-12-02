@@ -23,6 +23,7 @@ import {
     TodoCreateSchema,
     TodoImportSchema,
     TodoListCreateSchema,
+    TrainClipSchema,
     TodoListUpdateSchema,
     TodoUpdateSchema,
     ToolEffectsUpdateSchema,
@@ -224,6 +225,12 @@ export class Routes {
         authed.get('/ai/voice/:name/audio', this.voice.audio);
         authed.put('/ai/voice/:name', this.voice.update);
         authed.delete('/ai/voice/:name', this.voice.delete);
+        // AI → People: the voices Jarvis knows (docs/hands-free.md, Who is speaking).
+        authed.get('/ai/person', this.person.view);
+        authed.post('/ai/person/owner/clip', this.person.train);
+        authed.get('/ai/person/clip/:id/audio', this.person.audio);
+        authed.delete('/ai/person/clip/:id', this.person.remove);
+        authed.post('/ai/person/clip/:id/restore', this.person.restore);
 
         // Applications → Read aloud: the texts kept to read aloud (docs/reading.md).
         authed.get('/app/reading', this.reading.list);
@@ -788,6 +795,36 @@ export class Routes {
         audio: async (request: Request, response: Response): Promise<void> => {
             const wav = await this.model.dictation.audio(IdParamSchema.parse(request.params.id));
             response.type('audio/wav').send(wav);
+        }
+    };
+
+    /** AI → People's handlers (docs/hands-free.md, Who is speaking). */
+    private readonly person = {
+        /** GET /ai/person: whether voices are told apart, the threshold, the owner's clips, and Jarvis's own voice. */
+        view: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.person.view());
+        },
+
+        /** POST /ai/person/owner/clip: `{ dictation, text?, device? }`: a sentence read aloud, kept as a clip of the owner's voice, or why not. */
+        train: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.person.train(TrainClipSchema.parse(request.body)));
+        },
+
+        /** GET /ai/person/clip/:id/audio: a clip, as a WAV. */
+        audio: async (request: Request, response: Response): Promise<void> => {
+            response.type('audio/wav').send(await this.model.person.audio(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** DELETE /ai/person/clip/:id: removes a clip (restorable). */
+        remove: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.remove(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /ai/person/clip/:id/restore: a removed clip back. */
+        restore: async (request: Request, response: Response): Promise<void> => {
+            await this.model.person.restore(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
         }
     };
 

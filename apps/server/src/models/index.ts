@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { LogModule } from '@jarvis/shared';
 import type { Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
@@ -17,6 +18,7 @@ import { ReadingModel } from './reading.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
 import { ListenModel } from './listen.ts';
+import { PersonModel } from './person.ts';
 import { GatewayModel } from './gateway.ts';
 import { SkillModel } from './skill.ts';
 import { MemoryModel } from './memory.ts';
@@ -29,6 +31,7 @@ import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
+import { VOICEPRINT_MODEL } from '../utility/voiceprint.ts';
 
 export * from './system.ts';
 export * from './auth.ts';
@@ -46,6 +49,7 @@ export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './listen.ts';
 export * from './listen-rules.ts';
+export * from './person.ts';
 export * from './gateway.ts';
 export * from './skill.ts';
 export * from './memory.ts';
@@ -87,6 +91,8 @@ export interface Model {
     dictation: DictationModel;
     /** Hands-free: the microphone kept open, phrases cut by voice detection, and the rules that decide what is for Jarvis (docs/hands-free.md). */
     listen: ListenModel;
+    /** AI → People: the voices Jarvis knows (the owner's, trained; its own), and who said a phrase (docs/hands-free.md). */
+    person: PersonModel;
     /** One entry point to the engines for other programs, by path, on its own port (docs/engines.md, The gateway). */
     gateway: GatewayModel;
     /** What Jarvis can do while it replies: the built-in tools and the plugins, their effects, and the tools a reply may call (docs/tools.md). */
@@ -167,7 +173,24 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // The files messages carry: sent to the model with them, and deleted with their conversation.
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
-    const listen = new ListenModel({ logger: log('Listen'), dir: config.dictationDir, engines: engine, voice, settings: config.listen, file: config.file });
+    // Who is speaking: the owner's clips (trained from dictations), and Jarvis's own voice, learned from its speech model.
+    // The threshold is hands-free's setting, applied on save.
+    const person: PersonModel = new PersonModel({
+        logger: log('Person'),
+        db,
+        dir: config.peopleDir,
+        dictationDir: config.dictationDir,
+        modelFile: path.join(config.modelsDir, VOICEPRINT_MODEL),
+        voice: {
+            speak: (text, signal) => voice.speak(text, signal),
+            choice: async () => {
+                const choice = await db.ai.voiceChoice.get();
+                return { voice: choice.voice, model: choice.model };
+            }
+        },
+        threshold: () => listen.current.speakerThreshold
+    });
+    const listen = new ListenModel({ logger: log('Listen'), dir: config.dictationDir, engines: engine, voice, settings: config.listen, file: config.file, people: person });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -217,6 +240,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
         listen,
+        person,
         gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
         tool,
         skill,

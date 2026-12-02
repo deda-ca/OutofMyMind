@@ -11,7 +11,8 @@
         "dev": "node --watch src/main.ts",
         "test": "vitest",
         "test:run": "vitest run --passWithNoTests",
-        "typecheck": "tsc -p tsconfig.json"
+        "typecheck": "tsc -p tsconfig.json",
+        "fetch-models": "node src/cli/fetch-models.ts"
     },
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
     "license": "ISC",

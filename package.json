@@ -19,7 +19,8 @@
         "backup": "npm run backup --workspace apps/server -- --env \"$PWD/.data/.env\"",
         "config-example": "npm run config-example --workspace apps/server",
         "release": "scripts/release.sh",
-        "deploy": "scripts/deploy.sh"
+        "deploy": "scripts/deploy.sh",
+        "fetch-models": "npm run fetch-models --workspace apps/server -- --env \"$PWD/.data/.env\""
     },
     "private": true,
     "workspaces": [

@@ -115,6 +115,8 @@ export function microphoneError(error: unknown): string {
  */
 export class Dictation {
     readonly state: Ref<DictationState> = ref('idle');
+    /** The microphone listened with (its name in the browser); null until one is open, or when it has none. */
+    readonly device = ref<string | null>(null);
     private readonly deps: DictationDeps;
     private readonly events: DictationEvents;
     private stream: MediaStream | null = null;
@@ -149,6 +151,7 @@ export class Dictation {
             return;
         }
         if (run !== this.run) return this.release();
+        this.device.value = this.stream.getAudioTracks?.()[0]?.label || null;
         try {
             this.context = this.deps.audioContext?.() ?? new AudioContext();
             await this.context.audioWorklet.addModule(pcmWorkletUrl());

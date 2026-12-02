@@ -44,6 +44,7 @@ export const SECTIONS: AppSection[] = [
     ]),
     section('ai', 'menu.area.ai', [
         { domain: 'memory', label: 'menu.item.memory', icon: ICONS.memory, description: 'menu.card.memory' },
+        { domain: 'person', label: 'menu.item.person', icon: ICONS.person, description: 'menu.card.person' },
         { domain: 'agent', label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
         { domain: 'tool', label: 'menu.item.tool', icon: ICONS.tool, description: 'menu.card.tool' },
         { domain: 'skill', label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },

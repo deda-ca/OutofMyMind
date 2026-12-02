@@ -22,6 +22,7 @@ import {
     DEFAULT_TOOL_EFFECTS,
     UserSchema,
     VoiceChoiceSchema,
+    VoiceClipSchema,
     summarizeConversation,
     summarizeReading,
     type Agent,
@@ -47,7 +48,8 @@ import {
     type ToolEffects,
     type ToolState,
     type User,
-    type VoiceChoice
+    type VoiceChoice,
+    type VoiceClip
 } from '../types/index.ts';
 import { JsonFile } from './json-file.ts';
 import { FileCollection } from './file-collection.ts';
@@ -82,9 +84,11 @@ const DbDataSchema = z.object({
             engines: z.array(EngineRunSchema),
             presets: z.array(LlamaPresetStoredSchema).default([]),
             audioPresets: z.array(AudioPresetSchema).default([]),
-            voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1, stt: null })
+            voiceChoice: VoiceChoiceSchema.default({ model: null, voice: null, speed: 1, stt: null }),
+            /** The clips of known voices, matched against to tell who is speaking (docs/hands-free.md); none is deleted. */
+            voiceClips: z.array(VoiceClipSchema).default([])
         })
-        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } }),
+        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [] }),
     /**
      * The assistant's agents and the instructions they share (docs/agents.md; `sharedPrompt` is null until first set), its
      * skills (docs/skills.md), and what was changed about the tools and the effects' switches (docs/tools.md).
@@ -133,7 +137,7 @@ function emptyDb(): DbData {
         user: null,
         keys: [],
         sessions: [],
-        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null } },
+        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [] },
         assistant: {
             agents: [],
             sharedPrompt: null,
@@ -311,6 +315,28 @@ export class JsonDB {
 
     /** AI: the engines Jarvis started (docs/engines.md). */
     readonly ai = {
+        /** The clips of known voices (docs/hands-free.md, Who is speaking). Nothing is deleted from here: a clip's `deletedAt` is set instead. */
+        voiceClip: {
+            /** Every clip, removed ones too, oldest first. */
+            findAll: async (): Promise<VoiceClip[]> => copy(this.current.ai.voiceClips),
+
+            findOne: async (id: Id): Promise<VoiceClip | null> => copy(this.current.ai.voiceClips.find((clip) => clip._id === id) ?? null),
+
+            insertOne: async (clip: VoiceClip): Promise<Id> => {
+                if (this.current.ai.voiceClips.some((item) => item._id === clip._id)) throw new Error(`There is a clip ${clip._id} already.`);
+                await this.update((data) => void data.ai.voiceClips.push(copy(clip)));
+                return clip._id;
+            },
+
+            /** Removes a clip (`deletedAt` set) or restores it (null). `false` when there is no such clip. */
+            setDeleted: async (id: Id, deletedAt: Date | null): Promise<boolean> => {
+                const at = this.current.ai.voiceClips.findIndex((clip) => clip._id === id);
+                if (at < 0) return false;
+                if ((this.current.ai.voiceClips[at]!.deletedAt?.getTime() ?? null) === (deletedAt?.getTime() ?? null)) return true;
+                await this.update((data) => void (data.ai.voiceClips[at]!.deletedAt = deletedAt));
+                return true;
+            }
+        },
         engine: {
             /** Every recorded engine run. */
             findAll: async (): Promise<EngineRun[]> => copy(this.current.ai.engines),
