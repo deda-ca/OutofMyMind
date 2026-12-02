@@ -122,9 +122,7 @@ const DbDataSchema = z.object({
             todos: z.array(TodoSchema).default([]),
             /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
             memories: z.array(MemorySchema).default([]),
-            /** The transcripts (docs/scribe.md): the list; each one's lines are a file of their own. None is deleted. */
-            transcripts: z.array(TranscriptSchema).default([]),
-            /** Whether Jarvis is writing them: off the record until a time, or on. */
+            /** Whether Jarvis is writing the transcripts (docs/scribe.md): off the record until a time, or on. Their list is a file of its own. */
             scribe: ScribeStateSchema.default({ offUntil: null })
         })
         .default({
@@ -139,10 +137,18 @@ const DbDataSchema = z.object({
             todoLists: [],
             todos: [],
             memories: [],
-            transcripts: [],
             scribe: { offUntil: null }
         })
 });
+
+/**
+ * The transcripts' list (docs/scribe.md), `<transcriptDir>/index.json`: apart from db.json, because a line said changes
+ * it (its count, its end, who was in it), and only this small file is written for that, a few seconds later.
+ */
+const TranscriptIndexSchema = z.object({ version: z.literal(1), transcripts: z.array(TranscriptSchema) });
+
+/** How long after a line the transcripts' list is written (several lines, one write). A crash loses no line: the counts are checked against the files at start. */
+const TRANSCRIPT_INDEX_DELAY_MS = 10_000;
 
 /** The data in memory: dates are `Date`s. */
 type DbData = z.infer<typeof DbDataSchema>;
@@ -167,7 +173,6 @@ function emptyDb(): DbData {
             todoLists: [],
             todos: [],
             memories: [],
-            transcripts: [],
             scribe: { offUntil: null }
         }
     };
@@ -200,6 +205,10 @@ export class JsonDB {
     readonly transcriptDir: string;
     /** Each transcript's file, made when first needed, so its appends share one queue. */
     private readonly transcriptFiles = new Map<Id, JsonlFile<typeof TranscriptRowSchema>>();
+    /** The transcripts' list, its file, and the write waiting after a line (null: none). */
+    private transcripts: Transcript[] = [];
+    private readonly transcriptIndex: JsonFile<typeof TranscriptIndexSchema>;
+    private transcriptIndexTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly logger: Logger;
     private readonly store: JsonFile<typeof DbDataSchema>;
     private current: DbData = emptyDb();
@@ -210,6 +219,7 @@ export class JsonDB {
     constructor(file: string, logger: Logger, options: { conversationDir?: string; readingDir?: string; transcriptDir?: string } = {}) {
         this.file = file;
         this.transcriptDir = options.transcriptDir ?? path.join(path.dirname(file), 'transcripts');
+        this.transcriptIndex = new JsonFile(path.join(this.transcriptDir, 'index.json'), TranscriptIndexSchema);
         this.conversationDir = options.conversationDir ?? path.join(path.dirname(file), 'conversations');
         this.readingDir = options.readingDir ?? path.join(path.dirname(file), 'readings');
         this.logger = logger;
@@ -248,13 +258,26 @@ export class JsonDB {
                 await this.save();
             }
         }
+        // The transcripts' list: like db.json, a damaged one stops the server and is left as it is.
+        try {
+            this.transcripts = (await this.transcriptIndex.read())?.transcripts ?? [];
+        } catch (error: unknown) {
+            throw new Error(`The transcripts' list ${(error as Error).message}. It was left as is.`, { cause: error });
+        }
         // Ids continue after the largest stored one, so a clock set back can't reissue one.
-        initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load()));
+        initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load(), ...this.transcripts.map((item) => item._id)));
     }
 
     /** Waits for the writes in line. Call on shutdown. */
     async disconnect(): Promise<void> {
-        await Promise.all([this.store.settled(), this.conversations.settled(), this.readings.settled(), ...[...this.transcriptFiles.values()].map((file) => file.settled())]);
+        if (this.transcriptIndexTimer) await this.saveTranscripts();
+        await Promise.all([
+            this.store.settled(),
+            this.conversations.settled(),
+            this.readings.settled(),
+            this.transcriptIndex.settled(),
+            ...[...this.transcriptFiles.values()].map((file) => file.settled())
+        ]);
     }
 
     /** Sign-in: the user, the signing keys and the sessions. */
@@ -562,26 +585,42 @@ export class JsonDB {
         },
 
         /**
-         * The transcripts (docs/scribe.md): the list here, each one's lines in `<transcriptDir>/<id>.jsonl`, appended and
-         * never rewritten. Nothing is deleted: a transcript's `deletedAt` is set instead.
+         * The transcripts (docs/scribe.md): the list in `<transcriptDir>/index.json`, each one's lines in
+         * `<transcriptDir>/<id>.jsonl`, appended and never rewritten. Nothing is deleted: a transcript's `deletedAt` is set
+         * instead.
          */
         transcript: {
             /** Every transcript, deleted ones too, oldest first. */
-            findAll: async (): Promise<Transcript[]> => copy(this.current.assistant.transcripts),
+            findAll: async (): Promise<Transcript[]> => copy(this.transcripts),
 
-            findOne: async (id: Id): Promise<Transcript | null> => copy(this.current.assistant.transcripts.find((item) => item._id === id) ?? null),
+            findOne: async (id: Id): Promise<Transcript | null> => copy(this.transcripts.find((item) => item._id === id) ?? null),
 
+            /** Written at once. */
             insertOne: async (transcript: Transcript): Promise<Id> => {
-                if (this.current.assistant.transcripts.some((item) => item._id === transcript._id)) throw new Error(`There is a transcript ${transcript._id} already.`);
-                await this.update((data) => void data.assistant.transcripts.push(copy(transcript)));
+                if (this.transcripts.some((item) => item._id === transcript._id)) throw new Error(`There is a transcript ${transcript._id} already.`);
+                TranscriptSchema.encode(transcript);
+                this.transcripts.push(copy(transcript));
+                await this.saveTranscripts();
                 return transcript._id;
             },
 
-            /** Replaces a transcript's record as a whole. `false` when there is no such transcript. */
-            replaceOne: async (transcript: Transcript): Promise<boolean> => {
-                const at = this.current.assistant.transcripts.findIndex((item) => item._id === transcript._id);
+            /**
+             * Replaces a transcript's record as a whole: written at once, or, `soon` (a line's count, end and people), with
+             * the next write, a few seconds later. `false` when there is no such transcript.
+             */
+            replaceOne: async (transcript: Transcript, options: { soon?: boolean } = {}): Promise<boolean> => {
+                const at = this.transcripts.findIndex((item) => item._id === transcript._id);
                 if (at < 0) return false;
-                await this.update((data) => void (data.assistant.transcripts[at] = copy(transcript)));
+                TranscriptSchema.encode(transcript);
+                this.transcripts[at] = copy(transcript);
+                if (!options.soon) await this.saveTranscripts();
+                else if (!this.transcriptIndexTimer) {
+                    this.transcriptIndexTimer = setTimeout(
+                        () => void this.saveTranscripts().catch((error: unknown) => this.logger.error({ err: error }, 'The transcripts’ list could not be written.')),
+                        TRANSCRIPT_INDEX_DELAY_MS
+                    );
+                    this.transcriptIndexTimer.unref();
+                }
                 return true;
             },
 
@@ -882,6 +921,13 @@ export class JsonDB {
         DbDataSchema.encode(next);
         this.current = next;
         await this.save();
+    }
+
+    /** Writes the transcripts' list now (a write waiting is done with it). */
+    private async saveTranscripts(): Promise<void> {
+        if (this.transcriptIndexTimer) clearTimeout(this.transcriptIndexTimer);
+        this.transcriptIndexTimer = null;
+        await this.transcriptIndex.write({ version: 1, transcripts: this.transcripts });
     }
 
     /** A transcript's file, made once, so its appends share one queue. */

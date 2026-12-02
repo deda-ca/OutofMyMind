@@ -47,6 +47,8 @@ All in `json-db.ts`:
 
 ## Conversations: one file each
 
+(Transcripts are kept apart too, differently: a JSON-lines file each, appended and never rewritten, and their list in `<data>/transcripts/index.json`, written a few seconds after a line: [Scribe → Storage](scribe.md#storage).)
+
 (Texts to read aloud are kept the same way, in `<data>/readings/`, as `db.app.reading.*`: [Read aloud](reading.md#storage). Both go through `FileCollection`, `db/file-collection.ts`, which holds the summaries in memory and one `JsonFile` per record.)
 
 Conversations grow, so they are not in `db.json`: each is its own file, `<data>/conversations/<id>.json` (`conversationDir` in the config), behind the same kind of queries, `db.assistant.conversation.*` ([Conversations → Storage](conversations.md#storage-one-json-file-per-conversation)).

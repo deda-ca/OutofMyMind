@@ -70,7 +70,6 @@ describe('the file', () => {
                 todoLists: [],
                 todos: [],
                 memories: [],
-                transcripts: [],
                 scribe: { offUntil: null }
             }
         });

@@ -132,6 +132,25 @@ describe('a day’s transcript', () => {
     });
 });
 
+describe('storage', () => {
+    it('the list is a file of its own: a new transcript written at once, a line’s count later (or when the database closes); db.json untouched', async () => {
+        const transcripts = model();
+        const index = path.join(dir, 'transcripts', 'index.json');
+        const dbBefore = fs.readFileSync(path.join(dir, 'db.json'), 'utf8');
+        await transcripts.heard({ at: clock, text: 'One.', tag: owner, recording: null, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'Two.', tag: owner, recording: null, use: 'context' });
+        const written = () => (JSON.parse(fs.readFileSync(index, 'utf8')) as { transcripts: { lines: number }[] }).transcripts;
+        expect(written()).toMatchObject([{ lines: 0 }]);
+        expect(fs.readFileSync(path.join(dir, 'db.json'), 'utf8')).toBe(dbBefore);
+        await db.disconnect();
+        expect(written()).toMatchObject([{ lines: 2 }]);
+        expect(fs.statSync(index).mode & 0o777).toBe(0o600);
+        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        await db.connect();
+        expect((await model().byDay())!.lines).toBe(2);
+    });
+});
+
 describe('search and read', () => {
     it('finds lines with all the words, with the lines around them; by person; reads between times', async () => {
         const transcripts = model();

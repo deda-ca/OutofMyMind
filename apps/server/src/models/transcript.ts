@@ -109,7 +109,7 @@ export class TranscriptModel {
             const { rows, bad } = await this.db.assistant.transcript.rows(transcript._id);
             if (bad) this.logger.warn({ transcript: transcript._id, bad }, 'Some lines of a transcript could not be read: they are left as they are.');
             const lines = rows.reduce((max, row) => (row.type === 'line' ? Math.max(max, row.line) : max), 0);
-            if (lines !== transcript.lines) await this.db.assistant.transcript.replaceOne({ ...transcript, lines });
+            if (lines !== transcript.lines) await this.db.assistant.transcript.replaceOne({ ...transcript, lines }, { soon: true });
         }
         this.logger.debug('Transcript model started.');
     }
@@ -268,7 +268,8 @@ export class TranscriptModel {
             const row: TranscriptLineRow = { type: 'line', line: transcript.lines + 1, ...line, text: line.text.slice(0, TRANSCRIPT_TEXT_MAX) };
             await this.db.assistant.transcript.append(transcript._id, row);
             const people = line.speaker.person !== null && !transcript.people.includes(line.speaker.person) ? [...transcript.people, line.speaker.person] : transcript.people;
-            await this.db.assistant.transcript.replaceOne({ ...transcript, lines: row.line, endedAt: line.at, people });
+            // The list is written a few seconds later: one write for several lines.
+            await this.db.assistant.transcript.replaceOne({ ...transcript, lines: row.line, endedAt: line.at, people }, { soon: true });
             this.onChange(transcript._id, { ...this.shown({ ...row, kept: row.speaker, changed: false }), type: 'line' });
         });
         this.adding = run.catch((error: unknown) => this.logger.warn({ err: error }, 'A line could not be written.'));
