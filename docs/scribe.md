@@ -1,6 +1,6 @@
 # Scribe: Jarvis takes the minutes
 
-> **Status: steps 1 to 3 of 4 built (2026-12-01): [Speakers](#speakers-every-voice-is-a-person), [Transcripts](#transcripts) and meetings with their minutes.** Find matches is designed, not built ([the order of work](#order-of-work)). Builds on [Hands-free](hands-free.md): its voice detection, phrases, voiceprints and recordings. Changes how [other people](hands-free.md#other-people) are learned: every voice gets a person of its own, numbered until you name it.
+> **Status: built (2026-12-01): all four steps** ([the order of work](#order-of-work)): [speakers](#speakers-every-voice-is-a-person), [transcripts](#transcripts), meetings with their minutes, and [Find matches](#find-matches). Builds on [Hands-free](hands-free.md): its voice detection, phrases, voiceprints and recordings. Changes how [other people](hands-free.md#other-people) are learned: every voice gets a person of its own, numbered until you name it.
 
 While hands-free listens, Jarvis is also **a scribe in the room**. It writes down everything it hears, in order and with who said it: you, the people it knows, voices it has numbered but not yet named ("Speaker 3"), and itself. Each day has its own **transcript**. A **meeting** you start by voice gets a transcript of its own, with a title. When you ask, Jarvis writes the **minutes** (the decisions and action items) from a transcript.
 
@@ -47,7 +47,7 @@ This replaces "a voice matching nobody" in hands-free. Today, a voice Jarvis doe
 
 ### Find matches
 
-On a person, **Find matches** looks through every kept phrase for that voice: lines that were "?" and lines given to other speakers. It lists those that match the person above the threshold, grouped by who they belong to now and best first, each one playable. You tick the ones to give to the person and press **Assign**. When most of another speaker's lines match, it suggests merging that speaker instead.
+On a person (AI → People, a named one or a speaker), **Find matches** looks through the transcripts' lines of the **last 30 days** that have a recording and aren't the person's already: lines that were "?" and lines given to other people. Yours and Jarvis's are left out (a line wrongly yours is changed on Transcripts). It lists those whose voice matches the person at the threshold (`listen.speakerThreshold`) or closer, grouped by whom they belong to now ("Not sure who" first), best first, each one playable, with its day (or meeting), time and score. You tick the ones to give to the person (**Tick all** per group) and press **Give N lines to Zoe**. When most of another speaker's lines match (60%, and at least 3), it says they are perhaps the same person and offers **Merge Speaker 7 into Zoe** instead. At most the newest 3000 lines are looked at in one go (it says so).
 
 - It runs on demand, never by itself, so a wrong match is something you saw and approved.
 - It needs **each phrase's voiceprint**. From now on, it is kept beside the phrase's recording when the phrase is heard (`<data>/dictations/<id>.f32`, 2 KB). Recordings from before then get theirs computed the first time Find matches runs (about 130 ms each), and kept.
@@ -55,7 +55,7 @@ On a person, **Find matches** looks through every kept phrase for that voice: li
 
 ### AI → People
 
-- **People**: you, the people you have named, and then **Speakers** (unnamed, the most recently heard first). Each one shows when they were last heard (in the last three days) and how many clips they have, a ▶ for their first clip, and **Name** (or Rename), **Merge into…**, **Ignore** and **Delete**; named people also have who may ask. **Find matches** (step 4) and the number of lines (step 2) come later.
+- **People**: you, the people you have named, and then **Speakers** (unnamed, the most recently heard first). Each one shows when they were last heard (in the last three days) and how many clips they have, a ▶ for their first clip, and **Name** (or Rename), **Merge into…**, **Ignore** and **Delete**; named people also have who may ask. **Find matches** opens under them ([above](#find-matches)).
 - **Ignored** and **Deleted**: two collapsed sections, each with **Restore**.
 - **Heard, not sure who**: the old "recently heard, not known" list stays, for the phrases now marked "?" (too short, or in the band): tick one person's phrases, give a name (someone known, or a new one), and they become that person's clips. Find matches is the same from the other side: from a person, the phrases that are theirs.
 - Each person's history shows created, renamed, merged, unmerged, ignored, assigned lines, deleted and restored, with who did it (`user` or `jarvis`).
@@ -150,7 +150,7 @@ flowchart LR
 | `GET /ai/person/:id/matches`               | Find matches                                      |
 | `POST /ai/person/:id/assign`               | Give it lines `{ lines: [{ transcript, line }] }` |
 
-Built so far: all but Find matches (`matches`, `assign`). Error keys: `api.transcript.notFound`, `lineNotFound`, `noMeeting`, `meetingOpen`; `api.person.mergeSelf`, `mergeOwner`.
+`GET /ai/person/:id/matches` takes `days` (1 to 365, 30 by default); both are on the transcript model (`matches`, `assign`), which asks the person model for each phrase's voiceprint (`printOf`) and its score against the person (`matchScore`). Error keys: `api.transcript.notFound`, `lineNotFound`, `noMeeting`, `meetingOpen`; `api.person.mergeSelf`, `mergeOwner`.
 
 ## Order of work
 
@@ -159,7 +159,7 @@ Each step goes through all the layers (types → data → model → routes → A
 1. ✅ **Speakers.** People without names (numbered), the new-speaker rule and the "not sure" band, each phrase's voiceprint kept, naming as renaming, merge, ignore, the People screen in sections.
 2. ✅ **Transcripts.** `JsonlFile`, the day's transcript, lines from every phrase and from Jarvis's sentences, off the record, the Transcripts screen (live), changing a line's speaker, and `transcript__search` / `transcript__read`.
 3. ✅ **Meetings.** Start and end (by voice, on screen, 30 minutes without speech), the marker in the day, Jarvis quiet during a meeting (`meetingEnd` and the controls in code, a tap still asks), the minutes.
-4. **Find matches.**
+4. ✅ **Find matches.** Each kept phrase's voiceprint (kept since step 1, made once for older recordings), the lines of the last 30 days scored against the person, grouped, ticked and given to them (speaker changes), and a speaker mostly matching offered as a merge.
 
 ## Later
 

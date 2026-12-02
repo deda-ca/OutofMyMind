@@ -116,7 +116,7 @@ export class PersonModel {
     /** The phrases heard lately, oldest first. */
     private recent: Heard[] = [];
     /** Each person's merge and whether they are deleted, kept in step with db.json, to know whose clips count for whom. */
-    private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean; name: string; ignored: boolean }>();
+    private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean; name: string; named: boolean; ignored: boolean }>();
     /** The voiceprint of the last phrase identified, kept beside its recording once it is kept (for Find matches). */
     private lastPrint: { recording: Id; print: Float32Array } | null = null;
 
@@ -538,14 +538,50 @@ export class PersonModel {
      * the person they are (whom they were merged into), by name, and whether ignored. A person deleted is still named.
      * Null when there is no such person.
      */
-    public whois(id: Id): { who: 'owner' } | { who: 'person'; _id: Id; name: string; ignored: boolean } | null {
+    public whois(id: Id): { who: 'owner' } | { who: 'person'; _id: Id; name: string; named: boolean; ignored: boolean } | null {
         const own = this.state.get(id);
         if (!own) return null;
         const root = this.root(id);
         if (root === 'owner') return { who: 'owner' };
         const at = root === null ? id : root;
         const person = this.state.get(at) ?? own;
-        return { who: 'person', _id: at, name: person.name, ignored: person.ignored };
+        return { who: 'person', _id: at, name: person.name, named: person.named, ignored: person.ignored };
+    }
+
+    /**
+     * A kept phrase's voiceprint (Find matches, docs/scribe.md): the one kept beside its recording when it was heard, or,
+     * for an older recording, made from its speech now and kept. Null without the model, the recording, or enough speech.
+     */
+    public async printOf(recording: Id): Promise<Float32Array | null> {
+        const file = path.join(this.dictationDir, `${recording}.f32`);
+        try {
+            const bytes = await fs.readFile(file);
+            return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+        } catch {
+            // Not kept: made now.
+        }
+        const prints = await this.prints();
+        if (!prints) return null;
+        let speech: Int16Array;
+        try {
+            speech = (await this.speechOf(await this.recording(recording))).speech;
+        } catch {
+            return null;
+        }
+        const print = await prints.of(speech);
+        if (print) await fs.writeFile(file, Buffer.from(print.buffer, print.byteOffset, print.byteLength)).catch(() => undefined);
+        return print;
+    }
+
+    /** How close a voiceprint is to a person's voice (whom they are now, merges followed); null when it has no clips. */
+    public matchScore(id: Id, print: Float32Array): number | null {
+        const root = this.root(id);
+        return root === null ? null : this.score(root, print);
+    }
+
+    /** The voice match threshold now (`listen.speakerThreshold`). */
+    public speakerThreshold(): number {
+        return this.threshold();
     }
 
     /** People's merges, deletions, names and ignoring, read again from db.json after a change. */
@@ -553,7 +589,7 @@ export class PersonModel {
         this.state = new Map(
             (await this.db.ai.person.findAll()).map((person) => [
                 person._id,
-                { mergedInto: person.mergedInto, deleted: person.deletedAt !== null, name: person.name, ignored: person.ignoredAt !== null }
+                { mergedInto: person.mergedInto, deleted: person.deletedAt !== null, name: person.name, named: person.named, ignored: person.ignoredAt !== null }
             ])
         );
     }

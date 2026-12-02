@@ -17,7 +17,13 @@ let clock: Date;
 let told: { transcript: Id | null; item: TranscriptItem | null }[];
 /** The people: Zoe (7), Speaker 2 (8) merged into Zoe, Speaker 3 (9) merged into the owner, the TV (10) ignored. */
 const people: TranscriptPeople = {
+    // Find matches: a recording's "voiceprint" is its number; numbers from 100 sound like Zoe.
+    printOf: async (recording) => (recording === 99 ? null : new Float32Array([recording])),
+    matchScore: (id, print) => (id === 7 ? (print[0]! >= 100 ? 0.5 + print[0]! / 1000 : 0.1) : null),
+    speakerThreshold: () => 0.43,
     whois: (id) => {
+        if (id === 11) return { who: 'person', _id: 11, name: 'Speaker 4', ignored: false, named: false };
+        if (id === 12) return { who: 'person', _id: 12, name: 'Tom', ignored: false, named: true };
         if (id === 7 || id === 8) return { who: 'person', _id: 7, name: 'Zoe', ignored: false };
         if (id === 9) return { who: 'owner' };
         if (id === 10) return { who: 'person', _id: 10, name: 'TV', ignored: true };
@@ -259,5 +265,62 @@ describe('meetings', () => {
         const saved = await transcripts.setMinutes(meeting._id, '- Spend much less.', 'jarvis');
         expect(saved.minutes).toMatchObject({ text: '- Spend much less.', by: 'jarvis' });
         expect(saved.history.filter((entry) => entry.action === 'minutes').map((entry) => entry.minutes)).toEqual([null, '- Spend less.']);
+    });
+});
+
+describe('find matches (docs/scribe.md)', () => {
+    it('the lines whose voice is close to the person’s, by whom they are now, best first; a speaker mostly matching is likely them', async () => {
+        const transcripts = model();
+        const say = async (text: string, tag: SpeakerTag | null, recording: number | null) => {
+            clock = new Date(clock.getTime() + 1000);
+            await transcripts.heard({ at: clock, text, tag, recording, use: 'context' });
+        };
+        await say('Unsure, like Zoe.', other, 101);
+        await say('Unsure, not Zoe.', other, 2);
+        await say('Speaker 4, one.', person(11, 'Speaker 4'), 102);
+        await say('Speaker 4, two.', person(11, 'Speaker 4'), 105);
+        await say('Speaker 4, three.', person(11, 'Speaker 4'), 103);
+        await say('Tom, like Zoe once.', person(12, 'Tom'), 104);
+        await say('Tom.', person(12, 'Tom'), 3);
+        await say('Tom again.', person(12, 'Tom'), 4);
+        await say('Mine, like Zoe.', owner, 106);
+        await say('Zoe already.', person(7, 'Zoe'), 107);
+        await say('Not recorded.', other, null);
+        await say('No voiceprint.', other, 99);
+
+        const found = await transcripts.matches(7, 30);
+        expect(found).toMatchObject({ person: 7, name: 'Zoe', threshold: 0.43, looked: 9, more: false });
+        expect(found.groups.map((group) => [group.from.who, group.from.name, group.from.named, group.lines.map((line) => line.text), group.total, group.sameVoice])).toEqual([
+            ['other', null, false, ['Unsure, like Zoe.'], 3, false],
+            ['person', 'Speaker 4', false, ['Speaker 4, two.', 'Speaker 4, three.', 'Speaker 4, one.'], 3, true],
+            ['person', 'Tom', true, ['Tom, like Zoe once.'], 3, false]
+        ]);
+        await expect(transcripts.matches(99, 30)).rejects.toMatchObject({ key: 'api.person.notFound' });
+        // Only the last days.
+        clock = new Date(2026, 11, 20, 10, 0);
+        expect((await transcripts.matches(7, 7)).groups).toEqual([]);
+    });
+
+    it('assigning gives the lines to the person, each undoable; a line already theirs is left', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Who said this?', tag: other, recording: 101, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'Zoe did.', tag: person(7, 'Zoe'), recording: 107, use: 'context' });
+        const id = (await transcripts.byDay())!._id;
+        expect(
+            await transcripts.assign(
+                7,
+                {
+                    lines: [
+                        { transcript: id, line: 1 },
+                        { transcript: id, line: 2 }
+                    ]
+                },
+                'user'
+            )
+        ).toBe(1);
+        const items = (await transcripts.get(id)).items;
+        expect(items[0]).toMatchObject({ speaker: { who: 'person', name: 'Zoe', sure: true }, changed: true });
+        expect(items[1]).toMatchObject({ changed: false });
+        expect((await transcripts.matches(7, 30)).groups).toEqual([]);
     });
 });

@@ -1,6 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
-import { ApiError, type GrantKind, type HeardPhrase, type Id, type MergeTarget, type PeopleView, type PersonView, type VoiceClip } from '@jarvis/api';
+import {
+    ApiError,
+    type GrantKind,
+    type HeardPhrase,
+    type Id,
+    type MatchGroup,
+    type MatchLine,
+    type MergeTarget,
+    type PeopleView,
+    type PersonMatches,
+    type PersonView,
+    type VoiceClip
+} from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { onScreenEvent } from '../../alerts.ts';
@@ -82,6 +94,84 @@ async function play(key: string, fetchAudio: () => Promise<ArrayBuffer>): Promis
 }
 const playClip = (clip: VoiceClip) => play(`clip:${clip._id}`, () => api.person.audio(clip._id));
 const playHeard = (phrase: HeardPhrase) => play(`heard:${phrase.recording}`, () => api.dictation.audio(phrase.recording));
+const playLine = (line: MatchLine) => play(`heard:${line.recording}`, () => api.dictation.audio(line.recording));
+
+// Find matches (docs/scribe.md): the lines of the last 30 days whose voice is like a person's, by whom they are now; the
+// ones ticked are given to them (each a change on its transcript, undoable there); a speaker who mostly matches, merged.
+const matching = ref<Id | null>(null);
+const matches = ref<PersonMatches | null>(null);
+const matchesLoading = ref(false);
+const ticked = ref<Set<string>>(new Set());
+const lineKey = (line: MatchLine) => `${line.transcript}:${line.line}`;
+
+/** Opens Find matches for a person, or closes it when open. */
+function toggleMatches(person: PersonView): void {
+    if (matching.value === person._id) closeMatches();
+    else void findMatches(person);
+}
+
+/** Looks for the lines that sound like a person (again, after a change). */
+async function findMatches(person: PersonView): Promise<void> {
+    matching.value = person._id;
+    matches.value = null;
+    ticked.value = new Set();
+    matchesLoading.value = true;
+    try {
+        matches.value = await api.person.matches(person._id);
+    } catch (caught) {
+        error.value = errorMessage(caught);
+        matching.value = null;
+    }
+    matchesLoading.value = false;
+}
+
+function closeMatches(): void {
+    matching.value = null;
+    matches.value = null;
+    ticked.value = new Set();
+}
+
+function tick(line: MatchLine): void {
+    const next = new Set(ticked.value);
+    if (next.has(lineKey(line))) next.delete(lineKey(line));
+    else next.add(lineKey(line));
+    ticked.value = next;
+}
+
+function tickAll(group: MatchGroup): void {
+    const next = new Set(ticked.value);
+    const all = group.lines.every((line) => next.has(lineKey(line)));
+    for (const line of group.lines) {
+        if (all) next.delete(lineKey(line));
+        else next.add(lineKey(line));
+    }
+    ticked.value = next;
+}
+
+const groupName = (group: MatchGroup) => group.from.name ?? t('ai.person.matchUnsure');
+const matchTime = (line: MatchLine) => new Date(line.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+async function assignTicked(person: PersonView): Promise<void> {
+    const found = matches.value;
+    if (!found || !ticked.value.size) return;
+    const lines = found.groups.flatMap((group) => group.lines).filter((line) => ticked.value.has(lineKey(line)));
+    await change(
+        () =>
+            api.person.assign(
+                person._id,
+                lines.map((line) => ({ transcript: line.transcript, line: line.line }))
+            ),
+        t('ai.person.assigned', { count: lines.length, name: person.name })
+    );
+    await findMatches(person);
+}
+
+/** A speaker whose lines mostly sound like the person: merged into them. */
+function mergeGroup(person: PersonView, group: MatchGroup): void {
+    const from = group.from.person;
+    if (from === null || !window.confirm(t('ai.person.mergeConfirm', { name: groupName(group), other: person.name }))) return;
+    void change(() => api.person.merge(from, person._id)).then(() => findMatches(person));
+}
 onUnmounted(() => {
     stopPlaying();
     stopEvents?.();
@@ -292,6 +382,9 @@ const added = (clip: VoiceClip) => new Date(clip.createdAt).toLocaleDateString(u
                                 <option value="owner">{{ t('ai.person.mergeYou') }}</option>
                                 <option v-for="other in targets(person)" :key="other._id" :value="String(other._id)">{{ other.name }}</option>
                             </select>
+                            <button type="button" class="btn-outline theme-secondary btn-sm" :aria-expanded="matching === person._id" @click="toggleMatches(person)">
+                                <i class="fa-solid fa-magnifying-glass me-1" aria-hidden="true"></i>{{ t('ai.person.findMatches') }}
+                            </button>
                             <button type="button" class="btn-outline theme-secondary btn-sm" @click="setIgnored(person, true)">
                                 <i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('ai.person.ignore') }}
                             </button>
@@ -299,6 +392,44 @@ const added = (clip: VoiceClip) => new Date(clip.createdAt).toLocaleDateString(u
                                 <i class="fa-solid fa-trash me-1" aria-hidden="true"></i>{{ t('ai.person.delete') }}
                             </button>
                         </div>
+                    </div>
+                    <div v-if="matching === person._id" class="border-top mt-2 pt-2">
+                        <p v-if="matchesLoading" class="text-sm fg-2 mb-0">{{ t('ai.person.matchesLoading') }}</p>
+                        <template v-else-if="matches">
+                            <p class="text-xs fg-2">{{ t('ai.person.matchesHint', { days: matches.days, name: person.name, threshold: matches.threshold.toFixed(2) }) }}</p>
+                            <p v-if="!matches.groups.length" class="text-sm fg-2">{{ t('ai.person.noMatches', { days: matches.days }) }}</p>
+                            <div v-for="group in matches.groups" :key="`${group.from.who}:${group.from.person}`" class="mb-3">
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                    <span class="text-sm fw-semibold">{{ groupName(group) }}</span>
+                                    <span class="text-xs fg-2">{{ t('ai.person.matchCount', { count: group.lines.length, total: group.total }) }}</span>
+                                    <button type="button" class="btn-text btn-sm" @click="tickAll(group)">{{ t('ai.person.tickAll') }}</button>
+                                </div>
+                                <div v-if="group.sameVoice && group.from.person !== null" class="alert theme-info text-sm py-1 px-2 d-flex flex-wrap align-items-center gap-2">
+                                    <span class="flex-grow-1">{{ t('ai.person.sameVoice', { from: groupName(group), name: person.name }) }}</span>
+                                    <button type="button" class="btn-solid theme-primary btn-sm" @click="mergeGroup(person, group)">
+                                        {{ t('ai.person.mergeSuggest', { from: groupName(group), name: person.name }) }}
+                                    </button>
+                                </div>
+                                <ul class="list-unstyled mb-0">
+                                    <li v-for="line in group.lines" :key="lineKey(line)" class="d-flex align-items-center gap-2 text-sm py-1 border-bottom">
+                                        <input :id="`match-${lineKey(line)}`" type="checkbox" class="check" :checked="ticked.has(lineKey(line))" @change="tick(line)" />
+                                        <button type="button" class="btn-text btn-icon btn-sm" :aria-label="t('ai.person.play')" @click="playLine(line)">
+                                            <i class="fa-solid" :class="playing === `heard:${line.recording}` ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                                        </button>
+                                        <label :for="`match-${lineKey(line)}`" class="flex-grow-1 mb-0">{{ line.text }}</label>
+                                        <span class="text-xs fg-2 text-nowrap">{{ line.title ? `${line.title} · ` : '' }}{{ matchTime(line) }}</span>
+                                        <span class="text-xs fg-2 text-nowrap">{{ line.score.toFixed(2) }}</span>
+                                    </li>
+                                </ul>
+                            </div>
+                            <p v-if="matches.more" class="text-xs fg-2">{{ t('ai.person.matchesMore', { count: matches.looked }) }}</p>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button v-if="matches.groups.length" type="button" class="btn-solid theme-primary btn-sm" :disabled="!ticked.size" @click="assignTicked(person)">
+                                    <i class="fa-solid fa-user-check me-1" aria-hidden="true"></i>{{ t('ai.person.assign', { count: ticked.size, name: person.name }) }}
+                                </button>
+                                <button type="button" class="btn-text btn-sm" @click="closeMatches">{{ t('ai.person.closeMatches') }}</button>
+                            </div>
+                        </template>
                     </div>
                     <details v-if="person.clips.length" class="mt-2">
                         <summary class="text-xs fg-2">{{ t('ai.person.theirClips') }}</summary>

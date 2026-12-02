@@ -334,3 +334,28 @@ describe('speakers: every voice is a person (docs/scribe.md)', () => {
         expect(ignored.history.map((entry) => entry.action)).toEqual(['created', 'granted', 'ignored', 'revoked']);
     });
 });
+
+describe('voiceprints of kept phrases (Find matches, docs/scribe.md)', () => {
+    it('the one kept beside the recording; for an older one, made from its speech and kept; null without a recording', async () => {
+        const people = model({ noJarvis: true });
+        await people.start();
+        dictation(1, 2000, 3);
+        await people.train({ dictation: 1, text: '', device: null });
+        dictation(30, 4000, 3);
+        expect(fs.existsSync(path.join(dir, 'dictations', '30.f32'))).toBe(false);
+        const print = await people.printOf(30);
+        expect(print).toBeInstanceOf(Float32Array);
+        expect(fs.statSync(path.join(dir, 'dictations', '30.f32')).size).toBe(512 * 4);
+        expect(await people.printOf(30)).toEqual(print);
+        expect(await people.printOf(31)).toBe(null);
+
+        // Scored against a person's voice, whom they are now.
+        const zoe = (await people.identify(voice(4000, 3), 3000, { recording: 40, text: 'Hi.' })).person!;
+        const two = (await people.identify(voice(6000, 3), 3000, { recording: 41, text: 'Hey.' })).person!;
+        expect(people.matchScore(zoe._id, print!)).toBeCloseTo(1, 2);
+        await people.merge(zoe._id, two._id, 'user');
+        expect(people.matchScore(zoe._id, print!)).toBeCloseTo(1, 2);
+        expect(people.whois(zoe._id)).toMatchObject({ who: 'person', _id: two._id, named: false });
+        expect(people.speakerThreshold()).toBe(0.43);
+    });
+});

@@ -62,7 +62,9 @@ import {
     DICTATION_FRAME_MAX,
     DICTATION_PROTOCOL,
     DICTATION_TOKEN_PREFIX,
+    AssignLinesSchema,
     LineSpeakerUpdateSchema,
+    MatchesQuerySchema,
     MeetingStartSchema,
     RecordUpdateSchema,
     TranscriptListQuerySchema,
@@ -251,6 +253,8 @@ export class Routes {
         authed.delete('/ai/person/:id', this.person.remove);
         authed.post('/ai/person/:id/restore', this.person.restore);
         authed.post('/ai/person/:id/merge', this.person.merge);
+        authed.get('/ai/person/:id/matches', this.person.matches);
+        authed.post('/ai/person/:id/assign', this.person.assign);
         authed.get('/ai/person/clip/:id/audio', this.person.audio);
         authed.delete('/ai/person/clip/:id', this.person.removeClip);
         authed.post('/ai/person/clip/:id/restore', this.person.restoreClip);
@@ -919,6 +923,17 @@ export class Routes {
         restore: async (request: Request, response: Response): Promise<void> => {
             await this.model.person.restore(IdParamSchema.parse(request.params.id), 'user');
             response.json({ success: true });
+        },
+
+        /** GET /ai/person/:id/matches?days: Find matches: the lines of the last days whose voice is close to the person's (docs/scribe.md). */
+        matches: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.transcript.matches(IdParamSchema.parse(request.params.id), MatchesQuerySchema.parse(request.query).days));
+        },
+
+        /** POST /ai/person/:id/assign: `{ lines: [{ transcript, line }] }`: gives lines to the person (each undoable). */
+        assign: async (request: Request, response: Response): Promise<void> => {
+            const changed = await this.model.transcript.assign(IdParamSchema.parse(request.params.id), AssignLinesSchema.parse(request.body), 'user');
+            response.json({ success: true, changed });
         },
 
         /** POST /ai/person/:id/merge: `{ into }`: merges them into the owner (`owner`) or another person (an id); null unmerges them. */

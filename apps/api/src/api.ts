@@ -55,6 +55,7 @@ import {
     type PeopleView,
     type NamePhrases,
     type MergeTarget,
+    type PersonMatches,
     type PersonUpdate,
     type LineSpeakerUpdate,
     type RecordState,
@@ -623,6 +624,10 @@ export default class ApiClient {
         name: (input: NamePhrases): Promise<SuccessResponse & { _id: Id; kept: number }> => this.fetch('POST', '/ai/person', input),
         /** Renames a person, gives or ends their grant, or ignores them. `404 api.person.notFound`, `409 api.person.nameTaken` (`params.other`: who has the name). */
         update: (id: Id, input: PersonUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/ai/person/${id}`, input),
+        /** Find matches: the lines of the last `days` (30) whose voice is close to the person's, grouped by whom they are now. */
+        matches: (id: Id, days?: number): Promise<PersonMatches> => this.fetch<PersonMatches>('GET', `/ai/person/${id}/matches`, undefined, { query: definedOnly({ days }) }),
+        /** Gives lines to the person (each a change on its transcript, undoable). */
+        assign: (id: Id, lines: { transcript: Id; line: number }[]): Promise<SuccessResponse & { changed: number }> => this.fetch('POST', `/ai/person/${id}/assign`, { lines }),
         /** Merges a person into the owner or another person; null unmerges them. `404 api.person.notFound`, `409 api.person.mergeSelf`. */
         merge: (id: Id, into: MergeTarget | null): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/person/${id}/merge`, { into }),
         /** Deletes a person: hidden, not matched against, their grant ended; restorable. */

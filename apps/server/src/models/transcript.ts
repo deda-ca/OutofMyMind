@@ -4,7 +4,10 @@ import {
     TRANSCRIPT_TEXT_MAX,
     type Id,
     type MeetingMark,
+    type AssignLines,
     type LineSpeaker,
+    type MatchGroup,
+    type PersonMatches,
     type LineSpeakerUpdate,
     type RecordState,
     type ShownSpeaker,
@@ -21,9 +24,14 @@ import {
     type TranscriptView
 } from '../types/index.ts';
 
-/** Who a person is now (the person model): the owner, when merged into them; or the person, by name. */
+/** Who a person is now (the person model): the owner, when merged into them; or the person, by name. And voices, to find matches. */
 export interface TranscriptPeople {
-    whois(id: Id): { who: 'owner' } | { who: 'person'; _id: Id; name: string; ignored: boolean } | null;
+    whois(id: Id): { who: 'owner' } | { who: 'person'; _id: Id; name: string; ignored: boolean; named?: boolean } | null;
+    /** A kept phrase's voiceprint; null when there is none. */
+    printOf?(recording: Id): Promise<Float32Array | null>;
+    /** How close a voiceprint is to a person's voice; null when they have no clips. */
+    matchScore?(id: Id, print: Float32Array): number | null;
+    speakerThreshold?(): number;
 }
 
 /** What the transcript model receives. */
@@ -53,6 +61,11 @@ const SAID_TWICE_MS = 5000;
 export const MEETING_IDLE_MS = 30 * 60_000;
 /** How often an idle meeting is looked for. */
 const MEETING_CHECK_MS = 60_000;
+/** Find matches looks at most at this many lines in one go (the newest). */
+const MATCH_LINES_MAX = 3000;
+/** Another speaker is likely the same person when this share of their lines (at least `SAME_VOICE_MIN`) match. */
+const SAME_VOICE_SHARE = 0.6;
+const SAME_VOICE_MIN = 3;
 /** The most lines a search returns, and the lines around each. */
 const SEARCH_MAX = 30;
 const AROUND = 1;
@@ -217,6 +230,99 @@ export class TranscriptModel {
         this.onChange(id, null);
         this.onChange(null, null);
         return this.summary(transcript);
+    }
+
+    /**
+     * Find matches (docs/scribe.md): the lines of the last `days` with a recording, not the person's already (nor the
+     * owner's or Jarvis's), whose voice is close to the person's, grouped by whom they are now, best first. A group
+     * whose lines mostly match is likely the same person. `404 api.person.notFound`.
+     */
+    public async matches(id: Id, days: number): Promise<PersonMatches> {
+        const who = this.people.whois(id);
+        if (!who || who.who !== 'person' || !this.people.printOf || !this.people.matchScore) throw new AppError(StatusCode.NotFound, 'api.person.notFound');
+        const target = who._id;
+        const threshold = this.people.speakerThreshold?.() ?? 0.43;
+        const since = localDay(new Date(this.now().getTime() - days * 24 * 3600_000));
+        const transcripts = (await this.db.assistant.transcript.findAll()).filter((item) => !item.deletedAt && item.date >= since).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+        const groups = new Map<string, MatchGroup>();
+        let looked = 0;
+        let more = false;
+        for (const transcript of transcripts) {
+            const lines = (await this.lines(transcript._id)).reverse();
+            for (const line of lines) {
+                if (line.recording === null) continue;
+                const speaker = this.speaker(line.kept);
+                if (speaker.who === 'owner' || speaker.who === 'jarvis' || (speaker.who === 'person' && speaker.person === target)) continue;
+                if (looked >= MATCH_LINES_MAX) {
+                    more = true;
+                    break;
+                }
+                looked++;
+                const key = speaker.who === 'person' ? `person:${speaker.person}` : 'other';
+                let group = groups.get(key);
+                if (!group) {
+                    const person = speaker.who === 'person' ? speaker.person : null;
+                    group = {
+                        from: { who: speaker.who === 'person' ? 'person' : 'other', person, name: speaker.name, named: person !== null && this.isNamed(person) },
+                        lines: [],
+                        total: 0,
+                        sameVoice: false
+                    };
+                    groups.set(key, group);
+                }
+                group.total++;
+                const print = await this.people.printOf(line.recording);
+                const score = print ? this.people.matchScore(target, print) : null;
+                if (score === null || score < threshold) continue;
+                group.lines.push({
+                    transcript: transcript._id,
+                    date: transcript.date,
+                    title: transcript.title,
+                    line: line.line,
+                    at: line.at,
+                    text: line.text,
+                    recording: line.recording,
+                    score: Math.round(score * 100) / 100
+                });
+            }
+            if (more) break;
+        }
+        const found = [...groups.values()].filter((group) => group.lines.length);
+        for (const group of found) {
+            group.lines.sort((a, b) => b.score - a.score);
+            group.sameVoice = group.from.who === 'person' && group.lines.length >= SAME_VOICE_MIN && group.lines.length / group.total >= SAME_VOICE_SHARE;
+        }
+        // The voice put to nobody first, then the likeliest people.
+        found.sort((a, b) => Number(a.from.who === 'person') - Number(b.from.who === 'person') || b.lines.length / b.total - a.lines.length / a.total);
+        return { person: target, name: who.name, threshold, days, groups: found, looked, more };
+    }
+
+    /** A person is named (not "Speaker N"). */
+    private isNamed(id: Id): boolean {
+        const now = this.people.whois(id);
+        return now?.who === 'person' && now.named !== false;
+    }
+
+    /** Gives lines to a person (Find matches): a speaker change each, undone as any is. Returns how many changed. */
+    public async assign(id: Id, input: AssignLines, by: 'user' | 'jarvis'): Promise<number> {
+        const who = this.people.whois(id);
+        if (!who || who.who !== 'person') throw new AppError(StatusCode.NotFound, 'api.person.notFound');
+        let changed = 0;
+        for (const item of input.lines) {
+            const line = (await this.lines(item.transcript)).find((candidate) => candidate.line === item.line);
+            if (
+                !line ||
+                (line.kept.who === 'person' &&
+                    line.kept.person !== null &&
+                    this.people.whois(line.kept.person)?.who === 'person' &&
+                    (this.people.whois(line.kept.person) as { _id: Id })._id === who._id)
+            )
+                continue;
+            await this.setSpeaker(item.transcript, item.line, { who: 'person', person: who._id }, by);
+            changed++;
+        }
+        this.logger.info({ person: who._id, lines: changed, by }, 'Lines were given to a person.');
+        return changed;
     }
 
     /** The transcript a line said now goes to: the meeting going on, or the day's (made when there is none and `create`). */

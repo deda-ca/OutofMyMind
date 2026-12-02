@@ -107,6 +107,54 @@ export type TranscriptUpdate = z.infer<typeof TranscriptUpdateSchema>;
 export const LineSpeakerUpdateSchema = z.object({ who: z.enum(['owner', 'person', 'other']), person: IdSchema.nullable().default(null) });
 export type LineSpeakerUpdate = z.infer<typeof LineSpeakerUpdateSchema>;
 
+/** Giving lines to a person (Find matches): which, by transcript and line number. */
+export const AssignLinesSchema = z.object({
+    lines: z
+        .array(z.object({ transcript: IdSchema, line: z.number().int().positive() }))
+        .min(1)
+        .max(500)
+});
+export type AssignLines = z.infer<typeof AssignLinesSchema>;
+
+/** How far back Find matches looks, in days. */
+export const MatchesQuerySchema = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
+
+/** A line that may be a person's (Find matches): where it is, what was said, and how close the voice is. */
+export interface MatchLine {
+    transcript: number;
+    /** The transcript's day, and title (a meeting's). */
+    date: string;
+    title: string | null;
+    line: number;
+    at: Date;
+    text: string;
+    recording: number;
+    score: number;
+}
+
+/** The lines that may be a person's, by whom they are now: a voice put to nobody, or another person. */
+export interface MatchGroup {
+    from: { who: 'person' | 'other'; person: number | null; name: string | null; named: boolean };
+    /** The matching lines, best first. */
+    lines: MatchLine[];
+    /** How many of their lines (with a recording) were looked at. */
+    total: number;
+    /** Most of their lines match: they may be the same person (merge them). */
+    sameVoice: boolean;
+}
+
+/** Find matches: the person, the threshold, and the lines found, grouped. */
+export interface PersonMatches {
+    person: number;
+    name: string;
+    threshold: number;
+    days: number;
+    groups: MatchGroup[];
+    /** Lines looked at, and whether there were more than are looked at in one go. */
+    looked: number;
+    more: boolean;
+}
+
 /** Going off the record, or back on. */
 export const RecordUpdateSchema = z.object({ on: z.boolean() });
 

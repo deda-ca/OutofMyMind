@@ -1792,3 +1792,38 @@ export interface LineSpeakerUpdate {
     who: 'owner' | 'person' | 'other';
     person?: Id | null;
 }
+
+/** A line that may be a person's (Find matches): where it is, what was said, and how close the voice is. */
+export interface MatchLine {
+    transcript: Id;
+    date: string;
+    title: string | null;
+    line: number;
+    at: string;
+    text: string;
+    recording: Id;
+    score: number;
+}
+
+/** The lines that may be a person's, by whom they are now: a voice put to nobody, or another person. */
+export interface MatchGroup {
+    from: { who: 'person' | 'other'; person: Id | null; name: string | null; named: boolean };
+    /** Best first. */
+    lines: MatchLine[];
+    /** How many of their lines were looked at. */
+    total: number;
+    /** Most of their lines match: likely the same person (merge them). */
+    sameVoice: boolean;
+}
+
+/** Find matches for a person: the lines found, grouped. */
+export interface PersonMatches {
+    person: Id;
+    name: string;
+    threshold: number;
+    days: number;
+    groups: MatchGroup[];
+    looked: number;
+    /** There were more lines than are looked at in one go. */
+    more: boolean;
+}
