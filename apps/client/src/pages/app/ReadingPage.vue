@@ -96,10 +96,13 @@ function doneEditing(): void {
 }
 
 /**
- * Pasting into the box: the text is saved, shown, and read from the top at once. Typing stays in the box. The paste is
- * the click or key that lets sound start, so the player is unlocked now, before the text is saved.
+ * Pasting into the box as the whole text (an empty box, or all of it selected): the text is saved, shown, and read from
+ * the top at once. Pasted among other text, it is an edit: the box stays. The paste is the click or key that lets sound
+ * start, so the player is unlocked now, before the text is saved.
  */
-async function onPaste(): Promise<void> {
+async function onPaste(event: ClipboardEvent): Promise<void> {
+    const box = event.target as HTMLTextAreaElement;
+    if (box.selectionStart !== 0 || box.selectionEnd !== box.value.length) return;
     reader.unlock();
     // The paste lands (and `input` saves it) after this event.
     await new Promise((resolve) => setTimeout(resolve));
