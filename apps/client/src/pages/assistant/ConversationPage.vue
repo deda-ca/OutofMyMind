@@ -540,7 +540,7 @@ function onKeydown(event: KeyboardEvent): void {
                         <AttachmentChip :name="file.name" :size="file.size" :kind="file.attachment?.kind" :pages="file.attachment?.pages" removable @remove="files.remove(file.key)" />
                     </li>
                 </ul>
-                <div class="d-flex gap-2">
+                <div class="d-flex align-items-end gap-2">
                     <div class="form-control composer-box flex-grow-1 min-w-0" :class="{ 'is-listening': listening }">
                         <textarea
                             id="composer"
@@ -566,7 +566,15 @@ function onKeydown(event: KeyboardEvent): void {
                             >
                                 <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
                             </button>
-                            <span class="flex-grow-1"></span>
+                            <!-- What hands-free hears, from the left of the space beside the paperclip, in a fixed share of its width. -->
+                            <div class="flex-grow-1 min-w-0 d-flex justify-content-start ps-3">
+                                <span v-if="handsFreeHint" class="form-text text-xs my-0 d-flex align-items-center hands-free-hint" role="status" aria-live="polite"
+                                    ><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i
+                                    ><span ref="hintBox" class="hands-free-hint-text" :class="{ overflows: hintOverflows }"
+                                        ><span>{{ handsFreeHint }}</span></span
+                                    ></span
+                                >
+                            </div>
                             <MicrophoneButton
                                 v-if="canListen || listening"
                                 :listening="listening"
@@ -590,16 +598,19 @@ function onKeydown(event: KeyboardEvent): void {
                         </div>
                     </div>
                     <input ref="filePicker" type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" @change="onPicked" />
+                    <!-- Beside the box, as Send was: Stop while a reply is written or read, otherwise the hands-free switch. Round. Enter sends, so there is no Send. -->
                     <button
                         v-if="state.sending || reading"
                         type="button"
-                        class="btn-outline theme-danger composer-stop"
+                        class="btn-outline theme-danger composer-round"
                         :disabled="state.sending && (!state.conversation || state.stopping)"
                         :title="t('assistant.conversation.stopTitle')"
+                        :aria-label="t('assistant.conversation.stop')"
                         @click="stopAll"
                     >
-                        <i class="fa-solid fa-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.stop') }}
+                        <i class="fa-solid fa-stop" aria-hidden="true"></i>
                     </button>
+                    <HandsFreeButton v-else-if="canListen || handsFree.status.value !== 'off'" round class="composer-round" />
                 </div>
                 <div v-if="dragging" class="drop-hint rounded-2 d-flex align-items-center justify-content-center fg-emphasis-primary" aria-hidden="true">
                     <i class="fa-solid fa-file-circle-plus me-2"></i>{{ t('assistant.attachment.dropHere') }}
@@ -633,12 +644,7 @@ function onKeydown(event: KeyboardEvent): void {
                     @effort="store.chooseEffort"
                     @temperature="store.chooseTemperature"
                 />
-                <span v-if="handsFreeHint" class="form-text text-xs my-0 d-flex align-items-center hands-free-hint" role="status" aria-live="polite"
-                    ><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i
-                    ><span ref="hintBox" class="hands-free-hint-text" :class="{ overflows: hintOverflows }"
-                        ><span>{{ handsFreeHint }}</span></span
-                    ></span
-                >
+                <span v-if="handsFreeHint" class="flex-grow-1"></span>
                 <span v-else class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
                 <button
@@ -652,7 +658,6 @@ function onKeydown(event: KeyboardEvent): void {
                 >
                     <i class="fa-solid" :class="state.speak ? 'fa-volume-high' : 'fa-volume-xmark fg-2'" aria-hidden="true"></i>
                 </button>
-                <HandsFreeButton v-if="canListen || handsFree.status.value !== 'off'" />
                 <ListenButton v-if="showSttPicker" :disabled="listening" />
                 <VoiceButton v-if="showVoiceButton" id-prefix="conversation" />
                 <ContextMeter v-if="context && state.conversation" :use="context" :conversation-id="state.conversation._id" />
@@ -706,10 +711,11 @@ function onKeydown(event: KeyboardEvent): void {
     padding: 0.125rem 0.375rem 0.25rem;
 }
 
-/* What hands-free hears: one line in the room the row leaves it (never a line of its own), the newest words at the end; as more is said the older words slide out on the left, fading. */
+/* What hands-free hears: one line, left-aligned in the box's tool row at 60% of its width, the newest words at the end; as more is said the older words slide out on the left, fading. */
 .hands-free-hint {
-    flex: 1 1 0;
-    min-width: 8rem;
+    flex: none;
+    width: 60%;
+    min-width: 0;
 }
 
 .hands-free-hint > i {
@@ -729,16 +735,26 @@ function onKeydown(event: KeyboardEvent): void {
     mask-image: linear-gradient(to right, transparent, black 1.5rem);
 }
 
-/* Short text starts at the left as before; only text wider than the room is pinned to its end. */
+/* Short text starts at the left, like normal text; only text wider than the room is pinned to its end. */
 .hands-free-hint-text > span {
     flex: none;
     margin-right: auto;
 }
 
-/* Stop (while a reply is written or read) is as high as the box, beside it. Enter sends, so there is no Send button. */
-.composer-stop {
+/* The round button beside the box (Stop, or the hands-free switch), centred beside the box. */
+.composer-round {
     flex: none;
-    white-space: nowrap;
+    align-self: center;
+    width: 4.5rem;
+    height: 4.5rem;
+    /* Room at the sides for the glow and the expanding ring. None above or below: that would make the row taller than the box, and the glow can spill over the page's padding. */
+    margin: 0 0.75rem;
+    padding: 0;
+    font-size: 1.9rem;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .drop-zone {

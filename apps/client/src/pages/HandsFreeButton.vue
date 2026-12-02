@@ -4,6 +4,11 @@ import { t } from '../i18n/index.ts';
 import { setHandsFree, useHandsFree } from '../hands-free.ts';
 import { useScribe } from '../scribe.ts';
 
+defineProps<{
+    /** A circle with a border, for beside the message box; otherwise a small icon button. */
+    round?: boolean;
+}>();
+
 /**
  * The hands-free switch (docs/hands-free.md), in the bubble's panel and by Conversations' speaker button: one session for
  * the app, so both show, and change, the same. On, an ear in the primary colour, which pulses while someone talks, with a
@@ -43,8 +48,8 @@ function toggle(): void {
 <template>
     <button
         type="button"
-        class="btn-text btn-icon btn-sm hands-free-button"
-        :class="{ 'is-on': on, 'is-hearing': handsFree.speech.value, 'is-waiting': status === 'waiting' || status === 'paused' }"
+        class="hands-free-button"
+        :class="[round ? ['is-round', on ? '' : 'btn-outline theme-secondary'] : 'btn-text btn-icon btn-sm', { 'is-on': on, 'is-hearing': handsFree.speech.value, 'is-waiting': status === 'waiting' || status === 'paused' }]"
         :aria-pressed="on"
         :title="title"
         :aria-label="title"
@@ -97,6 +102,63 @@ function toggle(): void {
     animation: hands-free-hear 0.9s ease-in-out infinite;
 }
 
+/* The round one beside the message box: off, an outlined circle; on, a full-colour disc (like the bubble) with a ring that keeps expanding from it, faster while someone is talking. */
+.hands-free-button.is-round {
+    --pulse: var(--bs-primary-bg);
+    --halo: 0 0 0 1px color-mix(in srgb, var(--pulse) 40%, transparent), 0 0 8px 1px rgb(0 0 0 / 0.3), 0 0 16px 3px color-mix(in srgb, var(--pulse) 40%, transparent);
+}
+
+.hands-free-button.is-round.is-on {
+    border: 0;
+    background: var(--bs-primary-bg);
+    color: var(--bs-primary-contrast);
+    box-shadow: var(--halo);
+    animation: hands-free-ring 2.2s ease-out infinite;
+}
+
+.hands-free-button.is-round.is-on.is-waiting {
+    --pulse: var(--bs-warning-bg);
+    background: var(--bs-warning-bg);
+    color: var(--bs-warning-contrast);
+}
+
+.hands-free-button.is-round.is-on.is-hearing {
+    animation-duration: 0.9s;
+}
+
+.hands-free-button.is-round .record-dot {
+    top: 0.6rem;
+    right: 0.6rem;
+    width: 0.7rem;
+    height: 0.7rem;
+    background: var(--bs-primary-contrast);
+}
+
+.hands-free-button.is-round .record-dot.is-meeting {
+    width: 0.85rem;
+    height: 0.85rem;
+    background: var(--bs-danger-bg);
+    box-shadow: 0 0 0 2px var(--bs-primary-contrast);
+}
+
+.hands-free-button.is-round .record-dot.is-off {
+    background: var(--bs-warning-bg);
+    box-shadow: 0 0 0 2px var(--bs-primary-contrast);
+}
+
+@keyframes hands-free-ring {
+    0% {
+        box-shadow:
+            var(--halo),
+            0 0 0 0 color-mix(in srgb, var(--pulse) 55%, transparent);
+    }
+    100% {
+        box-shadow:
+            var(--halo),
+            0 0 0 0.9rem color-mix(in srgb, var(--pulse) 0%, transparent);
+    }
+}
+
 @keyframes hands-free-hear {
     50% {
         transform: scale(1.25);
@@ -104,6 +166,7 @@ function toggle(): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .hands-free-button,
     .hands-free-button i {
         animation: none !important;
     }
