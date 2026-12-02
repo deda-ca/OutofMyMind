@@ -107,10 +107,10 @@ export function useHandsFree(): HandsFree {
         ([writing, now]) => session.setActivity(writing, now),
         { immediate: true }
     );
-    // Each sentence said, so the server knows its echo.
+    // Each sentence said, so the server knows its echo; a message's (a reply, Jarvis's own words) is a line of the transcript too.
     watch(
         () => reader.queued.value,
-        (queued) => queued && session.saying(queued.text)
+        (queued) => queued && session.saying(queued.text, String(queued.key).startsWith('message:'))
     );
     // A dictation takes the microphone; hands-free waits until it gives it back.
     watch(

@@ -11,6 +11,8 @@ export type ScreenEvent =
     | { type: 'skill' }
     | { type: 'memory' }
     | { type: 'person' }
+    /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
+    | { type: 'transcript'; transcript: number | null; item: unknown }
     | { type: 'away'; notifications: unknown[] };
 
 /** Sends one event to one screen. */

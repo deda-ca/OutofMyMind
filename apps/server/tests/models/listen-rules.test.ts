@@ -315,3 +315,32 @@ describe('other people', () => {
         ]);
     });
 });
+
+describe('off the record (docs/scribe.md)', () => {
+    const owner = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false } as const;
+    const zoe = { who: 'person', person: { _id: 7, name: 'Zoe', granted: true, ignored: false }, owner: 0.2, match: 0.7, jarvis: 0.1, short: false } as const;
+
+    it('the owner, with or without the name, in a conversation or not: a command, said back "Okay."', () => {
+        const rules = make();
+        expect(rules.phrase(1, 'Off the record.', 0, owner)).toEqual({
+            use: 'command',
+            actions: [
+                { type: 'record', on: false },
+                { type: 'say', what: 'okay' }
+            ]
+        });
+        expect(rules.phrase(2, 'Jarvis, back on the record.', 1000, owner)).toEqual({
+            use: 'command',
+            actions: [
+                { type: 'record', on: true },
+                { type: 'say', what: 'okay' }
+            ]
+        });
+        expect(rules.snapshot().state).toBe('idle');
+    });
+
+    it('nobody else turns it off, even let in', () => {
+        const rules = make();
+        expect(rules.phrase(1, 'Off the record.', 0, zoe).actions).not.toContainEqual({ type: 'record', on: false });
+    });
+});

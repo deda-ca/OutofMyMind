@@ -1,0 +1,186 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { JsonDB } from '../../src/db/index.ts';
+import { TranscriptModel, localDay, type TranscriptPeople } from '../../src/models/transcript.ts';
+import { createLogger } from '../../src/utility/index.ts';
+import type { Id, SpeakerTag, TranscriptItem } from '../../src/types/index.ts';
+
+// Transcripts (docs/scribe.md): lines of the day's transcript, off and on the record, names as they are now, a line's
+// speaker changed and undone, search and read, and a file's damaged line skipped.
+
+let dir: string;
+let db: JsonDB;
+let clock: Date;
+let told: { transcript: Id | null; item: TranscriptItem | null }[];
+/** The people: Zoe (7), Speaker 2 (8) merged into Zoe, Speaker 3 (9) merged into the owner, the TV (10) ignored. */
+const people: TranscriptPeople = {
+    whois: (id) => {
+        if (id === 7 || id === 8) return { who: 'person', _id: 7, name: 'Zoe', ignored: false };
+        if (id === 9) return { who: 'owner' };
+        if (id === 10) return { who: 'person', _id: 10, name: 'TV', ignored: true };
+        return null;
+    }
+};
+
+const owner: SpeakerTag = { who: 'owner', person: null, owner: 0.7, match: null, jarvis: 0.1, short: false };
+const person = (id: number, name: string): SpeakerTag => ({ who: 'person', person: { _id: id, name, granted: false, ignored: false }, owner: 0.1, match: 0.8, jarvis: 0.1, short: false });
+const other: SpeakerTag = { who: 'other', person: null, owner: 0.2, match: 0.38, jarvis: 0.1, short: false };
+
+function model(): TranscriptModel {
+    return new TranscriptModel({ logger: createLogger({ console: false }), db, people, now: () => clock, onChange: (transcript, item) => told.push({ transcript, item }) });
+}
+
+beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-transcript-'));
+    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    await db.connect();
+    clock = new Date(2026, 11, 1, 10, 0);
+    told = [];
+});
+
+afterEach(async () => {
+    await db.disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('a day’s transcript', () => {
+    it('every phrase is a line, in order, with who said it; Jarvis’s replies too, once; its own voice heard back is not', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Jarvis, what time is it?', tag: owner, recording: 1, use: 'request' });
+        await transcripts.said('It is ten o’clock.');
+        await transcripts.said('It is ten o’clock.');
+        await transcripts.heard({ at: clock, text: 'Thanks.', tag: person(8, 'Speaker 2'), recording: 2, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'Who knows.', tag: other, recording: null, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'It is ten.', tag: { ...owner, who: 'jarvis' }, recording: 3, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'Hm.', tag: null, recording: 4, use: 'context' });
+
+        const today = (await transcripts.byDay())!;
+        expect(today).toMatchObject({ kind: 'day', date: '2026-12-01', lines: 5, people: [8], names: ['Zoe'] });
+        const view = await transcripts.get(today._id);
+        expect(view.items.map((item) => (item.type === 'line' ? [item.line, item.speaker.who, item.speaker.name, item.speaker.sure, item.text] : item.mark))).toEqual([
+            [1, 'owner', null, true, 'Jarvis, what time is it?'],
+            [2, 'jarvis', null, true, 'It is ten o’clock.'],
+            // Speaker 2 was merged into Zoe: shown as Zoe.
+            [3, 'person', 'Zoe', true, 'Thanks.'],
+            [4, 'other', null, false, 'Who knows.'],
+            // Not told apart: the owner's, a guess.
+            [5, 'owner', null, false, 'Hm.']
+        ]);
+        // Each line was told to the screens as it was added.
+        expect(told.filter((item) => item.item !== null)).toHaveLength(5);
+    });
+
+    it('a new day starts a new transcript', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Today.', tag: owner, recording: null, use: 'context' });
+        clock = new Date(2026, 11, 2, 0, 5);
+        await transcripts.heard({ at: clock, text: 'Tomorrow.', tag: owner, recording: null, use: 'context' });
+        const { transcripts: list } = await transcripts.list();
+        expect(list.map((item) => [item.date, item.lines])).toEqual([
+            ['2026-12-02', 1],
+            ['2026-12-01', 1]
+        ]);
+        expect(localDay(clock)).toBe('2026-12-02');
+    });
+
+    it('off the record: nothing is written until back on, or the next day; marks show where', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Before.', tag: owner, recording: null, use: 'context' });
+        expect(await transcripts.setRecord(false)).toMatchObject({ on: false, offUntil: new Date(2026, 11, 2) });
+        await transcripts.heard({ at: clock, text: 'Secret.', tag: owner, recording: null, use: 'context' });
+        await transcripts.said('A secret answer.');
+        await transcripts.setRecord(true);
+        await transcripts.heard({ at: clock, text: 'After.', tag: owner, recording: null, use: 'context' });
+        const view = await transcripts.get((await transcripts.byDay())!._id);
+        expect(view.items.map((item) => (item.type === 'line' ? item.text : item.mark))).toEqual(['Before.', 'off', 'on', 'After.']);
+
+        // Forgotten off: the next day is on the record again.
+        await transcripts.setRecord(false);
+        clock = new Date(2026, 11, 2, 0, 1);
+        expect((await transcripts.record()).on).toBe(true);
+        await transcripts.heard({ at: clock, text: 'Next day.', tag: owner, recording: null, use: 'context' });
+        expect((await transcripts.byDay())!.lines).toBe(1);
+    });
+
+    it('a line given to someone else, and given back: names as they are now, the owner when merged into them', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'Hello.', tag: other, recording: null, use: 'context' });
+        const id = (await transcripts.byDay())!._id;
+        expect(await transcripts.setSpeaker(id, 1, { who: 'person', person: 7 }, 'user')).toMatchObject({ speaker: { who: 'person', name: 'Zoe', sure: true }, changed: true });
+        expect((await transcripts.byDay())!.people).toEqual([7]);
+        expect(await transcripts.setSpeaker(id, 1, { who: 'person', person: 9 }, 'user')).toMatchObject({ speaker: { who: 'owner' } });
+        expect(await transcripts.setSpeaker(id, 1, { who: 'other', person: null }, 'user')).toMatchObject({ speaker: { who: 'other', sure: false } });
+        await expect(transcripts.setSpeaker(id, 2, { who: 'owner', person: null }, 'user')).rejects.toMatchObject({ key: 'api.transcript.lineNotFound' });
+        await expect(transcripts.setSpeaker(id, 1, { who: 'person', person: 99 }, 'user')).rejects.toMatchObject({ key: 'api.person.notFound' });
+        await expect(transcripts.get(12345)).rejects.toMatchObject({ key: 'api.transcript.notFound' });
+    });
+
+    it('renamed, deleted and restored, each kept in its history; an ignored voice is left out of the names', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'News at ten.', tag: person(10, 'TV'), recording: null, use: 'context' });
+        const id = (await transcripts.byDay())!._id;
+        expect((await transcripts.byDay())!.names).toEqual([]);
+        await transcripts.update(id, { title: 'Monday' }, 'user');
+        await transcripts.update(id, { deleted: true }, 'user');
+        expect(await transcripts.byDay()).toBe(null);
+        const restored = await transcripts.update(id, { deleted: false }, 'user');
+        expect(restored.history.map((entry) => entry.action)).toEqual(['created', 'renamed', 'deleted', 'restored']);
+        expect(restored.title).toBe('Monday');
+    });
+});
+
+describe('search and read', () => {
+    it('finds lines with all the words, with the lines around them; by person; reads between times', async () => {
+        const transcripts = model();
+        const say = async (minute: number, text: string, tag: SpeakerTag) => {
+            clock = new Date(2026, 11, 1, 10, minute);
+            await transcripts.heard({ at: clock, text, tag, recording: null, use: 'context' });
+        };
+        await say(0, 'Good morning.', owner);
+        await say(1, 'The deadline is Friday.', person(7, 'Zoe'));
+        await say(2, 'Friday is fine.', owner);
+        await say(3, 'Lunch?', person(7, 'Zoe'));
+        const found = await transcripts.search('friday deadline');
+        expect(found).toHaveLength(1);
+        expect(found[0]!.lines.map((line) => line.text)).toEqual(['Good morning.', 'The deadline is Friday.', 'Friday is fine.']);
+        expect((await transcripts.search('friday', { person: 'owner' }))[0]!.lines.map((line) => line.line)).toEqual([2, 3, 4]);
+        expect(await transcripts.search('friday', { from: '2026-12-02' })).toEqual([]);
+
+        const id = (await transcripts.byDay('2026-12-01'))!._id;
+        const part = await transcripts.read(id, new Date(2026, 11, 1, 10, 1), new Date(2026, 11, 1, 10, 2));
+        expect(part.lines.map((line) => line.text)).toEqual(['The deadline is Friday.', 'Friday is fine.']);
+        expect((await transcripts.list({ q: 'lunch' })).transcripts).toHaveLength(1);
+        expect((await transcripts.list({ q: 'dinner' })).transcripts).toHaveLength(0);
+    });
+
+    it('a damaged line of the file is skipped and left as it is; a restart sets the count from the file', async () => {
+        const transcripts = model();
+        await transcripts.heard({ at: clock, text: 'One.', tag: owner, recording: null, use: 'context' });
+        await transcripts.heard({ at: clock, text: 'Two.', tag: owner, recording: null, use: 'context' });
+        const today = (await transcripts.byDay())!;
+        const file = path.join(dir, 'transcripts', `${today._id}.jsonl`);
+        fs.appendFileSync(file, '{"type":"line","line":3,"half');
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        await db.assistant.transcript.replaceOne({ ...(await db.assistant.transcript.findOne(today._id))!, lines: 7 });
+
+        // A restart: the database opened again.
+        await db.disconnect();
+        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        await db.connect();
+        const again = model();
+        await again.start();
+        expect((await again.byDay())!.lines).toBe(2);
+        expect((await again.get(today._id)).items).toHaveLength(2);
+        expect(fs.readFileSync(file, 'utf8')).toContain('"half');
+        // The next line starts on its own, after the half one.
+        await again.heard({ at: clock, text: 'Three.', tag: owner, recording: null, use: 'context' });
+        expect((await again.get(today._id)).items.map((item) => (item.type === 'line' ? [item.line, item.text] : null))).toEqual([
+            [1, 'One.'],
+            [2, 'Two.'],
+            [3, 'Three.']
+        ]);
+    });
+});

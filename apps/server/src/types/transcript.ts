@@ -1,0 +1,156 @@
+import z from 'zod';
+import { IdSchema, IsoDate } from './common.ts';
+
+// Transcripts (docs/scribe.md): everything hands-free hears, in order, with who said it. One a day; a meeting is one of
+// its own (step 3). The list is in db.json (`TranscriptSchema`); each transcript's lines are a JSON-lines file of rows
+// (`TranscriptRowSchema`), appended and never rewritten: a change is a row that knows what it replaced.
+
+/** The longest title. */
+export const TRANSCRIPT_TITLE_MAX = 120;
+/** The longest line kept (a phrase, or a sentence Jarvis said). */
+export const TRANSCRIPT_TEXT_MAX = 4000;
+
+/** What a transcript is: a day's, or a meeting's. */
+export const TRANSCRIPT_KINDS = ['day', 'meeting'] as const;
+export type TranscriptKind = (typeof TRANSCRIPT_KINDS)[number];
+
+/** What changed about a transcript (its record). */
+export const TRANSCRIPT_ACTIONS = ['created', 'renamed', 'deleted', 'restored'] as const;
+
+/** A transcript, as the list holds it (db.json). Its lines are in its file; the counts here are kept as lines are added. */
+export const TranscriptSchema = z.object({
+    _id: IdSchema,
+    kind: z.enum(TRANSCRIPT_KINDS),
+    /** The local day it started: `2026-12-01`. */
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** A meeting's title; null for a day. */
+    title: z.string().trim().min(1).max(TRANSCRIPT_TITLE_MAX).nullable(),
+    startedAt: IsoDate,
+    /** When its last line was said. */
+    endedAt: IsoDate,
+    /** How many lines it has. */
+    lines: z.number().int().nonnegative(),
+    /** The people heard in it (as they were tagged; shown as whom they are now). */
+    people: z.array(IdSchema),
+    deletedAt: IsoDate.nullable(),
+    history: z.array(z.object({ at: IsoDate, action: z.enum(TRANSCRIPT_ACTIONS), title: z.string().nullable().optional(), by: z.enum(['user', 'jarvis']) }))
+});
+export type Transcript = z.infer<typeof TranscriptSchema>;
+
+/** Who said a line, as kept: the owner, a person (by id), Jarvis, or a voice put to nobody ("not sure"). */
+export const LINE_WHO = ['owner', 'person', 'jarvis', 'other'] as const;
+export const LineSpeakerSchema = z.object({
+    who: z.enum(LINE_WHO),
+    person: IdSchema.nullable(),
+    /** How close the voice was (to the person's clips, or the owner's); null when nothing was matched. */
+    score: z.number().nullable(),
+    /** Not a guess: matched with enough speech (or given by hand). */
+    sure: z.boolean()
+});
+export type LineSpeaker = z.infer<typeof LineSpeakerSchema>;
+
+/** A row of a transcript's file. */
+export const TranscriptRowSchema = z.discriminatedUnion('type', [
+    /** Something said: a phrase heard (its recording, when kept), or a sentence of Jarvis's reply. */
+    z.object({
+        type: z.literal('line'),
+        /** Its number in the transcript, from 1. */
+        line: z.number().int().positive(),
+        at: IsoDate,
+        speaker: LineSpeakerSchema,
+        text: z.string().max(TRANSCRIPT_TEXT_MAX),
+        recording: IdSchema.nullable(),
+        /** What hands-free took it for: a request, a command, words not for Jarvis; `reply` for Jarvis's. */
+        use: z.enum(['request', 'command', 'context', 'reply'])
+    }),
+    /** Off the record from here (`off`), or back on it (`on`). */
+    z.object({ type: z.literal('mark'), at: IsoDate, mark: z.enum(['off', 'on']) }),
+    /** A line's speaker changed (by hand, or by Find matches): what it was, and what it is. */
+    z.object({ type: z.literal('speaker'), at: IsoDate, line: z.number().int().positive(), from: LineSpeakerSchema, to: LineSpeakerSchema, by: z.enum(['user', 'jarvis']) })
+]);
+export type TranscriptRow = z.infer<typeof TranscriptRowSchema>;
+export type TranscriptLineRow = Extract<TranscriptRow, { type: 'line' }>;
+
+/** Whether Jarvis is writing: off the record until a time (the next local midnight), or on (null). Kept in db.json. */
+export const ScribeStateSchema = z.object({ offUntil: IsoDate.nullable() });
+export type ScribeState = z.infer<typeof ScribeStateSchema>;
+
+/** Changing a transcript: its title (a meeting's), or deleting and restoring it. */
+export const TranscriptUpdateSchema = z.object({
+    title: z.string().trim().min(1).max(TRANSCRIPT_TITLE_MAX).optional(),
+    deleted: z.boolean().optional()
+});
+export type TranscriptUpdate = z.infer<typeof TranscriptUpdateSchema>;
+
+/** Giving a line to someone: the owner, a person, or nobody ("not sure"). */
+export const LineSpeakerUpdateSchema = z.object({ who: z.enum(['owner', 'person', 'other']), person: IdSchema.nullable().default(null) });
+export type LineSpeakerUpdate = z.infer<typeof LineSpeakerUpdateSchema>;
+
+/** Going off the record, or back on. */
+export const RecordUpdateSchema = z.object({ on: z.boolean() });
+
+/** Which transcripts the list shows: from and to a day (`2026-12-01`, both included), and words in them. */
+export const TranscriptListQuerySchema = z.object({
+    from: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional(),
+    to: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional(),
+    q: z.string().trim().max(200).optional()
+});
+export type TranscriptListQuery = z.infer<typeof TranscriptListQuerySchema>;
+
+/** Who said a line, as shown: whom they are now (a merge followed), with their name. */
+export interface ShownSpeaker {
+    who: 'owner' | 'person' | 'jarvis' | 'other';
+    /** The person, when it is one (whom they were merged into, if they were). */
+    person: number | null;
+    /** Their name now ("Speaker 3" until named); null for the owner, Jarvis and a voice put to nobody. */
+    name: string | null;
+    /** An ignored voice: greyed. */
+    ignored: boolean;
+    score: number | null;
+    sure: boolean;
+}
+
+/** A line, as the sheet shows it. */
+export interface TranscriptLine {
+    line: number;
+    at: Date;
+    speaker: ShownSpeaker;
+    text: string;
+    recording: number | null;
+    use: TranscriptLineRow['use'];
+    /** Its speaker was changed (by hand): the change can be undone. */
+    changed: boolean;
+}
+
+/** An item of the sheet: a line, or off/back on the record. */
+export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: Date; mark: 'off' | 'on' };
+
+/** A transcript, with the people in it by name (as they are now). */
+export interface TranscriptSummary extends Transcript {
+    names: string[];
+}
+
+/** One transcript, as the sheet shows it. */
+export interface TranscriptView {
+    transcript: TranscriptSummary;
+    items: TranscriptItem[];
+}
+
+/** The list: the transcripts (deleted ones too, newest first), and whether Jarvis is writing now. */
+export interface TranscriptList {
+    transcripts: TranscriptSummary[];
+    record: RecordState;
+}
+
+/** On the record (writing), or off until a time (the next day), and since when. */
+export interface RecordState {
+    on: boolean;
+    /** Off: until when (the next local midnight). */
+    offUntil: Date | null;
+}

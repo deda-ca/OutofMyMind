@@ -29,6 +29,10 @@ export interface PhraseSettings {
     nameOnly: string[];
     /** Follow-ups again. */
     followUps: string[];
+    /** Stop writing the transcript: off the record (docs/scribe.md), until said otherwise or the next day. */
+    offRecord: string[];
+    /** Write it again: back on the record. */
+    onRecord: string[];
     /** A last word that leaves a sentence open: the speaker is still thinking. */
     openEndings: string[];
 }
@@ -69,6 +73,8 @@ export const DEFAULT_PHRASES: PhraseSettings = {
         'wait (until|till) i (say|call) your name'
     ],
     followUps: ['normal mode', 'back to normal', 'follow ups on', '[you can] listen [for follow ups] again', '[turn] follow ups [back] on', 'end wake word [only] [mode]'],
+    offRecord: ["[this is|this is all|we're|we are|let's go|let us go|go] off the record", 'stop (taking|making|writing) notes', "(don't|do not) (write|take) (this|that) down"],
+    onRecord: ["[we're|we are|let's go|let us go|go] [back] on the record", '(take|start taking|resume taking|start making) notes [again]', '(you can|start) (write|writing) [again]'],
     openEndings: [
         'and',
         'or',
@@ -221,6 +227,8 @@ export class ListenPhrases {
     private readonly newConversation: Set<string>;
     private readonly nameOnly: Set<string>;
     private readonly followUps: Set<string>;
+    private readonly offRecord: Set<string>;
+    private readonly onRecord: Set<string>;
     private readonly openEndings: Set<string>;
 
     /** Throws on a malformed phrase: the settings' check (`phraseProblem`) finds them first. */
@@ -238,6 +246,8 @@ export class ListenPhrases {
         this.newConversation = phraseSet(settings.newConversation);
         this.nameOnly = phraseSet(settings.nameOnly);
         this.followUps = phraseSet(settings.followUps);
+        this.offRecord = phraseSet(settings.offRecord);
+        this.onRecord = phraseSet(settings.onRecord);
         this.openEndings = phraseSet(settings.openEndings);
     }
 
@@ -289,6 +299,14 @@ export class ListenPhrases {
         const said = this.core(text).join(' ');
         if (this.nameOnly.has(said)) return 'name-only';
         if (this.followUps.has(said)) return 'follow-ups';
+        return null;
+    }
+
+    /** "Off the record" → `off`; "back on the record" → `on` (docs/scribe.md); anything else null. */
+    record(text: string): 'off' | 'on' | null {
+        const said = this.core(text).join(' ');
+        if (this.offRecord.has(said)) return 'off';
+        if (this.onRecord.has(said)) return 'on';
         return null;
     }
 

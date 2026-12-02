@@ -64,7 +64,11 @@ export class Server {
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
         // Create the database; it is read when the server starts.
-        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), { conversationDir: this.config.conversationDir, readingDir: this.config.readingDir });
+        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), {
+            conversationDir: this.config.conversationDir,
+            readingDir: this.config.readingDir,
+            transcriptDir: this.config.transcriptDir
+        });
         // Create the models; they start with the server.
         this.model = createModels(this.config, this.logger, this.db, version);
         // Create the routes.
@@ -148,6 +152,7 @@ export class Server {
         await this.model.dictation.start();
         await this.model.listen.start();
         await this.model.person.start();
+        await this.model.transcript.start();
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
         await this.model.gateway.start();
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.

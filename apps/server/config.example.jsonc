@@ -407,6 +407,19 @@
                 "[turn] follow ups [back] on",
                 "end wake word [only] [mode]"
             ],
+            // Stop writing the transcript (docs/scribe.md): off the record until said otherwise, or the next day.
+            // Applied on save.
+            "offRecord": [
+                "[this is|this is all|we're|we are|let's go|let us go|go] off the record",
+                "stop (taking|making|writing) notes",
+                "(don't|do not) (write|take) (this|that) down"
+            ],
+            // Write the transcript again: back on the record. Applied on save.
+            "onRecord": [
+                "[we're|we are|let's go|let us go|go] [back] on the record",
+                "(take|start taking|resume taking|start making) notes [again]",
+                "(you can|start) (write|writing) [again]"
+            ],
             // Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.
             "openEndings": [
                 "and",

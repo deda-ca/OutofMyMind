@@ -1,5 +1,5 @@
 import { computed, reactive, watch } from 'vue';
-import type { Notification } from '@jarvis/api';
+import type { Notification, TranscriptItem } from '@jarvis/api';
 
 import { api } from './api/index.ts';
 import { Beeper } from './beeper.ts';
@@ -35,6 +35,18 @@ export const sound = beeper.state;
 
 type Listener = () => void;
 const listeners = { notification: new Set<Listener>(), schedule: new Set<Listener>(), todo: new Set<Listener>(), skill: new Set<Listener>(), memory: new Set<Listener>(), person: new Set<Listener>() };
+
+type TranscriptListener = (transcript: number | null, item: TranscriptItem | null) => void;
+const transcriptListeners = new Set<TranscriptListener>();
+
+/**
+ * Calls `listener` when a transcript changes: a line or a mark added (`item`), or something else (null: reload);
+ * `transcript` null: the list, or the record (docs/scribe.md). Returns how to stop.
+ */
+export function onTranscriptEvent(listener: TranscriptListener): () => void {
+    transcriptListeners.add(listener);
+    return () => transcriptListeners.delete(listener);
+}
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
 export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person', listener: Listener): () => void {
@@ -301,6 +313,9 @@ export function startAlerts(): void {
                         },
                         person: () => {
                             for (const listener of listeners.person) listener();
+                        },
+                        transcript: (transcript, item) => {
+                            for (const listener of transcriptListeners) listener(transcript, item);
                         },
                         away: (notifications) => (alerts.away = notifications)
                     },

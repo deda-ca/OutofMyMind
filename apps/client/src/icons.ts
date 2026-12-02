@@ -9,6 +9,7 @@ export const ICONS = {
     engine: 'fa-solid fa-brain',
     voice: 'fa-solid fa-microphone-lines',
     reading: 'fa-solid fa-book-open-reader',
+    transcript: 'fa-solid fa-file-lines',
     notification: 'fa-solid fa-bell',
     schedule: 'fa-solid fa-clock',
     todo: 'fa-solid fa-list-check',

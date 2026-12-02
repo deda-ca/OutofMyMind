@@ -51,7 +51,7 @@ class Socket extends EventEmitter {
 }
 
 /** A model whose engine hears `words`, one entry per phrase, in order. */
-function setup(words: string[], settings: Partial<ListenSettings> = {}, model: string | null = 'audio/nemotron', people?: ListenContext['people']) {
+function setup(words: string[], settings: Partial<ListenSettings> = {}, model: string | null = 'audio/nemotron', people?: ListenContext['people'], scribe?: ListenContext['scribe']) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-listen-'));
     dirs.push(dir);
     const heard = [...words];
@@ -83,7 +83,8 @@ function setup(words: string[], settings: Partial<ListenSettings> = {}, model: s
             }
         },
         vad: async () => ({ score: async (frame: Int16Array) => (Math.abs(frame[0] ?? 0) > 1000 ? 0.95 : 0.02) }),
-        ...(people ? { people } : {})
+        ...(people ? { people } : {}),
+        ...(scribe ? { scribe } : {})
     };
     const listen = new ListenModel(ctx);
     const socket = new Socket();
@@ -222,5 +223,47 @@ describe('hands-free', () => {
         socket.audio(1000, true);
         socket.text({ type: 'stop' });
         expect(socket.readyState).toBe(3);
+    });
+});
+
+describe('the transcript (docs/scribe.md)', () => {
+    it('every phrase heard goes to it, with who said it; a reply’s sentences too, not a text read aloud; off the record by voice', async () => {
+        const lines: { text: string; use: string; recording: number | null }[] = [];
+        const said: string[] = [];
+        const records: boolean[] = [];
+        let on = true;
+        const scribe: NonNullable<ListenContext['scribe']> = {
+            heard: async (entry) => void lines.push({ text: entry.text, use: entry.use, recording: entry.recording }),
+            said: async (text) => void said.push(text),
+            setRecord: async (value) => {
+                records.push(value);
+                on = value;
+            },
+            isOn: async () => on
+        };
+        const { socket, dir } = setup(['Pass the salt.', 'Off the record.', 'A secret.'], {}, 'audio/nemotron', undefined, scribe);
+        await socket.next('ready');
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        await socket.next('heard');
+        socket.text({ type: 'saying', text: 'Here is the salt.', reply: true });
+        socket.text({ type: 'saying', text: 'Chapter one.' });
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        await socket.next('heard', 2);
+        await socket.next('say');
+        expect(lines).toEqual([
+            { text: 'Pass the salt.', use: 'context', recording: expect.any(Number) },
+            { text: 'Off the record.', use: 'command', recording: expect.any(Number) }
+        ]);
+        expect(said).toEqual(['Here is the salt.']);
+        expect(records).toEqual([false]);
+        // Off the record: heard (and acted on), but not kept.
+        const before = fs.readdirSync(dir).length;
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('heard', 3)).toMatchObject({ text: 'A secret.', recording: null });
+        expect(fs.readdirSync(dir)).toHaveLength(before);
+        socket.close();
     });
 });

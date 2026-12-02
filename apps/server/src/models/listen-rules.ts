@@ -35,7 +35,9 @@ export type ListenAction =
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying (or writing: `stop`). */
-    | { type: 'playback'; action: PlaybackAction };
+    | { type: 'playback'; action: PlaybackAction }
+    /** Off the record (false), or back on (true): the transcript (docs/scribe.md). */
+    | { type: 'record'; on: boolean };
 
 /** The turn being said: phrases for Jarvis, waiting to see if more follows. */
 interface Turn {
@@ -251,6 +253,9 @@ export class ListenRules {
             }
             return { use: 'context', actions: goOn };
         }
+        // Off the record, back on: the owner's, with or without the name, whatever Jarvis is doing.
+        const record = this.phrases().record(words);
+        if (record && (speaker.who === 'owner' || speaker.who === 'unknown')) return { use: 'command', actions: [...goOn, { type: 'record', on: record === 'on' }, { type: 'say', what: 'okay' }] };
         /** What the phrase stops first, when it is for Jarvis: what it is saying, or writing. */
         let first: ListenAction[] = [];
         if (this.playback === 'playing' || interrupted !== 'none') {

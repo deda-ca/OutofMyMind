@@ -56,6 +56,14 @@ import {
     type NamePhrases,
     type MergeTarget,
     type PersonUpdate,
+    type LineSpeakerUpdate,
+    type RecordState,
+    type TranscriptItem,
+    type TranscriptLine,
+    type TranscriptList,
+    type TranscriptListQuery,
+    type TranscriptUpdate,
+    type TranscriptView,
     type TrainClip,
     type TrainResult,
     type MemoryUpdate,
@@ -306,6 +314,7 @@ export default class ApiClient {
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
+                else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
@@ -463,6 +472,22 @@ export default class ApiClient {
     };
 
     /** What Jarvis is told to remember, with every change kept (docs/memory.md). */
+    /** Transcripts (docs/scribe.md): what was said near Jarvis, a day at a time, with who said it. */
+    transcript = {
+        /** The transcripts, newest first (deleted ones too), and whether Jarvis is writing now. */
+        list: (query: TranscriptListQuery = {}): Promise<TranscriptList> => this.fetch<TranscriptList>('GET', '/assistant/transcript', undefined, { query: definedOnly(query) }),
+        /** One transcript: its lines and marks. `404 api.transcript.notFound`. */
+        get: (id: Id): Promise<TranscriptView> => this.fetch<TranscriptView>('GET', `/assistant/transcript/${id}`),
+        /** Renames, deletes or restores a transcript. `404 api.transcript.notFound`. */
+        update: (id: Id, input: TranscriptUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/transcript/${id}`, input),
+        /** Who said a line (undone by giving it back). `404 api.transcript.lineNotFound`, `404 api.person.notFound`. */
+        setSpeaker: (id: Id, line: number, input: LineSpeakerUpdate): Promise<SuccessResponse & { line: TranscriptLine }> => this.fetch('PUT', `/assistant/transcript/${id}/line/${line}`, input),
+        /** Whether Jarvis is writing (on the record), or off until when. */
+        recordState: (): Promise<RecordState> => this.fetch<RecordState>('GET', '/assistant/transcript/record'),
+        /** Off the record (until the next day), or back on. */
+        record: (on: boolean): Promise<RecordState> => this.fetch<RecordState>('PUT', '/assistant/transcript/record', { on })
+    };
+
     memory = {
         /** The memories (newest change first), the deleted ones, and how full the prompt's block is. */
         list: (): Promise<MemoryListView> => this.fetch<MemoryListView>('GET', '/assistant/memory'),

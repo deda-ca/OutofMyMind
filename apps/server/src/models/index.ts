@@ -27,6 +27,7 @@ import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
 import { EventModel } from './event.ts';
 import { TodoModel } from './todo.ts';
+import { TranscriptModel } from './transcript.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
@@ -59,6 +60,7 @@ export * from './notification.ts';
 export * from './schedule.ts';
 export * from './event.ts';
 export * from './todo.ts';
+export * from './transcript.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -109,6 +111,8 @@ export interface Model {
     event: EventModel;
     /** To-do lists and the master to-do (docs/todos.md). */
     todo: TodoModel;
+    /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
+    transcript: TranscriptModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -167,6 +171,13 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             merge: (id, into, by) => person.merge(id, into, by),
             dismiss: () => listen.dismiss()
         }),
+        // The Transcript tools (docs/scribe.md): searching and reading what was said, and the people by name.
+        transcript: () => ({
+            search: (query, options) => transcript.search(query, options),
+            read: (id, from, to) => transcript.read(id, from, to),
+            byDay: (day) => transcript.byDay(day),
+            named: (name) => person.named(name)
+        }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -202,7 +213,24 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // A change, on the screen or by voice, is told to the open screens, which reload.
         onChange: () => event.publish({ type: 'person' })
     });
-    const listen = new ListenModel({ logger: log('Listen'), dir: config.dictationDir, engines: engine, voice, settings: config.listen, file: config.file, people: person });
+    // Jarvis as a scribe: every phrase heard and every sentence of a reply, a day's transcript at a time, names as they are now.
+    // A line is told to the open screens as it is added.
+    const transcript = new TranscriptModel({
+        logger: log('Transcript'),
+        db,
+        people: person,
+        onChange: (id, item) => event.publish({ type: 'transcript', transcript: id, item })
+    });
+    const listen = new ListenModel({
+        logger: log('Listen'),
+        dir: config.dictationDir,
+        engines: engine,
+        voice,
+        settings: config.listen,
+        file: config.file,
+        people: person,
+        scribe: transcript
+    });
     const backup = new BackupModel({
         config: config.backup,
         dataDir: config.dataDir,
@@ -260,6 +288,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         notification,
         schedule,
         event,
-        todo
+        todo,
+        transcript
     };
 }

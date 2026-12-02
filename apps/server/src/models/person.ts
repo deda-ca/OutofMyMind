@@ -116,7 +116,7 @@ export class PersonModel {
     /** The phrases heard lately, oldest first. */
     private recent: Heard[] = [];
     /** Each person's merge and whether they are deleted, kept in step with db.json, to know whose clips count for whom. */
-    private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean }>();
+    private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean; name: string; ignored: boolean }>();
     /** The voiceprint of the last phrase identified, kept beside its recording once it is kept (for Find matches). */
     private lastPrint: { recording: Id; print: Float32Array } | null = null;
 
@@ -295,6 +295,7 @@ export class PersonModel {
             person.history.push({ at: now, action: input.grant === null ? 'revoked' : 'granted', name: person.name, grant: input.grant, by });
         }
         await this.db.ai.person.replaceOne(person);
+        await this.refresh();
         this.onChange();
         return person;
     }
@@ -532,9 +533,29 @@ export class PersonModel {
         return at === 'owner' ? 'owner' : null;
     }
 
-    /** People's merges and deletions, read again from db.json after a change. */
+    /**
+     * Who a person is now, for what they said (a transcript's lines, docs/scribe.md): the owner, when merged into them; or
+     * the person they are (whom they were merged into), by name, and whether ignored. A person deleted is still named.
+     * Null when there is no such person.
+     */
+    public whois(id: Id): { who: 'owner' } | { who: 'person'; _id: Id; name: string; ignored: boolean } | null {
+        const own = this.state.get(id);
+        if (!own) return null;
+        const root = this.root(id);
+        if (root === 'owner') return { who: 'owner' };
+        const at = root === null ? id : root;
+        const person = this.state.get(at) ?? own;
+        return { who: 'person', _id: at, name: person.name, ignored: person.ignored };
+    }
+
+    /** People's merges, deletions, names and ignoring, read again from db.json after a change. */
     private async refresh(): Promise<void> {
-        this.state = new Map((await this.db.ai.person.findAll()).map((person) => [person._id, { mergedInto: person.mergedInto, deleted: person.deletedAt !== null }]));
+        this.state = new Map(
+            (await this.db.ai.person.findAll()).map((person) => [
+                person._id,
+                { mergedInto: person.mergedInto, deleted: person.deletedAt !== null, name: person.name, ignored: person.ignoredAt !== null }
+            ])
+        );
     }
 
     /** The libraries of a voice: its own clips, and those of each person merged into it (each kept apart: a voice of its own). */

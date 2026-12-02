@@ -38,6 +38,15 @@ function voiceOf(speaker: SpeakerTag): MessageVoice | null {
     return { who: speaker.who, name: speaker.person?.name ?? null, score, short: speaker.short };
 }
 
+/** The transcript (docs/scribe.md): every phrase heard, every sentence of a reply, and off or on the record. */
+export interface ListenScribe {
+    heard(entry: { at: Date; text: string; tag: SpeakerTag | null; recording: Id | null; use: 'request' | 'command' | 'context' }): Promise<void>;
+    said(text: string): Promise<void>;
+    setRecord(on: boolean): Promise<unknown>;
+    /** On the record: off, nothing heard is kept, learned from, or made a speaker. */
+    isOn(): Promise<boolean>;
+}
+
 /** The most lines of what others said carried to the next request. */
 const HEARD_MAX = 30;
 
@@ -56,6 +65,8 @@ export interface ListenContext {
     vad?: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     /** Who is speaking; absent (tests), every voice counts as the owner's. */
     people?: ListenPeople;
+    /** The transcript; absent (tests), nothing is written. */
+    scribe?: ListenScribe;
 }
 
 /** How long a phrase's last words may take once its audio has ended. */
@@ -104,6 +115,7 @@ export class ListenModel {
     private readonly env: NodeJS.ProcessEnv;
     private readonly vad: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     private readonly people: ListenPeople | null;
+    private readonly scribe: ListenScribe | null;
     private settings: ListenSettings;
     /** The phrases of the settings, ready to match. */
     private phrases: ListenPhrases;
@@ -123,6 +135,7 @@ export class ListenModel {
         this.env = ctx.env ?? process.env;
         this.vad = ctx.vad ?? (() => Vad.create());
         this.people = ctx.people ?? null;
+        this.scribe = ctx.scribe ?? null;
     }
 
     /** The settings now. */
@@ -220,7 +233,8 @@ export class ListenModel {
                     });
                     heardSince = [];
                     if (person) void this.people?.used(person._id).catch((error: unknown) => this.logger.warn({ err: error }, 'A grant could not be used up.'));
-                } else if (action.type === 'say') send({ type: 'say', what: action.what });
+                } else if (action.type === 'record') void this.scribe?.setRecord(action.on).catch((error: unknown) => this.logger.warn({ err: error }, 'The record could not be set.'));
+                else if (action.type === 'say') send({ type: 'say', what: action.what });
                 else if (action.type === 'playback') send({ type: 'playback', action: action.action });
                 else send({ type: 'new' });
             }
@@ -347,7 +361,7 @@ export class ListenModel {
                 else onAudio(pcm);
                 return;
             }
-            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown };
+            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown; reply?: unknown };
             try {
                 message = JSON.parse(String(data)) as typeof message;
             } catch {
@@ -356,8 +370,11 @@ export class ListenModel {
             if (message?.type === 'activity' && typeof message.writing === 'boolean' && (message.playback === 'idle' || message.playback === 'playing' || message.playback === 'paused')) {
                 rules.setActivity(message.writing, message.playback, Date.now());
                 void after([]);
-            } else if (message?.type === 'saying' && typeof message.text === 'string') rules.saying(message.text.slice(0, 2000), Date.now());
-            else if (message?.type === 'addressed') rules.addressed();
+            } else if (message?.type === 'saying' && typeof message.text === 'string') {
+                rules.saying(message.text.slice(0, 2000), Date.now());
+                // A sentence of a reply (not of a text read aloud) is a line of the transcript.
+                if (message.reply === true) void this.scribe?.said(message.text.slice(0, 2000)).catch((error: unknown) => this.logger.warn({ err: error }, 'A sentence could not be written.'));
+            } else if (message?.type === 'addressed') rules.addressed();
             else if (message?.type === 'stop') end();
         });
         socket.on('close', end);
@@ -420,16 +437,18 @@ export class ListenModel {
             send({ type: 'warning', key: 'api.listen.phraseFailed', params: { reason: phrase.failed } });
         }
         const text = phrase.text.replace(/\s+/g, ' ').trim();
+        // Off the record (docs/scribe.md): the phrase is acted on, but not kept, learned from, or made a new speaker.
+        const onRecord = this.scribe ? await this.scribe.isOn().catch(() => true) : true;
         let speaker: SpeakerTag | null = null;
         if (text && this.people) {
             try {
-                speaker = await this.people.identify(joined(phrase.audio, phrase.trailing), phrase.speechMs, { recording: phrase.id, text });
+                speaker = await this.people.identify(joined(phrase.audio, phrase.trailing), phrase.speechMs, onRecord ? { recording: phrase.id, text } : undefined);
             } catch (error) {
                 this.logger.warn({ phrase: phrase.id, err: error }, 'A phrase’s voice could not be told.');
             }
         }
         const { use, actions } = rules.phrase(phrase.id, text, Date.now(), speaker ?? UNKNOWN_SPEAKER);
-        const keep = text !== '' && (this.settings.keep === 'all' || use === 'request' || use === 'command');
+        const keep = text !== '' && onRecord && (this.settings.keep === 'all' || use === 'request' || use === 'command');
         if (keep) {
             try {
                 await this.save(phrase, text, use, speaker);
@@ -439,6 +458,11 @@ export class ListenModel {
             }
         }
         if (text) send({ type: 'heard', text, use, recording: keep && kept.get(phrase.id) ? phrase.id : null, speaker });
+        // A line of the transcript: anything said, but Jarvis's own voice or words heard back.
+        if (text && use !== 'ignored' && this.scribe)
+            await this.scribe
+                .heard({ at: phrase.at, text, tag: speaker, recording: kept.get(phrase.id) ? phrase.id : null, use })
+                .catch((error: unknown) => this.logger.warn({ err: error }, 'A phrase could not be written.'));
         // Someone else's words: for the next request, with who said them (not an ignored voice: the TV, the radio).
         if (text && use === 'context' && speaker && (speaker.who === 'other' || (speaker.who === 'person' && !speaker.person?.ignored)))
             overheard({ name: speaker.person?.name ?? null, text: text.slice(0, HEARD_TEXT_MAX), at: phrase.at, ...scoreOf(speaker) });

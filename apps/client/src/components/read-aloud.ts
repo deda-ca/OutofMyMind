@@ -150,8 +150,8 @@ export class ReadAloud {
     readonly paused = ref(false);
     /** Why the last reading stopped, when saying a sentence failed; null when it didn't, cleared when another starts. */
     readonly error = shallowRef<unknown>(null);
-    /** The sentence queued to be said last, as text (hands-free knows its echo by it); a new object each time. */
-    readonly queued = shallowRef<{ text: string } | null>(null);
+    /** The sentence queued to be said last, as text (hands-free knows its echo by it), and what it is of; a new object each time. */
+    readonly queued = shallowRef<{ text: string; key: ReadKey } | null>(null);
     /** Bumped when a text's words change on screen, so `spoken` can be watched. */
     private readonly changes = ref(0);
     private readonly player: SoundPlayer;
@@ -427,7 +427,7 @@ export class ReadAloud {
     private schedule(session: Session, from: number, to: number, sound: PcmSound, text: string): void {
         const clip = this.player.play(sound);
         if (!clip) return;
-        this.queued.value = { text };
+        this.queued.value = { text, key: session.key };
         this.clips.push({ ...clip, key: session.key, from, to });
         void clip.ended.then(() => this.tick());
         this.tick();

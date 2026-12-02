@@ -114,6 +114,10 @@ export default {
             mergeOwner: 'Only you can merge a voice into yours, on AI → People.',
             noModel: 'Voices can’t be told apart: the voiceprint model isn’t in the data folder.'
         },
+        transcript: {
+            notFound: 'That transcript no longer exists.',
+            lineNotFound: 'That line no longer exists.'
+        },
         listen: {
             noVad: 'Hands-free couldn’t start: the voice detection didn’t load ({reason}).',
             phraseFailed: 'A phrase couldn’t be made out: {reason}'
@@ -167,6 +171,7 @@ export default {
             engine: 'Engines',
             voice: 'Voices',
             reading: 'Read aloud',
+            transcript: 'Transcripts',
             notification: 'Notifications',
             schedule: 'Schedules',
             todo: 'To-do'
@@ -185,6 +190,7 @@ export default {
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
+            transcript: 'Everything Jarvis heard while it listened, day by day, with who said it.',
             notification: 'What Jarvis sent to your phone, and whether you got it.',
             schedule: 'Timers, alarms, reminders and tasks: what’s coming, and what happened.',
             todo: 'Your to-do lists, and the master to-do built from them, the urgent first.'
@@ -239,7 +245,9 @@ export default {
             whoOther: 'someone else',
             whoUnknown: 'any voice',
             last: 'last: {who}',
-            lastScores: 'last: {who} (you {owner}, Jarvis {jarvis})'
+            lastScores: 'last: {who} (you {owner}, Jarvis {jarvis})',
+            writing: 'Jarvis is writing down what it hears (Transcripts)',
+            offRecord: 'Off the record: Jarvis isn’t writing anything down until you say “back on the record”, or tomorrow'
         },
         readAloudBar: {
             label: 'Reading aloud',
@@ -873,6 +881,48 @@ export default {
             outdated: 'This skill was changed while you were editing it. Saving replaces those changes.',
             loadSaved: 'Load the saved version',
             madeMeanwhile: 'This skill was saved while it was open: this is the saved version.'
+        },
+        transcript: {
+            loading: 'Loading…',
+            empty: 'Nothing written yet. With hands-free on, everything Jarvis hears is written here, day by day.',
+            search: 'Search the transcripts',
+            searchPlaceholder: 'Words said…',
+            list: 'Transcripts',
+            lines: '{count} lines',
+            noLines: 'Nothing said yet today.',
+            deleted: 'Deleted ({count})',
+            today: 'Today',
+            recordOn: 'Jarvis is writing.',
+            recordOff: 'Off the record until {until}.',
+            goOff: 'Off the record',
+            goOffTitle: 'Stop writing until you turn it back on, or until tomorrow (or say “off the record”)',
+            goOn: 'Back on the record',
+            delete: 'Delete',
+            deleteConfirm: 'Delete the transcript of {day}? You can restore it.',
+            restore: 'Restore',
+            rename: 'Give it a title',
+            renamePrompt: 'A title for {day}:',
+            you: 'You',
+            jarvis: 'Jarvis',
+            unsure: '?',
+            unsureTitle: 'Not sure who said this',
+            guess: '{name}?',
+            score: 'Voice match: {score}',
+            guessTitle: 'A guess: {why}',
+            changedTitle: 'Who said this was changed by hand',
+            markOff: 'Off the record',
+            markOn: 'Back on the record',
+            play: 'Play what was said',
+            who: 'Who said this?',
+            whoUnsure: 'Not sure',
+            name: 'Name {name}',
+            namePrompt: 'Who is {name}?',
+            nameTaken: 'Someone is already called {name}. To say they are the same person, merge them on AI → People.',
+            openPeople: 'Open People',
+            close: 'Close',
+            live: 'Live',
+            liveTitle: 'New lines appear as they are said',
+            jumpLatest: 'Go to the latest'
         },
         memory: {
             new: 'New memory',

@@ -24,6 +24,9 @@ import {
     VoiceChoiceSchema,
     VoiceClipSchema,
     PersonSchema,
+    ScribeStateSchema,
+    TranscriptRowSchema,
+    TranscriptSchema,
     summarizeConversation,
     summarizeReading,
     type Agent,
@@ -51,9 +54,13 @@ import {
     type User,
     type VoiceChoice,
     type VoiceClip,
-    type Person
+    type Person,
+    type ScribeState,
+    type Transcript,
+    type TranscriptRow
 } from '../types/index.ts';
 import { JsonFile } from './json-file.ts';
+import { JsonlFile } from './jsonl-file.ts';
 import { FileCollection } from './file-collection.ts';
 
 /**
@@ -114,7 +121,11 @@ const DbDataSchema = z.object({
             todoLists: z.array(TodoListSchema).default([]),
             todos: z.array(TodoSchema).default([]),
             /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
-            memories: z.array(MemorySchema).default([])
+            memories: z.array(MemorySchema).default([]),
+            /** The transcripts (docs/scribe.md): the list; each one's lines are a file of their own. None is deleted. */
+            transcripts: z.array(TranscriptSchema).default([]),
+            /** Whether Jarvis is writing them: off the record until a time, or on. */
+            scribe: ScribeStateSchema.default({ offUntil: null })
         })
         .default({
             agents: [],
@@ -127,7 +138,9 @@ const DbDataSchema = z.object({
             schedules: [],
             todoLists: [],
             todos: [],
-            memories: []
+            memories: [],
+            transcripts: [],
+            scribe: { offUntil: null }
         })
 });
 
@@ -153,7 +166,9 @@ function emptyDb(): DbData {
             schedules: [],
             todoLists: [],
             todos: [],
-            memories: []
+            memories: [],
+            transcripts: [],
+            scribe: { offUntil: null }
         }
     };
 }
@@ -181,15 +196,20 @@ export class JsonDB {
     readonly conversationDir: string;
     /** The texts to read aloud: one file per text. */
     readonly readingDir: string;
+    /** The transcripts' lines: one JSON-lines file per transcript (docs/scribe.md). */
+    readonly transcriptDir: string;
+    /** Each transcript's file, made when first needed, so its appends share one queue. */
+    private readonly transcriptFiles = new Map<Id, JsonlFile<typeof TranscriptRowSchema>>();
     private readonly logger: Logger;
     private readonly store: JsonFile<typeof DbDataSchema>;
     private current: DbData = emptyDb();
     private readonly conversations: FileCollection<typeof ConversationSchema, ConversationSummary>;
     private readonly readings: FileCollection<typeof ReadingSchema, ReadingSummary>;
 
-    /** `conversationDir` and `readingDir` default to `conversations` and `readings` beside the file. */
-    constructor(file: string, logger: Logger, options: { conversationDir?: string; readingDir?: string } = {}) {
+    /** `conversationDir`, `readingDir` and `transcriptDir` default to `conversations`, `readings` and `transcripts` beside the file. */
+    constructor(file: string, logger: Logger, options: { conversationDir?: string; readingDir?: string; transcriptDir?: string } = {}) {
         this.file = file;
+        this.transcriptDir = options.transcriptDir ?? path.join(path.dirname(file), 'transcripts');
         this.conversationDir = options.conversationDir ?? path.join(path.dirname(file), 'conversations');
         this.readingDir = options.readingDir ?? path.join(path.dirname(file), 'readings');
         this.logger = logger;
@@ -234,7 +254,7 @@ export class JsonDB {
 
     /** Waits for the writes in line. Call on shutdown. */
     async disconnect(): Promise<void> {
-        await Promise.all([this.store.settled(), this.conversations.settled(), this.readings.settled()]);
+        await Promise.all([this.store.settled(), this.conversations.settled(), this.readings.settled(), ...[...this.transcriptFiles.values()].map((file) => file.settled())]);
     }
 
     /** Sign-in: the user, the signing keys and the sessions. */
@@ -541,6 +561,43 @@ export class JsonDB {
             }
         },
 
+        /**
+         * The transcripts (docs/scribe.md): the list here, each one's lines in `<transcriptDir>/<id>.jsonl`, appended and
+         * never rewritten. Nothing is deleted: a transcript's `deletedAt` is set instead.
+         */
+        transcript: {
+            /** Every transcript, deleted ones too, oldest first. */
+            findAll: async (): Promise<Transcript[]> => copy(this.current.assistant.transcripts),
+
+            findOne: async (id: Id): Promise<Transcript | null> => copy(this.current.assistant.transcripts.find((item) => item._id === id) ?? null),
+
+            insertOne: async (transcript: Transcript): Promise<Id> => {
+                if (this.current.assistant.transcripts.some((item) => item._id === transcript._id)) throw new Error(`There is a transcript ${transcript._id} already.`);
+                await this.update((data) => void data.assistant.transcripts.push(copy(transcript)));
+                return transcript._id;
+            },
+
+            /** Replaces a transcript's record as a whole. `false` when there is no such transcript. */
+            replaceOne: async (transcript: Transcript): Promise<boolean> => {
+                const at = this.current.assistant.transcripts.findIndex((item) => item._id === transcript._id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.assistant.transcripts[at] = copy(transcript)));
+                return true;
+            },
+
+            /** Appends a row to a transcript's file (made when there is none). */
+            append: async (id: Id, row: TranscriptRow): Promise<void> => this.transcriptFile(id).append(copy(row)),
+
+            /** A transcript's rows, in order, and how many lines of its file couldn't be read (left as they are). */
+            rows: async (id: Id): Promise<{ rows: TranscriptRow[]; bad: number }> => this.transcriptFile(id).read()
+        },
+
+        /** Whether Jarvis is writing the transcripts: off the record until a time, or on (docs/scribe.md). */
+        scribe: {
+            get: async (): Promise<ScribeState> => copy(this.current.assistant.scribe),
+            set: async (state: ScribeState): Promise<void> => this.update((data) => void (data.assistant.scribe = copy(state)))
+        },
+
         /** What was changed about each tool (docs/tools.md, Data). A tool with no record has its defaults. */
         toolState: {
             findAll: async (): Promise<ToolState[]> => copy(this.current.assistant.toolStates),
@@ -825,6 +882,16 @@ export class JsonDB {
         DbDataSchema.encode(next);
         this.current = next;
         await this.save();
+    }
+
+    /** A transcript's file, made once, so its appends share one queue. */
+    private transcriptFile(id: Id): JsonlFile<typeof TranscriptRowSchema> {
+        let file = this.transcriptFiles.get(id);
+        if (!file) {
+            file = new JsonlFile(path.join(this.transcriptDir, `${id}.jsonl`), TranscriptRowSchema);
+            this.transcriptFiles.set(id, file);
+        }
+        return file;
     }
 
     /** Writes the whole file, after any write already in line. */

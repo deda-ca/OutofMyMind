@@ -47,7 +47,8 @@ export const LOG_MODULES = [
     'Todo',
     'Memory',
     'Listen',
-    'Person'
+    'Person',
+    'Transcript'
 ] as const;
 
 /** One of `LOG_MODULES`. */

@@ -102,6 +102,7 @@ Every word the rules act on is a setting, `listen.phrases` (`config.jsonc`, or t
 | `stop`, `continue`, `repeat` | the controls of what Jarvis is saying                                          |
 | `newConversation`            | start a new conversation                                                       |
 | `nameOnly`, `followUps`      | the two modes                                                                  |
+| `offRecord`, `onRecord`      | stop and start writing the transcript ([Scribe](scribe.md#using-it))           |
 | `openEndings`                | last words that leave a sentence open ("and", "um"): the turn waits `pauseMid` |
 
 A phrase is matched **whole**, on its words: lower case, with punctuation and apostrophes taken out ("That's all." is "thats all"), and without the name and the fillers. So "Okay Jarvis, stop it please." is the control `stop it`, and "Stop the music in the kitchen" is a request. A dismissal may be several in a row ("okay, thank you, goodbye"), and never has a question mark. A phrase can hold choices: `(a|b)` is one of them, `[a|b]` one of them or nothing; `stop [it|that|talking]` is four phrases. A badly made one (a bracket not closed) is refused on save with where it is. Letters of any language work; Jarvis's own words ("Yes?", "Okay.") are the client's, in `en.ts`.

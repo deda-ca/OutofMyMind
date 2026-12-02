@@ -24,8 +24,11 @@ export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
 export type ListenClientMessage =
     /** What the browser is doing: writing a reply, and saying something (or holding it). Sent when it changes. */
     | { type: 'activity'; writing: boolean; playback: ListenPlayback }
-    /** A sentence Jarvis is about to say (a reply, or a text read aloud): its echo is known for what it is. */
-    | { type: 'saying'; text: string }
+    /**
+     * A sentence Jarvis is about to say (a reply, or a text read aloud): its echo is known for what it is. A reply's
+     * (`reply`) is a line of the transcript too (docs/scribe.md).
+     */
+    | { type: 'saying'; text: string; reply?: boolean }
     /** The bubble was tapped: the next phrase is for Jarvis without its name. */
     | { type: 'addressed' }
     /** Hands-free off: the phrase under way ends, then the socket closes. */

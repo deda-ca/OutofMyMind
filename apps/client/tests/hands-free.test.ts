@@ -129,11 +129,14 @@ describe('HandsFree', () => {
         // What the app is doing, and what it says, go to the server.
         ear.setActivity(true, 'playing');
         ear.saying('It is three.');
+        ear.saying('Here is the answer.', true);
         ear.addressed();
         expect(socket.texts()).toEqual([
             { type: 'activity', writing: false, playback: 'idle' },
             { type: 'activity', writing: true, playback: 'playing' },
             { type: 'saying', text: 'It is three.' },
+            // A reply's sentence: a line of the transcript too.
+            { type: 'saying', text: 'Here is the answer.', reply: true },
             { type: 'addressed' }
         ]);
 

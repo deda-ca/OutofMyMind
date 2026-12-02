@@ -126,7 +126,7 @@ describe('ReadAloud', () => {
         const feed = read.follow('live');
         expect(read.interject('other', { text: 'One moment.', ...sound(1) })).toBe(false);
         expect(read.interject('live', { text: 'One moment.', ...sound(1) })).toBe(true);
-        expect(read.queued.value).toEqual({ text: 'One moment.' });
+        expect(read.queued.value).toMatchObject({ text: 'One moment.' });
         read.feed({ text: 'One two.', ...sound(2) });
         expect(player.played.map((played) => played.rate)).toEqual([1, 2]);
         // The reply's first sentence is still the first words, said after the line.

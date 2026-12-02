@@ -124,9 +124,9 @@ export class HandsFree {
         this.send({ type: 'activity', writing, playback });
     }
 
-    /** A sentence Jarvis is about to say: its echo is known for what it is. */
-    saying(text: string): void {
-        this.send({ type: 'saying', text });
+    /** A sentence Jarvis is about to say: its echo is known for what it is. A reply's (`reply`) is a line of the transcript too. */
+    saying(text: string, reply = false): void {
+        this.send(reply ? { type: 'saying', text, reply } : { type: 'saying', text });
     }
 
     /** The next phrase is for Jarvis without its name (the bubble was tapped). */
@@ -220,7 +220,11 @@ export class HandsFree {
                 this.heard.value = [...this.heard.value, { text: message.text, use: message.use, speaker: message.speaker ?? null }].slice(-HEARD_LINES);
                 break;
             case 'request':
-                this.actions.request(message.text, message.recordings, { ...(message.speaker ? { speaker: message.speaker } : {}), ...(message.voice ? { voice: message.voice } : {}), heard: message.heard ?? [] });
+                this.actions.request(message.text, message.recordings, {
+                    ...(message.speaker ? { speaker: message.speaker } : {}),
+                    ...(message.voice ? { voice: message.voice } : {}),
+                    heard: message.heard ?? []
+                });
                 break;
             case 'playback':
                 this.actions.playback(message.action);

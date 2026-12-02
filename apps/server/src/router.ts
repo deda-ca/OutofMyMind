@@ -61,7 +61,11 @@ import {
     LogStreamQuerySchema,
     DICTATION_FRAME_MAX,
     DICTATION_PROTOCOL,
-    DICTATION_TOKEN_PREFIX
+    DICTATION_TOKEN_PREFIX,
+    LineSpeakerUpdateSchema,
+    RecordUpdateSchema,
+    TranscriptListQuerySchema,
+    TranscriptUpdateSchema
 } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
@@ -206,6 +210,12 @@ export class Routes {
         authed.put('/assistant/memory/:id', this.memory.update);
         authed.delete('/assistant/memory/:id', this.memory.delete);
         authed.post('/assistant/memory/:id/restore', this.memory.restore);
+        authed.get('/assistant/transcript', this.transcript.list);
+        authed.get('/assistant/transcript/record', this.transcript.recordState);
+        authed.put('/assistant/transcript/record', this.transcript.record);
+        authed.get('/assistant/transcript/:id', this.transcript.get);
+        authed.put('/assistant/transcript/:id', this.transcript.update);
+        authed.put('/assistant/transcript/:id/line/:line', this.transcript.setSpeaker);
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
@@ -492,6 +502,41 @@ export class Routes {
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.skill.delete(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
+        }
+    };
+
+    /** The transcripts' handlers (docs/scribe.md). A change made here is the user's. */
+    private readonly transcript = {
+        /** GET /assistant/transcript?from&to&q: the transcripts, newest first (deleted ones too), and whether Jarvis is writing. */
+        list: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.transcript.list(TranscriptListQuerySchema.parse(request.query)));
+        },
+
+        /** GET /assistant/transcript/:id: its lines and marks, with who said each as they are now. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.transcript.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /assistant/transcript/:id: `{ title?, deleted? }`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.transcript.update(IdParamSchema.parse(request.params.id), TranscriptUpdateSchema.parse(request.body), 'user');
+            response.json({ success: true });
+        },
+
+        /** PUT /assistant/transcript/:id/line/:line: `{ who, person? }`: who said the line (undone by giving it back). */
+        setSpeaker: async (request: Request, response: Response): Promise<void> => {
+            const line = await this.model.transcript.setSpeaker(IdParamSchema.parse(request.params.id), IdParamSchema.parse(request.params.line), LineSpeakerUpdateSchema.parse(request.body), 'user');
+            response.json({ success: true, line });
+        },
+
+        /** GET /assistant/transcript/record: whether Jarvis is writing (on the record), or off until when. */
+        recordState: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.transcript.record());
+        },
+
+        /** PUT /assistant/transcript/record: `{ on }`: off the record (until the next day), or back on. */
+        record: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.transcript.setRecord(RecordUpdateSchema.parse(request.body).on));
         }
     };
 

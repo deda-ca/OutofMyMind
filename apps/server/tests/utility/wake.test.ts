@@ -74,6 +74,16 @@ describe('commands', () => {
         expect(phrases.listenMode('Turn follow-ups back on.')).toBe('follow-ups');
         expect(phrases.listenMode('What is the normal mode of a distribution?')).toBe(null);
     });
+
+    it('off the record, and back on (docs/scribe.md)', () => {
+        expect(phrases.record('Off the record.')).toBe('off');
+        expect(phrases.record('Okay, this is off the record.')).toBe('off');
+        expect(phrases.record('Jarvis, stop taking notes.')).toBe('off');
+        expect(phrases.record("Don't write this down.")).toBe('off');
+        expect(phrases.record("We're back on the record.")).toBe('on');
+        expect(phrases.record('Jarvis, take notes again.')).toBe('on');
+        expect(phrases.record('Was that said off the record or not?')).toBe(null);
+    });
 });
 
 describe('the end of a turn', () => {

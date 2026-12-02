@@ -10,6 +10,7 @@ import {
     type SkillBackend,
     type MemoryBackend,
     type PeopleBackend,
+    type TranscriptBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -25,6 +26,7 @@ import {
     type Skill,
     MEMORY_PROVIDER_ID,
     PEOPLE_PROVIDER_ID,
+    TRANSCRIPT_PROVIDER_ID,
     type ToolEffects,
     type ToolIssue,
     type ToolListView,
@@ -64,6 +66,8 @@ export interface ToolContext {
     memory?: () => MemoryBackend;
     /** The people known by voice, for the People tools (docs/hands-free.md): a getter too. */
     people?: () => PeopleBackend;
+    /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
+    transcript?: () => TranscriptBackend;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -116,7 +120,8 @@ export class ToolModel {
                 ...(ctx.todo ? { todo: ctx.todo } : {}),
                 ...(ctx.skill ? { skill: ctx.skill } : {}),
                 ...(ctx.memory ? { memory: ctx.memory } : {}),
-                ...(ctx.people ? { people: ctx.people } : {})
+                ...(ctx.people ? { people: ctx.people } : {}),
+                ...(ctx.transcript ? { transcript: ctx.transcript } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -227,8 +232,8 @@ export class ToolModel {
                         if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
                         const memory = provider.id === MEMORY_PROVIDER_ID;
                         if (memory && tool.name === 'recall' && !options.recall) return false;
-                        // The Memory and People tools are every agent's, listed or not.
-                        const everyAgent = memory || provider.id === PEOPLE_PROVIDER_ID;
+                        // The Memory, People and Transcript tools are every agent's, listed or not.
+                        const everyAgent = memory || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => ({ provider, tool }))

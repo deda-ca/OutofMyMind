@@ -423,6 +423,8 @@ export const ListenPhrasesSchema = z
         newConversation: phraseList(DEFAULT_PHRASES.newConversation, 'Start a new conversation. Applied on save.'),
         nameOnly: phraseList(DEFAULT_PHRASES.nameOnly, 'Answer only to the name: no follow-ups. Applied on save.'),
         followUps: phraseList(DEFAULT_PHRASES.followUps, 'Listen for follow-ups again. Applied on save.'),
+        offRecord: phraseList(DEFAULT_PHRASES.offRecord, 'Stop writing the transcript (docs/scribe.md): off the record until said otherwise, or the next day. Applied on save.'),
+        onRecord: phraseList(DEFAULT_PHRASES.onRecord, 'Write the transcript again: back on the record. Applied on save.'),
         openEndings: phraseList(DEFAULT_PHRASES.openEndings, 'Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.')
     })
     .strict();
@@ -605,6 +607,8 @@ const DATA_PATHS = {
     conversations: 'conversations',
     /** The texts kept to read aloud, one JSON file each (docs/reading.md). */
     readings: 'readings',
+    /** The transcripts' lines, one JSON-lines file each (docs/scribe.md). */
+    transcripts: 'transcripts',
     /** The secret that encrypts the private signing keys in the database. Created on first start. */
     keyEncryptionFile: '.key-encryption.key',
     /** The user's generated password, written when the server creates them. Delete it after signing in. */
@@ -799,6 +803,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         conversationDir: path.join(dataDir, DATA_PATHS.conversations),
         /** The texts kept to read aloud: one file per text. */
         readingDir: path.join(dataDir, DATA_PATHS.readings),
+        /** The transcripts' lines: one JSON-lines file per transcript (docs/scribe.md). */
+        transcriptDir: path.join(dataDir, DATA_PATHS.transcripts),
         /** The voice library: a folder per voice (docs/voices.md). */
         voiceDir: path.join(dataDir, DATA_PATHS.voices),
         /** The files given in conversations: a folder per file (docs/attachments.md). */

@@ -355,6 +355,8 @@ export interface ScreenEventHandlers {
     memory?(): void;
     /** The people Jarvis knows by voice changed (named, let in, a clip learned): AI → People reloads. */
     person?(): void;
+    /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
+    transcript?(transcript: Id | null, item: TranscriptItem | null): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
 }
@@ -1250,7 +1252,12 @@ export type ListenPlayback = 'idle' | 'playing' | 'paused';
 export type PlaybackAction = 'duck' | 'unduck' | 'pause' | 'resume' | 'stop' | 'repeat';
 
 /** A message on the hands-free socket, from the browser. */
-export type ListenClientMessage = { type: 'activity'; writing: boolean; playback: ListenPlayback } | { type: 'saying'; text: string } | { type: 'addressed' } | { type: 'stop' };
+export type ListenClientMessage =
+    | { type: 'activity'; writing: boolean; playback: ListenPlayback }
+    /** A sentence Jarvis is about to say; a reply's (`reply`) is a line of the transcript too (docs/scribe.md). */
+    | { type: 'saying'; text: string; reply?: boolean }
+    | { type: 'addressed' }
+    | { type: 'stop' };
 
 /** A message on the hands-free socket, from the server (docs/hands-free.md). */
 export type ListenMessage =
@@ -1681,3 +1688,93 @@ export type ReadingCreate = Partial<Pick<Reading, 'title' | 'text'>>;
 
 /** Body of `PUT /app/reading/:id`: a new text goes back to the first sentence, unless `sentence` comes with it. */
 export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>> & { pinned?: boolean };
+
+// Transcripts (docs/scribe.md): everything hands-free hears, a day at a time, with who said it.
+
+/** A day's transcript, or a meeting's. */
+export type TranscriptKind = 'day' | 'meeting';
+
+/** A transcript, as the list shows it. */
+export interface TranscriptSummary {
+    _id: Id;
+    kind: TranscriptKind;
+    /** The local day it started: `2026-12-01`. */
+    date: string;
+    /** A meeting's title; null for a day. */
+    title: string | null;
+    startedAt: string;
+    endedAt: string;
+    lines: number;
+    /** The people heard in it (as they were tagged). */
+    people: Id[];
+    /** Their names as they are now (ignored ones left out). */
+    names: string[];
+    deletedAt: string | null;
+    history: { at: string; action: 'created' | 'renamed' | 'deleted' | 'restored'; title?: string | null; by: 'user' | 'jarvis' }[];
+}
+
+/** Who said a line, as shown: whom they are now, with their name (null for the owner, Jarvis, and a voice put to nobody). */
+export interface ShownSpeaker {
+    who: 'owner' | 'person' | 'jarvis' | 'other';
+    person: Id | null;
+    name: string | null;
+    /** An ignored voice: greyed. */
+    ignored: boolean;
+    /** How close the voice was; null when nothing was matched. */
+    score: number | null;
+    /** Not a guess. */
+    sure: boolean;
+}
+
+/** A line of a transcript. */
+export interface TranscriptLine {
+    line: number;
+    at: string;
+    speaker: ShownSpeaker;
+    text: string;
+    /** Its recording (a dictation id), when kept: to play it. */
+    recording: Id | null;
+    use: 'request' | 'command' | 'context' | 'reply';
+    /** Its speaker was changed by hand. */
+    changed: boolean;
+}
+
+/** An item of the sheet: a line, or off/back on the record. */
+export type TranscriptItem = ({ type: 'line' } & TranscriptLine) | { type: 'mark'; at: string; mark: 'off' | 'on' };
+
+/** One transcript, as the sheet shows it. */
+export interface TranscriptView {
+    transcript: TranscriptSummary;
+    items: TranscriptItem[];
+}
+
+/** On the record (Jarvis writes), or off until when (the next day). */
+export interface RecordState {
+    on: boolean;
+    offUntil: string | null;
+}
+
+/** The transcripts, newest first (deleted ones too), and whether Jarvis is writing. */
+export interface TranscriptList {
+    transcripts: TranscriptSummary[];
+    record: RecordState;
+}
+
+/** Which transcripts to list: from and to a day (`2026-12-01`), and words in them. */
+export interface TranscriptListQuery {
+    from?: string;
+    to?: string;
+    q?: string;
+}
+
+/** Changing a transcript: its title, or deleting and restoring it. */
+export interface TranscriptUpdate {
+    title?: string;
+    deleted?: boolean;
+}
+
+/** Giving a line to someone: the owner, a person, or nobody ("not sure"). */
+export interface LineSpeakerUpdate {
+    who: 'owner' | 'person' | 'other';
+    person?: Id | null;
+}

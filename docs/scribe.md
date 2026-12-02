@@ -1,6 +1,6 @@
 # Scribe: Jarvis takes the minutes
 
-> **Status: step 1 of 4 built (2026-12-01): [Speakers](#speakers-every-voice-is-a-person).** Transcripts, meetings and Find matches are designed, not built ([the order of work](#order-of-work)). Builds on [Hands-free](hands-free.md): its voice detection, phrases, voiceprints and recordings. Changes how [other people](hands-free.md#other-people) are learned: every voice gets a person of its own, numbered until you name it.
+> **Status: steps 1 and 2 of 4 built (2026-12-01): [Speakers](#speakers-every-voice-is-a-person) and [Transcripts](#transcripts).** Meetings (with the minutes) and Find matches are designed, not built ([the order of work](#order-of-work)). Builds on [Hands-free](hands-free.md): its voice detection, phrases, voiceprints and recordings. Changes how [other people](hands-free.md#other-people) are learned: every voice gets a person of its own, numbered until you name it.
 
 While hands-free listens, Jarvis is also **a scribe in the room**. It writes down everything it hears, in order and with who said it: you, the people it knows, voices it has numbered but not yet named ("Speaker 3"), and itself. Each day has its own **transcript**. A **meeting** you start by voice gets a transcript of its own, with a title. When you ask, Jarvis writes the **minutes** (the decisions and action items) from a transcript.
 
@@ -64,7 +64,7 @@ On a person, **Find matches** looks through every kept phrase for that voice: li
 
 ### Using it
 
-- **It's on whenever hands-free is.** The bubble's ear shows a small dot while it is writing. "**Off the record**" / "stop taking notes" pauses it: nothing is written, recorded or learned until "**back on the record**" / "take notes" (phrases in `listen.phrases`, as the others are). It stays paused, across restarts too, until you turn it back on **or the day ends** (local midnight): the next day starts on the record, so forgetting to turn it back on loses at most the rest of a day. The dot shows it is paused.
+- **It's on whenever hands-free is.** The hands-free ear shows a small dot while it is writing (the warning colour when off the record), and says so in its tooltip. "**Off the record**" / "stop taking notes" pauses it: nothing is written, recorded or learned until "**back on the record**" / "take notes" (phrases in `listen.phrases`, as the others are). It stays paused, across restarts too, until you turn it back on **or the day ends** (local midnight): the next day starts on the record, so forgetting to turn it back on loses at most the rest of a day. The dot shows it is paused. The phrases are matched in code, from your voice only, with or without the name, in a conversation or not; Jarvis says "Okay.". Off the record, a phrase is still acted on (a request still goes to Jarvis), but nothing of it is written, kept as a recording, learned from or made a speaker. "Off the record" itself is the last line written, and an **Off the record** / **Back on the record** mark shows where. **Off the record** / **Back on the record** on the Transcripts screen do the same.
 - **Each day** has a transcript from its first phrase, ending at local midnight.
 - **A meeting**: "Jarvis, start a meeting about the budget" opens a transcript titled "Budget". Everything heard goes there, not to the day's, until "Jarvis, end the meeting", or 30 minutes with no speech. The day's transcript shows a marker where it happened ("Meeting: Budget, 10:02 to 11:15"), linking to it. A meeting keeps going past midnight.
 - **During a meeting, Jarvis doesn't answer**, even when someone says its name, so it never talks over the meeting by mistake. "Jarvis, …" is written down as a line like any other and nothing is sent to the model. Only these still work, matched in code without the model (new lists in `listen.phrases`, as the others are):
@@ -75,41 +75,41 @@ On a person, **Find matches** looks through every kept phrase for that voice: li
       Once the meeting ends, hands-free is as it was before the meeting (follow-ups, its mode). Letting Jarvis answer in a particular meeting is [Later](#later).
 - **Starting a meeting** is a request to Jarvis ("Jarvis, start a meeting about the budget"; the model calls `transcript__meeting_start` with the title it heard), or **Start a meeting** on the screen. Jarvis answers "Meeting started: Budget." and goes quiet.
 - **Minutes**: "Jarvis, write up the minutes" (after a meeting, or for a day; during one, with a tap on the bubble). The model reads the transcript and writes a summary, the decisions and the action items. These are saved with the transcript (and shown at its top), and the model can offer to add the action items as todos.
-- **Requests and replies are lines too**: your "Jarvis, …" and its answer, in the order they were said, so the sheet reads as what happened in the room.
+- **Requests and replies are lines too**: your "Jarvis, …" and its answer, in the order they were said, so the sheet reads as what happened in the room. Jarvis's lines are the sentences it says of a message (a reply, said again, or its "Yes?" and waiting lines), as the browser tells hands-free (`saying` with `reply`); a text read aloud isn't written. Two screens saying one sentence write it once. Its own voice heard back, and words taken for its echo, aren't lines.
 
 ### The Transcripts screen
 
 **Assistant → Transcripts**, after Conversations.
 
-- **A list on the left**: by day, newest first, with each day's meetings under it (title, times, who spoke). Searchable (words, a person, a date range).
-- **The sheet**: one row per line: **time**, **speaker** (a coloured chip: the name, "Speaker 3", "You", "Jarvis"; "?" when not sure), **words**. Consecutive lines from one speaker are grouped. **Live**: today's transcript, or the open meeting, adds lines as they are said and scrolls with them (unless you have scrolled up).
-- **A line**: click to play its recording. Its menu has **Speaker…** (pick someone; the change can be undone), **Copy**, and how its voice matched (the scores, for tuning).
-- **A speaker chip**: click to name them, or open them on AI → People.
-- **The header**: the title (meetings can be renamed), **Minutes**, **Start a meeting** / **End the meeting** (the same as by voice), **Delete** (restorable).
+- **A list on the left** (above, on a phone): by day ("Today", then the date, or its title), newest first, each with its number of lines and who spoke. A search box finds the transcripts with those words. Deleted ones are folded at the bottom, with **Restore**. (Meetings under their day: step 3.)
+- **The sheet**: one row per line: **time**, **speaker** (the name, "Speaker 3", "You", "Jarvis"; a person in a colour of their own; "?" when not sure, "Zoe?" or "You?" for a guess), **words**. Consecutive lines from one speaker are grouped: the speaker is shown on the first. Lines of an ignored voice are greyed. **Live**: the open transcript adds lines as they are said, and follows them while you are at its end (scrolled up, it stays, with **Go to the latest**). When the newest is open, a new day's transcript opens by itself.
+- **A line**: ▶ plays its recording. The speaker (or the ✎ on a grouped line) opens **Who said this?**: you, anyone shown on People, or "Not sure"; the change is a row in the file, undone by choosing again, and the line shows ✎. A numbered speaker has **Name Speaker 3** there (a name taken says to merge on People). The tooltip has the voice match.
+- **The header**: ✎ gives the transcript a title, 🗑 deletes it (restorable). Under it: whether Jarvis is writing, and **Off the record** / **Back on the record**. (**Minutes**, **Start a meeting**: step 3. Copy: select the text.)
 
 ### Tools for the model
 
-| Tool                                              | What it does                                                                                     | Changes data |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------ |
-| `transcript__search { query, from, to, person }`  | Lines matching the words (and person, dates), with their transcript and time, a few around each. | No           |
-| `transcript__read { id, from, to }`               | A transcript's lines, or a time range of one (a whole day may be too long for one read).         | No           |
-| `transcript__meeting_start { title }`             | Starts a meeting.                                                                                | Yes          |
-| `transcript__meeting_end`                         | Ends it (from a tap mid-meeting; by voice it's `meetingEnd`, matched in code).                   | Yes          |
-| `transcript__minutes { id, text }`                | Saves the minutes the model wrote.                                                               | Yes          |
-| `people__name`, `people__merge`, `people__ignore` | Name the latest speaker, merge two, ignore one.                                                  | Yes          |
+| Tool                                              | What it does                                                                                                                                                                             | Changes data |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `transcript__search { words, from, to, person }`  | Lines with all the words (days `from` to `to`, a person by name or "owner"), newest first, up to 30, each with the line before and after, under its transcript's day, number and people. | No           |
+| `transcript__read { day, transcript, from, to }`  | A day's transcript (today's by default) or one by number, between two times (`HH:MM`); the last 300 lines of what is asked, saying how many earlier ones were left out.                  | No           |
+| `transcript__meeting_start { title }`             | Starts a meeting.                                                                                                                                                                        | Yes          |
+| `transcript__meeting_end`                         | Ends it (from a tap mid-meeting; by voice it's `meetingEnd`, matched in code).                                                                                                           | Yes          |
+| `transcript__minutes { id, text }`                | Saves the minutes the model wrote.                                                                                                                                                       | Yes          |
+| `people__name`, `people__merge`, `people__ignore` | Name the latest speaker, merge two, ignore one.                                                                                                                                          | Yes          |
 
-A person you let in asks read-only, as today, so they get only the first two.
+A person you let in asks read-only, as today, so they get only the first two. **Every agent has the Transcript tools**, as it has Memory's and People's ([Tools](tools.md)). A line reads `[14:32] Zoe: …`, "The owner", "Jarvis", "Someone (not sure who)", and "(a guess)" after a name not sure.
 
 ### Storage
 
 The transcripts **don't go in `db.json`**: a busy day is thousands of lines, and `db.json` is rewritten whole on every change. Nor in `FileCollection` (one JSON file per record, rewritten whole), which is fine for a conversation but not for a file that gets a line every few seconds all day.
 
-- **One JSON-lines file per transcript**: `<data>/transcripts/<id>.jsonl`, **appended only**, never rewritten. Each row is either:
-    - a **line**: `{ "line": <n>, "at", "end", "speaker": { "who", "person", "score", "sure" }, "text", "recording", "use" }`, or
-    - a **change**: `{ "change": "speaker" | "deleted" | "restored" | "minutes" | "title", "line"?, "from", "to", "at", "by" }`.
+- **One JSON-lines file per transcript**: `<data>/transcripts/<id>.jsonl` (`transcriptDir`), **appended only**, never rewritten. Each row (`TranscriptRowSchema`, `types/transcript.ts`) is one of:
+    - a **line**: `{ "type": "line", "line": <n>, "at", "speaker": { "who": "owner" | "person" | "jarvis" | "other", "person", "score", "sure" }, "text", "recording", "use": "request" | "command" | "context" | "reply" }`;
+    - a **mark**: `{ "type": "mark", "at", "mark": "off" | "on" }`;
+    - a **speaker change**: `{ "type": "speaker", "at", "line", "from", "to", "by" }`.
       Reading a transcript replays its rows. So a change is an appended row that knows what it replaced, and undoing it is another row. Nothing is lost.
-- **The list is in `db.json`** (`db.assistant.transcript`): id, kind (`day` or `meeting`), date, title, start and end, line count, the speakers in it, minutes, `deletedAt`. It is small and changes once per line, as many things in `db.json` already do.
-- **`JsonlFile`** (`db/jsonl-file.ts`) holds the file rules, as `JsonFile` does: appends queued, a damaged row logged and skipped (never rewritten over), mode `600`, and the queries go through `JsonDB` (`db.assistant.transcript.append(id, row)`, `.lines(id, from, to)`). This is the seam for the JSON-lines database that may later replace `JsonDB`.
+- **The list is in `db.json`** (`assistant.transcripts`, `db.assistant.transcript`): id, kind (`day` or `meeting`), date, title, start and end, line count, the people in it (ids), `deletedAt`, and its history (created, renamed, deleted, restored). It changes once per line, as many things in `db.json` already do (the file is about 100 KB). At start, the transcripts of the last two days have their line count checked against their files (a crash between the two). Off the record is there too (`assistant.scribe.offUntil`: the next local midnight, or null).
+- **`JsonlFile`** (`db/jsonl-file.ts`) holds the file rules, as `JsonFile` does: rows checked by the schema before they are written, appends queued, mode `600`. A damaged row (half written by a crash) is skipped when read and left as it is; the next row written starts on a line of its own. The queries go through `JsonDB` (`db.assistant.transcript.append(id, row)`, `.rows(id)`). This is the seam for the JSON-lines database that may later replace `JsonDB`.
 - **Speakers are resolved when read**: lines keep the person's id, and the name (or "Speaker N"), `mergedInto` and ignored are looked up from People. A rename or a merge changes no transcript.
 - **The recordings stay where they are** (`<data>/dictations/`, `listen.keep`). A line links to its recording, and has none when `listen.keep` didn't keep it. The line is kept anyway.
 - **The [backups](backup.md)** take `transcripts/` with the rest of the data folder.
@@ -129,32 +129,33 @@ flowchart LR
     T --> E[event stream: transcript line] --> C[Transcripts screen, live]
 ```
 
-- **`ListenModel`** gives every phrase it has finished, after `identify`, to **`TranscriptModel.add`**, unless it is off the record. Jarvis's sentences come from the `saying` messages the browser already sends.
-- **`TranscriptModel`** decides which transcript a line goes to (the open meeting, or today's, created on its first line), appends it, updates the list, and sends a `transcript` event on the server's [event stream](notifications.md) (`GET /system/event`, `EventModel`) for the screen. It holds the meeting's rules: started, ended, 30 minutes without speech.
+- **`ListenModel`** gives every phrase it has finished, after `identify` and the rules, to **`TranscriptModel.heard`** (as `ListenScribe`), unless the rules ignored it (an echo). Jarvis's sentences come from the `saying` messages the browser already sends, with `reply: true` for a message's (`TranscriptModel.said`). The rules' `record` action ("off the record") calls `setRecord`. Off the record, the phrase isn't kept, learned from or made a speaker (`isOn`).
+- **`TranscriptModel`** (`models/transcript.ts`) decides which transcript a line goes to (today's, made with its first line; the open meeting in step 3), one line after another so their numbers follow, appends it, updates the list, and sends a `transcript` event on the server's [event stream](notifications.md) (`GET /system/event`, `EventModel`): `{ transcript, item }`, the line or mark added (the open sheet adds it), or `item` null (reload; `transcript` null: the list, or the record). Names come from `PersonModel.whois` (whom a person is now, merges followed) when read.
 - **`PersonModel`** gains the new-speaker rule, `mergedInto`, ignore, the counter, Find matches, and each phrase's voiceprint kept.
 - **The routes** are on the `authed` router, area `assistant`, domain `transcript`:
 
 | Route                                      | What it does                                      |
 | ------------------------------------------ | ------------------------------------------------- |
-| `GET /assistant/transcript`                | The list (`from`, `to`, `q`, `person`)            |
-| `GET /assistant/transcript/:id`            | Its lines, speakers resolved, and minutes         |
+| `GET /assistant/transcript`                | The list (`from`, `to`, `q`) and the record state |
+| `GET /assistant/transcript/:id`            | Its lines and marks, speakers as they are now     |
 | `PUT /assistant/transcript/:id`            | Title, deleted/restored                           |
 | `PUT /assistant/transcript/:id/line/:line` | The line's speaker (a change row)                 |
 | `POST /assistant/transcript/meeting`       | Start a meeting `{ title }`                       |
 | `POST /assistant/transcript/meeting/end`   | End it                                            |
+| `GET /assistant/transcript/record`         | On the record, or off until when                  |
 | `PUT /assistant/transcript/record`         | On or off the record `{ on }`                     |
 | `POST /ai/person/:id/merge`                | Merge into `{ into }` (and undo)                  |
 | `GET /ai/person/:id/matches`               | Find matches                                      |
 | `POST /ai/person/:id/assign`               | Give it lines `{ lines: [{ transcript, line }] }` |
 
-Error keys: `api.transcript.notFound`, `noMeeting`, `meetingOpen`; `api.person.mergeSelf`, `mergeOwner`.
+Built so far: the list, one transcript, its update, a line's speaker, the record, and merge. Error keys: `api.transcript.notFound`, `lineNotFound` (built), `noMeeting`, `meetingOpen` (step 3); `api.person.mergeSelf`, `mergeOwner`.
 
 ## Order of work
 
 Each step goes through all the layers (types → data → model → routes → API → screen) before the next one starts.
 
 1. ✅ **Speakers.** People without names (numbered), the new-speaker rule and the "not sure" band, each phrase's voiceprint kept, naming as renaming, merge, ignore, the People screen in sections.
-2. **Transcripts.** `JsonlFile`, the day's transcript, lines from every phrase and from Jarvis's sentences, off the record, the Transcripts screen (live), changing a line's speaker, and `transcript__search` / `transcript__read`.
+2. ✅ **Transcripts.** `JsonlFile`, the day's transcript, lines from every phrase and from Jarvis's sentences, off the record, the Transcripts screen (live), changing a line's speaker, and `transcript__search` / `transcript__read`.
 3. **Meetings.** Start and end (by voice, on screen, 30 minutes without speech), the marker in the day, Jarvis quiet during a meeting (`meetingEnd` and the controls in code, a tap still asks), the minutes.
 4. **Find matches.**
 
