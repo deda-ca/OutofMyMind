@@ -93,6 +93,17 @@ const handsFreeHint = computed(() => {
     if (handsFree.state.value === 'conversation') return handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation');
     return t('ui.handsFree.idle');
 });
+// When what it hears is wider than its room, the start fades (the CSS keeps the end in sight); measured after each change and when the window resizes.
+const hintBox = useTemplateRef<HTMLElement>('hintBox');
+const hintOverflows = ref(false);
+function measureHint(): void {
+    const box = hintBox.value;
+    const text = box?.firstElementChild as HTMLElement | null | undefined;
+    hintOverflows.value = !!box && !!text && text.offsetWidth > box.clientWidth;
+}
+watch(handsFreeHint, measureHint, { flush: 'post' });
+onMounted(() => window.addEventListener('resize', measureHint));
+onUnmounted(() => window.removeEventListener('resize', measureHint));
 
 function toggleSpeak(): void {
     setSpeak(!state.speak);
@@ -622,8 +633,11 @@ function onKeydown(event: KeyboardEvent): void {
                     @effort="store.chooseEffort"
                     @temperature="store.chooseTemperature"
                 />
-                <span v-if="handsFreeHint" class="form-text text-xs my-0 flex-grow-1 text-truncate" role="status" aria-live="polite"
-                    ><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ handsFreeHint }}</span
+                <span v-if="handsFreeHint" class="form-text text-xs my-0 d-flex align-items-center hands-free-hint" role="status" aria-live="polite"
+                    ><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i
+                    ><span ref="hintBox" class="hands-free-hint-text" :class="{ overflows: hintOverflows }"
+                        ><span>{{ handsFreeHint }}</span></span
+                    ></span
                 >
                 <span v-else class="form-text text-xs my-0 flex-grow-1">{{ t('assistant.conversation.hint') }}</span>
                 <span v-if="state.speechError" class="text-xs fg-warning" role="status"><i class="fa-solid fa-volume-xmark me-1" aria-hidden="true"></i>{{ state.speechError }}</span>
@@ -690,6 +704,35 @@ function onKeydown(event: KeyboardEvent): void {
 .composer-tools {
     flex: none;
     padding: 0.125rem 0.375rem 0.25rem;
+}
+
+/* What hands-free hears: one line in the room the row leaves it (never a line of its own), the newest words at the end; as more is said the older words slide out on the left, fading. */
+.hands-free-hint {
+    flex: 1 1 0;
+    min-width: 8rem;
+}
+
+.hands-free-hint > i {
+    flex: none;
+}
+
+.hands-free-hint-text {
+    display: flex;
+    justify-content: flex-end;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.hands-free-hint-text.overflows {
+    mask-image: linear-gradient(to right, transparent, black 1.5rem);
+}
+
+/* Short text starts at the left as before; only text wider than the room is pinned to its end. */
+.hands-free-hint-text > span {
+    flex: none;
+    margin-right: auto;
 }
 
 /* Stop (while a reply is written or read) is as high as the box, beside it. Enter sends, so there is no Send button. */
