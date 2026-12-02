@@ -98,7 +98,7 @@ function toggle() {
         </nav>
 
         <!-- A column as tall as the window: the page header stays put, and a page that is taller scrolls here. -->
-        <div class="flex-grow-1 p-4 d-flex flex-column overflow-auto">
+        <div class="flex-grow-1 p-6 d-flex flex-column overflow-auto">
             <router-view />
         </div>
 

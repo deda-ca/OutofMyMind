@@ -1,0 +1,8 @@
+/* A softer dark mode: Bootstrap 6's dark backgrounds are nearly black, so each one is moved a step lighter. Light mode is untouched. */
+[data-bs-theme='dark'] {
+    --bs-bg-body: var(--bs-gray-900);
+    --bs-bg-1: color-mix(in oklch, var(--bs-black) 58%, var(--bs-gray-500));
+    --bs-bg-2: color-mix(in oklch, var(--bs-black) 52%, var(--bs-gray-500));
+    --bs-bg-3: var(--bs-gray-700);
+    --bs-border-color: var(--bs-gray-600);
+}
