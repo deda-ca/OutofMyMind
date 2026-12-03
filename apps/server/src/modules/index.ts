@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import z from 'zod';
 
-import type { ModuleDefinition, ModuleHost, ModuleInstance, ToolProvider } from '@jarvis/module';
+import type { ModuleDefinition, ModuleHost, ModuleInstance, ModuleSocket, ToolProvider } from '@jarvis/module';
 import type { Logger } from '../utility/logger.ts';
 import { MODULES } from './registry.ts';
 
@@ -47,6 +47,8 @@ export interface ModulesContext {
     notify: ModuleHost<unknown>['notify'];
     /** A module's state changed: the Tools screens load again. */
     changed: () => void;
+    /** Tells the open screens something from a module. */
+    publish: (module: string, name: string, data: Record<string, unknown>) => void;
     /** The `modules` section as the config file said at start. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -80,6 +82,17 @@ export class Modules {
         const running = this.running;
         this.running = [];
         await Promise.all(running.map((item) => this.stopOne(item)));
+    }
+
+    /** What takes a screen's socket to a running module, or null when it is off or has no socket. */
+    public socket(id: string): ((socket: ModuleSocket) => void) | null {
+        const instance = this.running.find((item) => item.definition.id === id)?.instance;
+        return instance?.socket ? (socket) => instance.socket!(socket) : null;
+    }
+
+    /** The running modules' ids: the client shows their screens (the Browser). */
+    public ids(): string[] {
+        return this.running.map((item) => item.definition.id);
     }
 
     /** The running modules' providers, in the registry's order. */
@@ -129,7 +142,8 @@ export class Modules {
             ask: this.ctx.ask,
             dataDir,
             notify: this.ctx.notify,
-            changed: this.ctx.changed
+            changed: this.ctx.changed,
+            publish: (name, data = {}) => this.ctx.publish(definition.id, name, data)
         };
         try {
             await fs.mkdir(dataDir, { recursive: true });

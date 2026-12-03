@@ -7,6 +7,7 @@ import { ModuleProvider, ToolFailure, defineTool, isLocalName, isPrivateAddress,
 
 import { INSTALL_DEPS_COMMAND, type Chromium } from './chromium.ts';
 import { describe, describeElement, elementOf, findLines, type Element, type PageView } from './snapshot.ts';
+import type { Activity } from './activity.ts';
 import type { BrowserSettings } from './types.ts';
 
 /** What the Browser tools need. */
@@ -16,6 +17,10 @@ export interface BrowserBackend {
     browser: Chromium;
     /** A notification to the owner: the handoff. */
     notify: (text: string, title?: string) => Promise<void>;
+    /** What Jarvis did, for the Browser panel. */
+    activity?: Activity;
+    /** Tells the open Jarvis screens something: `handoff` opens the Browser panel. */
+    publish?: (name: string, data?: Record<string, unknown>) => void;
     /** Resolves a host name to its addresses (tests). */
     resolve?: (host: string) => Promise<string[]>;
 }
@@ -134,6 +139,7 @@ export class BrowserProvider extends ModuleProvider {
                     }
                     await settle(page, signal);
                     this.logger.debug({ url: address.href, final: page.url(), newTab: newTab ?? false, ms: Date.now() - started }, 'Browser opened a page.');
+                    this.did(`Opened ${page.url()}${newTab ? ' in a new tab' : ''}`);
                     return this.elements(page);
                 }
             }),
@@ -167,6 +173,7 @@ export class BrowserProvider extends ModuleProvider {
                     await act(() => locator.click({ timeout: ACTION_TIMEOUT_MS }), ref, element);
                     await settle(page, signal);
                     this.logger.debug({ element: describeElement(element, ref), url: before, now: page.url(), ms: Date.now() - started }, 'Browser clicked.');
+                    this.did(`Clicked ${describeElement(element, ref)}`);
                     return this.elements(page, { did: `Clicked ${describeElement(element, ref)}.` });
                 }
             }),
@@ -205,6 +212,7 @@ export class BrowserProvider extends ModuleProvider {
                         field.tag === 'select'
                             ? `Picked “${text}” in ${describeElement(element, ref)}.`
                             : `Typed ${text.length} characters into ${describeElement(element, ref)}${submit ? ' and pressed Enter' : ''}.`;
+                    this.did(did.replace(/\.$/, ''));
                     return this.elements(page, { did });
                 }
             }),
@@ -224,6 +232,7 @@ export class BrowserProvider extends ModuleProvider {
                     }
                     await settle(page, signal);
                     this.logger.debug({ key, url: page.url() }, 'Browser pressed a key.');
+                    this.did(`Pressed ${key}`);
                     return this.elements(page, { did: `Pressed ${key}.` });
                 }
             }),
@@ -239,6 +248,7 @@ export class BrowserProvider extends ModuleProvider {
                     if (response instanceof Error) throw new ToolFailure(`Couldn’t go back: ${firstLine(response.message)}`);
                     await settle(page, signal);
                     this.logger.debug({ url: page.url() }, 'Browser went back.');
+                    this.did('Went back');
                     return this.elements(page, { did: 'Went back.' });
                 }
             }),
@@ -261,10 +271,12 @@ export class BrowserProvider extends ModuleProvider {
                             this.browser.tabs.current = page;
                             await page.bringToFront().catch(() => undefined);
                             this.logger.debug({ tab, url: page.url() }, 'Browser switched tabs.');
+                            this.did(`Switched to tab ${tab}`);
                         } else {
                             if (!this.browser.tabs.opened.has(page)) throw new ToolFailure(`Tab ${tab} wasn’t opened by you, so it stays open.`);
                             await page.close();
                             this.logger.debug({ tab, url: page.url() }, 'Browser closed a tab.');
+                            this.did(`Closed tab ${tab}`);
                         }
                     }
                     return this.tabList();
@@ -281,14 +293,22 @@ export class BrowserProvider extends ModuleProvider {
                     await page.bringToFront().catch(() => undefined);
                     const where = hostOf(page.url());
                     this.logger.warn({ reason, url: page.url() }, 'Browser handed over to you.');
+                    this.did(`Handed over to you: ${reason}`);
+                    // The open Jarvis screens open the Browser panel.
+                    this.backend.publish?.('handoff', { reason });
                     await this.backend.notify(
-                        `${reason}${where ? ` (${where})` : ''}. Jarvis is waiting for you in its browser. If the site won’t let you sign in there (“this browser may not be secure”), use Sign in on the Browser’s card on the Tools screen.`,
+                        `${reason}${where ? ` (${where})` : ''}. Jarvis is waiting for you in its browser (on another device: Assistant → Browser). If the site won’t let you sign in there (“this browser may not be secure”), use Sign in on the Browser’s card on the Tools screen.`,
                         'Take over in the browser'
                     );
                     return `Asked the user to take over in the browser: ${reason}. They were notified. Tell them, and stop until they say they are done.`;
                 }
             })
         ];
+    }
+
+    /** Something Jarvis did, for the Browser panel's list. */
+    private did(text: string): void {
+        this.backend.activity?.add(text);
     }
 
     //////////////// Pages ////////////////

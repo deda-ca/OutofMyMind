@@ -13,6 +13,8 @@ export type ScreenEvent =
     | { type: 'person' }
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     | { type: 'tool' }
+    /** A module told the screens something (docs/modules.md): the browser's `handoff`. */
+    | { type: 'module'; module: string; name: string; data: Record<string, unknown> }
     /** Jarvis changed a file in the files folder (wrote, added to, deleted it), by its path there. */
     | { type: 'file'; path: string }
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */

@@ -70,6 +70,8 @@ export * from './transcript.ts';
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
     system: SystemModel;
+    /** The modules running (docs/modules.md): their sockets, and which are on. */
+    modules: Modules;
     /** Sign-in, sessions and the signing key (docs/auth.md). */
     auth: AuthModel;
     /** The log viewer: the latest records, older ones from the files, and live streams (docs/logger.md). */
@@ -169,7 +171,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         notify: async (text, title) => {
             await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
         },
-        changed: () => event.publish({ type: 'tool' })
+        changed: () => event.publish({ type: 'tool' }),
+        publish: (module, name, data) => event.publish({ type: 'module', module, name, data })
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool = new ToolModel({
@@ -306,6 +309,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
     return {
         system,
+        modules,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
         // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
         log: new LogModel({ logger: rootLogger, log: config.log }),

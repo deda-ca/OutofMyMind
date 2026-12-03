@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
 
 import { startTestServer, type TestServer } from './helpers.ts';
 import type { ToolCallView, ToolListView } from '../src/types/index.ts';
@@ -130,6 +131,24 @@ describe('/assistant/tool', () => {
 
         expect((await api('/assistant/tool/effects', 'PUT', { external: false, destructive: false })).status).toBe(200);
         expect((await list()).effects).toEqual({ read: true, write: true, destructive: false, external: false });
+    });
+
+    it('lists the modules that are on, and refuses a socket to one that is off or has none', async () => {
+        await setup({});
+        expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
+        const status = (id: string) =>
+            new Promise<number>((resolve) => {
+                const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/module/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
+                socket.on('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0));
+                socket.on('open', () => {
+                    socket.close();
+                    resolve(101);
+                });
+                socket.on('error', () => undefined);
+            });
+        // The browser is off; the Web takes no socket.
+        expect(await status('browser')).toBe(404);
+        expect(await status('web')).toBe(404);
     });
 
     it('does a provider’s actions only when it offers them', async () => {

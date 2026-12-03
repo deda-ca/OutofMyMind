@@ -2,7 +2,9 @@ import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
+
+import type { ModuleSocket } from '@jarvis/module';
 
 import type { HealthResponse, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
@@ -89,6 +91,11 @@ const REPLY_KEEPALIVE_MS = 15_000;
 const DICTATION_PATH = '/api/v1/assistant/dictation';
 /** The hands-free WebSocket's path (docs/hands-free.md): the same audio and protocol as dictation. */
 const LISTEN_PATH = '/api/v1/assistant/listen';
+/** A module's WebSocket (docs/modules.md, Its socket): `/api/v1/module/<id>/socket`. */
+const MODULE_SOCKET_PATH = /^\/api\/v1\/module\/([a-z0-9][a-z0-9-]{0,29})\/socket$/;
+/** The most a screen sends a module at once: clicks, keys and text, not files. */
+const MODULE_MESSAGE_MAX = 64 * 1024;
+
 /** The headers of a Server-Sent Events answer. */
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' };
 
@@ -104,6 +111,13 @@ export class Routes {
     private readonly sockets = new WebSocketServer({
         noServer: true,
         maxPayload: DICTATION_FRAME_MAX,
+        handleProtocols: (protocols) => (protocols.has(DICTATION_PROTOCOL) ? DICTATION_PROTOCOL : false)
+    });
+
+    /** Takes the modules' WebSockets from `upgrade`: the same protocol and token as dictation, small messages. */
+    private readonly moduleSockets = new WebSocketServer({
+        noServer: true,
+        maxPayload: MODULE_MESSAGE_MAX,
         handleProtocols: (protocols) => (protocols.has(DICTATION_PROTOCOL) ? DICTATION_PROTOCOL : false)
     });
 
@@ -183,6 +197,8 @@ export class Routes {
         authed.put('/assistant/tool/effects', this.tool.setEffects);
         authed.put('/assistant/tool/provider/:id', this.tool.setProvider);
         authed.post('/assistant/tool/provider/:id/action/:action', this.tool.act);
+        // The modules that are on, for the client's screens (docs/modules.md); a module's socket is `upgrade`.
+        authed.get('/module', this.listModules);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
         // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
@@ -311,18 +327,29 @@ export class Routes {
         };
         socket.on('error', () => socket.destroy());
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/\/+$/, '').toLowerCase();
-        if (path !== DICTATION_PATH && path !== LISTEN_PATH) return refuse(404);
+        // A module's socket: only a running module that takes one.
+        const moduleId = MODULE_SOCKET_PATH.exec(path)?.[1];
+        const moduleSocket = moduleId ? this.model.modules.socket(moduleId) : null;
+        if (path !== DICTATION_PATH && path !== LISTEN_PATH && !moduleSocket) return refuse(404);
         const offered = String(request.headers['sec-websocket-protocol'] ?? '')
             .split(',')
             .map((item) => item.trim());
         const token = offered.find((item) => item.startsWith(DICTATION_TOKEN_PREFIX))?.slice(DICTATION_TOKEN_PREFIX.length);
         void this.model.auth.authenticate(token ? `Bearer ${token}` : undefined).then(
-            () => this.sockets.handleUpgrade(request, socket, head, (ws) => (path === LISTEN_PATH ? this.model.listen.run(ws) : this.model.dictation.run(ws))),
+            () => {
+                if (moduleSocket) return this.moduleSockets.handleUpgrade(request, socket, head, (ws) => moduleSocket(moduleSocketOf(ws)));
+                this.sockets.handleUpgrade(request, socket, head, (ws) => (path === LISTEN_PATH ? this.model.listen.run(ws) : this.model.dictation.run(ws)));
+            },
             (error: unknown) => {
                 this.logger.debug({ err: error }, 'A dictation socket was refused.');
                 refuse(401);
             }
         );
+    };
+
+    /** GET /module: `{ modules }`, the ids of the modules running (the client shows the Browser screen when it is). */
+    private readonly listModules = (_request: Request, response: Response): void => {
+        response.json({ modules: this.model.modules.ids() });
     };
 
     /** The auth routes' handlers (docs/auth.md). */
@@ -1309,4 +1336,19 @@ export class Routes {
             handler: (_request, _response, next) => next(new AppError(StatusCode.TooManyRequests, 'api.error.tooManyRequests'))
         });
     }
+}
+
+/** A WebSocket as a module sees it (`ModuleSocket`, @jarvis/module): it never sees `ws` itself. */
+function moduleSocketOf(ws: WebSocket): ModuleSocket {
+    return {
+        send: (data) => {
+            if (ws.readyState === ws.OPEN) ws.send(data);
+        },
+        close: () => ws.close(),
+        onMessage: (listener) => ws.on('message', (data, binary) => listener(binary ? new Uint8Array(Array.isArray(data) ? Buffer.concat(data) : (data as Buffer)) : data.toString(), binary)),
+        onClose: (listener) => ws.on('close', listener),
+        get buffered() {
+            return ws.bufferedAmount;
+        }
+    };
 }

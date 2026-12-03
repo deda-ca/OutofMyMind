@@ -90,6 +90,8 @@ export class Chromium {
     private opening: Promise<BrowserContext> | null = null;
     private installing: Promise<void> | null = null;
     private closing = false;
+    /** Who else follows its state (the panel), besides `options.changed`. */
+    private readonly listeners = new Set<() => void>();
     /** The window open for the owner to sign in, which Jarvis isn't driving. */
     private signInWindow: ChildProcess | null = null;
     readonly tabs: Tabs = { current: null, opened: new WeakSet(), dialogs: new WeakMap() };
@@ -103,6 +105,12 @@ export class Chromium {
 
     public status(): BrowserState {
         return { ...this.state };
+    }
+
+    /** Calls `listener` when its state changes (opened, closed, …); returns how to stop. */
+    public onChange(listener: () => void): () => void {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
     }
 
     public isOpen(): boolean {
@@ -418,6 +426,7 @@ export class Chromium {
     private set(change: Partial<BrowserState>): void {
         this.state = { ...this.state, ...change };
         this.options.changed();
+        for (const listener of this.listeners) listener();
     }
 }
 

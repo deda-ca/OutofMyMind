@@ -400,6 +400,8 @@ export interface ScreenEventHandlers {
     person?(): void;
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
+    /** A module told the screens something (docs/modules.md): the browser's `handoff` opens its panel. */
+    module?(module: string, name: string, data: Record<string, unknown>): void;
     /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
     file?(path: string): void;
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
@@ -738,6 +740,11 @@ export interface ToolProviderView {
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
     tools: ToolView[];
+}
+
+/** GET /module: the modules running (docs/modules.md). */
+export interface ModuleList {
+    modules: string[];
 }
 
 /** Something the owner can do to a provider from the Tools screen: a button. */

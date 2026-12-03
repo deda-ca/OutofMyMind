@@ -26,6 +26,19 @@ export interface ModuleStore {
     set(key: string, value: unknown): Promise<void>;
 }
 
+/**
+ * A WebSocket from a Jarvis screen (signed in) to a module: `/api/v1/module/<id>/socket` (docs/modules.md, Its socket).
+ * Text messages are JSON the module defines; binary ones are its own (the browser's frames).
+ */
+export interface ModuleSocket {
+    send(data: string | Uint8Array): void;
+    close(): void;
+    onMessage(listener: (data: string | Uint8Array, binary: boolean) => void): void;
+    onClose(listener: () => void): void;
+    /** Bytes queued and not yet sent: a slow screen is sent less (the browser skips frames). */
+    readonly buffered: number;
+}
+
 /** What Jarvis gives a module when it starts it. */
 export interface ModuleHost<Settings> {
     logger: ModuleLogger;
@@ -43,6 +56,8 @@ export interface ModuleHost<Settings> {
     notify(text: string, title?: string): Promise<void>;
     /** Its state changed (a download's progress, the browser opened): the Tools screen showing it loads it again. */
     changed(): void;
+    /** Tells the open Jarvis screens something (`handoff`: the browser panel opens), as a `module` event. */
+    publish(name: string, data?: Record<string, unknown>): void;
 }
 
 /** A module running: its tools (a provider), and how to stop it. */
@@ -51,6 +66,8 @@ export interface ModuleInstance {
     stop?(): Promise<void>;
     /** Called before each backup of the data folder, to write what should be in it (the browser's sign-ins). */
     beforeBackup?(): Promise<void>;
+    /** Takes a screen's socket (the browser's panel). Without it, the module has none: a socket to it is refused. */
+    socket?(socket: ModuleSocket): void;
 }
 
 /** A module, as Jarvis knows it before starting it. Keep this light: `create` imports the rest when the module is on. */

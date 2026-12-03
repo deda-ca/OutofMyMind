@@ -22,12 +22,21 @@ export default defineModule({
         process.env.PLAYWRIGHT_BROWSERS_PATH ??= path.join(host.dataDir, 'chromium');
         const { Chromium } = await import('./src/chromium.ts');
         const { BrowserProvider } = await import('./src/provider.ts');
+        const { Activity } = await import('./src/activity.ts');
+        const { Panel } = await import('./src/panel.ts');
         const browser = new Chromium({ logger: host.logger, dataDir: host.dataDir, settings: host.settings, changed: host.changed });
         // Downloaded when turned on, not at the first call: the Tools screen shows how far along it is.
         browser.install().catch(() => undefined);
+        const activity = new Activity();
+        // The Browser panel (Assistant → Browser): frames of the tab in use, and your clicks and keys back.
+        const panel = new Panel({ logger: host.logger, browser, activity });
         return {
-            provider: new BrowserProvider({ logger: host.logger, settings: host.settings, browser, notify: host.notify }),
-            stop: () => browser.stop(),
+            provider: new BrowserProvider({ logger: host.logger, settings: host.settings, browser, notify: host.notify, activity, publish: host.publish }),
+            socket: (socket) => panel.connect(socket),
+            stop: async () => {
+                await panel.stop();
+                await browser.stop();
+            },
             beforeBackup: () => browser.saveSignIns()
         };
     }

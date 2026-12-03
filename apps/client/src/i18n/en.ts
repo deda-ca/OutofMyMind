@@ -192,6 +192,7 @@ export default {
             reading: 'Read aloud',
             file: 'Files',
             transcript: 'Transcripts',
+            browser: 'Browser',
             notification: 'Notifications',
             schedule: 'Schedules',
             todo: 'To-do'
@@ -213,6 +214,7 @@ export default {
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
             file: 'The files Jarvis keeps for you: browse them, read them aloud, and edit them.',
             transcript: 'Everything Jarvis heard while it listened, day by day, with who said it.',
+            browser: 'Jarvis’s browser, live: watch it work, and take over to sign in.',
             notification: 'What Jarvis sent to your phone, and whether you got it.',
             schedule: 'Timers, alarms, reminders and tasks: what’s coming, and what happened.',
             todo: 'Your to-do lists, and the master to-do built from them, the urgent first.'

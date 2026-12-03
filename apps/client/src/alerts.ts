@@ -65,6 +65,15 @@ export function onTranscriptEvent(listener: TranscriptListener): () => void {
     return () => transcriptListeners.delete(listener);
 }
 
+type ModuleListener = (module: string, name: string, data: Record<string, unknown>) => void;
+const moduleListeners = new Set<ModuleListener>();
+
+/** Calls `listener` when a module tells the screens something (the browser's `handoff`); returns how to stop. */
+export function onModuleEvent(listener: ModuleListener): () => void {
+    moduleListeners.add(listener);
+    return () => moduleListeners.delete(listener);
+}
+
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
 export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person' | 'tool', listener: Listener): () => void {
     listeners[type].add(listener);
@@ -333,6 +342,9 @@ export function startAlerts(): void {
                         },
                         tool: () => {
                             for (const listener of listeners.tool) listener();
+                        },
+                        module: (module, name, data) => {
+                            for (const listener of moduleListeners) listener(module, name, data);
                         },
                         file: (path) => {
                             for (const listener of fileListeners) listener(path);

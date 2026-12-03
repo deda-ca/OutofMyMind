@@ -4,7 +4,8 @@ import type { SystemInfo } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { t } from '../../i18n/index.ts';
 import { ICONS } from '../../icons.ts';
-import { SECTIONS } from '../sections.ts';
+import { visibleSections } from '../sections.ts';
+import { modulesOn } from '../../modules.ts';
 
 const status = ref<'checking' | 'online' | 'offline'>('checking');
 const info = ref<SystemInfo | null>(null);
@@ -37,7 +38,7 @@ onMounted(async () => {
     </div>
 
     <!-- One group per side menu section, with a card for each screen (but this one). -->
-    <section v-for="section in SECTIONS" :key="section.header" class="mt-4">
+    <section v-for="section in visibleSections(modulesOn)" :key="section.header" class="mt-4">
         <h2 class="h5 fw-semibold border-bottom pb-2 mb-3">{{ t(section.header) }}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             <div v-for="item in section.items.filter((entry) => entry.name !== 'system-overview')" :key="item.name">

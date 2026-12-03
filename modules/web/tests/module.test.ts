@@ -21,7 +21,8 @@ describe('the Web module', () => {
             ask: async () => '',
             dataDir: '/nowhere',
             notify: async () => undefined,
-            changed: () => undefined
+            changed: () => undefined,
+            publish: () => undefined
         });
         expect(instance.provider.id).toBe('web');
         expect(instance.provider.source).toBe('module');

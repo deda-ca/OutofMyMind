@@ -16,6 +16,8 @@ export interface AppSectionItem {
     description: TranslationKey;
     /** A count next to the label when above 0. */
     badge?: Readonly<Ref<number>>;
+    /** A module's screen (docs/modules.md): shown only while that module is on. */
+    module?: string;
 }
 
 /** A group of screens under a heading: one area of the app (`assistant`, `system`), which starts their paths. */
@@ -42,7 +44,8 @@ export const SECTIONS: AppSection[] = [
         { domain: 'todo', label: 'menu.item.todo', icon: ICONS.todo, description: 'menu.card.todo' },
         { domain: 'schedule', label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
         { domain: 'notification', label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount },
-        { domain: 'transcript', label: 'menu.item.transcript', icon: ICONS.transcript, description: 'menu.card.transcript' }
+        { domain: 'transcript', label: 'menu.item.transcript', icon: ICONS.transcript, description: 'menu.card.transcript' },
+        { domain: 'browser', label: 'menu.item.browser', icon: ICONS.browser, description: 'menu.card.browser', module: 'browser' }
     ]),
     section('ai', 'menu.area.ai', [
         { domain: 'memory', label: 'menu.item.memory', icon: ICONS.memory, description: 'menu.card.memory' },
@@ -61,3 +64,8 @@ export const SECTIONS: AppSection[] = [
         { domain: 'maintenance', label: 'menu.item.maintenance', icon: ICONS.maintenance, description: 'menu.card.maintenance' }
     ])
 ];
+
+/** The sections as the menu shows them: a module's screens only while it is on. */
+export function visibleSections(on: ReadonlySet<string>): AppSection[] {
+    return SECTIONS.map((section) => ({ ...section, items: section.items.filter((item) => !item.module || on.has(item.module)) }));
+}

@@ -9,7 +9,9 @@ import { chromium } from 'playwright-core';
 
 import { WEB_LABEL, type ModuleLogger, type Tool } from '@jarvis/module';
 
+import { Activity } from '../src/activity.ts';
 import { Chromium } from '../src/chromium.ts';
+import { Panel, type PanelMessage } from '../src/panel.ts';
 import { BrowserProvider } from '../src/provider.ts';
 import { BrowserSettingsSchema, type BrowserSettings } from '../src/types.ts';
 
@@ -69,6 +71,8 @@ interface Setup {
     dataDir: string;
     notified: string[];
     changes: { count: number };
+    activity: Activity;
+    published: string[];
 }
 
 function setup(change: Partial<BrowserSettings> = {}, dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-browser-')), extra: Partial<ConstructorParameters<typeof Chromium>[0]> = {}): Setup {
@@ -76,14 +80,18 @@ function setup(change: Partial<BrowserSettings> = {}, dataDir = fs.mkdtempSync(p
     const changes = { count: 0 };
     const browser = new Chromium({ logger: quiet, dataDir, settings: () => settings, changed: () => void changes.count++, install: async () => undefined, ...extra });
     const notified: string[] = [];
+    const activity = new Activity();
+    const published: string[] = [];
     const provider = new BrowserProvider({
+        activity,
+        publish: (name) => void published.push(name),
         logger: quiet,
         settings: () => settings,
         browser,
         notify: async (text) => void notified.push(text),
         resolve: async (host) => (host === 'intranet.example.com' ? ['10.0.0.5'] : ['93.184.215.14'])
     });
-    return { browser, provider, dataDir, notified, changes };
+    return { browser, provider, dataDir, notified, changes, activity, published };
 }
 
 const signal = new AbortController().signal;
@@ -216,6 +224,8 @@ describe.skipIf(!available)('the browser, in a real headless Chromium', { timeou
         const result = await run(main.provider, 'handoff', { reason: 'Sign in to the library' });
         expect(result.text).toContain('Tell them, and stop');
         expect(main.notified).toEqual([expect.stringContaining('Sign in to the library (127.0.0.1:')]);
+        expect(main.published).toEqual(['handoff']);
+        expect(main.activity.list().at(-1)!.text).toBe('Handed over to you: Sign in to the library');
     });
 
     it('opens a window Jarvis doesn’t drive for signing in; its tools wait until it is closed', async () => {
@@ -262,6 +272,62 @@ describe.skipIf(!available)('the browser, in a real headless Chromium', { timeou
         // Driven all the same.
         expect((await run(untold.provider, 'read')).text).toContain('Built by script');
         await untold.browser.close('test');
+    });
+
+    it('casts the tab in use to an open panel, and plays its clicks, text and keys back', async () => {
+        const { browser, provider, activity } = setup();
+        const panel = new Panel({ logger: quiet, browser, activity, fps: 10 });
+        await run(provider, 'open', { url: `${base}/form` });
+        const sent: (string | Uint8Array)[] = [];
+        let say: (data: string) => void = () => undefined;
+        let hangUp: () => void = () => undefined;
+        panel.connect({
+            send: (data) => void sent.push(data),
+            close: () => hangUp(),
+            onMessage: (listener) => (say = (data) => listener(data, false)),
+            onClose: (listener) => (hangUp = listener),
+            buffered: 0
+        });
+        const messages = () => sent.filter((item): item is string => typeof item === 'string').map((item) => JSON.parse(item) as PanelMessage);
+        const state = () =>
+            messages()
+                .filter((item) => item.type === 'state')
+                .at(-1) as Extract<PanelMessage, { type: 'state' }> | undefined;
+        const until = async (check: () => boolean | Promise<boolean>) => {
+            for (let tries = 0; tries < 100 && !(await check()); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(await check()).toBe(true);
+        };
+        // What Jarvis did, then the state with the page's size, and frames (JPEG).
+        expect(messages()[0]).toEqual({ type: 'activity', items: [expect.objectContaining({ text: `Opened ${base}/form` })] });
+        await until(() => sent.some((item) => typeof item !== 'string') && state()?.viewport !== null && state()?.viewport !== undefined);
+        const frame = sent.find((item): item is Uint8Array => typeof item !== 'string')!;
+        expect([frame[0], frame[1]]).toEqual([0xff, 0xd8]);
+        expect(state()).toMatchObject({ phase: 'open', url: `${base}/form`, title: 'Order', tabs: 1 });
+        // Click into Name at its place on the page, type, press Enter: the form is sent.
+        const page = browser.currentPage()!;
+        const box = (await page.getByRole('textbox', { name: 'Name' }).boundingBox())!;
+        say(JSON.stringify({ type: 'click', x: box.x + 5, y: box.y + 5 }));
+        await until(
+            () =>
+                page
+                    .evaluate(() => (globalThis as unknown as { document: { activeElement: { getAttribute(name: string): string | null } } }).document.activeElement.getAttribute('name') === 'n')
+                    .catch(() => false) as unknown as boolean
+        );
+        say(JSON.stringify({ type: 'text', text: 'Ann' }));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        say(JSON.stringify({ type: 'key', key: 'Enter' }));
+        await until(() => state()?.title === 'Done');
+        expect(state()!.url).toContain('n=Ann');
+        // Nonsense is ignored.
+        say('{"type":"key","key":"rm -rf"}');
+        say('not json');
+        // A tool's action reaches the panel's list.
+        await run(provider, 'back');
+        await until(() => messages().some((item) => item.type === 'activity' && item.items.at(-1)?.text === 'Went back'));
+        hangUp();
+        expect(panel.open).toBe(0);
+        await panel.stop();
+        await browser.close('test');
     });
 
     it('keeps the sign-ins in sign-ins.json, and puts them back into a new profile', async () => {

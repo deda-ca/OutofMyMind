@@ -69,11 +69,20 @@ What Jarvis gives a module, and all it gets. Built only from what the modules us
 | `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                             |
 | `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                   |
 | `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                           |
+| `publish(name, data?)`             | Tells the open Jarvis screens something: a `module` event (`{ module, name, data }`). The browser's `handoff`, which opens its panel.                                                                          |
 | `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                |
 
 Its provider may also offer **actions**, buttons on its card on the Tools screen: `actions()` lists them now (an id and an i18n key), `act(id)` does one (`POST /assistant/tool/provider/:id/action/:action`). The browser's Open and Close.
 
-Not yet: a cache folder, a WebSocket path (the browser's panel), routes and screens of its own. Added when a module uses them.
+## Its socket
+
+A module that returns `socket(socket)` from `create` takes WebSockets from the Jarvis screens at **`/api/v1/module/<id>/socket`**: signed in only (the token in the protocol list, as dictation's: `['jarvis', 'bearer.<jwt>']`), messages of 64 KB at most. It sees a `ModuleSocket` (`send`, `close`, `onMessage`, `onClose`, `buffered`), never `ws`. A module that is off, or takes none, is a `404`. The browser's panel is the first.
+
+## Its screen
+
+A module's screen is a menu item with `module: '<id>'` in `apps/client/src/pages/sections.ts`, shown only while the module is on (`GET /api/v1/module`: `{ modules }`, the ids running, read when the app opens and on each `tool` event; `apps/client/src/modules.ts`). Its page in `router.ts` is a small client page that renders the **module's own Vue component**, exported by its package (`@jarvis/module-browser/client`): the component imports nothing of the client, and gets what it needs as props (the client's `t` for its `module.<id>.…` keys, a function opening its socket). Vue is the package's optional peer dependency; the server never loads the component.
+
+Not yet: a cache folder, routes of its own, loading a module's screen without building the client again (v3). Added when a module uses them.
 
 ## Settings
 

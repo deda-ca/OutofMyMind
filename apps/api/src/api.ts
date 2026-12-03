@@ -4,6 +4,7 @@ import {
     type AgentCreate,
     type AgentListView,
     type AgentUpdate,
+    type ModuleList,
     type AccessToken,
     type AuthEvents,
     type BackupRun,
@@ -321,6 +322,7 @@ export default class ApiClient {
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
                 else if (name === 'tool') handlers.tool?.();
+                else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
                 else if (name === 'file') handlers.file?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
@@ -600,6 +602,24 @@ export default class ApiClient {
         content: (id: Id): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', `/assistant/attachment/${id}/content`, undefined, { binary: true }),
         /** Deletes a file taken off the message box before it was sent. */
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/attachment/${id}`)
+    };
+
+    /** The modules (docs/modules.md): which are on, and a module's socket. */
+    module = {
+        /** The ids of the modules running: the client shows their screens. */
+        list: (): Promise<ModuleList> => this.fetch<ModuleList>('GET', '/module'),
+        /**
+         * Opens a module's socket (the browser's panel). Text messages are JSON the module defines; binary ones its own.
+         * The access token goes in the protocol list, as dictation's. A module that is off, or has none, refuses it.
+         */
+        open: async (id: string): Promise<WebSocket> => {
+            const token = await this.getAccessToken();
+            const url = new URL(`${this.options.baseUrl}/module/${encodeURIComponent(id)}/socket`, globalThis.location?.href);
+            url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+            const socket = new WebSocket(url, ['jarvis', `bearer.${token}`]);
+            socket.binaryType = 'arraybuffer';
+            return socket;
+        }
     };
 
     /** Dictation (docs/dictation.md): the microphone's socket, and the recordings. */

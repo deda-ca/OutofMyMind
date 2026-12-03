@@ -1,6 +1,6 @@
 # Browser: Jarvis's own Chromium, and the first module
 
-> **Status: built (2026-12-03): Chromium and the tools (steps 1–3 of [Building it](#building-it)).** Not yet: the Browser panel (step 5), and trying it by hand with the local model (step 4). A real browser Jarvis drives for what [the Web tools](web.md) can't do: pages built by JavaScript, sites behind a sign-in, forms, clicking through. It is also **the first module**: a feature that lives in a folder of its own and is added or left out, so v2 starts growing the plugin system [v3](v3-plugins.md) is planned around.
+> **Status: built (2026-12-03).** Chromium, the tools, and the Browser panel (steps 1–5 of [Building it](#building-it)); tried by hand with the local model on real sites.
 
 "Check whether my library books are due", "find the cheapest flight to Halifax on the 20th", "fill in the change-of-address form on the city's site". Jarvis opens the page in its own browser, reads it, clicks and types, and you can watch it work and take over.
 
@@ -93,10 +93,15 @@ The instructions, from v1's, which worked:
 
 On your machine you watch the window. From elsewhere (Jarvis headless on a host, or you on your phone) a **Browser panel** in the Jarvis client shows it:
 
-- **Frames**: `page.screencast.start({ onFrame })` on the tab in use, JPEG frames sent to the client over a WebSocket (the server has them already, for dictation and hands-free), at most a few a second, **only while a panel is open**.
-- **Your clicks and keys go back** over the same socket and are played into the tab (`page.mouse`, `page.keyboard`), so you can sign in, answer a CAPTCHA, or take over.
-- **Jarvis points you there**: `browser__handoff` opens it, with a notification when you aren't on a Jarvis screen.
-- The panel also lists **what Jarvis did**: each open, click and typed field, from the log below.
+**Assistant → Browser**, in the menu while the module is on. Built (2026-12-03):
+
+- **Frames**: `page.screencast.start({ onFrame })` on the tab in use, JPEG (quality 60, at most 5 a second, scaled to fit 800×800), sent over the module's socket (`/api/v1/module/browser/socket`, [Modules → Its socket](modules.md#its-socket)), **only while a panel is open**: the cast starts with the first panel and stops with the last. The tab in use is checked every second, so the cast follows a switch. A screen whose socket is behind (2 MB waiting) skips frames until it catches up.
+- **Your clicks, scrolls and keys go back** over the same socket (`click`, `wheel`, `key`, `text`, JSON) and are played into the tab (`page.mouse`, `page.keyboard`), at the page's own coordinates (the panel scales from the picture). A character is typed, a named key pressed (`Enter`, `Control+a`); pasted text is typed. On a phone, a box to type into, and Enter, Backspace and Tab buttons. An address bar (`navigate`: yours to go anywhere, as in the window; the address check is for the model) and Back. Logged at `debug` without what was typed.
+- **Closed**, it says so with **Open**; open for signing in, it says that instead.
+- **Jarvis points you there**: `browser__handoff` sends a notification and tells the open Jarvis screens (a `module` event, `handoff`), which go to the panel.
+- The panel lists **what Jarvis did**: the last 50 opens, clicks, typed fields (how many characters), keys, tabs and handoffs since Jarvis started (`Activity`), as they happen.
+
+The panel is the module's own Vue file, `modules/browser/client/BrowserPanel.vue`, which imports nothing of the client: the client's page (`BrowserPage.vue`) gives it the text (`t`) and its socket ([Modules → Its screen](modules.md#its-screen)).
 
 Heavier ways, only if this isn't enough: VNC beside a headed Chromium with noVNC in the client.
 
@@ -159,7 +164,7 @@ modules/
     package.json        @jarvis/module-browser; its dependencies (playwright-core)
     index.ts            defineModule({ id, name, icon, settings, backupExclude, create })
     src/                chromium.ts (download, start, close, sign-ins), provider.ts (the tools), snapshot.ts
-    client/             BrowserPanel.vue (step 5, not yet)
+    client/             BrowserPanel.vue: the panel (step 5)
     i18n/en.ts          its text, under module.browser.*
     tests/
     README.md           or docs/browser.md
@@ -202,7 +207,7 @@ The Web stays on by default, as now; the browser is off until you turn it on.
 
 In order, each step tested before the next:
 
-Steps 1–3 are done (2026-12-03). Step 3 is tested in a real headless Chromium against pages the test serves (`modules/browser/tests/browser.test.ts`), skipped where playwright-core's Chromium isn't downloaded; the download, a window, `keepOpen` attaching after a restart, and Close were tried by hand on this machine.
+Steps 1–5 are done (2026-12-03): step 4 by the owner, on real sites with the local model. Step 5's panel is tested on the server with a real Chromium (frames, a click, text and Enter sending a form) and in the client with a fake socket; the whole path (the socket through the server, its token, frames) was tried once against a test server. Step 3 is tested in a real headless Chromium against pages the test serves (`modules/browser/tests/browser.test.ts`), skipped where playwright-core's Chromium isn't downloaded; the download, a window, `keepOpen` attaching after a restart, and Close were tried by hand on this machine.
 
 1. **The host and the Web on it**: `@jarvis/module`, the loader, `modules.*` settings (validated, in the config editor, applied on save), the Web moved to `modules/web/`. Every existing test passes.
 2. **Chromium**: the download into the data folder with progress on the Tools screen, the start (a window or none, the missing-library message), Open and Close (actions on its card), the stop at shutdown. Tested by hand on this machine, with a window and without.

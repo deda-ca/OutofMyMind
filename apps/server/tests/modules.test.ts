@@ -45,6 +45,7 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-modules-')),
         notify: async () => undefined,
         changed: () => undefined,
+        publish: () => undefined,
         settings,
         modules: definitions
     });
@@ -103,7 +104,7 @@ describe('Modules', () => {
     });
 
     it('gives each module a data folder of its own, and asks the running ones to get ready before a backup', async () => {
-        const seen: { dataDir?: string; backups: number } = { backups: 0 };
+        const seen: { dataDir?: string; backups: number; sockets: number } = { backups: 0, sockets: 0 };
         const definition = defineModule({
             id: 'keeper',
             name: 'Keeper',
@@ -126,6 +127,7 @@ describe('Modules', () => {
                 }
                 return {
                     provider: new Provider(),
+                    socket: () => void seen.sockets++,
                     beforeBackup: async () => {
                         seen.backups++;
                         throw new Error('a failure is only logged');
@@ -139,6 +141,11 @@ describe('Modules', () => {
         expect(fs.statSync(seen.dataDir!).isDirectory()).toBe(true);
         await running.beforeBackup();
         expect(seen.backups).toBe(1);
+        // Its socket: a screen's is given to it; none for a module that isn't running.
+        running.socket('keeper')!({ send: () => undefined, close: () => undefined, onMessage: () => undefined, onClose: () => undefined, buffered: 0 });
+        expect(seen.sockets).toBe(1);
+        expect(running.socket('nope')).toBeNull();
+        expect(running.ids()).toEqual(['keeper']);
         expect(modulesBackupExclude([definition])).toEqual([path.join('keeper', 'cache'), path.join('keeper', 'big/file')]);
         await running.stop();
     });
