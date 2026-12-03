@@ -1648,7 +1648,10 @@ export interface ReplyEnd {
 }
 
 /** What an engine is (docs/engines.md, Kinds). */
-export type EngineKind = 'openai' | 'llamacpp' | 'basalt' | 'audiocpp';
+export type EngineKind = 'openai' | 'llamacpp' | 'basalt' | 'audiocpp' | 'anthropic';
+
+/** How an engine's API key is kept: in the Vault, named there but missing, in the config file (`apiKey`), or none. Never the key. */
+export type EngineKeyState = 'vault' | 'missing' | 'config' | 'none';
 
 /** Where an engine is in its life. `unreachable`: an engine Jarvis doesn't start that isn't answering. */
 export type EngineStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unreachable';
@@ -1690,6 +1693,10 @@ export interface EngineView {
     id: string;
     name: string;
     kind: EngineKind;
+    /** A cloud engine (docs/engines.md, Cloud engines): the provider it sends your messages to; null for one on this machine or the local network. */
+    cloud: string | null;
+    /** How its API key is kept. */
+    key: EngineKeyState;
     /** Jarvis starts and stops it (it has a command). */
     managed: boolean;
     autoStart: boolean;
@@ -1753,6 +1760,55 @@ export interface EngineLogView {
 export interface EngineReloaded {
     success: true;
     issues: EngineFileIssue[];
+}
+
+/**
+ * An engine's settings as the dialog on AI → Engines edits them (docs/engines.md, Adding and editing engines on the screen):
+ * its block in `ai.engines` as written (a `${NAME}` kept as it is), without its key. A flag may be text when the file has it so.
+ */
+export interface EngineSettings {
+    id: string;
+    name: string;
+    kind: EngineKind;
+    url: string;
+    command?: string;
+    args?: string[];
+    cwd?: string;
+    modelDir?: string;
+    env?: Record<string, string>;
+    apis?: ('openai' | 'anthropic')[];
+    gateway?: boolean | string;
+    preset?: boolean | string;
+    autoStart?: boolean | string;
+    startTimeout?: string;
+}
+
+/** How a block's key is kept: in the Vault, named there but missing, a `${NAME}` from .env (`ref`), written out in the file, or none. */
+export interface EngineSettingsKey {
+    state: 'vault' | 'missing' | 'env' | 'file' | 'none';
+    ref: string | null;
+}
+
+/** `GET /ai/engine/:id/settings`: the engine's block, and how its key is kept. */
+export interface EngineSettingsView {
+    /** Its place in `ai.engines`. */
+    index: number;
+    settings: EngineSettings;
+    key: EngineSettingsKey;
+}
+
+/** `POST /ai/engine`, `PUT /ai/engine/:id`, `DELETE /ai/engine/:id`: done, with the warnings left in the file. */
+export interface EngineSaved {
+    success: true;
+    issues: EngineFileIssue[];
+}
+
+/** `POST /ai/engine/test`: whether the engine answered its model list, how many models, and why not (an i18n key and its params). */
+export interface EngineTestResult {
+    ok: boolean;
+    models: number;
+    error: string | null;
+    params: Record<string, string | number>;
 }
 
 /**

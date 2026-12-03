@@ -45,7 +45,10 @@ import {
     ConversationMessageCreateSchema,
     ConversationRetrySchema,
     ConversationUpdateSchema,
+    EngineAddSchema,
+    EngineChangeSchema,
     EngineIdParamSchema,
+    EngineTestSchema,
     EngineLogQuerySchema,
     IdParamSchema,
     LlamaModelEnabledSchema,
@@ -283,6 +286,12 @@ export class Routes {
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
+        // Adding and editing engines on the screen (docs/engines.md, Adding and editing engines on the screen).
+        authed.post('/ai/engine', this.engine.add);
+        authed.post('/ai/engine/test', this.engine.test);
+        authed.get('/ai/engine/:id/settings', this.engine.settings);
+        authed.put('/ai/engine/:id', this.engine.change);
+        authed.delete('/ai/engine/:id', this.engine.remove);
         authed.post('/ai/engine/:id/start', this.engine.start);
         authed.post('/ai/engine/:id/stop', this.engine.stop);
         authed.get('/ai/engine/:id/log', this.engine.log);
@@ -432,6 +441,32 @@ export class Routes {
         reload: async (_request: Request, response: Response): Promise<void> => {
             const issues = await this.model.engine.reload();
             response.json({ success: true, issues });
+        },
+
+        /** POST /ai/engine: `{ settings, key? }`. Adds an engine to the config file (its key to the Vault). */
+        add: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.addEngine(EngineAddSchema.parse(request.body)));
+        },
+
+        /** POST /ai/engine/test: `{ settings: { id?, kind, url }, key? }`. Whether it answers its model list. */
+        test: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.testEngine(EngineTestSchema.parse(request.body)));
+        },
+
+        /** GET /ai/engine/:id/settings: the engine's block as the file says, and how its key is kept (never the key). */
+        settings: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.engineSettings(EngineIdParamSchema.parse(request.params.id)));
+        },
+
+        /** PUT /ai/engine/:id: `{ settings, key?, removeKey? }`. Changes its block, field by field. */
+        change: async (request: Request, response: Response): Promise<void> => {
+            const id = EngineIdParamSchema.parse(request.params.id);
+            response.json(await this.model.engine.changeEngine(id, EngineChangeSchema.parse(request.body)));
+        },
+
+        /** DELETE /ai/engine/:id: removes it from the config file (and stops it), and its key from the Vault. */
+        remove: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.engine.deleteEngine(EngineIdParamSchema.parse(request.params.id)));
         },
 
         /** POST /ai/engine/:id/start: returns once its process runs; it is `starting` until it answers. */

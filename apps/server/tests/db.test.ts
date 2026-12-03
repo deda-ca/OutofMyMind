@@ -73,7 +73,7 @@ describe('the file', () => {
                 scribe: { offUntil: null }
             },
             modules: {},
-            vault: { key: null, accounts: [] }
+            vault: { key: null, accounts: [], apiKeys: [] }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });

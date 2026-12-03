@@ -29,8 +29,13 @@ import {
     type ConversationMessageCreate,
     type ConversationSummary,
     type ConversationUpdate,
+    type EngineKind,
     type EngineListView,
     type EngineLogView,
+    type EngineSaved,
+    type EngineSettings,
+    type EngineSettingsView,
+    type EngineTestResult,
     type EngineReloaded,
     type Id,
     type AudioImported,
@@ -591,6 +596,17 @@ export default class ApiClient {
         list: (): Promise<EngineListView> => this.fetch<EngineListView>('GET', '/ai/engine'),
         /** Reads the engines file again. Invalid: the issues say why, and the engines stay as they were. */
         reload: (): Promise<EngineReloaded> => this.fetch<EngineReloaded>('POST', '/ai/engine/reload'),
+        /** An engine's block in the config file as written (no key), and how its key is kept. */
+        settings: (id: string): Promise<EngineSettingsView> => this.fetch<EngineSettingsView>('GET', `/ai/engine/${encodeURIComponent(id)}/settings`),
+        /** Adds an engine to the config file; a key goes to the Vault. `409 api.engine.duplicateId`, `422 api.engine.settingsInvalid`, `423 api.engine.keyLocked`. */
+        add: (settings: EngineSettings, key?: string): Promise<EngineSaved> => this.fetch<EngineSaved>('POST', '/ai/engine', { settings, key }),
+        /** Changes an engine's block (its id can't change); `key` replaces its key in the Vault, `removeKey` removes it. */
+        change: (id: string, settings: EngineSettings, options: { key?: string; removeKey?: boolean } = {}): Promise<EngineSaved> =>
+            this.fetch<EngineSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}`, { settings, key: options.key, removeKey: options.removeKey }),
+        /** Deletes an engine from the config file (a running one is stopped), and its key from the Vault. */
+        remove: (id: string): Promise<EngineSaved> => this.fetch<EngineSaved>('DELETE', `/ai/engine/${encodeURIComponent(id)}`),
+        /** Whether an engine, as typed, answers its model list: with `key`, or the saved engine's (only at its own URL). */
+        test: (settings: { id?: string; kind: EngineKind; url: string }, key?: string): Promise<EngineTestResult> => this.fetch<EngineTestResult>('POST', '/ai/engine/test', { settings, key }),
         /** Starts an engine; it is `starting` until it answers. `409 api.engine.portInUse`, `api.engine.alreadyRunning`, `422 api.engine.missingFiles`, … */
         start: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/start`),
         /** Stops an engine; resolves once it has exited. */

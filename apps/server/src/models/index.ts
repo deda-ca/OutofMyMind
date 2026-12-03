@@ -140,7 +140,29 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Built first: the config model tells it when the config file is saved.
     // What the models are sent and answer, for System → Debug: nothing unless a Debug page listens.
     const debug = new DebugModel({ logger: log('Debug') });
-    const engine = new EngineModel({ config: config.ai, file: config.file, db, logger: log('Engine'), debug });
+    // AI → Engines writes the engines' block of the config file through the config editor's save, and keeps the API keys
+    // typed there in the Vault (docs/engines.md, Adding and editing engines on the screen). Both are made further down.
+    const engine = new EngineModel({
+        config: config.ai,
+        file: config.file,
+        db,
+        logger: log('Engine'),
+        debug,
+        keys: {
+            locked: () => vault.locked,
+            has: (name) => vault.hasApiKey(name),
+            get: (name) => vault.apiKey(name),
+            set: (name, value) => vault.setApiKey(name, value),
+            remove: (name) => vault.removeApiKey(name)
+        },
+        settingsFile: {
+            read: () => {
+                const view = configModel.get();
+                return { text: view.text, version: view.version };
+            },
+            save: (text, version) => configModel.save({ text, version })
+        }
+    });
     // The channels set up in the config file, sent on together: the Jarvis screens, and Telegram.
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
@@ -346,6 +368,19 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
     const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
     const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'vault' }) });
+    // A save applies the engines and the plugins at once; the rest of the file at the next start.
+    const configModel: ConfigModel = new ConfigModel({
+        file: config.file,
+        dir: config.backup.configDir,
+        logger: log('Config'),
+        onSaved: () => {
+            void engine.reload();
+            void tool.reload();
+            memory.reload();
+            listen.reload();
+            vaultModel.reload();
+        }
+    });
     return {
         system,
         modules,
@@ -356,19 +391,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         backup,
         maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
-        // A save applies the engines and the plugins at once; the rest of the file at the next start.
-        config: new ConfigModel({
-            file: config.file,
-            dir: config.backup.configDir,
-            logger: log('Config'),
-            onSaved: () => {
-                void engine.reload();
-                void tool.reload();
-                memory.reload();
-                listen.reload();
-                vaultModel.reload();
-            }
-        }),
+        config: configModel,
         conversation,
         agent,
         engine,

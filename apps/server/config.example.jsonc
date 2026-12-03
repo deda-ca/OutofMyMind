@@ -186,6 +186,7 @@
             //     "modelDir": "/home/me/models",
             //     "env": {},
             //     "apiKey": "${LLAMA_API_KEY}",
+            //     "vaultKey": "claude",
             //     "apis": [
             //         "openai",
             //         "anthropic"

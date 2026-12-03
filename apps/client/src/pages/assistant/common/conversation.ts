@@ -91,6 +91,8 @@ export interface ModelGroup {
     engine: string;
     name: string;
     status: EngineStatus;
+    /** A cloud engine's provider (docs/engines.md, Cloud engines): its models are marked ☁️. Absent for a local engine. */
+    cloud?: string;
     models: ModelChoice[];
 }
 
@@ -105,6 +107,7 @@ export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): Mod
             engine: engine.id,
             name: engine.name,
             status: engine.status,
+            ...(engine.cloud ? { cloud: engine.cloud } : {}),
             models: engine.models.filter((model) => does(model) && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state, effort: model.effort ?? null }))
         }))
         .filter((group) => group.models.length > 0);

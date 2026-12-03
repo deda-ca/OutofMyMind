@@ -56,6 +56,8 @@ Jarvis always speaks OpenAI chat completions ([Engines → The stream](engines.m
 
 **Other engines** (Basalt, `openai`) get the standard OpenAI field, `reasoning_effort`: Off → `"none"`, then `"low"`, `"medium"`, `"high"`, and Max → `"xhigh"`. Basalt serves standard OpenAI, so it is assumed to work like any other.
 
+**Anthropic** (the `anthropic` kind, [Engines → The Anthropic dialect](engines.md#the-anthropic-dialect)): Off → `output_config.effort: "low"` with no thinking setting (the newest Claude models can't turn thinking off); Low, Medium, High and Max → `thinking: { type: "adaptive", display: "summarized" }` with `output_config.effort` at that level. A model that refuses them (or `temperature`) is asked again without them.
+
 **How Jarvis tells the two llama.cpp cases apart.** llama.cpp says what a model's template supports on `GET /props?model=<name>`, in `chat_template_caps.reasoning_effort_levels`. Jarvis reads it with the context size it already reads there, and keeps it for a minute. Asking loads the model, as the reply would anyway. When the answer doesn't come (the engine doesn't say, or fails), the model is taken to have no levels, and gets the budget. There is no flag for "this model can't think"; for such a model, `enable_thinking` and the budget do nothing.
 
 Tried on this machine (Qwen3.6-35B-A3B, whose preset says `reasoning = off`): Off answered with no thinking (10 tokens, 0.7 s); a 64-token budget thought, was cut off, and still answered correctly (78 tokens); no budget thought fully (396 tokens). The request overrides the preset.

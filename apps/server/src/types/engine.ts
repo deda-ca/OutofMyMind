@@ -8,7 +8,7 @@ import { parseDuration } from '../utility/duration.ts';
 // metadata: the Configuration page draws its form from it (docs/config-editor.md).
 
 /** What an engine is, which says what to expect from it beyond plain OpenAI. Jarvis never builds arguments from it. */
-export const ENGINE_KINDS = ['openai', 'llamacpp', 'basalt', 'audiocpp'] as const;
+export const ENGINE_KINDS = ['openai', 'llamacpp', 'basalt', 'audiocpp', 'anthropic'] as const;
 export const EngineKindSchema = z.enum(ENGINE_KINDS);
 export type EngineKind = z.infer<typeof EngineKindSchema>;
 
@@ -111,7 +111,8 @@ export const EngineEntrySchema = z
         }),
         name: z.string().trim().min(1).max(80).meta({ kind: 'text', description: 'The name shown for it.', example: 'llama.cpp' }),
         kind: EngineKindSchema.meta({
-            description: 'What it is, which says what to expect from it: basalt, llamacpp, audiocpp, or openai (anything else that serves the OpenAI API).',
+            description:
+                'What it is, which says what to expect from it: basalt, llamacpp, audiocpp, openai (anything else that serves the OpenAI API, a cloud service included), or anthropic (Anthropic’s Messages API).',
             example: 'llamacpp'
         }),
         url: z
@@ -153,8 +154,14 @@ export const EngineEntrySchema = z
             .meta({ kind: 'json', description: "Environment variables added to Jarvis's for it, as a JSON object.", example: { CUDA_VISIBLE_DEVICES: '0,1' } }),
         apiKey: z.string().min(1).max(1000).optional().meta({
             kind: 'text',
-            description: 'The key Jarvis sends it. Keep the secret in .env and refer to it: "${LLAMA_API_KEY}". An engine only asks for one if its own arguments say so (llama.cpp: --api-key).',
+            description:
+                'The key Jarvis sends it. Keep the secret in .env and refer to it: "${LLAMA_API_KEY}". An engine only asks for one if its own arguments say so (llama.cpp: --api-key). A key typed on AI → Engines goes in the Vault instead (vaultKey).',
             example: '${LLAMA_API_KEY}'
+        }),
+        vaultKey: EngineIdSchema.optional().meta({
+            kind: 'text',
+            description: 'Written by AI → Engines: the name of its API key in the Vault (its id). The key itself is never in this file. With it, apiKey is ignored.',
+            example: 'claude'
         }),
         apis: z
             .array(EngineApiSchema)
@@ -277,11 +284,21 @@ export interface EngineUrls {
     anthropic: string | null;
 }
 
+/**
+ * How an engine's API key is kept: in the Vault (`vault`), named there but not in it (`missing`), in the config file
+ * (`config`: `apiKey`, as a `${NAME}` from .env or written out), or none.
+ */
+export type EngineKeyState = 'vault' | 'missing' | 'config' | 'none';
+
 /** One engine, as the Engines screen sees it. */
 export interface EngineView {
     id: string;
     name: string;
     kind: EngineKind;
+    /** A cloud engine (docs/engines.md, Cloud engines): the provider it sends your messages to; null for one on this machine or the local network. */
+    cloud: string | null;
+    /** How its API key is kept; never the key. */
+    key: EngineKeyState;
     /** Has a command: Jarvis starts and stops it. */
     managed: boolean;
     autoStart: boolean;
@@ -576,3 +593,81 @@ export interface LlamaModelToggled {
 
 /** An engine id from a URL path. */
 export const EngineIdParamSchema = EngineIdSchema;
+
+// Adding and editing engines on AI → Engines (docs/engines.md, Adding and editing engines on the screen). The form's
+// fields are checked loosely here (a `${NAME}` may stand anywhere): the whole file is then checked by the server's own rules.
+
+/** A flag in the form: a boolean, or a text as the file may hold it (`"${AUTO}"`). */
+const FormFlag = z.union([z.boolean(), z.string().max(200)]);
+
+/** An engine's settings as the dialog edits them: the block's fields as written, without its key. */
+export const EngineSettingsSchema = z
+    .object({
+        id: EngineIdSchema,
+        name: z.string().trim().min(1).max(80),
+        kind: EngineKindSchema,
+        url: z.string().trim().min(1).max(500),
+        command: z.string().trim().max(1000).optional(),
+        args: z.array(z.string().max(4000)).max(200).optional(),
+        cwd: z.string().trim().max(1000).optional(),
+        modelDir: z.string().trim().max(1000).optional(),
+        env: z.record(z.string().max(200), z.string().max(10_000)).optional(),
+        apis: z.array(EngineApiSchema).max(2).optional(),
+        gateway: FormFlag.optional(),
+        preset: FormFlag.optional(),
+        autoStart: FormFlag.optional(),
+        startTimeout: z.string().trim().max(40).optional()
+    })
+    .strict();
+
+export type EngineSettings = z.infer<typeof EngineSettingsSchema>;
+
+/** An API key typed on the screen: kept in the Vault, never in the file. */
+const ApiKeyInput = z.string().trim().min(1).max(1000);
+
+/** `POST /ai/engine`: a new engine, and its key. */
+export const EngineAddSchema = z.object({ settings: EngineSettingsSchema, key: ApiKeyInput.optional() }).strict();
+export type EngineAdd = z.infer<typeof EngineAddSchema>;
+
+/** `PUT /ai/engine/:id`: the engine's settings (its id can't change), a new key, or the key removed. */
+export const EngineChangeSchema = z.object({ settings: EngineSettingsSchema, key: ApiKeyInput.optional(), removeKey: z.boolean().optional() }).strict();
+export type EngineChange = z.infer<typeof EngineChangeSchema>;
+
+/** `POST /ai/engine/test`: an engine to ask for its models, as typed; without `key`, the saved engine's (only at its own URL). */
+export const EngineTestSchema = z
+    .object({
+        settings: z.object({ id: z.string().max(40).optional(), kind: EngineKindSchema, url: z.url({ protocol: /^https?$/ }).max(500) }).strict(),
+        key: ApiKeyInput.optional()
+    })
+    .strict();
+export type EngineTest = z.infer<typeof EngineTestSchema>;
+
+/** How a block's key is kept, for the dialog: in the Vault, named there but missing, a `${NAME}` from .env (`ref`), written out in the file, or none. */
+export interface EngineSettingsKey {
+    state: 'vault' | 'missing' | 'env' | 'file' | 'none';
+    /** The `${NAME}` reference, for `env`. */
+    ref: string | null;
+}
+
+/** `GET /ai/engine/:id/settings`: the engine's block as the file says, and how its key is kept. */
+export interface EngineSettingsView {
+    /** Its place in `ai.engines`. */
+    index: number;
+    settings: EngineSettings;
+    key: EngineSettingsKey;
+}
+
+/** `POST /ai/engine`, `PUT /ai/engine/:id`, `DELETE /ai/engine/:id`: done, and the warnings left in the file. */
+export interface EngineSaved {
+    success: true;
+    issues: EngineFileIssue[];
+}
+
+/** `POST /ai/engine/test`: whether it answered its model list, how many models, and why not. */
+export interface EngineTestResult {
+    ok: boolean;
+    models: number;
+    /** Why it didn't answer: an i18n key (`api.engine.*`), with its `params`. */
+    error: string | null;
+    params: Record<string, string | number>;
+}

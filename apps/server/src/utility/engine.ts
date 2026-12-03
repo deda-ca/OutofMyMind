@@ -24,8 +24,70 @@ export const ENGINE_KIND_INFO: Record<EngineKind, EngineKindInfo> = {
     openai: { apis: ['openai'], task: 'chat', healthPath: '/v1/models' },
     llamacpp: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
     basalt: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    audiocpp: { apis: ['openai'], task: null, healthPath: '/health' }
+    audiocpp: { apis: ['openai'], task: null, healthPath: '/health' },
+    anthropic: { apis: ['anthropic'], task: 'chat', healthPath: '/v1/models' }
 };
+
+// Cloud engines (docs/engines.md, Cloud engines): an engine Jarvis doesn't run, whose URL isn't this machine or the local
+// network. Worked out from the settings, never set, so a hand-written one is marked too.
+
+/** Whether a host is this machine, a private address, or a local name: not the cloud. */
+export function isLocalHost(hostname: string): boolean {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (host.includes(':')) return isLocalIpv6(host);
+    const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+    if (v4) {
+        const [a, b] = [Number(v4[1]), Number(v4[2])];
+        return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+    }
+    return host === 'localhost' || host.endsWith('.localhost') || !host.includes('.') || /\.(local|lan|home\.arpa|internal)$/.test(host);
+}
+
+/** An IPv6 address on this machine or the local network: `::1`, unique local (`fc00::/7`) or link-local (`fe80::/10`). */
+function isLocalIpv6(host: string): boolean {
+    return host === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(host) || /^fe[89ab][0-9a-f]?:/.test(host);
+}
+
+/** The providers known by their API's host, for the mark: what "Sends your messages to …" names. */
+const PROVIDERS: [RegExp, string][] = [
+    [/(^|\.)openai\.com$/, 'OpenAI'],
+    [/(^|\.)anthropic\.com$/, 'Anthropic'],
+    [/(^|\.)openrouter\.ai$/, 'OpenRouter'],
+    [/(^|\.)groq\.com$/, 'Groq'],
+    [/(^|\.)googleapis\.com$/, 'Google'],
+    [/(^|\.)mistral\.ai$/, 'Mistral'],
+    [/(^|\.)together\.(xyz|ai)$/, 'Together'],
+    [/(^|\.)deepseek\.com$/, 'DeepSeek'],
+    [/(^|\.)x\.ai$/, 'xAI'],
+    [/(^|\.)fireworks\.ai$/, 'Fireworks'],
+    [/(^|\.)cerebras\.ai$/, 'Cerebras']
+];
+
+/** The provider a cloud engine sends to (its name when known, else its host); null for an engine that isn't in the cloud. */
+export function cloudProvider(engine: Pick<EngineEntry, 'url' | 'command'>): string | null {
+    if (engine.command) return null;
+    let host: string;
+    try {
+        host = new URL(engine.url).hostname;
+    } catch {
+        return null;
+    }
+    if (isLocalHost(host)) return null;
+    const bare = host.toLowerCase().replace(/^\[|\]$/g, '');
+    return PROVIDERS.find(([pattern]) => pattern.test(bare))?.[1] ?? bare;
+}
+
+/**
+ * A model's task from its id, on a cloud engine whose list mixes every kind of model (OpenAI's): speech-to-text and
+ * text-to-speech by name, none for the models that don't chat (embeddings, images, moderation), else chat.
+ */
+export function cloudTask(id: string): ModelTask | null {
+    const name = id.toLowerCase();
+    if (/whisper|transcribe/.test(name)) return 'stt';
+    if (/(^|[-_.])tts([-_.]|$)/.test(name)) return 'tts';
+    if (/embedding|moderation|dall-e|image|realtime|audio|search|computer-use/.test(name)) return null;
+    return 'chat';
+}
 
 /** What reading the `ai` section of the config file gives. */
 export interface AiSettingsRead {
@@ -78,6 +140,8 @@ export function checkAi(ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines
         if (engine.preset && engine.kind === 'audiocpp' && engine.args.some((arg) => arg === '--config' || arg.startsWith('--config='))) {
             issues.push({ path: `ai.engines[${index}].args`, message: 'Jarvis adds --config with the file it writes from Models: remove yours from args', level: 'warning' });
         }
+        if (engine.apiKey !== undefined && engine.vaultKey !== undefined)
+            issues.push({ path: `ai.engines[${index}].apiKey`, message: 'Ignored: the key in the Vault (vaultKey) is used', level: 'warning' });
         const port = new URL(engine.url).port;
         if (engine.command && port && engine.args.length > 0 && !engine.args.some((arg) => arg === port || arg.endsWith(`:${port}`) || arg.endsWith(`=${port}`))) {
             issues.push({ path: `ai.engines[${index}].url`, message: `Port ${port} isn't in args: check the engine listens there`, level: 'warning' });
@@ -300,9 +364,18 @@ export function authHeaders(apiKey: string | undefined): Record<string, string> 
     return apiKey ? { Authorization: `Bearer ${apiKey}`, 'x-api-key': apiKey } : {};
 }
 
+/** The headers of a request to an engine of this kind: an `anthropic` one gets only `x-api-key` and the API version (a Bearer would be read as another kind of token). */
+export function engineHeaders(kind: EngineKind, apiKey: string | undefined): Record<string, string> {
+    return kind === 'anthropic' ? { 'anthropic-version': '2023-06-01', ...(apiKey ? { 'x-api-key': apiKey } : {}) } : authHeaders(apiKey);
+}
+
 /** One model as an engine reports it on `/v1/models`. */
 export interface ReportedModel {
     id: string;
+    /** The name it is shown with, when the engine gives one (Anthropic's `display_name`). */
+    name?: string;
+    /** Its context window, when the list says (Anthropic's `max_input_tokens`, OpenRouter's `context_length`). */
+    contextSize?: number;
     /** The other names it answers to (llama.cpp's router lists its aliases). */
     aliases: string[];
     state: 'loaded' | 'loading' | 'unloaded' | 'failed' | null;
@@ -345,7 +418,9 @@ export function parseModels(json: unknown): ReportedModel[] {
         const task = taskOf(entry.task) ?? modalityTask(entry.architecture);
         // A voice may take audio in too (a reference to clone): it still doesn't listen.
         const listens = task !== 'tts' && ((task === 'stt' && entry.mode !== 'offline') || hearsAudio(entry.architecture));
-        models.push({ id, aliases, state, task, listens });
+        const name = typeof entry.display_name === 'string' && entry.display_name.trim() ? entry.display_name.trim() : undefined;
+        const size = [entry.max_input_tokens, entry.context_length, entry.context_window].find((value) => typeof value === 'number' && Number.isInteger(value) && value > 0) as number | undefined;
+        models.push({ id, aliases, state, task, listens, ...(name ? { name } : {}), ...(size ? { contextSize: size } : {}) });
     }
     return models;
 }
@@ -400,10 +475,11 @@ export interface ChatToolCall {
 
 /**
  * One piece of a streamed reply: some text; some of the model's thinking (docs/conversations.md, Thinking); the tool calls the model made (once, at the end, when it made any; `cutOff`
- * when the reply hit its length limit, so the last call may be unfinished); or (once, at the end) what the engine said
+ * when the reply hit its length limit, so the last call may be unfinished; `replay`: on an `anthropic` engine, the turn's
+ * blocks as sent, to give back with the results so its thinking keeps its signature); or (once, at the end) what the engine said
  * about it.
  */
-export type ChatPiece = { text: string } | { thinking: string } | { toolCalls: ChatToolCall[]; cutOff: boolean } | { stats: ChatStats };
+export type ChatPiece = { text: string } | { thinking: string } | { toolCalls: ChatToolCall[]; cutOff: boolean; replay?: Record<string, unknown>[] } | { stats: ChatStats };
 
 /** The pieces of tool calls in one chunk of an OpenAI chat stream (`choices[0].delta.tool_calls`), by index. */
 export function parseToolCallDeltas(json: unknown): { index: number | undefined; id?: string; name?: string; arguments?: string }[] {

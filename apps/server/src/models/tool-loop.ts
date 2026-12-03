@@ -55,6 +55,8 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
         let roundThinking = '';
         let calls: ChatToolCall[] = [];
         let cutOff = false;
+        /** The turn as an Anthropic engine sent it, to give back as it was (docs/engines.md, The Anthropic dialect). */
+        let replay: Record<string, unknown>[] | undefined;
         /** Text of this round, joined to the last round's with a space when neither side has one. */
         const emit = (text: string): LoopPiece | null => {
             if (!text) return null;
@@ -79,6 +81,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
             } else if ('toolCalls' in piece) {
                 calls = piece.toolCalls;
                 cutOff = piece.cutOff;
+                replay = piece.replay;
             } else {
                 outputTokens += piece.stats.outputTokens ?? 0;
                 stats = { ...stats, ...piece.stats, ...(outputTokens ? { outputTokens } : {}) };
@@ -103,6 +106,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
             role: 'assistant',
             content: roundText || null,
             ...(roundThinking ? { reasoning_content: roundThinking } : {}),
+            ...(replay ? { replay } : {}),
             tool_calls: calls.map((call) => (broken.has(call.id) ? { ...call, function: { ...call.function, arguments: '{}' } } : call))
         });
         for (const call of calls) {

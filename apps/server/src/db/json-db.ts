@@ -5,9 +5,11 @@ import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
     LegacyAccountSchema,
     VaultAccountSchema,
+    VaultApiKeySchema,
     VaultKeySchema,
     type LegacyAccount,
     type VaultAccountRecord,
+    type VaultApiKeyRecord,
     type VaultKeyRecord,
     AgentSchema,
     AudioPresetSchema,
@@ -147,8 +149,8 @@ const DbDataSchema = z.object({
         }),
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
     modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
-    /** The Vault (docs/vault.md): the vault key, wrapped, and the accounts, their secrets encrypted with it. */
-    vault: z.object({ key: VaultKeySchema.nullable(), accounts: z.array(VaultAccountSchema) }).default({ key: null, accounts: [] }),
+    /** The Vault (docs/vault.md): the vault key, wrapped, and the accounts and API keys, their secrets encrypted with it. */
+    vault: z.object({ key: VaultKeySchema.nullable(), accounts: z.array(VaultAccountSchema), apiKeys: z.array(VaultApiKeySchema).default([]) }).default({ key: null, accounts: [], apiKeys: [] }),
     /** The connected accounts from before the Vault (docs/accounts.md): moved into the Vault on the first start, then gone. */
     accounts: z.object({ accounts: z.array(LegacyAccountSchema) }).optional()
 });
@@ -188,7 +190,7 @@ function emptyDb(): DbData {
             scribe: { offUntil: null }
         },
         modules: {},
-        vault: { key: null, accounts: [] }
+        vault: { key: null, accounts: [], apiKeys: [] }
     };
 }
 
@@ -953,10 +955,26 @@ export class JsonDB {
                 return true;
             }
         },
-        /** Reset (a forgotten passphrase): every account and its history gone for good, and a new key. Returns how many accounts went. */
+        /** The API keys (docs/vault.md, API keys), their values sealed. */
+        apiKey: {
+            /** Every API key, removed ones too. */
+            findAll: async (): Promise<VaultApiKeyRecord[]> => copy(this.current.vault.apiKeys),
+
+            findOne: async (id: string): Promise<VaultApiKeyRecord | null> => copy(this.current.vault.apiKeys.find((key) => key.id === id) ?? null),
+
+            /** Adds the key, or replaces the one with its id. */
+            upsertOne: async (key: VaultApiKeyRecord): Promise<void> => {
+                await this.update((data) => {
+                    const at = data.vault.apiKeys.findIndex((item) => item.id === key.id);
+                    if (at < 0) data.vault.apiKeys.push(copy(key));
+                    else data.vault.apiKeys[at] = copy(key);
+                });
+            }
+        },
+        /** Reset (a forgotten passphrase): every account and API key and their history gone for good, and a new key. Returns how many accounts went. */
         reset: async (key: VaultKeyRecord): Promise<number> => {
             const count = this.current.vault.accounts.length;
-            await this.update((data) => void (data.vault = { key: copy(key), accounts: [] }));
+            await this.update((data) => void (data.vault = { key: copy(key), accounts: [], apiKeys: [] }));
             return count;
         },
         /** The connected accounts from before the Vault (`accounts.accounts`), moved into it once. */

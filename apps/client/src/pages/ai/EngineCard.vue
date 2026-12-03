@@ -6,18 +6,33 @@ import { errorMessage } from '../../api/errors.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import AudioModelsDialog from './AudioModelsDialog.vue';
 import LlamaModelsDialog from './LlamaModelsDialog.vue';
+import { isEngineCollapsed, toggleEngineCollapsed } from './common/engine-collapse.ts';
+import { engineBaseUrl, engineErrorText } from './common/engine-form.ts';
 import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, STATE_ICONS, TASK_ICONS, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
 
-// One engine on AI → Engines (docs/engines.md): its status, Start and Stop, a link to its settings in the configuration,
-// the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or Off, and a
-// llama.cpp one set to load at startup, here), and its log.
+// One engine on AI → Engines (docs/engines.md): its status, Start and Stop (or Test, for one Jarvis doesn't run), Edit and
+// Delete, the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or
+// Off, and a llama.cpp one set to load at startup, here), and its log. It collapses to its header line, remembered here.
 
 const props = defineProps<{
     engine: EngineView;
     /** Its place in the `ai.engines` list of the configuration, which is where its settings are. */
     index: number;
 }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: []; edit: [engine: EngineView]; deleted: [message: string] }>();
+
+const collapsed = computed(() => isEngineCollapsed(props.engine.id));
+const cloudTitle = computed(() => (props.engine.cloud ? t('ai.engine.cloudTitle', { provider: props.engine.cloud }) : ''));
+/** A cloud engine that answers is said to answer: it has no process to run. */
+const statusLabel = computed<TranslationKey>(() => (props.engine.cloud && props.engine.status === 'running' ? 'ai.engine.statusAnswers' : STATUS_LABELS[props.engine.status]));
+/** Why it failed or doesn't answer, as a sentence. */
+const statusError = computed(() => {
+    const { engine } = props;
+    if (!engine.error || (engine.status !== 'failed' && engine.status !== 'unreachable')) return null;
+    return engineErrorText(engine.error, { name: engine.name, url: engineBaseUrl(engine) }) ?? engine.error;
+});
+const testing = ref(false);
+const testResult = ref<{ ok: boolean; text: string } | null>(null);
 
 const busy = ref<'start' | 'stop' | null>(null);
 const modelsDialog = ref<InstanceType<typeof LlamaModelsDialog> | InstanceType<typeof AudioModelsDialog> | null>(null);
@@ -95,6 +110,38 @@ async function setStartup(model: EngineModelInfo) {
     }
 }
 
+/** Asks an engine Jarvis doesn't run for its models now, with its saved key. */
+async function test() {
+    testing.value = true;
+    testResult.value = null;
+    try {
+        const { engine } = props;
+        const url = engineBaseUrl(engine);
+        const result = await api.engine.test({ id: engine.id, kind: engine.kind, url });
+        testResult.value = result.ok
+            ? { ok: true, text: t('ai.engine.testOk', { count: result.models }) }
+            : { ok: false, text: t('ai.engine.testFailed', { reason: (result.error && engineErrorText(result.error, { name: engine.name, url, ...result.params })) ?? t('api.error.unknown') }) };
+        setTimeout(() => (testResult.value = null), 6000);
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        testing.value = false;
+        emit('changed');
+    }
+}
+
+async function remove() {
+    const { engine } = props;
+    if (!window.confirm(t('ai.engine.deleteConfirm', { name: engine.name }))) return;
+    error.value = '';
+    try {
+        await api.engine.remove(engine.id);
+        emit('deleted', t('ai.engine.deleted', { name: engine.name }));
+    } catch (e) {
+        error.value = errorMessage(e);
+    }
+}
+
 async function copy(text: string) {
     try {
         await navigator.clipboard.writeText(text);
@@ -162,17 +209,38 @@ onUnmounted(() => {
 <template>
     <section class="card" :aria-labelledby="`engine-${engine.id}`">
         <div class="card-header flex-row align-items-center flex-wrap gap-2">
-            <h2 :id="`engine-${engine.id}`" class="h6 fw-semibold mb-0">{{ engine.name }}</h2>
+            <button
+                type="button"
+                class="btn-text btn-icon btn-sm"
+                :aria-expanded="!collapsed"
+                :aria-controls="`engine-body-${engine.id}`"
+                :aria-label="collapsed ? t('ai.engine.expand', { name: engine.name }) : t('ai.engine.collapse', { name: engine.name })"
+                :title="collapsed ? t('ai.engine.expand', { name: engine.name }) : t('ai.engine.collapse', { name: engine.name })"
+                @click="toggleEngineCollapsed(engine.id)"
+            >
+                <i class="fa-solid" :class="collapsed ? 'fa-chevron-right' : 'fa-chevron-down'" aria-hidden="true"></i>
+            </button>
+            <h2 :id="`engine-${engine.id}`" class="h6 fw-semibold mb-0 engine-name" @click="toggleEngineCollapsed(engine.id)">{{ engine.name }}</h2>
             <span class="badge theme-secondary font-monospace">{{ engine.kind }}</span>
-            <span class="badge" :class="STATUS_THEMES[engine.status]">{{ t(STATUS_LABELS[engine.status]) }}</span>
-            <span v-if="engine.elsewhere" class="badge theme-warning" :title="t('ai.engine.elsewhereHint')">{{ t('ai.engine.elsewhere') }}</span>
-            <span v-if="engine.outdated" class="badge theme-warning" :title="t('ai.engine.outdatedHint')">{{ t('ai.engine.outdated') }}</span>
-            <span v-if="engine.autoStart" class="badge theme-info">{{ t('ai.engine.autoStart') }}</span>
-            <span v-if="!engine.managed" class="badge theme-secondary" :title="t('ai.engine.notManagedHint')">{{ t('ai.engine.notManaged') }}</span>
-            <div class="ms-auto d-flex gap-2">
-                <RouterLink :to="{ name: 'system-config', query: { focus: `ai.engines[${index}]` } }" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('ai.engine.editSettingsTitle')">
-                    <i class="fa-solid fa-gear me-1" aria-hidden="true"></i>{{ t('ai.engine.editSettings') }}
-                </RouterLink>
+            <span v-if="engine.cloud" class="badge theme-warning" :title="cloudTitle"><span aria-hidden="true">☁️ </span>{{ engine.cloud }}</span>
+            <span class="badge" :class="STATUS_THEMES[engine.status]">{{ t(statusLabel) }}</span>
+            <span v-if="collapsed" class="fg-2 text-sm">{{ t('ai.engine.modelCount', { count: engine.models.length }) }}</span>
+            <span v-if="engine.key === 'missing'" class="badge theme-danger" :title="t('ai.engine.keyMissing')"><i class="fa-solid fa-key" aria-hidden="true"></i></span>
+            <template v-if="!collapsed">
+                <span v-if="engine.key === 'vault'" class="fg-2 text-sm" :title="t('ai.engine.keyVault')"
+                    ><i class="fa-solid fa-key" aria-hidden="true"></i><span class="visually-hidden">{{ t('ai.engine.keyVault') }}</span></span
+                >
+                <span v-if="engine.elsewhere" class="badge theme-warning" :title="t('ai.engine.elsewhereHint')">{{ t('ai.engine.elsewhere') }}</span>
+                <span v-if="engine.outdated" class="badge theme-warning" :title="t('ai.engine.outdatedHint')">{{ t('ai.engine.outdated') }}</span>
+                <span v-if="engine.autoStart" class="badge theme-info">{{ t('ai.engine.autoStart') }}</span>
+                <span v-if="!engine.managed && !engine.cloud" class="badge theme-secondary" :title="t('ai.engine.notManagedHint')">{{ t('ai.engine.notManaged') }}</span>
+            </template>
+            <span v-else-if="engine.outdated" class="badge theme-warning" :title="t('ai.engine.outdatedHint')">{{ t('ai.engine.outdated') }}</span>
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <span v-if="testResult" class="text-sm" :class="testResult.ok ? 'fg-success' : 'fg-danger'" role="status">{{ testResult.text }}</span>
+                <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('ai.engine.editTitle')" @click="emit('edit', engine)">
+                    <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('ai.engine.edit') }}
+                </button>
                 <button v-if="engine.preset" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('ai.engine.editModels')" @click="modelsDialog?.open()">
                     <i class="fa-solid fa-layer-group me-1" aria-hidden="true"></i>{{ t('ai.engine.models') }}
                 </button>
@@ -187,13 +255,38 @@ onUnmounted(() => {
                 >
                     <i class="fa-solid me-1" :class="powerButton.action === 'start' ? 'fa-play' : 'fa-stop'" aria-hidden="true"></i>{{ t(powerButton.label) }}
                 </button>
+                <button v-else-if="!engine.managed" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="testing" :title="t('ai.engine.testTitle')" @click="test">
+                    <i class="fa-solid fa-plug me-1" :class="{ 'fa-fade': testing }" aria-hidden="true"></i>{{ testing ? t('ai.engine.testRunning') : t('ai.engine.test') }}
+                </button>
+                <div>
+                    <button
+                        type="button"
+                        class="btn-text btn-icon btn-sm"
+                        data-bs-toggle="menu"
+                        data-bs-placement="bottom-end"
+                        aria-expanded="false"
+                        :title="t('ai.engine.more')"
+                        :aria-label="t('ai.engine.more')"
+                    >
+                        <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+                    </button>
+                    <div class="menu">
+                        <RouterLink class="menu-item" :to="{ name: 'system-config', query: { focus: `ai.engines[${index}]` } }" :title="t('ai.engine.editSettingsTitle')">
+                            <i class="fa-solid fa-gear" aria-hidden="true"></i>{{ t('ai.engine.openConfig') }}
+                        </RouterLink>
+                        <hr class="menu-divider" />
+                        <button type="button" class="menu-item fg-danger" @click="remove"><i class="fa-solid fa-trash" aria-hidden="true"></i>{{ t('ai.engine.delete') }}</button>
+                    </div>
+                </div>
             </div>
+            <div v-if="collapsed && error" class="w-100 fg-danger text-sm" role="alert">{{ error }}</div>
         </div>
-        <div class="card-body">
+        <div v-if="!collapsed" :id="`engine-body-${engine.id}`" class="card-body">
             <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
-            <div v-if="engine.status === 'failed' && engine.error" class="alert theme-danger" role="alert">
-                {{ t(engine.error as TranslationKey) }}<span v-if="engine.exitCode !== null"> ({{ t('ai.engine.exitCode', { code: engine.exitCode }) }})</span>
+            <div v-if="statusError" class="alert" :class="engine.status === 'failed' ? 'theme-danger' : 'theme-warning'" role="alert">
+                {{ statusError }}<span v-if="engine.exitCode !== null"> ({{ t('ai.engine.exitCode', { code: engine.exitCode }) }})</span>
             </div>
+            <p v-if="engine.cloud" class="text-sm mb-2"><span aria-hidden="true">☁️ </span>{{ t('ai.engine.cloudLine', { provider: engine.cloud }) }}</p>
 
             <table class="table table-sm mb-2">
                 <tbody>
@@ -230,12 +323,18 @@ onUnmounted(() => {
                 <table class="table table-sm table-hover align-middle mb-0">
                     <thead>
                         <tr>
-                            <th scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.modelState') }}</span></th>
+                            <th scope="col" class="engine-col-icon">
+                                <span class="visually-hidden">{{ t('ai.engine.modelState') }}</span>
+                            </th>
                             <th scope="col">{{ t('ai.engine.models') }}</th>
-                            <th scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.modelStatus') }}</span></th>
+                            <th scope="col" class="engine-col-icon">
+                                <span class="visually-hidden">{{ t('ai.engine.modelStatus') }}</span>
+                            </th>
                             <th v-if="hasStartup" scope="col" class="text-center text-nowrap engine-col text-sm fw-normal fg-2">{{ t('ai.engine.startupColumn') }}</th>
                             <th v-if="hasToggle" scope="col" class="text-center text-nowrap engine-col text-sm fw-normal fg-2">{{ t('ai.engine.routerColumn') }}</th>
-                            <th v-if="hasEdit" scope="col" class="engine-col-icon"><span class="visually-hidden">{{ t('ai.engine.editModel') }}</span></th>
+                            <th v-if="hasEdit" scope="col" class="engine-col-icon">
+                                <span class="visually-hidden">{{ t('ai.engine.editModel') }}</span>
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
@@ -258,14 +357,7 @@ onUnmounted(() => {
                                 </div>
                             </td>
                             <td class="text-center">
-                                <i
-                                    v-if="model.task"
-                                    class="fg-2"
-                                    :class="TASK_ICONS[model.task]"
-                                    :title="t(TASK_LABELS[model.task])"
-                                    role="img"
-                                    :aria-label="t(TASK_LABELS[model.task])"
-                                ></i>
+                                <i v-if="model.task" class="fg-2" :class="TASK_ICONS[model.task]" :title="t(TASK_LABELS[model.task])" role="img" :aria-label="t(TASK_LABELS[model.task])"></i>
                             </td>
                             <td v-if="hasStartup" class="text-center">
                                 <button
@@ -328,7 +420,10 @@ onUnmounted(() => {
                 </div>
                 <template v-if="logOpen">
                     <div v-if="logError" class="alert theme-danger mt-2" role="alert">{{ logError }}</div>
-                    <pre ref="logBox" class="engine-log text-xs bg-2 border rounded p-2 mt-2 mb-0"><template v-if="logText"><span v-for="(row, i) in logRows" :key="i" :class="row.level === 'error' ? 'fg-danger' : row.level === 'warn' ? 'fg-warning' : ''">{{ row.text }}</span></template><template v-else>{{ t('ai.engine.logEmpty') }}</template></pre>
+                    <pre
+                        ref="logBox"
+                        class="engine-log text-xs bg-2 border rounded p-2 mt-2 mb-0"
+                    ><template v-if="logText"><span v-for="(row, i) in logRows" :key="i" :class="row.level === 'error' ? 'fg-danger' : row.level === 'warn' ? 'fg-warning' : ''">{{ row.text }}</span></template><template v-else>{{ t('ai.engine.logEmpty') }}</template></pre>
                 </template>
             </template>
         </div>
@@ -338,6 +433,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* The name opens and closes the card, as its caret does. */
+.engine-name {
+    cursor: pointer;
+}
 /* A model that is Off: the whole row faded, still there to turn on or to open. */
 .engine-model-off {
     opacity: 0.35;

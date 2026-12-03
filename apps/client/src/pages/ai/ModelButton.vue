@@ -50,8 +50,12 @@ function fromLabel(from: TuningSource): string {
 }
 
 function groupLabel(group: ModelGroup): string {
-    return group.status === 'running' ? group.name : t('assistant.conversation.modelEngineStatus', { name: group.name, status: t(STATUS_LABELS[group.status]) });
+    const name = group.cloud ? t('ai.modelButton.cloudGroup', { name: group.name, provider: group.cloud }) : group.name;
+    return group.status === 'running' ? name : t('assistant.conversation.modelEngineStatus', { name, status: t(STATUS_LABELS[group.status]) });
 }
+
+/** The provider the picked model sends your messages to, when it is a cloud engine's (docs/engines.md, The privacy mark). */
+const cloud = computed(() => props.models.find((group) => group.models.some((model) => model.ref === props.model))?.cloud ?? null);
 
 const effortDefaultLabel = computed(() =>
     props.effort.from && props.effort.from !== 'conversation' && props.effort.value
@@ -76,7 +80,7 @@ const summary = computed(() =>
         temperature: props.temperature.value !== null ? t('ai.modelButton.temperature', { value: formatTemperature(props.temperature.value) }) : t('ai.modelButton.temperatureDefault')
     })
 );
-const title = computed(() => props.error || t('ai.modelButton.title', { summary: summary.value }));
+const title = computed(() => props.error || [t('ai.modelButton.title', { summary: summary.value }), cloud.value ? t('ai.engine.cloudLine', { provider: cloud.value }) : ''].filter(Boolean).join(' '));
 
 function picked(event: Event): string {
     return (event.target as HTMLSelectElement).value;
@@ -107,7 +111,7 @@ function chooseTemperature(event: Event): void {
             :aria-label="title"
             @click="emit('open')"
         >
-            <i :class="ICONS.engine" aria-hidden="true"></i><span class="ms-1 text-truncate">{{ modelLabel }}</span
+            <i :class="ICONS.engine" aria-hidden="true"></i><span v-if="cloud" class="ms-1" aria-hidden="true">☁️</span><span class="ms-1 text-truncate">{{ modelLabel }}</span
             ><span class="ms-1 fg-3 text-nowrap">· {{ effortLabel }}</span
             ><i class="fa-solid fa-caret-up ms-1 text-xs" aria-hidden="true"></i>
         </button>

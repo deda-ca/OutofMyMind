@@ -691,6 +691,24 @@ describe('engine', () => {
         ]);
     });
 
+    it('adds, reads, changes, tests and removes an engine’s settings', async () => {
+        const seen = withToken(() => json({ success: true, issues: [] }));
+        const api = client();
+        const settings = { id: 'claude', name: 'Claude', kind: 'anthropic' as const, url: 'https://api.anthropic.com' };
+        await api.engine.add(settings, 'sk-1');
+        await api.engine.settings('claude');
+        await api.engine.change('claude', settings, { removeKey: true });
+        await api.engine.test({ kind: 'anthropic', url: 'https://api.anthropic.com' });
+        await api.engine.remove('claude');
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['POST', `${BASE}/ai/engine`, JSON.stringify({ settings, key: 'sk-1' })],
+            ['GET', `${BASE}/ai/engine/claude/settings`, undefined],
+            ['PUT', `${BASE}/ai/engine/claude`, JSON.stringify({ settings, removeKey: true })],
+            ['POST', `${BASE}/ai/engine/test`, JSON.stringify({ settings: { kind: 'anthropic', url: 'https://api.anthropic.com' } })],
+            ['DELETE', `${BASE}/ai/engine/claude`, undefined]
+        ]);
+    });
+
     it('throws a taken port as its key', async () => {
         withToken(() => json({ statusCode: 409, key: 'api.engine.portInUse', params: { name: 'Basalt', url: 'http://127.0.0.1:5554' } }, 409));
         await expect(client().engine.start('basalt')).rejects.toMatchObject({ statusCode: 409, key: 'api.engine.portInUse' });

@@ -13,9 +13,10 @@ The owner's choices (2026-12-03):
 | **Accounts** for Mail and Calendar, added from your email address: [Adding an account](#adding-an-account). | **Bitwarden** (yours, self-hosted) or another password manager behind it: the future ([Later](#later)). |
 | **Logins for sites**, typed by the Browser: [Signing in](#signing-in).                                      | **Importing** a password manager's or browser's export ([Later](#later)).                               |
 | **Two-factor codes** (TOTP), typed by the Browser: [Two-factor codes](#two-factor-codes).                   | **Passkeys**: tied to a device and to you being there; still a handoff.                                 |
-| **Passwords for new sign-ups**, made up by Jarvis: [Signing up](#signing-up).                               | **API keys** now in `.env` ([Later](#later)).                                                           |
+| **Passwords for new sign-ups**, made up by Jarvis: [Signing up](#signing-up).                               |                                                                                                         |
 | **"Save this login?"** when you sign in yourself in Jarvis's browser: [Save this login?](#save-this-login). |                                                                                                         |
 | **A passphrase**, optional, locking the Vault after each start: [Passphrase](#passphrase).                  |                                                                                                         |
+| **API keys** for cloud AI engines, typed on AI → Engines: [API keys](#api-keys).                             | API keys still in `.env` (`${NAME}`) for other settings: they stay there ([Later](#later)).               |
 
 ## Two kinds of entry
 
@@ -56,6 +57,27 @@ For sites, typed by the Browser. Kept in `db.json` (`vault.login`):
 | `source`                                        | How it came: `typed` (the Vault screen), `signUp` (Jarvis made the password), `saved` (from your own sign-in).                                                                    |
 | `createdAt`, `updatedAt`, `usedAt`, `deletedAt` | When. Deleting marks it ([Undo](#undo)).                                                                                                                                          |
 | `history`                                       | The username, password and two-factor secret before each change (encrypted), with when and why, never trimmed.                                                                    |
+
+### An API key
+
+For an AI engine in the cloud (OpenAI, Anthropic, …; [Engines → Keys in the Vault](engines.md#keys-in-the-vault)). Kept in `db.json` (`vault.apiKeys`):
+
+| Field                                | What                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `id`                                 | Its name: the engine's id, which the engine's block names as `"vaultKey": "<id>"` in `config.jsonc`.   |
+| `value`                              | The key, **encrypted** (bound to the entry's id, as the other secrets are).                            |
+| `createdAt`, `updatedAt`, `deletedAt` | When. Removing it marks it deleted.                                                                    |
+| `history`                            | The value before each change, encrypted, with when. Never trimmed.                                     |
+
+## API keys
+
+The third kind of entry, smaller than the other two: a name and a secret, no servers, no sites. Built for the AI engines (2026-12-03).
+
+- **Typed on AI → Engines** (the engine's dialog: **API key**, then **Replace** or **Remove**), never shown again, never sent to the client: the screen only knows whether a key is set.
+- **Only Jarvis's own code reads it**, to send it to the engine's own URL in its `x-api-key` or `Authorization` header. No tool returns it, and the filter replaces it in tool results and the log (`[from the Vault: <id>]`), as it does passwords.
+- **Locked, it can't be read**: the engine says the Vault is locked, and a reply on it fails asking you to unlock it.
+- **Undo**: replacing keeps the old value in the history; removing (or deleting the engine) marks it deleted. Neither is on the Vault screen yet: the keys are listed with their engines on AI → Engines.
+- `Vault.setApiKey(id, value)`, `apiKey(id)` (throws `locked`), `hasApiKey(id)`, `removeApiKey(id)`. **Reset the Vault** deletes them with the rest.
 
 ## Adding an account
 
@@ -311,5 +333,5 @@ modules/mail/src/accounts.ts, try.ts; modules/calendar/src/accounts.ts, try.ts
     - `bw` installed by the module only when turned on, into its data folder.
     - KeePassXC (`keepassxc-cli`) or 1Password (`op`) would be modules of the same shape.
 - **Import** from a password manager's or browser's export (Chrome, Firefox, Bitwarden, 1Password), sites and two-factor secrets included where the export has them.
-- **API keys** (now `${NAME}` in `.env`) as a third kind of entry, edited on the Vault screen.
+- **The other API keys** (now `${NAME}` in `.env`: the gateway's, Telegram's, the web search providers') as [API keys](#api-keys), and the API keys listed on the Vault screen with their history.
 - **Sign in with Microsoft** for Outlook and Microsoft 365, which refuse passwords for mail: the same flow as Google's, with its own registered client.

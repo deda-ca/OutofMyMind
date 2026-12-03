@@ -418,3 +418,35 @@ describe('the connected accounts from before', () => {
         expect(fs.readFileSync(file, 'utf8')).not.toContain('old-refresh-token');
     });
 });
+
+describe('API keys', () => {
+    it('keeps a key encrypted, filtered, its earlier values in its history, and removes it by marking it', async () => {
+        await vault.setApiKey('claude', 'sk-ant-first-key-123456');
+        expect(await vault.hasApiKey('claude')).toBe(true);
+        expect(await vault.apiKey('claude')).toBe('sk-ant-first-key-123456');
+        expect(fs.readFileSync(file, 'utf8')).not.toContain('sk-ant-first-key-123456');
+        expect(filter.apply('key: sk-ant-first-key-123456')).toBe('key: [from the Vault: claude]');
+
+        await vault.setApiKey('claude', 'sk-ant-second-key-123456');
+        expect(await vault.apiKey('claude')).toBe('sk-ant-second-key-123456');
+        expect((await db.vault.apiKey.findOne('claude'))!.history).toHaveLength(1);
+        expect(filter.apply('sk-ant-first-key-123456 sk-ant-second-key-123456')).toBe('sk-ant-first-key-123456 [from the Vault: claude]');
+
+        await vault.removeApiKey('claude');
+        expect(await vault.hasApiKey('claude')).toBe(false);
+        expect(await vault.apiKey('claude')).toBeNull();
+        expect((await db.vault.apiKey.findOne('claude'))!.history).toHaveLength(2);
+        expect(filter.size).toBe(0);
+    });
+
+    it('can’t be read while locked, and is filtered again once unlocked', async () => {
+        await vault.setApiKey('gpt', 'sk-openai-key-123456');
+        await vault.setPassphrase('correct horse battery');
+        await restart();
+        expect(await vault.hasApiKey('gpt')).toBe(true);
+        await expect(vault.apiKey('gpt')).rejects.toMatchObject({ leaf: 'locked' });
+        await vault.unlock('correct horse battery');
+        expect(filter.apply('sk-openai-key-123456')).toBe('[from the Vault: gpt]');
+        expect(await vault.apiKey('gpt')).toBe('sk-openai-key-123456');
+    });
+});

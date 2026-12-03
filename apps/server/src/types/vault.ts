@@ -110,6 +110,23 @@ export const VaultKeySchema = z
     .strict();
 export type VaultKeyRecord = z.infer<typeof VaultKeySchema>;
 
+/** An earlier value of an API key, sealed. Never trimmed. */
+export const VaultApiKeyHistorySchema = z.object({ at: IsoDate, sealed: Sealed }).strict();
+
+/** An API key (docs/vault.md, API keys), as kept in `db.json` (`vault.apiKeys`): named by the engine it is for, its value sealed. */
+export const VaultApiKeySchema = z
+    .object({
+        id: VaultIdSchema,
+        value: Sealed,
+        createdAt: IsoDate,
+        updatedAt: IsoDate,
+        /** Removing it marks it (docs/vault.md, Undo). */
+        deletedAt: IsoDate.nullable(),
+        history: z.array(VaultApiKeyHistorySchema)
+    })
+    .strict();
+export type VaultApiKeyRecord = z.infer<typeof VaultApiKeySchema>;
+
 /** A connected account from before the Vault (`accounts.accounts` in db.json): moved into the Vault on the first start. */
 export const LegacyAccountSchema = z.object({
     id: z.string().max(200),

@@ -10,6 +10,9 @@ import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
+    cloudProvider,
+    cloudTask,
+    engineHeaders,
     audioFiles,
     effortFields,
     engineErrorText,
@@ -41,6 +44,9 @@ import {
     type ReportedModel
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
+import { AnthropicReply, AnthropicStreamError, anthropicRequest, isAnthropicApi, refusedSetting } from '../utility/anthropic.ts';
+import { ENGINE_FORM_FIELDS, engineBlocks, engineIndex, removeEngineBlock, setEngineBlock, type EngineBlock } from '../utility/engine-settings.ts';
+import { checkConfigText } from '../utility/config-editor.ts';
 import type { ChatTool } from '../tools/toolset.ts';
 import { debugCopy, type DebugExchange, type DebugTap } from './debug.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
@@ -53,8 +59,17 @@ import type {
     AudioPresetView,
     Effort,
     EngineEntry,
+    EngineAdd,
+    EngineChange,
     EngineFileIssue,
+    EngineKeyState,
     EngineListView,
+    EngineSaved,
+    EngineSettings,
+    EngineSettingsKey,
+    EngineSettingsView,
+    EngineTest,
+    EngineTestResult,
     EngineLogView,
     EngineModelInfo,
     EngineRun,
@@ -85,6 +100,12 @@ const LOG_TAIL_BYTES = 64 * 1024;
 const LOG_CHUNK_BYTES = 256 * 1024;
 /** How long a reply may go without a word before it is given up: a first load or a model swap can take minutes. */
 const CHAT_IDLE_MS = 10 * 60_000;
+/** A cloud engine (docs/engines.md, Cloud engines) is asked whether it answers at most this often while the engines are listed… */
+const CLOUD_PROBE_TTL_MS = 60_000;
+/** …and its model list is kept this long. */
+const CLOUD_MODELS_TTL_MS = 5 * 60_000;
+/** How long Test, or a cloud engine's model list, may take. */
+const CLOUD_TIMEOUT_MS = 15_000;
 
 /** A part of a message with images in it (OpenAI's content parts): text, or an image as a data URL. */
 export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -101,6 +122,28 @@ export interface ChatMessage {
     reasoning_content?: string;
     tool_calls?: ChatToolCall[];
     tool_call_id?: string;
+    /** On an `anthropic` engine, an assistant's turn as Anthropic sent it (its thinking with its signature), given back as it was. Never sent to other engines. */
+    replay?: Record<string, unknown>[];
+}
+
+/**
+ * The engines' API keys kept in the Vault (docs/engines.md, Keys in the Vault), by name. `get` throws while the Vault is
+ * locked (`locked()` says so first).
+ */
+export interface EngineKeys {
+    locked(): boolean;
+    has(name: string): Promise<boolean>;
+    get(name: string): Promise<string | null>;
+    set(name: string, value: string): Promise<void>;
+    remove(name: string): Promise<void>;
+}
+
+/** The config file as AI → Engines writes it: through the Configuration page's own save (checked, a copy kept first). */
+export interface EngineSettingsFile {
+    /** The file's text now, and its version. */
+    read(): { text: string; version: string };
+    /** Saves the text (`api.config.invalid`, `api.config.changed`); the warnings left. */
+    save(text: string, version: string): { issues: EngineFileIssue[] };
 }
 
 /**
@@ -130,6 +173,10 @@ export interface EngineContext {
     chatIdleMs?: number;
     /** System → Debug (docs/debug.md): each reply's request and answer, to the Debug pages listening. */
     debug?: DebugTap;
+    /** The engines' API keys in the Vault. Absent (tests): an engine naming one has none. */
+    keys?: EngineKeys;
+    /** The config file, for AI → Engines to add, change and delete engines. Absent: those answer `api.config.noFile`. */
+    settingsFile?: EngineSettingsFile;
 }
 
 /** What Jarvis knows about one engine while it runs. */
@@ -152,6 +199,8 @@ interface Runtime {
     probedAt: number;
     /** A stopped engine whose URL answers anyway: a copy started outside Jarvis. */
     elsewhere: boolean;
+    /** A cloud engine's key, when it was last looked at: in the Vault, or missing. */
+    key: EngineKeyState | null;
 }
 
 function newRuntime(): Runtime {
@@ -168,7 +217,8 @@ function newRuntime(): Runtime {
         models: null,
         modelsAt: 0,
         probedAt: 0,
-        elsewhere: false
+        elsewhere: false,
+        key: null
     };
 }
 
@@ -187,6 +237,10 @@ export class EngineModel {
     private readonly stopGraceMs: number;
     private readonly chatIdleMs: number;
     private readonly debug: DebugTap | null;
+    private readonly keys: EngineKeys | null;
+    private readonly settingsFile: EngineSettingsFile | null;
+    /** One reload at a time: the screen's save and the config editor's both read the file again. */
+    private reloading: Promise<unknown> = Promise.resolve();
     /** What llama.cpp says about each model (`/props`), by reference: its context size and its effort levels, and when it was asked. */
     private readonly modelProps = new Map<string, { size: number | null; levels: string[]; at: number }>();
     /** The engines, the default model, the voice models and the thinking budgets: as the config file says, read again by `reload()`. */
@@ -218,6 +272,8 @@ export class EngineModel {
         this.stopGraceMs = ctx.stopGraceMs ?? 10_000;
         this.chatIdleMs = ctx.chatIdleMs ?? CHAT_IDLE_MS;
         this.debug = ctx.debug ?? null;
+        this.keys = ctx.keys ?? null;
+        this.settingsFile = ctx.settingsFile ?? null;
     }
 
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
@@ -245,7 +301,12 @@ export class EngineModel {
 
     /** Every engine, with its status and models. Running engines are asked for their models when the last answer is old. */
     public async list(): Promise<EngineListView> {
-        await Promise.all(this.ai.engines.map((engine) => this.refresh(engine)));
+        await Promise.all(
+            this.ai.engines.map(async (engine) => {
+                this.runtime(engine.id).key = await this.keyState(engine);
+                await this.refresh(engine);
+            })
+        );
         return {
             file: this.configFile ?? '',
             issues: this.issues.map((issue) => ({ ...issue })),
@@ -260,7 +321,16 @@ export class EngineModel {
      * Reads the `ai` section of the config file again (Reload, and the config editor's save). Invalid: the issues are returned
      * and the previous engines stay. An engine removed from the config is stopped.
      */
-    public async reload(): Promise<EngineFileIssue[]> {
+    public reload(): Promise<EngineFileIssue[]> {
+        const next = this.reloading.then(
+            () => this.reloadNow(),
+            () => this.reloadNow()
+        );
+        this.reloading = next.catch(() => undefined);
+        return next;
+    }
+
+    private async reloadNow(): Promise<EngineFileIssue[]> {
         const before = new Set(this.ai.engines.map((engine) => engine.id));
         if (!this.read()) return this.issues.map((issue) => ({ ...issue }));
         const now = new Set(this.ai.engines.map((engine) => engine.id));
@@ -394,7 +464,12 @@ export class EngineModel {
      */
     public async *chat(ref: string, messages: ChatMessage[], signal: AbortSignal, options: ChatOptions = {}): AsyncGenerator<ChatPiece> {
         const { engine, model } = this.ready(ref);
+        if (engine.kind === 'anthropic') {
+            yield* this.chatAnthropic(engine, model, messages, signal, options);
+            return;
+        }
         const id = engine.id;
+        const apiKey = await this.keyOf(engine);
 
         // No word for this long: the engine is stuck. A first load or a swap can take minutes, so it is long.
         const idle = new AbortController();
@@ -419,10 +494,11 @@ export class EngineModel {
                 ...(options.temperature !== undefined ? { temperature: options.temperature } : {})
             };
             const url = `${engine.url}/v1/chat/completions`;
-            const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(engine.apiKey) };
+            const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(apiKey) };
             const body = {
                 model,
-                messages,
+                // An Anthropic turn's blocks are for Anthropic only.
+                messages: messages.map(({ replay: _replay, ...message }) => message),
                 stream: true,
                 stream_options: { include_usage: true },
                 ...tuning,
@@ -508,6 +584,105 @@ export class EngineModel {
         }
     }
 
+    /**
+     * A reply from a model on an `anthropic` engine (docs/engines.md, The Anthropic dialect): the same pieces as `chat`, from
+     * Anthropic's Messages API (`POST <url>/v1/messages`, streamed). A request refused (400) for a setting some models don't
+     * take (effort, thinking, temperature, the length) is sent once more without them. The tool calls come with the turn's
+     * blocks (`replay`), to give back in the next request of the reply.
+     */
+    private async *chatAnthropic(engine: EngineEntry, model: string, messages: ChatMessage[], signal: AbortSignal, options: ChatOptions): AsyncGenerator<ChatPiece> {
+        const id = engine.id;
+        const apiKey = await this.keyOf(engine);
+        const idle = new AbortController();
+        let timer = setTimeout(() => idle.abort(), this.chatIdleMs);
+        const awake = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => idle.abort(), this.chatIdleMs);
+        };
+        const both = AbortSignal.any([signal, idle.signal]);
+        const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.replyFailed', { params: { name: engine.name, reason } });
+        let trace: DebugExchange | null = null;
+        let failure: { key: string; params: Record<string, string | number> } | undefined;
+        try {
+            const url = `${engine.url}/v1/messages`;
+            const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...engineHeaders('anthropic', apiKey) };
+            const eager = isAnthropicApi(engine.url);
+            let response: Response | null = null;
+            for (const plain of [false, true]) {
+                const body = anthropicRequest(model, messages, options, { plain, eager });
+                trace?.end('failed', { key: 'api.engine.replyFailed', params: { name: engine.name, reason: 'sent again without the settings it refused' } });
+                trace = this.debug?.begin({ engine: engine.name, model, url, headers, body }) ?? null;
+                try {
+                    response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: both });
+                } catch (error) {
+                    if (signal.aborted) return;
+                    if (idle.signal.aborted) throw new AppError(StatusCode.GatewayTimeout, 'api.engine.noAnswer', { params: { name: engine.name } });
+                    this.logger.warn({ engine: id, err: error }, 'The engine could not be reached for a reply.');
+                    throw new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: engine.name, url: engine.url } });
+                }
+                trace?.answered(response.status, response.headers);
+                if (response.ok && response.body) break;
+                const text = await response.text().catch(() => '');
+                trace?.received(text);
+                const reason = engineErrorText(text) || `HTTP ${response.status}`;
+                if (!plain && refusedSetting(response.status, reason)) {
+                    this.logger.info({ engine: id, model, reason }, 'The model refused a setting; asking again without the effort, thinking and temperature.');
+                    continue;
+                }
+                this.logger.warn({ engine: id, model, status: response.status, reason }, 'The engine refused a reply.');
+                if (response.status === 401 || response.status === 403) throw new AppError(StatusCode.BadGateway, 'api.engine.keyRefused', { params: { name: engine.name } });
+                throw failed(reason);
+            }
+            if (!response?.ok || !response.body) throw failed('No answer');
+
+            const reply = new AnthropicReply();
+            try {
+                for await (const data of sseData(trace ? debugCopy(response.body, trace) : response.body)) {
+                    awake();
+                    let json: unknown;
+                    try {
+                        json = JSON.parse(data);
+                    } catch {
+                        continue;
+                    }
+                    for (const piece of reply.push(json)) yield piece;
+                    if (reply.finished) break;
+                }
+            } catch (error) {
+                if (error instanceof AppError) throw error;
+                if (error instanceof AnthropicStreamError) throw failed(error.message);
+                if (signal.aborted) return;
+                if (idle.signal.aborted) throw new AppError(StatusCode.GatewayTimeout, 'api.engine.noAnswer', { params: { name: engine.name } });
+                throw failed((error as Error).message);
+            }
+            if (signal.aborted) return;
+            if (!reply.finished) {
+                this.logger.warn({ engine: id, model }, 'The reply stream ended before the reply did.');
+                throw new AppError(StatusCode.BadGateway, 'api.engine.replyCut', { params: { name: engine.name } });
+            }
+            let end;
+            try {
+                end = reply.finish();
+            } catch (error) {
+                throw failed((error as Error).message);
+            }
+            trace?.end('done');
+            const calls = end.toolCalls.filter((call) => call.function.name).map((call, index) => ({ ...call, id: call.id || `call_${index}` }));
+            if (calls.length) yield { toolCalls: calls, cutOff: end.cutOff, replay: end.replay };
+            const contextSize = this.listedContextSize(engine, model);
+            yield { stats: contextSize === null ? end.stats : { ...end.stats, contextSize } };
+        } catch (error) {
+            failure = error instanceof AppError ? { key: error.key, params: { ...error.params } } : { key: 'api.engine.replyFailed', params: { name: engine.name, reason: (error as Error).message } };
+            throw error;
+        } finally {
+            clearTimeout(timer);
+            if (trace) {
+                if (failure && !signal.aborted) trace.end(idle.signal.aborted ? 'noAnswer' : 'failed', failure);
+                else trace.end('stopped');
+            }
+        }
+    }
+
     /** The speech models (`ai.voice`), as the config file says now: what the client offers (the speaker, later the microphone). */
     public voice(): { stt: string | null; tts: string | null } {
         return { stt: this.ai.voice.stt ?? null, tts: this.ai.voice.tts ?? null };
@@ -529,11 +704,12 @@ export class EngineModel {
         if (!ref) throw new AppError(StatusCode.Conflict, 'api.engine.noVoice');
         const { engine, model } = this.ready(ref);
         const failed = (reason: string) => new AppError(StatusCode.BadGateway, 'api.engine.speechFailed', { params: { name: engine.name, reason } });
+        const apiKey = await this.keyOf(engine);
         let response: Response;
         try {
             response = await fetch(`${engine.url}/v1/audio/speech`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Accept: 'audio/wav', ...authHeaders(engine.apiKey) },
+                headers: { 'Content-Type': 'application/json', Accept: 'audio/wav', ...authHeaders(apiKey) },
                 body: JSON.stringify(speechBody(engine.kind, this.ai.voice.ttsOptions, model, text, options.voice ?? null)),
                 signal: AbortSignal.any([signal, AbortSignal.timeout(CHAT_IDLE_MS)])
             });
@@ -583,6 +759,8 @@ export class EngineModel {
 
     /** A model's context window, in tokens (`/props`). Null for an engine that doesn't say, or when asking fails: the reply is shown without it. */
     private async contextSize(engine: EngineEntry, model: string): Promise<number | null> {
+        const listed = this.listedContextSize(engine, model);
+        if (listed !== null || cloudProvider(engine)) return listed;
         if (engine.kind !== 'llamacpp' && engine.kind !== 'openai') return null;
         return (await this.props(engine, model, AbortSignal.timeout(PROBE_TIMEOUT_MS))).size;
     }
@@ -598,7 +776,7 @@ export class EngineModel {
         if (known && Date.now() - known.at < (known.size === null ? MODELS_TTL_MS : MODELS_TTL_MS * 6)) return known;
         let found = { size: null as number | null, levels: [] as string[] };
         try {
-            const response = await fetch(`${engine.url}/props?model=${encodeURIComponent(model)}`, { headers: authHeaders(engine.apiKey), signal });
+            const response = await fetch(`${engine.url}/props?model=${encodeURIComponent(model)}`, { headers: authHeaders(await this.quietKey(engine)), signal });
             if (response.ok) {
                 const json: unknown = await response.json();
                 found = { size: parseContextSize(json), levels: parseEffortLevels(json) };
@@ -608,6 +786,40 @@ export class EngineModel {
         }
         this.modelProps.set(key, { ...found, at: Date.now() });
         return found;
+    }
+
+    /** A model's context window as the engine's model list gave it (Anthropic's, OpenRouter's); null when it didn't. */
+    private listedContextSize(engine: EngineEntry, model: string): number | null {
+        return this.runtimes.get(engine.id)?.models?.find((item) => item.id === model)?.contextSize ?? null;
+    }
+
+    // API keys (docs/engines.md, Keys in the Vault).
+
+    /**
+     * The key to send an engine: its Vault key (`vaultKey`), else its `apiKey` from the file. Throws `api.engine.keyLocked`
+     * while the Vault is locked, and `api.engine.noKey` when the Vault has none by that name.
+     */
+    private async keyOf(engine: EngineEntry): Promise<string | undefined> {
+        if (engine.vaultKey === undefined) return engine.apiKey;
+        if (this.keys?.locked()) throw new AppError(StatusCode.Locked, 'api.engine.keyLocked', { params: { name: engine.name } });
+        const key = (await this.keys?.get(engine.vaultKey)) ?? null;
+        if (key === null) throw new AppError(StatusCode.Conflict, 'api.engine.noKey', { params: { name: engine.name } });
+        return key;
+    }
+
+    /** The key to send, for a check that goes on without one: none when it can't be had. */
+    private async quietKey(engine: EngineEntry): Promise<string | undefined> {
+        try {
+            return await this.keyOf(engine);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** How an engine's key is kept, for the screen: never the key. */
+    private async keyState(engine: EngineEntry): Promise<EngineKeyState> {
+        if (engine.vaultKey !== undefined) return (await this.keys?.has(engine.vaultKey)) ? 'vault' : 'missing';
+        return engine.apiKey !== undefined ? 'config' : 'none';
     }
 
     // Internals.
@@ -738,13 +950,36 @@ export class EngineModel {
 
     /** Whether the engine's health check answers 200. */
     private async healthy(engine: EngineEntry): Promise<boolean> {
+        return (await this.probe(engine)).error === null;
+    }
+
+    /**
+     * The engine's health check, with why it failed: an i18n key (`api.engine.*`): no key, the Vault locked, the key refused,
+     * or no answer. A cloud engine's check is its model list, so its models come with it.
+     */
+    private async probe(engine: EngineEntry, timeoutMs = PROBE_TIMEOUT_MS): Promise<{ error: string | null; models: ReportedModel[] | null; status?: number }> {
+        let apiKey: string | undefined;
         try {
-            const response = await fetch(engine.url + ENGINE_KIND_INFO[engine.kind].healthPath, { headers: authHeaders(engine.apiKey), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-            await response.body?.cancel();
-            return response.ok;
-        } catch {
-            return false;
+            apiKey = await this.keyOf(engine);
+        } catch (error) {
+            return { error: error instanceof AppError ? error.key : 'api.engine.unreachable', models: null };
         }
+        if (cloudProvider(engine)) {
+            const asked = await askModels(engine.kind, engine.url, apiKey, Math.max(timeoutMs, CLOUD_TIMEOUT_MS));
+            return { ...asked, models: asked.models && this.cloudModels(engine, asked.models) };
+        }
+        try {
+            const response = await fetch(engine.url + ENGINE_KIND_INFO[engine.kind].healthPath, { headers: engineHeaders(engine.kind, apiKey), signal: AbortSignal.timeout(timeoutMs) });
+            await response.body?.cancel();
+            return { error: response.ok ? null : response.status === 401 || response.status === 403 ? 'api.engine.keyRefused' : 'api.engine.testRefused', models: null, status: response.status };
+        } catch {
+            return { error: 'api.engine.unreachable', models: null };
+        }
+    }
+
+    /** A cloud engine's models: an OpenAI list mixes every kind of model, so their task comes from their name. */
+    private cloudModels(engine: EngineEntry, models: ReportedModel[]): ReportedModel[] {
+        return engine.kind === 'openai' ? models.map((model) => ({ ...model, task: model.task ?? cloudTask(model.id) })) : models;
     }
 
     /**
@@ -754,6 +989,18 @@ export class EngineModel {
     private async refresh(engine: EngineEntry): Promise<void> {
         const runtime = this.runtime(engine.id);
         const now = Date.now();
+        // A cloud engine: no process; whether it answers is its model list, asked at most once a minute (docs/engines.md, Cloud engines).
+        if (cloudProvider(engine)) {
+            const stale = runtime.models === null ? now - runtime.probedAt > CLOUD_PROBE_TTL_MS : now - runtime.modelsAt > CLOUD_MODELS_TTL_MS;
+            if (!stale && runtime.probedAt > 0) return;
+            runtime.probedAt = now;
+            const probed = await this.probe(engine);
+            runtime.status = probed.error === null ? 'running' : 'unreachable';
+            runtime.error = probed.error;
+            runtime.models = probed.models;
+            runtime.modelsAt = now;
+            return;
+        }
         const idle = runtime.status === 'stopped' || runtime.status === 'failed';
         if ((!engine.command || idle) && now - runtime.probedAt > PROBE_TTL_MS) {
             runtime.probedAt = now;
@@ -769,7 +1016,7 @@ export class EngineModel {
         if (runtime.models !== null && now - runtime.modelsAt < MODELS_TTL_MS) return;
         runtime.modelsAt = now;
         try {
-            const response = await fetch(`${engine.url}/v1/models`, { headers: authHeaders(engine.apiKey), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+            const response = await fetch(`${engine.url}/v1/models`, { headers: engineHeaders(engine.kind, await this.quietKey(engine)), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
             runtime.models = response.ok ? parseModels(await response.json()) : null;
         } catch {
             runtime.models = null;
@@ -780,10 +1027,13 @@ export class EngineModel {
     private view(engine: EngineEntry): EngineView {
         const runtime = this.runtime(engine.id);
         const directUrls = engineUrls(engine.url, engineApis(engine));
+        const cloud = cloudProvider(engine);
         return {
             id: engine.id,
             name: engine.name,
             kind: engine.kind,
+            cloud,
+            key: runtime.key ?? (engine.vaultKey !== undefined ? 'vault' : engine.apiKey !== undefined ? 'config' : 'none'),
             managed: engine.command !== undefined,
             autoStart: engine.autoStart,
             preset: engine.preset,
@@ -891,7 +1141,7 @@ export class EngineModel {
             return runtime.models.map((model) => ({
                 ref: `${engine.id}/${model.id}`,
                 id: model.id,
-                name: model.id,
+                name: model.name ?? model.id,
                 aliases: model.aliases,
                 task: model.task ?? kindTask,
                 state: model.state,
@@ -903,6 +1153,135 @@ export class EngineModel {
             }));
         }
         return [];
+    }
+
+    // Adding and editing engines on AI → Engines (docs/engines.md, Adding and editing engines on the screen). The file is
+    // written through the Configuration page's save: checked by the server's rules, a copy kept first; only the engine's
+    // block changes, field by field, so the rest of the file and its comments stay.
+
+    /** An engine's block as the config file says (no `${NAME}` resolved, no key), and how its key is kept. */
+    public async engineSettings(id: string): Promise<EngineSettingsView> {
+        const { text } = this.requireSettingsFile().read();
+        const blocks = this.blocksOf(text);
+        const index = engineIndex(blocks, id);
+        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const block = blocks[index]!;
+        return { index, settings: formSettings(block), key: await this.blockKey(block) };
+    }
+
+    /** Adds an engine at the end of `ai.engines`; a key typed with it goes in the Vault. The engines are read again. */
+    public async addEngine(input: EngineAdd): Promise<EngineSaved> {
+        const file = this.requireSettingsFile();
+        const { text, version } = file.read();
+        const id = input.settings.id;
+        if (engineIndex(this.blocksOf(text), id) >= 0) throw new AppError(StatusCode.Conflict, 'api.engine.duplicateId', { params: { id } });
+        const fields: EngineBlock = { ...input.settings, ...(input.key ? { vaultKey: id } : {}) };
+        const next = setEngineBlock(text, null, fields);
+        checkEngineText(next);
+        if (input.key) await this.storeKey(input.settings.name, id, input.key);
+        file.save(next, version);
+        this.logger.info({ engine: id, kind: input.settings.kind, key: input.key ? 'vault' : 'none' }, 'An engine was added on AI → Engines.');
+        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+    }
+
+    /**
+     * Changes an engine's block, field by field (its id can't change). `key` replaces its key (kept in the Vault; a
+     * `${NAME}` `apiKey` is then removed from the block); `removeKey` removes it.
+     */
+    public async changeEngine(id: string, input: EngineChange): Promise<EngineSaved> {
+        if (input.settings.id !== id) throw new AppError(StatusCode.BadRequest, 'api.engine.idFixed');
+        const file = this.requireSettingsFile();
+        const { text, version } = file.read();
+        const blocks = this.blocksOf(text);
+        const index = engineIndex(blocks, id);
+        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const before = blocks[index]!;
+        const keyChanges = input.key !== undefined || input.removeKey === true;
+        const fields: EngineBlock = { ...input.settings, ...(input.key ? { vaultKey: id } : {}) };
+        const next = setEngineBlock(text, index, fields, keyChanges ? [...ENGINE_FORM_FIELDS, 'apiKey', 'vaultKey'] : ENGINE_FORM_FIELDS);
+        checkEngineText(next);
+        if (input.key) await this.storeKey(input.settings.name, id, input.key);
+        file.save(next, version);
+        if (!input.key && input.removeKey && typeof before.vaultKey === 'string') await this.dropKey(before.vaultKey);
+        this.logger.info({ engine: id, key: input.key ? 'replaced' : input.removeKey ? 'removed' : 'kept' }, 'An engine was changed on AI → Engines.');
+        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+    }
+
+    /** Deletes an engine from the config file (a running one is stopped by the reload), and its key from the Vault. */
+    public async deleteEngine(id: string): Promise<EngineSaved> {
+        const file = this.requireSettingsFile();
+        const { text, version } = file.read();
+        const blocks = this.blocksOf(text);
+        const index = engineIndex(blocks, id);
+        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const next = removeEngineBlock(text, index);
+        checkEngineText(next);
+        file.save(next, version);
+        const vaultKey = blocks[index]!.vaultKey;
+        if (typeof vaultKey === 'string') await this.dropKey(vaultKey);
+        this.logger.info({ engine: id }, 'An engine was deleted on AI → Engines.');
+        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+    }
+
+    /**
+     * Asks an engine, as typed, for its models (`GET /v1/models`), with the key typed, or else the saved engine's, but only
+     * when the URL is the saved engine's own: a saved key never goes anywhere else.
+     */
+    public async testEngine(input: EngineTest): Promise<EngineTestResult> {
+        const url = input.settings.url.replace(/\/+$/, '');
+        let apiKey = input.key;
+        const saved = input.settings.id ? this.ai.engines.find((engine) => engine.id === input.settings.id) : undefined;
+        if (apiKey === undefined && saved && saved.url === url) {
+            try {
+                apiKey = await this.keyOf(saved);
+            } catch (error) {
+                if (!(error instanceof AppError)) throw error;
+                return { ok: false, models: 0, error: error.key, params: { ...error.params } };
+            }
+        }
+        const asked = await askModels(input.settings.kind, url, apiKey, CLOUD_TIMEOUT_MS);
+        const name = saved?.name ?? url;
+        if (asked.error === null) return { ok: true, models: asked.models?.length ?? 0, error: null, params: {} };
+        return { ok: false, models: 0, error: asked.error, params: { name, url, status: asked.status ?? 0 } };
+    }
+
+    private requireSettingsFile(): EngineSettingsFile {
+        if (!this.settingsFile) throw new AppError(StatusCode.NotFound, 'api.config.noFile');
+        return this.settingsFile;
+    }
+
+    /** The engine blocks of the config text; `api.engine.settingsInvalid` when the file has no list to change. */
+    private blocksOf(text: string): EngineBlock[] {
+        const blocks = engineBlocks(text);
+        if (blocks === null) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.settingsInvalid', { params: { reason: 'the config file doesn’t parse, or ai.engines isn’t a list' } });
+        return blocks;
+    }
+
+    /** How a block's key is kept, for the dialog: the `${NAME}` it names, never a value. */
+    private async blockKey(block: EngineBlock): Promise<EngineSettingsKey> {
+        if (typeof block.vaultKey === 'string') return { state: (await this.keys?.has(block.vaultKey)) ? 'vault' : 'missing', ref: null };
+        if (typeof block.apiKey === 'string') {
+            const ref = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.exec(block.apiKey.trim())?.[0] ?? null;
+            return ref ? { state: 'env', ref } : { state: 'file', ref: null };
+        }
+        return { state: 'none', ref: null };
+    }
+
+    /** Keeps a key typed on the screen in the Vault. `api.engine.keyLocked` while it is locked; `api.engine.noVault` without one. */
+    private async storeKey(name: string, id: string, key: string): Promise<void> {
+        if (!this.keys) throw new AppError(StatusCode.Conflict, 'api.engine.noVault');
+        if (this.keys.locked()) throw new AppError(StatusCode.Locked, 'api.engine.keyLocked', { params: { name } });
+        await this.keys.set(id, key);
+    }
+
+    /** Removes a key from the Vault (marked removed, kept in its history). Locked: left there, and logged. */
+    private async dropKey(name: string): Promise<void> {
+        if (!this.keys) return;
+        if (this.keys.locked()) {
+            this.logger.warn({ key: name }, 'The Vault is locked: the engine’s key was left in it.');
+            return;
+        }
+        await this.keys.remove(name);
     }
 
     // llama.cpp presets.
@@ -1105,7 +1484,12 @@ export class EngineModel {
     /** The engine in the config, or `api.engine.notFound`. */
     /** The engine's URLs through the gateway; null when the gateway isn't listening or the engine isn't offered there. */
     private gatewayUrls(engine: EngineEntry): EngineView['urls'] | null {
-        return this.gateway && engine.gateway ? engineUrls(`${this.gateway.url}/${engine.id}`, engineApis(engine)) : null;
+        return this.gateway && this.onGateway(engine) ? engineUrls(`${this.gateway.url}/${engine.id}`, engineApis(engine)) : null;
+    }
+
+    /** Whether the gateway offers an engine: not when its settings say no, and never a cloud engine, so its key is never lent (docs/engines.md, Cloud engines). */
+    private onGateway(engine: EngineEntry): boolean {
+        return engine.gateway && cloudProvider(engine) === null;
     }
 
     /**
@@ -1114,14 +1498,14 @@ export class EngineModel {
      */
     public gatewayTarget(id: string): { engine: EngineEntry; status: EngineStatus } | null {
         const engine = this.ai.engines.find((item) => item.id === id);
-        if (!engine || !engine.gateway) return null;
+        if (!engine || !this.onGateway(engine)) return null;
         return { engine, status: this.runtime(id).status };
     }
 
     /** The engines the gateway offers, for its root (`GET /`): their status as last seen, and their URLs through it. */
     public gatewayEngines(): { id: string; name: string; kind: EngineEntry['kind']; status: EngineStatus; urls: EngineView['urls'] }[] {
         return this.ai.engines
-            .filter((engine) => engine.gateway)
+            .filter((engine) => this.onGateway(engine))
             .map((engine) => ({
                 id: engine.id,
                 name: engine.name,
@@ -1154,5 +1538,61 @@ export class EngineModel {
 
     private logFile(id: string): string {
         return path.join(this.config.logDir, `${id}.log`);
+    }
+}
+
+/** Checks a config text as the Configuration page's save will (the server's rules): its first error, named, as `api.engine.settingsInvalid`. */
+function checkEngineText(text: string): void {
+    const error = checkConfigText(text).find((issue) => issue.level === 'error');
+    if (error) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.settingsInvalid', { params: { reason: error.path ? `${error.path}: ${error.message}` : error.message } });
+}
+
+/** A block's fields the dialog edits, as written; anything of the wrong shape (a hand edit) is left out. */
+function formSettings(block: EngineBlock): EngineSettings {
+    const text = (key: string) => (typeof block[key] === 'string' ? (block[key] as string) : undefined);
+    const flag = (key: string) => (typeof block[key] === 'boolean' || typeof block[key] === 'string' ? (block[key] as boolean | string) : undefined);
+    const args = Array.isArray(block.args) ? block.args.filter((arg): arg is string => typeof arg === 'string') : undefined;
+    const env =
+        block.env !== null && typeof block.env === 'object' && !Array.isArray(block.env)
+            ? Object.fromEntries(Object.entries(block.env as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+            : undefined;
+    const apis = Array.isArray(block.apis) ? block.apis.filter((api): api is 'openai' | 'anthropic' => api === 'openai' || api === 'anthropic') : undefined;
+    const kind = text('kind');
+    const settings: EngineSettings = {
+        id: text('id') ?? '',
+        name: text('name') ?? '',
+        kind: (ENGINE_KIND_INFO as Record<string, unknown>)[kind ?? ''] ? (kind as EngineSettings['kind']) : 'openai',
+        url: text('url') ?? ''
+    };
+    const optional: Partial<EngineSettings> = {
+        command: text('command'),
+        args,
+        cwd: text('cwd'),
+        modelDir: text('modelDir'),
+        env,
+        apis,
+        gateway: flag('gateway'),
+        preset: flag('preset'),
+        autoStart: flag('autoStart'),
+        startTimeout: text('startTimeout')
+    };
+    for (const [key, value] of Object.entries(optional)) if (value !== undefined) (settings as Record<string, unknown>)[key] = value;
+    return settings;
+}
+
+/**
+ * Asks an engine for its models (`GET <url>/v1/models`, Anthropic's with `?limit=1000`), with its key: the models, or why
+ * not, as an i18n key: the key refused (401, 403), another refusal, or no answer.
+ */
+async function askModels(kind: EngineEntry['kind'], url: string, apiKey: string | undefined, timeoutMs: number): Promise<{ error: string | null; models: ReportedModel[] | null; status?: number }> {
+    try {
+        const response = await fetch(`${url}/v1/models${kind === 'anthropic' ? '?limit=1000' : ''}`, { headers: engineHeaders(kind, apiKey), signal: AbortSignal.timeout(timeoutMs) });
+        if (!response.ok) {
+            await response.body?.cancel();
+            return { error: response.status === 401 || response.status === 403 ? 'api.engine.keyRefused' : 'api.engine.testRefused', models: null, status: response.status };
+        }
+        return { error: null, models: parseModels(await response.json()) };
+    } catch {
+        return { error: 'api.engine.unreachable', models: null };
     }
 }

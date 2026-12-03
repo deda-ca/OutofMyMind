@@ -436,6 +436,51 @@ export class Vault {
         return id;
     }
 
+    // API keys (docs/vault.md, API keys): a name (the engine's id) and its secret, read only by Jarvis's own code.
+
+    /** Whether there is an API key by this name (not removed). Known while locked: no secret in it. */
+    public async hasApiKey(id: string): Promise<boolean> {
+        const record = await this.ctx.db.vault.apiKey.findOne(id);
+        return record !== null && record.deletedAt === null;
+    }
+
+    /** The API key by this name, in the clear; null when there is none. Throws `locked` while locked. */
+    public async apiKey(id: string): Promise<string | null> {
+        const record = await this.ctx.db.vault.apiKey.findOne(id);
+        if (!record || record.deletedAt) return null;
+        const box = this.requireOpen();
+        this.touch();
+        return box.open(record.id, 'apiKey', record.value);
+    }
+
+    /** Keeps an API key by this name (a new one, or in place of the one before, which goes to its history). */
+    public setApiKey(id: string, value: string): Promise<void> {
+        return this.serial(async () => {
+            const box = this.requireOpen();
+            const before = await this.ctx.db.vault.apiKey.findOne(id);
+            const now = new Date();
+            const history = before ? [...before.history, { at: now, sealed: before.value }] : [];
+            await this.ctx.db.vault.apiKey.upsertOne({ id, value: box.seal(id, 'apiKey', value), createdAt: before?.createdAt ?? now, updatedAt: now, deletedAt: null, history });
+            this.filter.set(apiKeyFilterId(id), id, [value]);
+            this.logger.info({ key: id, replaced: before !== null && before.deletedAt === null }, 'An API key was kept in the Vault.');
+            this.changed();
+        });
+    }
+
+    /** Removes an API key: marked removed, its value kept in its history. Nothing to remove: nothing happens. */
+    public removeApiKey(id: string): Promise<void> {
+        return this.serial(async () => {
+            this.requireOpen();
+            const record = await this.ctx.db.vault.apiKey.findOne(id);
+            if (!record || record.deletedAt) return;
+            const now = new Date();
+            await this.ctx.db.vault.apiKey.upsertOne({ ...record, deletedAt: now, updatedAt: now, history: [...record.history, { at: now, sealed: record.value }] });
+            this.filter.remove(apiKeyFilterId(id));
+            this.logger.info({ key: id }, 'An API key was removed from the Vault.');
+            this.changed();
+        });
+    }
+
     // Inside.
 
     private params(): ScryptParams {
@@ -449,6 +494,14 @@ export class Vault {
         this.toldLocked = false;
         await this.migrate();
         for (const account of await this.all()) if (!account.deletedAt) this.filterAccount(account, this.fieldsOfQuiet(account));
+        for (const record of await this.ctx.db.vault.apiKey.findAll()) {
+            if (record.deletedAt) continue;
+            try {
+                this.filter.set(apiKeyFilterId(record.id), record.id, [this.box.open(record.id, 'apiKey', record.value)]);
+            } catch (error) {
+                this.logger.warn({ key: record.id, err: error }, 'An API key in the Vault couldn’t be read.');
+            }
+        }
         this.touch();
         this.emit('vault.unlocked');
         this.ctx.onChange();
@@ -694,6 +747,11 @@ export class Vault {
         this.queue = next.catch(() => undefined);
         return next;
     }
+}
+
+/** An API key's entry in the filter, apart from the accounts' (an engine and an account may share an id). */
+function apiKeyFilterId(id: string): string {
+    return `apiKey:${id}`;
 }
 
 /** An expected failure of the Vault, as its i18n key's leaf (`api.vault.<leaf>`): the model turns it into an `AppError`. */
