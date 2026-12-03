@@ -1,6 +1,6 @@
 import { isEcho, echoWords } from '../utility/echo.ts';
 import { ListenPhrases } from '../utility/wake.ts';
-import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '../types/index.ts';
+import type { AsleepReason, Id, ListenMode, ListenPlayback, ListenSay, ListenState, PhraseUse, PlaybackAction, SpeakerTag } from '../types/index.ts';
 
 // The rules of hands-free (docs/hands-free.md, The rules), ported from Jarvis v1's Assistant: idle until Jarvis's name is
 // heard, then a conversation in which what is said is for Jarvis without its name, until a dismissal or the follow-up
@@ -15,6 +15,12 @@ import type { Id, ListenPlayback, ListenState, PhraseUse, PlaybackAction, Speake
 // own voice heard back is ignored. A turn is its speaker's: someone else talking in its pause isn't part of it. Untrained
 // (or with no voiceprint model), every voice not known counts as the owner's, as in v1. Plain logic: the caller feeds it phrases, what Jarvis says
 // and times, and runs a timer to `due()`.
+//
+// The modes (docs/hands-free.md, Modes): in `wake` (the default) all of the above. In `button` and `hold`, Jarvis is asleep
+// (the browser's microphone closed) until the button wakes it (`wake`); awake, it is in a conversation: what the owner says
+// is for it without the name, and no follow-up time ends it. `sleep` (the button again) drops the turn being said and ends
+// it; a dismissal ("that's all") or the safety timer (`autoSleep`, counted from the last speech) puts it to sleep too. In
+// `hold`, a turn is sent only when the button is let go (`release`): the phrase under way ends at once and is sent with it.
 
 /** What the rules need to know of the settings, in milliseconds. */
 export interface ListenTimes {
@@ -24,14 +30,18 @@ export interface ListenTimes {
     pauseMid: number;
     /** How long a conversation waits for a follow-up after Jarvis stops talking. */
     followUp: number;
+    /** The safety timer (`button`, `hold`): how long awake with no speech before Jarvis goes to sleep; null when it is off. */
+    autoSleep?: number | null;
 }
 
 /** What the session should do. */
 export type ListenAction =
     /** Send this to Jarvis: the turn's words, the phrases they were said in, and who said them. */
     | { type: 'request'; text: string; phrases: Id[]; speaker: SpeakerTag }
-    /** Jarvis says a word back: "Yes?" (its name alone), "Okay." (a dismissal, a mode, a new conversation), "Meeting ended." */
-    | { type: 'say'; what: 'yes' | 'okay' | 'ended' }
+    /** Jarvis says a word back: "Yes?" (its name alone), "Okay." (a dismissal, a mode, a new conversation), "Meeting ended.", "Going to sleep." */
+    | { type: 'say'; what: ListenSay }
+    /** Jarvis went to sleep (`button`, `hold`): the browser closes the microphone. */
+    | { type: 'asleep'; why: AsleepReason }
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying (or writing: `stop`). */
@@ -110,24 +120,44 @@ export class ListenRules {
     private said: { text: string; at: number }[] = [];
     /** When Jarvis last stopped talking. */
     private quietSince = -Infinity;
+    /** How a conversation starts and ends. */
+    private mode: ListenMode = 'wake';
+    /** Woken by the button (`button`, `hold`); in `wake` mode it is always listening. */
+    private awake = false;
+    /** Let go in `hold` while a phrase was under way: the turn is sent when the phrases started have ended. */
+    private finishing = false;
+    /** Phrases started whose end the rules haven't had yet (their words are on their way). */
+    private pending = 0;
+    /** The last speech, or the last time Jarvis was busy, or woken: the safety timer counts from it. */
+    private lastActiveAt = -Infinity;
 
     constructor(times: () => ListenTimes, phrases: () => ListenPhrases = () => DEFAULT_LISTEN_PHRASES) {
         this.times = times;
         this.phrases = phrases;
     }
 
-    /** Where things stand, for the browser. */
-    snapshot(): { state: ListenState; nameOnly: boolean; followUpEndsAt: number | null } {
-        return { state: this.state, nameOnly: this.nameOnly, followUpEndsAt: this.followUpEndsAt };
+    /** Where things stand, for the browser. In `wake` mode it is always awake (the microphone open). */
+    snapshot(): { state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean } {
+        return { state: this.state, nameOnly: this.nameOnly, followUpEndsAt: this.followUpEndsAt, mode: this.mode, awake: this.listening() };
+    }
+
+    /** The mode now. */
+    get listenMode(): ListenMode {
+        return this.mode;
+    }
+
+    /** Asleep in `button` or `hold`: the microphone is closed, and nothing heard counts. */
+    get closed(): boolean {
+        return !this.listening();
     }
 
     /** When `tick` must be called next; null: nothing is waiting. */
     due(): number | null {
-        const times = [this.turn?.sendAt ?? null, this.followUpEndsAt].filter((at): at is number => at !== null);
+        const times = [this.turn?.sendAt ?? null, this.followUpEndsAt, this.sleepAt()].filter((at): at is number => at !== null);
         return times.length ? Math.min(...times) : null;
     }
 
-    /** Time passed: a turn nobody went on with is sent, a conversation nobody followed up ends. */
+    /** Time passed: a turn nobody went on with is sent, a conversation nobody followed up ends, Jarvis left awake goes to sleep. */
     tick(now: number): ListenAction[] {
         const actions: ListenAction[] = [];
         if (this.turn?.sendAt !== null && this.turn?.sendAt !== undefined && now >= this.turn.sendAt) actions.push(this.send(now));
@@ -135,7 +165,62 @@ export class ListenRules {
             this.followUpEndsAt = null;
             this.state = 'idle';
         }
+        const sleepAt = this.sleepAt();
+        if (sleepAt !== null && now >= sleepAt) actions.push({ type: 'say', what: 'sleeping' }, ...this.sleep('timer'));
         return actions;
+    }
+
+    /**
+     * The mode: this device's choice, or `listen.mode`. A change ends the conversation; in `button` and `hold` Jarvis starts
+     * asleep. Returns whether it changed.
+     */
+    setMode(mode: ListenMode): boolean {
+        if (mode === this.mode) return false;
+        this.mode = mode;
+        this.awake = false;
+        this.finishing = false;
+        this.endConversation();
+        return true;
+    }
+
+    /**
+     * The button was pressed to wake Jarvis (`button`), or is held (`hold`): a conversation starts, and the safety timer
+     * counts from now. In `wake` mode it means what a tap on the bubble does: the next phrase is for Jarvis.
+     */
+    wake(now: number): void {
+        if (this.mode === 'wake') return this.addressed();
+        if (this.awake) return;
+        this.awake = true;
+        this.finishing = false;
+        this.state = 'conversation';
+        this.followUpEndsAt = null;
+        this.lastActiveAt = now;
+    }
+
+    /**
+     * Jarvis goes to sleep (`button`, `hold`): the turn being said is dropped and the conversation ends. Pressed again, a
+     * dismissal, or the safety timer. Nothing in `wake` mode, or when it is asleep already.
+     */
+    sleep(why: AsleepReason): ListenAction[] {
+        if (this.mode === 'wake' || !this.awake) return [];
+        this.awake = false;
+        this.finishing = false;
+        this.endConversation();
+        return [{ type: 'asleep', why }];
+    }
+
+    /**
+     * Let go (`hold`): the turn is sent now, without waiting for a pause; with a phrase still under way (its words on their
+     * way), when it has ended. Jarvis is asleep from now on. Nothing in the other modes.
+     */
+    release(now: number): ListenAction[] {
+        if (this.mode !== 'hold' || !this.awake) return [];
+        this.awake = false;
+        if (this.pending > 0) {
+            this.finishing = true;
+            return [{ type: 'asleep', why: 'pressed' }];
+        }
+        return [...this.finish(now), { type: 'asleep', why: 'pressed' }];
     }
 
     /**
@@ -143,13 +228,16 @@ export class ListenRules {
      * `hearing` finds enough speech (a noise is too short to touch it).
      */
     phraseStarted(): void {
+        this.pending++;
         if (this.turn) this.turn.sendAt = null;
         if (this.playback === 'playing' && this.interrupting === 'none') this.interrupting = 'over';
     }
 
-    /** The phrase under way was dropped (too little speech: a door, a chair). Jarvis was never touched by it. */
-    phraseDropped(): void {
+    /** The phrase under way was dropped (too little speech: a door, a chair). Jarvis was never touched by it. Let go in `hold`, the turn goes now. */
+    phraseDropped(now = 0): ListenAction[] {
+        this.pending = Math.max(0, this.pending - 1);
         if (this.interrupting === 'over') this.interrupting = 'none';
+        return this.finishing && this.pending === 0 ? this.finish(now) : [];
     }
 
     /**
@@ -227,12 +315,24 @@ export class ListenRules {
         this.waiting = false;
         // Nothing to turn back up: what the phrase under way does at its end is about nothing.
         if (playback === 'idle') this.interrupting = 'none';
+        if (wasBusy && !this.busy()) this.lastActiveAt = now;
         if (this.busy()) this.followUpEndsAt = null;
-        else if (wasBusy && this.state === 'conversation' && !this.turn) this.followUpEndsAt = now + this.times().followUp;
+        else if (wasBusy && this.state === 'conversation' && !this.turn && this.mode === 'wake') this.followUpEndsAt = now + this.times().followUp;
     }
 
     /** A phrase ended, with its words (empty: nothing was made out) and who said it. Returns what it was, and what to do. */
     phrase(id: Id, text: string, now: number, speaker: SpeakerTag = UNKNOWN_SPEAKER): { use: PhraseUse; actions: ListenAction[] } {
+        this.pending = Math.max(0, this.pending - 1);
+        this.lastActiveAt = now;
+        // Asleep (`button`, `hold`): what was said as it went to sleep is dropped.
+        if (!this.listening() && !this.finishing) return { use: 'ignored', actions: [] };
+        const result = this.heard(id, text, now, speaker);
+        if (this.finishing && this.pending === 0) return { use: result.use, actions: [...result.actions, ...this.finish(now)] };
+        return result;
+    }
+
+    /** A phrase, as the rules take it. */
+    private heard(id: Id, text: string, now: number, speaker: SpeakerTag): { use: PhraseUse; actions: ListenAction[] } {
         const words = text.trim();
         // Someone else talking while the speaker pauses to think isn't part of their turn (a short phrase's voice is a guess).
         if (this.turn && (notOwner(speaker) || (!speaker.short && speaker.who !== 'unknown' && whose(speaker) !== whose(this.turn.speaker))))
@@ -271,7 +371,7 @@ export class ListenRules {
         if (this.waiting) return { use: 'ignored', actions: goOn };
         // Someone else (not let in): context, never a request. Joining in well after the owner's last request, they are talking together now.
         if (!allowed(speaker)) {
-            if (this.state === 'conversation' && !speaker.short && now - this.lastRequestAt > OWNER_STILL_TALKING_MS) {
+            if (this.mode === 'wake' && this.state === 'conversation' && !speaker.short && now - this.lastRequestAt > OWNER_STILL_TALKING_MS) {
                 this.state = 'idle';
                 this.followUpEndsAt = null;
             }
@@ -290,18 +390,19 @@ export class ListenRules {
         if (this.playback === 'playing' || interrupted !== 'none') {
             // While it talks, a request (not its echo, checked above) stops it: its name, or anything in a conversation.
             // Idle (a text read aloud), only its name.
-            if (!addressed && (this.state !== 'conversation' || this.nameOnly)) return { use: 'context', actions: goOn };
+            if (!addressed && (!this.conversing() || this.nameOnly)) return { use: 'context', actions: goOn };
             first = [{ type: 'playback', action: 'stop' }];
         }
 
-        const inConversation = this.state === 'conversation';
+        const inConversation = this.conversing();
         const forJarvis = addressed || (inConversation && !this.nameOnly);
         if (forJarvis && this.writing && first.length === 0) first = [{ type: 'playback', action: 'stop' }];
 
         if (inConversation && this.phrases().isDismissal(words, true)) {
+            const asleep = this.sleep('dismissed');
             this.state = 'idle';
             this.followUpEndsAt = null;
-            return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }] };
+            return { use: 'command', actions: [...first, { type: 'say', what: 'okay' }, ...asleep] };
         }
         if (!forJarvis || this.phrases().isDismissal(words, false)) return { use: 'context', actions: first.length ? first : goOn };
 
@@ -324,6 +425,39 @@ export class ListenRules {
         return this.writing || this.playback === 'playing';
     }
 
+    /** Listening: always in `wake` mode; in `button` and `hold`, while awake. */
+    private listening(): boolean {
+        return this.mode === 'wake' || this.awake;
+    }
+
+    /** In a conversation: awake in `button` and `hold` is one. */
+    private conversing(): boolean {
+        return this.state === 'conversation' || (this.mode !== 'wake' && this.awake);
+    }
+
+    /** The conversation ends: idle, the turn being said dropped. */
+    private endConversation(): void {
+        this.state = 'idle';
+        this.followUpEndsAt = null;
+        this.turn = null;
+        this.addressedNext = false;
+    }
+
+    /** Let go in `hold`, its phrases all ended: the turn is sent, and the conversation ends. */
+    private finish(now: number): ListenAction[] {
+        this.finishing = false;
+        const actions = this.turn ? [this.send(now)] : [];
+        this.endConversation();
+        return actions;
+    }
+
+    /** When the safety timer puts Jarvis to sleep: awake in `button` or `hold`, with the timer on, and nothing going on. */
+    private sleepAt(): number | null {
+        const after = this.times().autoSleep ?? null;
+        if (after === null || this.mode === 'wake' || !this.awake || this.pending > 0 || this.turn || this.waiting || this.busy()) return null;
+        return this.lastActiveAt + after;
+    }
+
     /** The words are what Jarvis said lately. */
     private echo(text: string, now: number): boolean {
         const said = this.said.filter((item) => now - item.at < SAID_MS);
@@ -334,13 +468,18 @@ export class ListenRules {
     /** In a conversation, waiting for what comes next. */
     private converse(now: number): ListenAction[] {
         this.state = 'conversation';
-        this.followUpEndsAt = now + this.times().followUp;
+        this.followUpEndsAt = this.mode === 'wake' ? now + this.times().followUp : null;
         return [];
     }
 
     /** The turn so far: sent if its words end it, else it waits for the rest of the mid-sentence pause. */
     private settle(now: number): ListenAction[] {
         const turn = this.turn!;
+        // Held: the turn goes when the button is let go.
+        if (this.mode === 'hold') {
+            turn.sendAt = null;
+            return [];
+        }
         if (this.phrases().endsTurn(turn.texts.join(' '))) return [this.send(now)];
         const { pause, pauseMid } = this.times();
         turn.sendAt = now + Math.max(0, pauseMid - pause);

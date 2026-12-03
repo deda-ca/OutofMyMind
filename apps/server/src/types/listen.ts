@@ -8,6 +8,17 @@ import type { HeardLine, MessageSpeaker, MessageVoice } from './conversation.ts'
 /** Idle: listening for the name. Conversation: what is said is for Jarvis without it. */
 export type ListenState = 'idle' | 'conversation';
 
+/**
+ * How a conversation starts and ends (docs/hands-free.md, Modes): by Jarvis's name (`wake`); by a button pressed to wake
+ * it and pressed again to put it to sleep (`button`); or held while you speak (`hold`). Asleep in `button` and `hold`, the
+ * microphone is closed.
+ */
+export const LISTEN_MODES = ['wake', 'button', 'hold'] as const;
+export type ListenMode = (typeof LISTEN_MODES)[number];
+
+/** Why Jarvis went to sleep: the button, a dismissal ("that's all"), or the safety timer. */
+export type AsleepReason = 'pressed' | 'dismissed' | 'timer';
+
 /** What is being said in the browser: nothing, something, or something held (paused). */
 export type ListenPlayback = 'idle' | 'playing' | 'paused';
 
@@ -19,6 +30,9 @@ export type PlaybackAction = 'pause' | 'resume' | 'stop' | 'repeat';
 
 /** What a phrase was: part of a request, a command handled by the rules, words not for Jarvis, or nothing to act on. */
 export type PhraseUse = 'request' | 'command' | 'context' | 'ignored';
+
+/** A word Jarvis says back. */
+export type ListenSay = 'yes' | 'okay' | 'ended' | 'sleeping';
 
 /** A text message from the browser. */
 export type ListenClientMessage =
@@ -32,14 +46,27 @@ export type ListenClientMessage =
     /** The bubble was tapped: the next phrase is for Jarvis without its name. */
     | { type: 'addressed' }
     /** Hands-free off: the phrase under way ends, then the socket closes. */
-    | { type: 'stop' };
+    | { type: 'stop' }
+    /** The mode this device chose (it overrides `listen.mode`); sent when the socket opens and when it changes. */
+    | { type: 'mode'; mode: ListenMode }
+    /** The button was pressed to wake Jarvis (`button`), or is held (`hold`). In `wake` mode, as `addressed`. */
+    | { type: 'wake' }
+    /** Pressed again (`button`): the phrase under way is dropped, and the conversation ends. */
+    | { type: 'sleep' }
+    /** Let go (`hold`): the phrase under way ends now and the turn is sent. */
+    | { type: 'release' };
 
 /** A message to the browser. */
 export type ListenServerMessage =
     /** Listening, with this speech-to-text model (`engine/model`). */
     | { type: 'ready'; model: string }
-    /** Where things stand: idle or in a conversation, follow-ups off, and when the conversation ends unless followed up. */
-    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null }
+    /**
+     * Where things stand: idle or in a conversation, follow-ups off, when the conversation ends unless followed up; the
+     * mode, awake or asleep (always awake in `wake` mode, where the microphone stays open), and the key that is the button.
+     */
+    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean; key: string }
+    /** Jarvis went to sleep (`button`, `hold`): the browser plays the falling chime and closes the microphone. */
+    | { type: 'asleep'; why: AsleepReason }
     /** Someone started (true) or stopped (false) talking. */
     | { type: 'speech'; on: boolean }
     /** The words of the phrase being said, so far (all of them, each time). */
@@ -51,8 +78,8 @@ export type ListenServerMessage =
      * person let in), and what others said since the last request.
      */
     | { type: 'request'; text: string; recordings: Id[]; speaker?: MessageSpeaker; voice?: MessageVoice; heard: HeardLine[] }
-    /** Say a word back: `yes` ("Yes?") or `okay` ("Okay."). */
-    | { type: 'say'; what: 'yes' | 'okay' | 'ended' }
+    /** Say a word back: `yes` ("Yes?"), `okay` ("Okay."), `ended` ("Meeting ended."), `sleeping` ("Going to sleep."). */
+    | { type: 'say'; what: ListenSay }
     /** Start a new conversation. */
     | { type: 'new' }
     /** Do this to what Jarvis is saying (and, for `stop`, the reply being written). */

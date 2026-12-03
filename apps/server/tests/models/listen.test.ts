@@ -8,12 +8,23 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
 import type { LiveHandlers } from '../../src/utility/transcription.ts';
 import { createLogger } from '../../src/utility/index.ts';
-import { ListenPhrasesSchema, type ListenSettings } from '../../src/config.ts';
+import { ListenPhrasesSchema, ListenSettingsSchema, type ListenSettings } from '../../src/config.ts';
 
 // A hands-free session (docs/hands-free.md) end to end, on a stand-in socket: loud samples are speech to a stand-in voice
 // detection, and a stand-in engine "hears" the next words of a list for each phrase.
 
-const SETTINGS: ListenSettings = { keep: 'all', speechThreshold: 0.5, pause: 700, pauseMid: 1500, speakerThreshold: 0.43, followUp: 30_000, phrases: ListenPhrasesSchema.parse({}) };
+const SETTINGS: ListenSettings = {
+    keep: 'all',
+    speechThreshold: 0.5,
+    pause: 700,
+    pauseMid: 1500,
+    speakerThreshold: 0.43,
+    followUp: 30_000,
+    mode: 'wake',
+    key: 'F9',
+    autoSleep: { enabled: false, after: 600_000 },
+    phrases: ListenPhrasesSchema.parse({})
+};
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -96,7 +107,7 @@ describe('hands-free', () => {
     it('hears a request by name: the words, kept as a recording, and sent to Jarvis', async () => {
         const { socket, dir, requests } = setup(['Jarvis, what time is it?']);
         expect(await socket.next('ready')).toEqual({ type: 'ready', model: 'audio/nemotron' });
-        expect(await socket.next('state')).toEqual({ type: 'state', state: 'idle', nameOnly: false, followUpEndsAt: null });
+        expect(await socket.next('state')).toEqual({ type: 'state', state: 'idle', nameOnly: false, followUpEndsAt: null, mode: 'wake', awake: true, key: 'F9' });
         socket.audio(500, false);
         socket.audio(1000, true);
         socket.audio(1000, false);
@@ -223,6 +234,91 @@ describe('hands-free', () => {
         socket.audio(1000, true);
         socket.text({ type: 'stop' });
         expect(socket.readyState).toBe(3);
+    });
+});
+
+describe('modes (docs/hands-free.md, Modes)', () => {
+    it('the settings: wake mode, F9, the safety timer off for 10 minutes, by default', () => {
+        expect(ListenSettingsSchema.parse({})).toMatchObject({ mode: 'wake', key: 'F9', autoSleep: { enabled: false, after: 600_000 } });
+        expect(ListenSettingsSchema.parse({ mode: 'hold', key: 'Pause', autoSleep: { enabled: true, after: '2m' } })).toMatchObject({
+            mode: 'hold',
+            key: 'Pause',
+            autoSleep: { enabled: true, after: 120_000 }
+        });
+        expect(ListenSettingsSchema.safeParse({ mode: 'sometimes' }).success).toBe(false);
+        expect(ListenSettingsSchema.safeParse({ key: 'F 9' }).success).toBe(false);
+        expect(ListenSettingsSchema.safeParse({ autoSleep: { after: '10s' } }).success).toBe(false);
+    });
+
+    it('button: asleep nothing is heard; wake, a request without the name; sleep, asleep', async () => {
+        const { socket } = setup(['What time is it?'], { mode: 'button' });
+        await socket.next('ready');
+        expect(await socket.next('state')).toEqual({ type: 'state', state: 'idle', nameOnly: false, followUpEndsAt: null, mode: 'button', awake: false, key: 'F9' });
+        // Asleep: audio that still comes is not heard.
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        socket.text({ type: 'wake' });
+        expect(await socket.next('state', 2)).toMatchObject({ state: 'conversation', awake: true });
+        expect(socket.sent.some((message) => message.type === 'speech')).toBe(false);
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        expect(await socket.next('request')).toMatchObject({ text: 'What time is it?' });
+        socket.text({ type: 'sleep' });
+        expect(await socket.next('asleep')).toEqual({ type: 'asleep', why: 'pressed' });
+        expect(socket.sent.at(-1)).toMatchObject({ type: 'state', state: 'idle', awake: false });
+        socket.close();
+    });
+
+    it('button: sleep drops the phrase under way', async () => {
+        const { socket } = setup(['Add milk'], { mode: 'button' });
+        await socket.next('ready');
+        socket.text({ type: 'wake' });
+        await socket.next('state', 2);
+        socket.audio(1000, true);
+        await socket.next('speech');
+        socket.text({ type: 'sleep' });
+        await socket.next('asleep');
+        expect(await socket.next('speech', 2)).toEqual({ type: 'speech', on: false });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(socket.sent.some((message) => message.type === 'heard' || message.type === 'request')).toBe(false);
+        socket.close();
+    });
+
+    it('hold: let go mid-phrase, the phrase ends at once and the turn is sent', async () => {
+        const { socket } = setup(['Add milk and eggs'], { mode: 'hold' });
+        await socket.next('ready');
+        socket.text({ type: 'wake' });
+        await socket.next('state', 2);
+        socket.audio(1000, true);
+        socket.text({ type: 'release' });
+        expect(await socket.next('asleep')).toEqual({ type: 'asleep', why: 'pressed' });
+        // Mid-sentence words, no pause: sent anyway.
+        expect(await socket.next('request')).toMatchObject({ text: 'Add milk and eggs' });
+        expect(socket.sent.at(-1)).toMatchObject({ type: 'state', state: 'idle', awake: false });
+        socket.close();
+    });
+
+    it('the device’s mode overrides the setting; the server’s press and release act on the open sessions', async () => {
+        const { listen, socket } = setup(['What time is it?']);
+        await socket.next('ready');
+        socket.text({ type: 'mode', mode: 'hold' });
+        expect(await socket.next('state', 2)).toMatchObject({ mode: 'hold', awake: false });
+        // A wireless button, later: through the server.
+        listen.press();
+        expect(await socket.next('state', 3)).toMatchObject({ awake: true });
+        socket.audio(1000, true);
+        socket.audio(1000, false);
+        await socket.next('heard');
+        expect(socket.sent.some((message) => message.type === 'request')).toBe(false);
+        listen.release();
+        expect(await socket.next('request')).toMatchObject({ text: 'What time is it?' });
+        socket.text({ type: 'mode', mode: 'button' });
+        listen.press();
+        expect(await socket.next('state', 6)).toMatchObject({ mode: 'button', awake: true });
+        // The model's dismissal puts it to sleep.
+        expect(listen.dismiss()).toBe(1);
+        expect(await socket.next('asleep', 2)).toEqual({ type: 'asleep', why: 'dismissed' });
+        socket.close();
     });
 });
 

@@ -99,6 +99,18 @@ export class Phrases {
         return this.active ? [this.finish('flush')] : [];
     }
 
+    /** Forgets the phrase under way and the audio before it (the microphone closed: hands-free asleep). Returns whether one was under way. */
+    reset(): boolean {
+        const was = this.active;
+        this.active = false;
+        this.before = [];
+        this.beforeSamples = 0;
+        this.samples = 0;
+        this.speechSamples = 0;
+        this.silenceSamples = 0;
+        return was;
+    }
+
     private begin(frame: Int16Array): Int16Array {
         const audio = new Int16Array(this.beforeSamples + frame.length);
         let at = 0;

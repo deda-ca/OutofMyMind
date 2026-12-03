@@ -10,6 +10,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
 import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
+import { LISTEN_MODES } from './types/listen.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
 import { ModulesSchema, modulesBackupExclude, type ModulesSettings } from './modules/index.ts';
@@ -497,6 +498,26 @@ export const ListenSettingsSchema = z
         followUp: duration('30s').meta({
             description: 'How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied on save.'
         }),
+        mode: z.enum(LISTEN_MODES).default('wake').meta({
+            description:
+                'How a conversation starts and ends. wake: by saying "Jarvis…", until "that’s all" or the follow-up time. button: press the button (the bubble’s ear, or key) to wake Jarvis and again to put it to sleep, the microphone closed while asleep. hold: hold the button while you speak. A device’s choice on the bubble overrides it. Applied on save.'
+        }),
+        key: z.string().trim().min(1).max(30).regex(/^\S+$/, 'Expected a key name with no spaces, e.g. "F9"').default('F9').meta({
+            kind: 'text',
+            description:
+                'The key that is the button while a Jarvis page has the focus (a KeyboardEvent key or code: "F9", "Pause", "ScrollLock"). Never taken while you type in a text box. Applied on save.'
+        }),
+        autoSleep: z
+            .object({
+                enabled: Bool.default(false).meta({
+                    description: 'Put Jarvis to sleep after a stretch awake with no speech (button and hold modes), in case it is left awake by mistake. It says "Going to sleep." first.'
+                }),
+                after: duration('10m').meta({ description: 'How long awake with no speech before Jarvis goes to sleep (1min to 1d).' })
+            })
+            .strict()
+            .prefault({})
+            .refine((autoSleep) => autoSleep.after >= 60_000 && autoSleep.after <= 86_400_000, { message: 'after must be from 1min to 1d', path: ['after'] })
+            .meta({ description: 'The safety timer: off by default. Applied on save.' }),
         phrases: ListenPhrasesSchema.prefault({}).meta({
             description:
                 'The words hands-free acts on: the wake words, dismissals, stop, go on, say that again, the modes. Matched whole, without punctuation, the name or fillers; "(a|b)" is a choice, "[a]" optional. A list set here replaces its default (English). Applied on save.'

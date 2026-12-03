@@ -297,6 +297,22 @@
         // How long Jarvis listens for a follow-up without its name, from when it stops talking (5s to 10min). Applied
         // on save.
         "followUp": "30s",
+        // How a conversation starts and ends. wake: by saying "Jarvis…", until "that’s all" or the follow-up time.
+        // button: press the button (the bubble’s ear, or key) to wake Jarvis and again to put it to sleep, the
+        // microphone closed while asleep. hold: hold the button while you speak. A device’s choice on the bubble
+        // overrides it. Applied on save.
+        "mode": "wake",
+        // The key that is the button while a Jarvis page has the focus (a KeyboardEvent key or code: "F9", "Pause",
+        // "ScrollLock"). Never taken while you type in a text box. Applied on save.
+        "key": "F9",
+        // The safety timer: off by default. Applied on save.
+        "autoSleep": {
+            // Put Jarvis to sleep after a stretch awake with no speech (button and hold modes), in case it is left
+            // awake by mistake. It says "Going to sleep." first.
+            "enabled": false,
+            // How long awake with no speech before Jarvis goes to sleep (1min to 1d).
+            "after": "10m"
+        },
         // The words hands-free acts on: the wake words, dismissals, stop, go on, say that again, the modes. Matched
         // whole, without punctuation, the name or fillers; "(a|b)" is a choice, "[a]" optional. A list set here
         // replaces its default (English). Applied on save.

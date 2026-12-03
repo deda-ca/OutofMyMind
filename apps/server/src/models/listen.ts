@@ -8,7 +8,19 @@ import { Phrases, type PhraseEvent } from '../utility/phrases.ts';
 import { wavHeader } from '../utility/speech.ts';
 import type { LiveTranscription } from '../utility/transcription.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
-import { DICTATION_FRAME_MAX, DICTATION_SAMPLE_RATE, HEARD_TEXT_MAX, type HeardLine, type Id, type ListenServerMessage, type MessageVoice, type PhraseUse, type SpeakerTag } from '../types/index.ts';
+import {
+    DICTATION_FRAME_MAX,
+    DICTATION_SAMPLE_RATE,
+    HEARD_TEXT_MAX,
+    LISTEN_MODES,
+    type HeardLine,
+    type Id,
+    type ListenMode,
+    type ListenServerMessage,
+    type MessageVoice,
+    type PhraseUse,
+    type SpeakerTag
+} from '../types/index.ts';
 import type { DictationEngines, DictationVoice } from './dictation.ts';
 import { ListenRules, UNKNOWN_SPEAKER, type ListenAction } from './listen-rules.ts';
 import { SHORT_SPEECH_MS } from './person.ts';
@@ -47,6 +59,19 @@ export interface ListenScribe {
     state(): Promise<{ on: boolean; meeting: boolean }>;
     /** "End the meeting". */
     endMeeting(by: 'jarvis'): Promise<unknown>;
+}
+
+/** An open session, as the model reaches it: to end it, end its conversation, press its button, or apply new settings. */
+interface Session {
+    end(): void;
+    /** Ends its conversation (`people__dismiss`): true when it had one. */
+    dismiss(): boolean;
+    /** The button pressed: wakes or sleeps (`button`), wakes (`hold`), or makes the next phrase for Jarvis (`wake`). */
+    press(): void;
+    /** The button let go (`hold`): the turn is sent. */
+    release(): void;
+    /** The settings were saved: the mode (unless the device chose one) and the key. */
+    refresh(): void;
 }
 
 /** The most lines of what others said carried to the next request. */
@@ -121,10 +146,8 @@ export class ListenModel {
     private settings: ListenSettings;
     /** The phrases of the settings, ready to match. */
     private phrases: ListenPhrases;
-    /** The sessions open, so a shutdown ends them. */
-    private readonly running = new Set<() => void>();
-    /** The sessions open, each ending its conversation (`dismiss`): true when it had one. */
-    private readonly dismissing = new Set<() => boolean>();
+    /** The sessions open: a shutdown ends them, the model's dismissal ends their conversations, a button presses them. */
+    private readonly sessions = new Set<Session>();
 
     constructor(ctx: ListenContext) {
         this.logger = ctx.logger;
@@ -152,7 +175,21 @@ export class ListenModel {
 
     /** Ends the sessions open. */
     public async stop(): Promise<void> {
-        for (const end of [...this.running]) end();
+        for (const session of [...this.sessions]) session.end();
+    }
+
+    /**
+     * The button was pressed (docs/hands-free.md, Modes), wherever it is: the bubble and the key reach a session through
+     * its socket; a device (a wireless button, a satellite) can call this, for every open session (one user). In `button`
+     * it wakes Jarvis or puts it to sleep; in `hold` it wakes it until `release`; in `wake` the next phrase is for Jarvis.
+     */
+    public press(): void {
+        for (const session of this.sessions) session.press();
+    }
+
+    /** The button was let go (`hold`): the phrase under way ends now and the turn is sent, in every open session. */
+    public release(): void {
+        for (const session of this.sessions) session.release();
     }
 
     /**
@@ -161,7 +198,7 @@ export class ListenModel {
      */
     public dismiss(): number {
         let ended = 0;
-        for (const dismiss of this.dismissing) if (dismiss()) ended++;
+        for (const session of this.sessions) if (session.dismiss()) ended++;
         if (ended) this.logger.info({ sessions: ended }, 'The model ended the hands-free conversation.');
         return ended;
     }
@@ -174,6 +211,7 @@ export class ListenModel {
             if (parsed.success) {
                 this.settings = parsed.data;
                 this.phrases = new ListenPhrases(parsed.data.phrases);
+                for (const session of this.sessions) session.refresh();
             } else this.logger.warn({ issues: parsed.error.issues.map((issue) => issue.message) }, 'The listen settings are not valid; the previous ones stay.');
         } catch (error) {
             this.logger.warn({ error: (error as Error).message }, 'The listen settings could not be read; the previous ones stay.');
@@ -187,9 +225,17 @@ export class ListenModel {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
         };
         const rules = new ListenRules(
-            () => ({ pause: this.settings.pause, pauseMid: this.settings.pauseMid, followUp: this.settings.followUp }),
+            () => ({
+                pause: this.settings.pause,
+                pauseMid: this.settings.pauseMid,
+                followUp: this.settings.followUp,
+                autoSleep: this.settings.autoSleep.enabled ? this.settings.autoSleep.after : null
+            }),
             () => this.phrases
         );
+        /** The mode this device chose (the bubble's menu); null: `listen.mode`. */
+        let deviceMode: ListenMode | null = null;
+        rules.setMode(this.settings.mode);
         const phrases = new Phrases({ rate: DICTATION_SAMPLE_RATE, speechThreshold: this.settings.speechThreshold, pauseMs: this.settings.pause });
         let model: string | null = null;
         let vad: { score(frame: Int16Array): Promise<number> } | null = null;
@@ -212,11 +258,22 @@ export class ListenModel {
         let count = 0;
 
         const tellState = () => {
-            const snapshot = rules.snapshot();
+            const snapshot = { ...rules.snapshot(), key: this.settings.key };
             const text = JSON.stringify(snapshot);
             if (text === lastState) return;
             lastState = text;
             send({ type: 'state', ...snapshot });
+        };
+
+        /** Asleep: the phrase under way is dropped (the microphone is closing), and the audio not yet a frame. */
+        const drop = () => {
+            rest = new Int16Array(0);
+            const phrase = heard;
+            if (!phrases.reset() || !phrase) return;
+            heard = null;
+            phrase.transcription?.close();
+            send({ type: 'speech', on: false });
+            void after(rules.phraseDropped(Date.now()));
         };
 
         /** After the rules moved: their actions done, the browser told, and the timer set to when they are next due. */
@@ -239,7 +296,10 @@ export class ListenModel {
                 else if (action.type === 'endMeeting') void this.scribe?.endMeeting('jarvis').catch((error: unknown) => this.logger.warn({ err: error }, 'The meeting could not be ended.'));
                 else if (action.type === 'say') send({ type: 'say', what: action.what });
                 else if (action.type === 'playback') send({ type: 'playback', action: action.action });
-                else send({ type: 'new' });
+                else if (action.type === 'asleep') {
+                    send({ type: 'asleep', why: action.why });
+                    drop();
+                } else send({ type: 'new' });
             }
             tellState();
             if (timer) clearTimeout(timer);
@@ -251,25 +311,59 @@ export class ListenModel {
             }
         };
 
-        const dismiss = () => {
-            const was = rules.dismiss();
+        /** After the frames already sent: what the button does applies from where the audio is. */
+        const inOrder = (task: () => void) => {
+            frames = frames.then(() => (over ? undefined : task())).catch((error: unknown) => this.logger.warn({ err: error }, 'The button could not be handled.'));
+        };
+        const wake = () =>
+            inOrder(() => {
+                rules.wake(Date.now());
+                void after([]);
+            });
+        const sleep = () => inOrder(() => void after(rules.sleep('pressed')));
+        /** Let go: the phrase under way ends now (its words awaited), then the turn is sent. */
+        const release = () =>
+            inOrder(() => {
+                if (rules.listenMode !== 'hold') return;
+                for (const event of phrases.flush()) onPhrase(event);
+                rest = new Int16Array(0);
+                void after(rules.release(Date.now()));
+            });
+        const setMode = () => {
+            if (rules.setMode(deviceMode ?? this.settings.mode)) drop();
             void after([]);
-            return was;
+        };
+
+        const handle: Session = {
+            end: () => end(),
+            dismiss: () => {
+                // In `button` and `hold`, Jarvis goes to sleep too.
+                const asleep = rules.sleep('dismissed');
+                const was = rules.dismiss() || asleep.length > 0;
+                void after(asleep);
+                return was;
+            },
+            press: () =>
+                inOrder(() => {
+                    if (rules.listenMode === 'button' && !rules.closed) return void after(rules.sleep('pressed'));
+                    rules.wake(Date.now());
+                    void after([]);
+                }),
+            release,
+            refresh: setMode
         };
 
         const end = () => {
             if (over) return;
             over = true;
-            this.running.delete(end);
-            this.dismissing.delete(dismiss);
+            this.sessions.delete(handle);
             if (timer) clearTimeout(timer);
             // The phrase under way is ended as said, so its recording is kept.
             for (const event of phrases.flush()) onPhrase(event);
             if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) socket.close(1000);
             void endings.then(() => this.logger.info({ phrases: count, ms: Date.now() - session }, 'Hands-free ended.'));
         };
-        this.running.add(end);
-        this.dismissing.add(dismiss);
+        this.sessions.add(handle);
 
         /** A phrase's start, audio, end or discard. */
         const onPhrase = (event: PhraseEvent) => {
@@ -307,7 +401,8 @@ export class ListenModel {
             send({ type: 'speech', on: false });
             if (event.type === 'discard') {
                 phrase.transcription?.close();
-                rules.phraseDropped();
+                const actions = rules.phraseDropped(Date.now());
+                if (actions.length) void after(actions);
                 return;
             }
             count++;
@@ -322,8 +417,10 @@ export class ListenModel {
         };
 
         const onFrame = async (frame: Int16Array) => {
+            // Asleep (`button`, `hold`): the microphone is closing; what is still on its way isn't heard.
+            if (rules.closed) return;
             const probability = await vad!.score(frame);
-            if (over) return;
+            if (over || rules.closed) return;
             for (const event of phrases.feed(frame, probability)) onPhrase(event);
             // Each frame of a phrase: enough speech pauses Jarvis talking (interrupting), without waiting for words.
             const phrase = heard;
@@ -365,7 +462,7 @@ export class ListenModel {
                 else onAudio(pcm);
                 return;
             }
-            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown; reply?: unknown };
+            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown; reply?: unknown; mode?: unknown };
             try {
                 message = JSON.parse(String(data)) as typeof message;
             } catch {
@@ -379,7 +476,13 @@ export class ListenModel {
                 // A sentence of a reply (not of a text read aloud) is a line of the transcript.
                 if (message.reply === true) void this.scribe?.said(message.text.slice(0, 2000)).catch((error: unknown) => this.logger.warn({ err: error }, 'A sentence could not be written.'));
             } else if (message?.type === 'addressed') rules.addressed();
-            else if (message?.type === 'stop') end();
+            else if (message?.type === 'wake') wake();
+            else if (message?.type === 'sleep') sleep();
+            else if (message?.type === 'release') release();
+            else if (message?.type === 'mode' && LISTEN_MODES.includes(message.mode as ListenMode)) {
+                deviceMode = message.mode as ListenMode;
+                setMode();
+            } else if (message?.type === 'stop') end();
         });
         socket.on('close', end);
         socket.on('error', (error) => {

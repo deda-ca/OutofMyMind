@@ -302,7 +302,20 @@ export default {
             writing: 'Jarvis is writing down what it hears (Transcripts)',
             offRecord: 'Off the record: Jarvis isn’t writing anything down until you say “back on the record”, or tomorrow',
             inMeeting: 'In the meeting “{title}”: Jarvis writes and doesn’t answer (tap the bubble to ask; say “end the meeting”)',
-            meetingEnded: 'Meeting ended.'
+            meetingEnded: 'Meeting ended.',
+            sleeping: 'Going to sleep.',
+            asleep: 'Asleep, the microphone off: press the button or {key} to talk',
+            awake: 'Awake: go on, Jarvis is listening (press again or {key} to put it to sleep)',
+            holdAsleep: 'Hold the button or {key} while you talk',
+            holding: 'Listening while you hold it: let go to send',
+            pressToWake: 'Hands-free is asleep, the microphone off: click to wake Jarvis ({key})',
+            pressToSleep: 'Hands-free is awake: click to put Jarvis to sleep ({key})',
+            holdToTalk: 'Hands-free: hold to talk ({key}); the microphone is off until you do',
+            modeMenu: 'How Jarvis listens',
+            modeWake: 'Wake word: say “Jarvis…”',
+            modeButton: 'Button: press to wake, press again to sleep',
+            modeHold: 'Hold to talk',
+            turnOffItem: 'Turn hands-free off'
         },
         readAloudBar: {
             label: 'Reading aloud',

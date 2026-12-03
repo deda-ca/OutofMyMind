@@ -1,8 +1,8 @@
 import { watch } from 'vue';
-import type { HeardLine, Id, ListenPlayback, MessageSpeaker, MessageVoice, PlaybackAction } from '@jarvis/api';
+import type { HeardLine, Id, ListenMode, ListenPlayback, MessageSpeaker, MessageVoice, PlaybackAction } from '@jarvis/api';
 import { api } from './api/index.ts';
 import { dictating } from './components/dictation.ts';
-import { HandsFree } from './components/hands-free.ts';
+import { HandsFree, loadMode, saveMode } from './components/hands-free.ts';
 import type { ReadKey } from './components/read-aloud.ts';
 import { useConversations } from './conversations.ts';
 import { useSpeech } from './speech.ts';
@@ -11,9 +11,20 @@ import { useSpeech } from './speech.ts';
 // remembered in this browser. Requests go where the bubble sends: it registers how (`onHandsFree`), since it is on every
 // screen. The server is told what the app is doing (a reply being written, anything being said, or held) and each
 // sentence said, and what it decides is done to the app's one reader: turned down, paused, stopped, said again.
+// The mode (docs/hands-free.md, Modes) chosen on the bubble is remembered here too, and the key (`listen.key`) is the
+// button while a Jarvis page has the focus.
 
 /** Whether hands-free is on, remembered in this browser. */
 const ON_KEY = 'jarvis.handsFree';
+
+/** The browser's storage, or null where it is blocked. */
+function storage(): Storage | null {
+    try {
+        return localStorage;
+    } catch {
+        return null;
+    }
+}
 
 /** A short word said back ("Yes?"), to the reader: a `message:` key, so the bubble shows it and the floating player doesn't. */
 const SAY_KEY: ReadKey = 'message:hands-free';
@@ -93,6 +104,17 @@ export function useHandsFree(): HandsFree {
         }
     );
     shared = session;
+    // This device's mode, if it chose one: it overrides `listen.mode`.
+    const mode = loadMode(storage());
+    if (mode) session.setMode(mode);
+    // The key is the button while a page of Jarvis has the focus (not in a text box); held, it is let go if the page loses the focus.
+    window.addEventListener('keydown', (event) => {
+        if (session.keyEvent(event, true)) event.preventDefault();
+    });
+    window.addEventListener('keyup', (event) => {
+        if (session.keyEvent(event, false)) event.preventDefault();
+    });
+    window.addEventListener('blur', () => session.blur());
     // What the app is doing: the server acts on what it hears by it.
     watch(
         () => [conversations.state.sending, playback()] as const,
@@ -113,10 +135,16 @@ export function useHandsFree(): HandsFree {
     return session;
 }
 
-/** Turns hands-free on or off, and remembers it. */
-export function setHandsFree(on: boolean): void {
+/** This device's mode (the bubble's menu): remembered here, and told to the server. */
+export function setListenMode(mode: ListenMode): void {
+    saveMode(storage(), mode);
+    useHandsFree().setMode(mode);
+}
+
+/** Turns hands-free on or off, and remembers it. `wake`: in `button` mode, awake at once (the click was the press). */
+export function setHandsFree(on: boolean, options: { wake?: boolean } = {}): void {
     const session = useHandsFree();
-    if (on) void session.start();
+    if (on) void session.start(options);
     else session.stop();
     try {
         localStorage.setItem(ON_KEY, on ? 'on' : 'off');

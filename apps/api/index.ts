@@ -156,6 +156,8 @@ export type {
     VoiceClip,
     PlaybackAction,
     ListenState,
+    ListenMode,
+    AsleepReason,
     PhraseUse,
     EngineFileIssue,
     EngineKind,

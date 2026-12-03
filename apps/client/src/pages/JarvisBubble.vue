@@ -36,8 +36,11 @@ const router = useRouter();
 // Hands-free (docs/hands-free.md): what it hears shows here, and its requests are sent as the bubble sends.
 const handsFree = useHandsFree();
 const handsFreeOn = computed(() => handsFree.status.value === 'listening' || handsFree.status.value === 'waiting');
-/** A tap while hands-free listens: the next phrase is for Jarvis, without its name. */
-const forYou = ref(false);
+/** A tap while hands-free listens (`wake` mode): the next phrase is for Jarvis, without its name. */
+const forYou = handsFree.forYou;
+/** The modes (docs/hands-free.md, Modes): the bubble is the button in `button` and `hold`; asleep, the microphone is off. */
+const buttonMode = computed(() => handsFreeOn.value && handsFree.mode.value !== 'wake');
+const asleep = computed(() => buttonMode.value && !handsFree.awake.value);
 // Over an open modal dialog the bubble lives inside it, so it can still be used (docs/bubble.md, Over a dialog).
 const { host: modalHost, refresh: refreshModalHost } = useModalHost();
 watch(
@@ -78,6 +81,11 @@ function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
     press = { x: event.clientX, y: event.clientY, left: pixels.value.left, top: pixels.value.top, id: event.pointerId };
     dragged = false;
+    // Hold to talk: held from the press (a drag lets go of it at its end).
+    if (buttonMode.value && handsFree.mode.value === 'hold') {
+        reader.unlock();
+        handsFree.press();
+    }
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -97,6 +105,7 @@ function onPointerMove(event: PointerEvent): void {
 function onPointerUp(event: PointerEvent): void {
     if (!press || event.pointerId !== press.id) return;
     press = null;
+    if (handsFree.mode.value === 'hold') handsFree.unpress();
     const at = dragAt.value;
     if (!at) return;
     dragAt.value = null;
@@ -148,6 +157,8 @@ const phase = computed<Phase>(() => {
     if (state.sending) return state.streaming ? 'writing' : 'thinking';
     return speaking.value ? 'speaking' : 'idle';
 });
+/** Idle with hands-free in `button` or `hold`: an ear, deaf while asleep. */
+const icon = computed(() => (phase.value === 'idle' && buttonMode.value ? (asleep.value ? 'fa-ear-deaf' : 'fa-ear-listen') : PHASE_ICON[phase.value]));
 const PHASE_ICON: Record<Phase, string> = {
     idle: 'fa-microphone',
     listening: 'fa-microphone-lines',
@@ -165,6 +176,12 @@ const PHASE_LABEL = computed(() => {
         case 'speaking':
             return t('ui.bubble.stopSpeaking');
         default:
+            if (buttonMode.value)
+                return handsFree.mode.value === 'hold'
+                    ? t('ui.handsFree.holdToTalk', { key: handsFree.key.value })
+                    : asleep.value
+                      ? t('ui.handsFree.pressToWake', { key: handsFree.key.value })
+                      : t('ui.handsFree.pressToSleep', { key: handsFree.key.value });
             return canListen.value ? t('ui.bubble.talk') : t('ui.bubble.open');
     }
 });
@@ -247,12 +264,11 @@ function tap(): void {
     // A tap: the moment the browser lets sound start, for the reply said later.
     reader.unlock();
     if (listening.value) return sendDraft();
+    // Hold to talk: the press and the let-go did it.
+    if (buttonMode.value && handsFree.mode.value === 'hold') return;
     if (state.sending || speaking.value) return stopJarvis();
-    if (handsFreeOn.value) {
-        handsFree.addressed();
-        forYou.value = true;
-        return;
-    }
+    // The button: wakes or sleeps (`button`); in `wake` mode, the next phrase is for Jarvis.
+    if (handsFreeOn.value) return handsFree.press();
     if (!canListen.value) {
         panelOpen.value = true;
         return void nextTick(() => box.value?.focus());
@@ -369,7 +385,20 @@ const handsFreeLine = computed(() => {
     if (handsFree.hearing.value) return handsFree.hearing.value;
     if (handsFree.speech.value) return t('ui.handsFree.hearing');
     if (forYou.value) return t('ui.bubble.forYou');
-    const status = handsFree.state.value === 'conversation' ? (handsFree.nameOnly.value ? t('ui.handsFree.nameOnly') : t('ui.handsFree.conversation')) : t('ui.handsFree.idle');
+    const key = handsFree.key.value;
+    const status = buttonMode.value
+        ? handsFree.mode.value === 'hold'
+            ? asleep.value
+                ? t('ui.handsFree.holdAsleep', { key })
+                : t('ui.handsFree.holding')
+            : asleep.value
+              ? t('ui.handsFree.asleep', { key })
+              : t('ui.handsFree.awake', { key })
+        : handsFree.state.value === 'conversation'
+          ? handsFree.nameOnly.value
+              ? t('ui.handsFree.nameOnly')
+              : t('ui.handsFree.conversation')
+          : t('ui.handsFree.idle');
     const last = lastSpeaker.value;
     return last ? `${status} · ${last}` : status;
 });
@@ -393,11 +422,6 @@ const lastSpeaker = computed(() => {
     if (speaker.owner === null) return t('ui.handsFree.last', { who });
     return t('ui.handsFree.lastScores', { who, owner: speaker.owner.toFixed(2), jarvis: speaker.jarvis === null ? '–' : speaker.jarvis.toFixed(2) });
 });
-// The tap's "for you" lasts until something is heard.
-watch(
-    () => handsFree.heard.value,
-    () => (forYou.value = false)
-);
 
 async function togglePanel(): Promise<void> {
     if (panelOpen.value) return closePanel();
@@ -500,20 +524,27 @@ onUnmounted(() => {
 
 <template>
     <Teleport :to="modalHost ?? 'body'" :disabled="!modalHost">
-        <div class="jarvis-bubble" :class="[`is-${phase}`, { 'is-dragging': dragAt, 'is-hands-free': handsFreeOn, 'is-hearing': handsFreeOn && handsFree.speech.value }]" :style="bubbleStyle">
+        <div
+            class="jarvis-bubble"
+            :class="[
+                `is-${phase}`,
+                { 'is-dragging': dragAt, 'is-hands-free': handsFreeOn, 'is-asleep': asleep, 'is-awake': buttonMode && !asleep, 'is-hearing': handsFreeOn && handsFree.speech.value }
+            ]"
+            :style="bubbleStyle"
+        >
             <button
                 type="button"
                 class="bubble-main rounded-circle"
                 :title="PHASE_LABEL"
                 :aria-label="PHASE_LABEL"
-                :aria-pressed="listening"
+                :aria-pressed="buttonMode ? !asleep : listening"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
                 @pointercancel="onPointerUp"
                 @click="tap"
             >
-                <i class="fa-solid" :class="PHASE_ICON[phase]" aria-hidden="true"></i>
+                <i class="fa-solid" :class="icon" aria-hidden="true"></i>
             </button>
             <button
                 type="button"
@@ -532,7 +563,7 @@ onUnmounted(() => {
         <aside v-if="panelOpen" class="bubble-panel bg-body border shadow-lg rounded-3 d-flex flex-column" :style="besideStyle" :aria-label="t('ui.bubble.panelLabel')">
             <div class="d-flex align-items-center gap-1 px-2 py-1 border-bottom">
                 <router-link :to="conversationRoute" class="text-sm fw-semibold text-truncate flex-grow-1 min-w-0" :title="t('ui.bubble.openConversation')">{{ title }}</router-link>
-                <HandsFreeButton v-if="canListen || handsFree.status.value !== 'off'" />
+                <HandsFreeButton v-if="canListen || handsFree.status.value !== 'off'" button />
                 <button
                     v-if="canSpeak"
                     type="button"
@@ -658,6 +689,23 @@ onUnmounted(() => {
 
 .is-hands-free.is-hearing.is-idle .bubble-main {
     animation: bubble-pulse 0.9s ease-in-out infinite;
+}
+
+/* Button and hold modes, asleep: the microphone is off; a greyed bubble with a thin, plain ring. */
+.is-hands-free.is-asleep.is-idle .bubble-main {
+    --pulse: var(--bs-secondary-bg);
+    background: var(--bs-secondary-bg);
+    color: var(--bs-secondary-contrast);
+    --halo: 0 0 0 2px var(--bs-border-color), 0 0 14px 2px rgb(0 0 0 / 0.35);
+    opacity: 0.85;
+}
+
+/* Awake: lit, in the success colour, with a wide ring. */
+.is-hands-free.is-awake.is-idle .bubble-main {
+    --pulse: var(--bs-success-bg);
+    background: var(--bs-success-bg);
+    color: var(--bs-success-contrast);
+    --halo: 0 0 0 4px var(--bs-success-border), 0 0 14px 2px rgb(0 0 0 / 0.35), 0 0 26px 8px color-mix(in srgb, var(--pulse) 55%, transparent);
 }
 
 @keyframes bubble-pulse {

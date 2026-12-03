@@ -1,6 +1,6 @@
 # Hands-free: talking with Jarvis
 
-> **Status: built (2026-12-01): steps 1 to 5.** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is; it knows your voice, trained on AI → People, so only you give it commands; and it learns other people's voices, named on the screen or by voice, hears them as context, and lets them ask when you say so ([the order of work](#order-of-work)). It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
+> **Status: built (2026-12-01): steps 1 to 5; step 6, the modes, built 2026-12-03 (tested in code, not yet tried in a browser).** Dictation keeps a model's pieces of words together; hands-free listens for anyone's voice (the wake word, follow-ups, dismissals, the end of a turn by its words, the recordings); and Jarvis can be interrupted by talking over it, with stop, go on and say that again, and its own voice heard back known for what it is; it knows your voice, trained on AI → People, so only you give it commands; and it learns other people's voices, named on the screen or by voice, hears them as context, and lets them ask when you say so ([the order of work](#order-of-work)). It brings over Jarvis v1's live conversation and speaker recognition ([v1's design](../../jarvis/docs/speaker-recognition.md), [its model evaluation](../../jarvis/docs/speaker-model-eval.md)), redesigned for v2's streaming audio.
 
 Today you talk to Jarvis by tapping the microphone, speaking, and sending. Hands-free is a **natural conversation**: Jarvis listens all the time, answers when you say its name, keeps listening for follow-ups, can be **cut off by talking over it**, and **knows who is speaking**. It acts for **you only**, recognised by your voice, until you tell it otherwise; everyone else is heard, recognised over time, and given to it as context.
 
@@ -36,7 +36,7 @@ Everything runs locally, as the rest of Jarvis.
 
 ### Modes: wake word, button, hold to talk
 
-> **Design (2026-12-03), not built.** The owner's choice after the wake word proved unreliable in use: a button to wake Jarvis and to put it back to sleep.
+> **Built (2026-12-03), step 6.** The owner's choice after the wake word proved unreliable in use: a button to wake Jarvis and to put it back to sleep. Tested: the rules per mode (`listen-rules.test.ts`), the socket and the settings (`listen.test.ts`), and the browser's side with stand-ins for the microphone and the socket (`hands-free.test.ts`: the microphone closed asleep, the chimes, the key, the mode remembered). **Not yet tried in a real browser**: the in-use light going off, how fast the microphone opens again, how the chimes sound, and the bubble's look awake and asleep are for the owner to try ([below](#trying-the-modes)).
 
 `listen.mode` picks how a conversation starts and ends; switched on the bubble too (a small menu by the ear button), remembered on the device.
 
@@ -54,10 +54,13 @@ Everything runs locally, as the rest of Jarvis.
 
 **The button**:
 
-- **The bubble's ear button**: in `button`, a press wakes or sleeps; in `hold`, press and hold.
-- **A key**, while a Jarvis page has the focus (`listen.key`, `F9` by default: a browser can't take a key while another app is in front; that is the satellite's or a speakerphone's job). Pressed as the bubble's button is, held in `hold`. Not taken while you type in a text box.
+- **The bubble's ear button**: in `button`, a press wakes or sleeps; in `hold`, press and hold. Off, a click turns hands-free on, and in `button` wakes it at once (the click was the press). A small ▾ beside it opens the menu: the three modes (remembered on the device) and **Turn hands-free off** (the ear no longer does that in `button` and `hold`).
+- **The bubble itself** is the button too: in `button` a tap wakes or sleeps (a tap while Jarvis writes or speaks still stops it first); in `hold`, press and hold it (a drag lets go at its end). Asleep it is grey with a deaf ear; awake it is lit green with a wide ring and an ear; the panel's line says which, and the key. Conversations' round ear stays the on/off switch.
+- **A key**, while a Jarvis page has the focus (`listen.key`, `F9` by default: a browser can't take a key while another app is in front; that is the satellite's or a speakerphone's job). Pressed as the bubble's button is, held in `hold`. Not taken while you type in a text box, a list or anything editable, nor with Ctrl, Alt or Meta, nor while hands-free is off. Held in `hold`, it is let go when the page loses the focus (its key-up would never come). Matched by the key's name or code ("F9", "Pause", "Space").
 - **A satellite's button** ([Satellites](#satellites-small-devices-around-the-house)): the same, on the device.
 - **A speakerphone's button**, later, where it reports the press.
+
+- **A device's button, later, through the server**: `ListenModel.press()` and `release()` act on every open session (one user) as the bubble's messages do, so an ESP32 button or a satellite needs only a route that calls them. No such route yet.
 
 #### Settings for the modes
 
@@ -76,15 +79,42 @@ In `listen` (`config.jsonc`, applied on save):
 
 #### On the socket
 
-| Direction        | Message                                   | Meaning                                                                                                       |
-| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| browser → Jarvis | `{ "type": "wake" }`                      | the button was pressed to wake (`button`), or is held (`hold`)                                                |
-| browser → Jarvis | `{ "type": "sleep" }`                     | pressed again (`button`): the phrase under way is dropped, the conversation ends                              |
-| browser → Jarvis | `{ "type": "release" }`                   | let go (`hold`): the phrase ends now and is sent                                                              |
-| Jarvis → browser | `{ "type": "state", …, "mode", "awake" }` | the mode, and awake or asleep, added to `state`                                                               |
-| Jarvis → browser | `{ "type": "asleep", "why" }`             | `pressed`, `dismissed` ("that's all"), `timer`: the browser plays the falling chime and closes the microphone |
+| Direction        | Message                                          | Meaning                                                                                                              |
+| ---------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| browser → Jarvis | `{ "type": "wake" }`                             | the button was pressed to wake (`button`), or is held (`hold`)                                                       |
+| browser → Jarvis | `{ "type": "sleep" }`                            | pressed again (`button`): the phrase under way is dropped, the conversation ends                                     |
+| browser → Jarvis | `{ "type": "release" }`                          | let go (`hold`): the phrase ends now and is sent                                                                     |
+| Jarvis → browser | `{ "type": "state", …, "mode", "awake", "key" }` | the mode, awake or asleep, and the key, added to `state`                                                             |
+| Jarvis → browser | `{ "type": "asleep", "why" }`                    | `pressed`, `dismissed` ("that's all"), `timer`: the browser plays the falling chime and closes the microphone        |
+| browser → Jarvis | `{ "type": "mode", "mode" }`                     | this device's choice (the bubble's menu): it overrides `listen.mode`; sent when the socket opens and when it changes |
+| Jarvis → browser | `{ "type": "say", "what": "sleeping" }`          | "Going to sleep.", before the safety timer's `asleep`                                                                |
 
 The server keeps the rules: in `button` and `hold`, an idle phrase never wakes it (no name needed, none heard), the follow-up time doesn't end a conversation, and the safety timer counts from the last speech.
+
+**As built:**
+
+- `state` also carries `key` (`listen.key`), so the browser knows the key, and a save in the config editor reaches open pages. In `wake` mode `awake` is always true.
+- **`hold` sends the turn only when you let go**: everything said while held is one request, however you pause (a pause doesn't send it, as it would in `button`). Let go mid-phrase, the phrase is ended at once, its last words awaited (about 40 ms), and the turn sent; a noise under way is dropped.
+- **Asleep, nothing counts**: audio still on its way after `sleep` is dropped, and the phrase under way is dropped (not kept as a recording). `sleep`, `release` and `wake` are handled after the audio already sent, in order.
+- **A dismissal** ("that's all", or the model's `people__dismiss`) in `button` and `hold` puts Jarvis to sleep (`asleep`, `dismissed`) as well as "Okay.". **Someone else joining in** doesn't end a `button` conversation (only the button, a dismissal or the timer do).
+- **The safety timer** counts from the last speech, the press that woke it, or when Jarvis stopped writing or talking; it never fires while someone talks, a turn waits, or Jarvis is busy.
+- **A mode change** (the menu, or a save when the device chose none) ends the conversation; in `button` and `hold` Jarvis starts asleep, also after a reconnect (a new session).
+- **The browser**: asleep, the microphone's tracks are stopped (the in-use light off) while the socket and the audio graph (the `AudioContext` and its worklet) stay, so waking only asks for the microphone again; before the mode is known (no device choice, no `state` yet) the microphone waits rather than opening and closing. It acts on a press at once (chime, microphone) and doesn't take an older `state` that disagrees until the server has caught up. The chimes (`components/chime.ts`) are two short sine notes made with Web Audio, rising (A5, E6) and falling. A wake from elsewhere (`ListenModel.press()`) shows as `state` with `awake`, and the browser plays the rising chime and opens the microphone.
+- In `wake` mode the key, like a tap on the bubble, makes the next phrase for Jarvis.
+
+#### Trying the modes
+
+In `.data/config.jsonc`, then save (the config editor applies it at once) or restart:
+
+```jsonc
+"listen": {
+    "mode": "button",
+    "key": "F9",
+    "autoSleep": { "enabled": true, "after": "1m" }   // short, to see it go to sleep
+}
+```
+
+Or leave the file as it is and pick **Button** or **Hold to talk** from the ▾ beside the ear in the bubble's panel (this device only). Check: the browser's microphone light goes off asleep and on when woken; the chimes; F9 on a page (and not in the message box); "that's all" puts it to sleep; in hold, letting go mid-sentence sends at once.
 
 ## How it works
 
@@ -290,7 +320,7 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 | Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
 - **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
-- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`.
+- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`, `mode`, `key`, `autoSleep`.
 
 ## Satellites: small devices around the house
 
@@ -390,7 +420,7 @@ The same `/api/v1/assistant/listen`, signed in with the device token (`['jarvis'
 | Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`)                                                                                            |
 | Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                                                                             |
 | API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                                                                            |
-| Client     | `components/hands-free.ts` (`HandsFree`), `src/hands-free.ts` (the app's session, busy, the toggle remembered), `pages/HandsFreeButton.vue`, the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                                                                                                                        |
+| Client     | `components/hands-free.ts` (`HandsFree`: the modes, the key, the mode remembered), `components/chime.ts`, `src/hands-free.ts` (the app's session, busy, the toggle and the mode remembered, the key listened for), `pages/HandsFreeButton.vue` (the modes' menu), the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`   |
 
 ## Routes
 
@@ -413,7 +443,7 @@ On the `authed` router (area `ai`, domain `person`). Error keys: `api.person.not
 3. ✅ **Interrupting.** Pause and resume through the reader (the duck was taken out, 2026-12-02); stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
 4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning.
 5. ✅ **Other people.** Naming (on screen and `people__name`), libraries that learn, others' words as context (`heard`), grants (read-only), the People screen with Restore, who said a message in the transcript. (Correcting one phrase's tag: [Later](#later).)
-6. **Modes**: `button` and `hold` beside `wake`, the bubble's button and the key, the microphone closed while asleep, the chimes, the safety timer ([Modes](#modes-wake-word-button-hold-to-talk)).
+6. ✅ **Modes**: `button` and `hold` beside `wake`, the bubble's button and the key, the microphone closed while asleep, the chimes, the safety timer ([Modes](#modes-wake-word-button-hold-to-talk)). Built 2026-12-03; tested in code, for the owner to try in a browser.
 
 After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only you can ask it.
 

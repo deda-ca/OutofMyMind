@@ -20,7 +20,7 @@ describe('idle', () => {
     it('its name alone: "Yes?", and the conversation waits for the request', () => {
         const rules = make();
         expect(rules.phrase(1, 'Jarvis?', 0)).toEqual({ use: 'command', actions: [{ type: 'say', what: 'yes' }] });
-        expect(rules.snapshot()).toEqual({ state: 'conversation', nameOnly: false, followUpEndsAt: 30_000 });
+        expect(rules.snapshot()).toEqual({ state: 'conversation', nameOnly: false, followUpEndsAt: 30_000, mode: 'wake', awake: true });
         expect(rules.phrase(2, 'What time is it?', 1000).actions).toEqual([{ type: 'request', text: 'What time is it?', phrases: [2], speaker: expect.anything() }]);
     });
 
@@ -81,7 +81,7 @@ describe('a conversation', () => {
         quiet.setActivity(false, 'idle', 1000);
         expect(quiet.due()).toBe(31_000);
         quiet.tick(31_000);
-        expect(quiet.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null });
+        expect(quiet.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null, mode: 'wake', awake: true });
     });
 
     it('the model can end it (people__dismiss): no follow-up time when the reply ends, and a turn being said is dropped', () => {
@@ -92,7 +92,7 @@ describe('a conversation', () => {
         expect(rules.dismiss()).toBe(true);
         expect(rules.due()).toBe(null);
         rules.setActivity(false, 'idle', 2000);
-        expect(rules.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null });
+        expect(rules.snapshot()).toEqual({ state: 'idle', nameOnly: false, followUpEndsAt: null, mode: 'wake', awake: true });
         expect(rules.phrase(3, 'Pass the salt, please.', 3000).use).toBe('context');
         expect(rules.dismiss()).toBe(false);
     });
@@ -382,5 +382,180 @@ describe('a meeting (docs/scribe.md)', () => {
         rules.setMeeting(true);
         rules.addressed();
         expect(rules.phrase(1, 'What time is it?', 0, owner).use).toBe('request');
+    });
+});
+
+describe('modes (docs/hands-free.md, Modes)', () => {
+    const timed = (autoSleep: number | null = null) => new ListenRules(() => ({ ...TIMES, autoSleep }));
+
+    it('wake mode is as before: always awake, the button makes the next phrase for Jarvis, sleep and release do nothing', () => {
+        const rules = make();
+        expect(rules.snapshot()).toMatchObject({ mode: 'wake', awake: true });
+        expect(rules.closed).toBe(false);
+        rules.wake(0);
+        expect(rules.phrase(1, 'What time is it?', 0).use).toBe('request');
+        expect(rules.sleep('pressed')).toEqual([]);
+        expect(rules.release(1000)).toEqual([]);
+        rules.setActivity(false, 'idle', 1000);
+        expect(rules.snapshot().followUpEndsAt).toBe(31_000);
+    });
+
+    it('button: asleep, nothing counts, its name included; pressed, everything is for Jarvis without the name', () => {
+        const rules = make();
+        expect(rules.setMode('button')).toBe(true);
+        expect(rules.snapshot()).toMatchObject({ mode: 'button', awake: false, state: 'idle' });
+        expect(rules.closed).toBe(true);
+        expect(rules.phrase(1, 'Jarvis, what time is it?', 0)).toEqual({ use: 'ignored', actions: [] });
+        rules.wake(1000);
+        expect(rules.snapshot()).toMatchObject({ awake: true, state: 'conversation', followUpEndsAt: null });
+        expect(rules.phrase(2, 'What time is it?', 2000).actions).toEqual([{ type: 'request', text: 'What time is it?', phrases: [2], speaker: expect.anything() }]);
+    });
+
+    it('button: no follow-up time ends the conversation', () => {
+        const rules = make();
+        rules.setMode('button');
+        rules.wake(0);
+        rules.phrase(1, 'What time is it?', 0);
+        rules.setActivity(false, 'playing', 500);
+        rules.setActivity(false, 'idle', 5000);
+        expect(rules.snapshot().followUpEndsAt).toBe(null);
+        expect(rules.due()).toBe(null);
+        expect(rules.tick(10 * 60_000)).toEqual([]);
+        expect(rules.phrase(2, 'And the date?', 10 * 60_000).use).toBe('request');
+        // Its name alone: "Yes?", still awake, still no follow-up time.
+        rules.setActivity(false, 'idle', 10 * 60_000 + 100);
+        expect(rules.phrase(3, 'Jarvis?', 10 * 60_000 + 200).actions).toEqual([{ type: 'say', what: 'yes' }]);
+        expect(rules.snapshot()).toMatchObject({ awake: true, followUpEndsAt: null });
+    });
+
+    it('button: pressed again, the turn being said is dropped and it sleeps', () => {
+        const rules = make();
+        rules.setMode('button');
+        rules.wake(0);
+        rules.phraseStarted();
+        expect(rules.phrase(1, 'Add milk and', 1000).actions).toEqual([]);
+        expect(rules.sleep('pressed')).toEqual([{ type: 'asleep', why: 'pressed' }]);
+        expect(rules.snapshot()).toMatchObject({ awake: false, state: 'idle' });
+        expect(rules.due()).toBe(null);
+        expect(rules.tick(5000)).toEqual([]);
+        // The phrase under way as it slept: dropped.
+        rules.phraseStarted();
+        expect(rules.phrase(2, 'eggs.', 1500)).toEqual({ use: 'ignored', actions: [] });
+        expect(rules.sleep('pressed')).toEqual([]);
+    });
+
+    it('a dismissal puts it to sleep', () => {
+        const rules = make();
+        rules.setMode('button');
+        rules.wake(0);
+        expect(rules.phrase(1, "Thanks, that's all.", 1000)).toEqual({
+            use: 'command',
+            actions: [
+                { type: 'say', what: 'okay' },
+                { type: 'asleep', why: 'dismissed' }
+            ]
+        });
+        expect(rules.snapshot()).toMatchObject({ awake: false, state: 'idle' });
+    });
+
+    it('someone else joining in leaves it awake', () => {
+        const other = { who: 'other', person: null, owner: 0.1, match: null, jarvis: 0.1, short: false } as const;
+        const rules = make();
+        rules.setMode('button');
+        rules.wake(0);
+        expect(rules.phrase(1, 'Are you coming?', 60_000, other).use).toBe('context');
+        expect(rules.snapshot()).toMatchObject({ awake: true, state: 'conversation' });
+    });
+
+    it('hold: what is said while held is one turn, sent when let go, without waiting for a pause', () => {
+        const rules = make();
+        rules.setMode('hold');
+        rules.wake(0);
+        rules.phraseStarted();
+        // A finished sentence, then a pause: still held, nothing sent.
+        expect(rules.phrase(1, 'Add milk to the list.', 1000).actions).toEqual([]);
+        expect(rules.due()).toBe(null);
+        rules.phraseStarted();
+        // Let go mid-phrase: asleep now, the turn sent once the phrase's words come.
+        expect(rules.release(2000)).toEqual([{ type: 'asleep', why: 'pressed' }]);
+        expect(rules.snapshot()).toMatchObject({ awake: false });
+        expect(rules.phrase(2, 'And eggs', 2100)).toEqual({
+            use: 'request',
+            actions: [{ type: 'request', text: 'Add milk to the list. And eggs', phrases: [1, 2], speaker: expect.anything() }]
+        });
+        expect(rules.snapshot()).toMatchObject({ state: 'idle', awake: false });
+    });
+
+    it('hold: let go between phrases, the turn goes at once; with nothing said, nothing goes', () => {
+        const rules = make();
+        rules.setMode('hold');
+        rules.wake(0);
+        rules.phraseStarted();
+        rules.phrase(1, 'What time is it?', 1000);
+        expect(rules.release(1500)).toEqual([
+            { type: 'request', text: 'What time is it?', phrases: [1], speaker: expect.anything() },
+            { type: 'asleep', why: 'pressed' }
+        ]);
+        rules.wake(5000);
+        expect(rules.release(6000)).toEqual([{ type: 'asleep', why: 'pressed' }]);
+        // A press in hold doesn't sleep it: only letting go does.
+        rules.wake(7000);
+        rules.wake(7100);
+        expect(rules.snapshot().awake).toBe(true);
+        // Let go as a noise was under way: dropped, nothing to send.
+        rules.phraseStarted();
+        expect(rules.release(8000)).toEqual([{ type: 'asleep', why: 'pressed' }]);
+        expect(rules.phraseDropped(8100)).toEqual([]);
+    });
+
+    it('the safety timer: off, it never sleeps; on, it counts from the last speech, says "Going to sleep." and sleeps', () => {
+        const off = timed(null);
+        off.setMode('button');
+        off.wake(0);
+        expect(off.due()).toBe(null);
+        expect(off.tick(24 * 3_600_000)).toEqual([]);
+
+        const on = timed(600_000);
+        on.setMode('button');
+        on.wake(0);
+        expect(on.due()).toBe(600_000);
+        on.phraseStarted();
+        // Someone talking: it waits.
+        expect(on.due()).toBe(null);
+        expect(on.phrase(1, 'What time is it?', 100_000).use).toBe('request');
+        // A request sent: it waits for the reply.
+        expect(on.due()).toBe(null);
+        on.setActivity(false, 'playing', 101_000);
+        // Jarvis talking: it waits too, and counts from when it stops.
+        expect(on.due()).toBe(null);
+        on.setActivity(false, 'idle', 200_000);
+        expect(on.due()).toBe(800_000);
+        expect(on.tick(799_999)).toEqual([]);
+        expect(on.tick(800_000)).toEqual([
+            { type: 'say', what: 'sleeping' },
+            { type: 'asleep', why: 'timer' }
+        ]);
+        expect(on.snapshot().awake).toBe(false);
+        expect(on.due()).toBe(null);
+    });
+
+    it('the safety timer does nothing in wake mode', () => {
+        const rules = timed(60_000);
+        rules.phrase(1, 'Jarvis, what time is it?', 0);
+        rules.setActivity(false, 'idle', 1000);
+        expect(rules.due()).toBe(31_000);
+        expect(rules.tick(31_000)).toEqual([]);
+    });
+
+    it('a mode change ends the conversation; to button, asleep', () => {
+        const rules = make();
+        rules.phrase(1, 'Jarvis?', 0);
+        expect(rules.snapshot().state).toBe('conversation');
+        expect(rules.setMode('wake')).toBe(false);
+        rules.setMode('button');
+        expect(rules.snapshot()).toMatchObject({ state: 'idle', awake: false, followUpEndsAt: null });
+        rules.wake(0);
+        rules.setMode('wake');
+        expect(rules.snapshot()).toMatchObject({ state: 'idle', awake: true, mode: 'wake' });
     });
 });
