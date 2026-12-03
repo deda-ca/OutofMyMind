@@ -1,6 +1,7 @@
 import { formatPath, readConfigFile } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
+import { ModulesSchema, type Modules, type ModulesSettings } from '../modules/index.ts';
 import {
     McpProvider,
     Toolset,
@@ -11,7 +12,6 @@ import {
     type MemoryBackend,
     type PeopleBackend,
     type TranscriptBackend,
-    type WebBackend,
     type AttachmentBackend,
     builtInProviders,
     findPlugins,
@@ -35,9 +35,7 @@ import {
     type ToolNature,
     type ToolProviderView,
     type ToolState,
-    type ToolUpdate,
-    type ToolsSettings,
-    type WebSettings
+    type ToolUpdate
 } from '../types/index.ts';
 
 /** What the tool model receives. */
@@ -76,8 +74,8 @@ export interface ToolContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
     transcript?: () => TranscriptBackend;
-    /** The Web tools (docs/web.md): `tools.web` as the config file said at start (read again on save), a logger, and a model to read pages with. */
-    web?: { settings: WebSettings; logger: Logger; usage: WebBackend['usage']; ask?: WebBackend['ask'] };
+    /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
+    modules?: Modules;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -106,8 +104,7 @@ export class ToolModel {
     private readonly builtIn: ToolProvider[];
     /** The config file's plugins as it says now. */
     private mcpEntries: readonly McpEntry[];
-    /** `tools.web` as the config file says now. */
-    private webSettings: WebSettings | null;
+    private readonly modules: Modules | null;
     private plugins: McpProvider[] = [];
     private configIssues: ToolIssue[] = [];
     private folderIssues: ToolIssue[] = [];
@@ -123,8 +120,7 @@ export class ToolModel {
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
-        this.webSettings = ctx.web?.settings ?? null;
-        const web = ctx.web;
+        this.modules = ctx.modules ?? null;
         this.builtIn =
             ctx.builtIn ??
             builtInProviders({
@@ -137,8 +133,7 @@ export class ToolModel {
                 ...(ctx.skill ? { skill: ctx.skill } : {}),
                 ...(ctx.memory ? { memory: ctx.memory } : {}),
                 ...(ctx.people ? { people: ctx.people } : {}),
-                ...(ctx.transcript ? { transcript: ctx.transcript } : {}),
-                ...(web ? { web: { logger: web.logger, usage: web.usage, settings: () => this.webSettings ?? web.settings, ...(web.ask ? { ask: web.ask } : {}) } } : {})
+                ...(ctx.transcript ? { transcript: ctx.transcript } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -147,7 +142,7 @@ export class ToolModel {
     public start(): void {
         this.launching = (async () => {
             if (this.notesDir && (await moveNotesFolder(this.notesDir, this.filesDir))) this.logger.info({ from: this.notesDir, to: this.filesDir }, 'The notes folder is now the files folder.');
-            await this.apply(this.mcpEntries);
+            await Promise.all([this.modules?.start(), this.apply(this.mcpEntries)]);
         })();
         this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');
     }
@@ -158,7 +153,7 @@ export class ToolModel {
     }
 
     public async stop(): Promise<void> {
-        await Promise.all(this.plugins.map((plugin) => plugin.stop()));
+        await Promise.all([...this.plugins.map((plugin) => plugin.stop()), this.modules?.stop()]);
     }
 
     /** Every provider with its tools, as they are now; the effects' switches; and the problems with the plugins. */
@@ -179,7 +174,7 @@ export class ToolModel {
     public async update(name: string, change: ToolUpdate): Promise<void> {
         const found = this.find(name);
         if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
-        if (found.provider.source === 'builtin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
+        if (found.provider.source !== 'plugin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
         const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
         if (change.enabled !== undefined) state.enabled = change.enabled;
         if (change.effect === null) delete state.effect;
@@ -212,22 +207,23 @@ export class ToolModel {
      */
     public async reload(): Promise<ToolIssue[]> {
         let entries = this.mcpEntries;
+        let modules: ModulesSettings | null = null;
         if (this.file) {
             const read = this.readConfig(this.file);
             if (read) {
                 entries = read.mcp;
-                if (this.webSettings) this.webSettings = read.web;
+                modules = read.modules;
             }
         }
-        this.launching = this.apply(entries);
+        this.launching = Promise.all([modules ? this.modules?.reload(modules) : undefined, this.apply(entries)]).then(() => undefined);
         await this.launching;
         this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
         return this.issues();
     }
 
-    /** Every built-in tool's full name: what the built-in agent starts with (docs/agents.md, Tools and skills). */
+    /** Every built-in tool's full name, the modules' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
     public builtInToolNames(): string[] {
-        return this.builtIn.flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
+        return [...this.builtIn, ...(this.modules?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
     }
 
     /**
@@ -264,7 +260,7 @@ export class ToolModel {
     }
 
     private all(): ToolProvider[] {
-        return [...this.builtIn, ...this.plugins];
+        return [...this.builtIn, ...(this.modules?.providers() ?? []), ...this.plugins];
     }
 
     private issues(): ToolIssue[] {
@@ -282,34 +278,42 @@ export class ToolModel {
 
     /** What a tool does: as it declares it, or as you changed it (a plugin's only). */
     private nature(provider: ToolProvider, tool: Tool, state: ToolState | undefined): ToolNature {
-        if (provider.source === 'builtin' || !state) return { effect: tool.effect, external: tool.external };
+        if (provider.source !== 'plugin' || !state) return { effect: tool.effect, external: tool.external };
         return { effect: state.effect ?? tool.effect, external: state.external ?? tool.external };
     }
 
     /** Whether a tool is on (default: built in yes, plugin no) and its effect is on. */
     private allowed(provider: ToolProvider, tool: Tool, state: ToolState | undefined, effects: ToolEffects): boolean {
-        const enabled = state?.enabled ?? provider.source === 'builtin';
+        const enabled = state?.enabled ?? provider.source !== 'plugin';
         const { effect, external } = this.nature(provider, tool, state);
         return enabled && effects[effect] && (!external || effects.external);
     }
 
-    /** The config file's plugins, or null when the file can't be read or isn't valid (the issues say why). */
-    private readConfig(file: string): ToolsSettings | null {
-        let section: unknown;
+    /**
+     * The config file's plugins and modules' sections, or null when the file can't be read or either isn't valid (the
+     * issues say why).
+     */
+    private readConfig(file: string): { mcp: readonly McpEntry[]; modules: ModulesSettings } | null {
+        let read: Record<string, unknown>;
         try {
-            section = readConfigFile(file, this.env).tools ?? {};
+            read = readConfigFile(file, this.env);
         } catch (error) {
             this.configIssues = [{ path: '', message: (error as Error).message, level: 'error' }];
             return null;
         }
-        const parsed = ToolsSchema.safeParse(section);
-        if (!parsed.success) {
-            this.configIssues = parsed.error.issues.map((issue) => ({ path: issue.path.length ? `tools.${formatPath(issue.path)}` : 'tools', message: issue.message, level: 'error' }));
-            this.logger.warn({ issues: this.configIssues }, 'The tools settings are not valid; their plugins stay as they were.');
+        const tools = ToolsSchema.safeParse(read.tools ?? {});
+        const modules = ModulesSchema.safeParse(read.modules ?? {});
+        if (!tools.success || !modules.success) {
+            const at = (section: string, path: PropertyKey[]) => (path.length ? `${section}.${formatPath(path)}` : section);
+            this.configIssues = [
+                ...(tools.success ? [] : tools.error.issues.map((issue) => ({ path: at('tools', issue.path), message: issue.message, level: 'error' as const }))),
+                ...(modules.success ? [] : modules.error.issues.map((issue) => ({ path: at('modules', issue.path), message: issue.message, level: 'error' as const })))
+            ];
+            this.logger.warn({ issues: this.configIssues }, 'The tools or modules settings are not valid; the plugins and modules stay as they were.');
             return null;
         }
         this.configIssues = [];
-        return parsed.data;
+        return { mcp: tools.data.mcp, modules: modules.data as ModulesSettings };
     }
 
     /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
@@ -361,7 +365,7 @@ export class ToolModel {
                     description: tool.description,
                     ...this.nature(provider, tool, state),
                     declared: { effect: tool.effect, external: tool.external },
-                    enabled: state?.enabled ?? provider.source === 'builtin'
+                    enabled: state?.enabled ?? provider.source !== 'plugin'
                 };
             })
         };

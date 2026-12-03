@@ -70,9 +70,9 @@ describe('the file', () => {
                 todoLists: [],
                 todos: [],
                 memories: [],
-                scribe: { offUntil: null },
-                webSearchUsage: []
-            }
+                scribe: { offUntil: null }
+            },
+            modules: {}
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -259,36 +259,27 @@ describe('ai.voiceChoice', () => {
     });
 });
 
-describe('assistant.webSearchUsage', () => {
-    it('adds up a provider’s searches by month, marks it used up, keeps a year, and survives a reopen', async () => {
-        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
-        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
-        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
-        await db.assistant.webSearchUsage.record('tavily', '2026-01', { searches: 9 });
-        await db.assistant.webSearchUsage.record('tavily', '2025-12', { searches: 9 });
-        expect(await db.assistant.webSearchUsage.findMonth('2026-12')).toEqual([
-            { provider: 'tavily', month: '2026-12', searches: 2, exhausted: false },
-            { provider: 'exa', month: '2026-12', searches: 0, exhausted: true }
-        ]);
-        // Writing a month lets go of those more than 11 months before it: the last 12 are kept.
-        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
+describe('modules', () => {
+    it('keeps each module’s values by key, hands out copies, and survives a reopen', async () => {
+        expect(await db.modules.get('web', 'usage')).toBeUndefined();
+        await db.modules.set('web', 'usage', [{ provider: 'tavily', searches: 2 }]);
+        await db.modules.set('browser', 'usage', 'other');
+        const found = (await db.modules.get('web', 'usage')) as { searches: number }[];
+        found[0]!.searches = 99;
         await db.disconnect();
         db = await open();
-        expect(await db.assistant.webSearchUsage.findMonth('2026-12')).toContainEqual({ provider: 'tavily', month: '2026-12', searches: 3, exhausted: false });
-        expect(await db.assistant.webSearchUsage.findMonth('2026-01')).toHaveLength(1);
-        expect(await db.assistant.webSearchUsage.findMonth('2025-12')).toEqual([]);
+        expect(await db.modules.get('web', 'usage')).toEqual([{ provider: 'tavily', searches: 2 }]);
+        expect(await db.modules.get('browser', 'usage')).toBe('other');
+        await db.modules.set('web', 'usage', undefined);
+        expect(await db.modules.get('web', 'usage')).toBeUndefined();
     });
 
-    it('is not written when nothing changes, and hands out copies', async () => {
-        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
+    it('is not written when a value doesn’t change', async () => {
+        await db.modules.set('web', 'usage', [1, 2]);
         const written = fs.statSync(file).mtimeMs;
         await new Promise((resolve) => setTimeout(resolve, 20));
-        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
-        await db.assistant.webSearchUsage.record('exa', '2026-12', {});
+        await db.modules.set('web', 'usage', [1, 2]);
         expect(fs.statSync(file).mtimeMs).toBe(written);
-        const found = await db.assistant.webSearchUsage.findMonth('2026-12');
-        found[0]!.searches = 99;
-        expect((await db.assistant.webSearchUsage.findMonth('2026-12'))[0]!.searches).toBe(0);
     });
 });
 

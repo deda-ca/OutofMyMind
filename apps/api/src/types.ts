@@ -678,7 +678,7 @@ export interface ToolEffects {
 }
 
 /** Where a provider comes from. */
-export type ProviderSource = 'builtin' | 'plugin';
+export type ProviderSource = 'builtin' | 'module' | 'plugin';
 
 /** Whether a provider can be used now. A built-in one is always ready. */
 export type ProviderStatus = 'ready' | 'starting' | 'failed';

@@ -92,7 +92,7 @@ describe('/assistant/tool', () => {
             ['memory', 'builtin', null, 'ready'],
             ['people', 'builtin', null, 'ready'],
             ['transcript', 'builtin', null, 'ready'],
-            ['web', 'builtin', null, 'ready'],
+            ['web', 'module', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
         ]);
         expect(toolOf(view, 'files__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });

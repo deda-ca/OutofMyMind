@@ -12,6 +12,7 @@ import { parseDuration } from './utility/duration.ts';
 import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
+import { ModulesSchema, type ModulesSettings } from './modules/index.ts';
 import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
 
 /** The host name used when `domain` isn't set. */
@@ -508,6 +509,9 @@ export const ConfigFileSchema = z
         }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
+        }),
+        modules: ModulesSchema.prefault({}).meta({
+            description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
         })
     })
     .strict();
@@ -868,7 +872,9 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             repeat: Object.freeze({ ...e.notification.repeat })
         }),
         /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
-        tools: Object.freeze({ mcp: e.tools.mcp, web: Object.freeze({ ...e.tools.web }) }),
+        tools: Object.freeze({ mcp: e.tools.mcp }),
+        /** The modules' sections (docs/modules.md), as the file says at start: read again when the config file is saved. */
+        modules: e.modules as ModulesSettings,
         /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */

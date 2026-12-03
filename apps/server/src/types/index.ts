@@ -16,7 +16,6 @@ export * from './reading.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './tool.ts';
-export * from './web.ts';
 export * from './skill.ts';
 export * from './notification.ts';
 export * from './schedule.ts';

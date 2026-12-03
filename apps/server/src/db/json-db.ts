@@ -18,8 +18,6 @@ import {
     SessionSchema,
     SkillSchema,
     ToolEffectsSchema,
-    WebSearchUsageSchema,
-    type WebSearchUsage,
     ToolStateSchema,
     DEFAULT_TOOL_EFFECTS,
     UserSchema,
@@ -125,9 +123,7 @@ const DbDataSchema = z.object({
             /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
             memories: z.array(MemorySchema).default([]),
             /** Whether Jarvis is writing the transcripts (docs/scribe.md): off the record until a time, or on. Their list is a file of its own. */
-            scribe: ScribeStateSchema.default({ offUntil: null }),
-            /** How much each search API was used, a record per month (docs/web.md, Taking turns). */
-            webSearchUsage: z.array(WebSearchUsageSchema).default([])
+            scribe: ScribeStateSchema.default({ offUntil: null })
         })
         .default({
             agents: [],
@@ -141,9 +137,10 @@ const DbDataSchema = z.object({
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null },
-            webSearchUsage: []
-        })
+            scribe: { offUntil: null }
+        }),
+    /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
+    modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({})
 });
 
 /**
@@ -157,13 +154,6 @@ const TRANSCRIPT_INDEX_DELAY_MS = 10_000;
 
 /** The data in memory: dates are `Date`s. */
 type DbData = z.infer<typeof DbDataSchema>;
-
-/** The month `count` months before `month` (`YYYY-MM`). */
-function previousMonths(month: string, count: number): string {
-    const [year, number] = month.split('-').map(Number) as [number, number];
-    const date = new Date(Date.UTC(year, number - 1 - count, 1));
-    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-}
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
@@ -185,9 +175,9 @@ function emptyDb(): DbData {
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null },
-            webSearchUsage: []
-        }
+            scribe: { offUntil: null }
+        },
+        modules: {}
     };
 }
 
@@ -672,21 +662,6 @@ export class JsonDB {
             }
         },
 
-        /** How much each search API was used, by month (docs/web.md, Taking turns). The last 12 months are kept. */
-        webSearchUsage: {
-            findMonth: async (month: string): Promise<WebSearchUsage[]> => copy(this.current.assistant.webSearchUsage.filter((item) => item.month === month)),
-            /** Adds `searches` to a provider's month, and marks it used up when `exhausted`. */
-            record: async (provider: string, month: string, change: { searches?: number; exhausted?: boolean }): Promise<void> => {
-                const before = this.current.assistant.webSearchUsage.find((item) => item.provider === provider && item.month === month);
-                if (!change.searches && (!change.exhausted || before?.exhausted)) return;
-                await this.update((data) => {
-                    const kept = data.assistant.webSearchUsage.filter((item) => item.month >= previousMonths(month, 11) && !(item.provider === provider && item.month === month));
-                    const searches = (before?.searches ?? 0) + (change.searches ?? 0);
-                    data.assistant.webSearchUsage = [...kept, { provider, month, searches, exhausted: (before?.exhausted ?? false) || (change.exhausted ?? false) }];
-                });
-            }
-        },
-
         /** The providers turned off as a whole (docs/tools.md, Data): the ids; a provider not in it is on. */
         toolProvider: {
             findOff: async (): Promise<string[]> => [...this.current.assistant.toolProvidersOff],
@@ -909,6 +884,23 @@ export class JsonDB {
 
             /** Deletes the conversation and its file; `false` when there is no such conversation. */
             deleteOne: async (id: Id): Promise<boolean> => this.conversations.delete(id)
+        }
+    };
+
+    /** Each module's own data (docs/modules.md): values by key, JSON, under the module's id. */
+    readonly modules = {
+        /** A copy of the value, or undefined when it was never set. */
+        get: async (module: string, key: string): Promise<unknown> => copy(this.current.modules[module]?.[key]),
+
+        /** Sets the value; writes nothing when it is the same. `undefined` removes it. */
+        set: async (module: string, key: string, value: unknown): Promise<void> => {
+            if (JSON.stringify(this.current.modules[module]?.[key]) === JSON.stringify(value)) return;
+            await this.update((data) => {
+                const values = { ...(data.modules[module] ?? {}) };
+                if (value === undefined) delete values[key];
+                else values[key] = copy(value);
+                data.modules[module] = values;
+            });
         }
     };
 

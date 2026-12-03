@@ -32,6 +32,8 @@ Later modules will add to this: routes, a client screen and a menu entry, a plac
 
 ## The Web, as the first case
 
+> Done: the Web is `modules/web/` ([Modules](modules.md)). What follows is how it was before, and what each piece became.
+
 Built 2026-12-03. What would move out as a folder, untouched:
 
 - `apps/server/src/tools/web.ts` (the provider, its tools and instructions)
@@ -70,6 +72,10 @@ What the Web did, to keep doing:
 - **Its data goes through a small store interface** of the few queries it uses, not `db` itself.
 - **What the host gives is made generic** when a feature first needs it (notices, the reply's model), not special-cased for the feature.
 - **Its files sit together**: a provider in `tools/`, its utilities in a folder of their own, its types in one file, its tests beside them.
+
+## Starting in v2
+
+**Built (2026-12-03): [Modules](modules.md).** As proposed in [Browser → The first module](browser.md#the-first-module), v2 has a small module host now, in-process, with a contract package (`@jarvis/module`) modules import instead of the server, and modules as npm workspaces in `modules/`. The Web moved onto it first (no new behaviour, its tests unchanged); the browser is the first new module. The host gets only what those two use; the rest of this page is what v3 adds to it.
 
 ## Open questions
 

@@ -1,4 +1,6 @@
-/** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. */
+import web from '@jarvis/module-web/i18n';
+
+/** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
 export default {
     api: {
         error: {
@@ -1164,6 +1166,7 @@ export default {
             hintDestructive: 'Removes something',
             hintExternal: 'Leaves this machine',
             builtin: 'Built in',
+            module: 'Module',
             plugin: 'Plugin',
             from: 'From {from}',
             providerSwitch: 'Turn {name} on or off',
@@ -1179,16 +1182,6 @@ export default {
             starting: 'Starting…',
             notRunning: 'Not running',
             noTools: 'No tools while it isn’t running.',
-            searchUsage: '{source}: {searches} searches this month.',
-            searchUsageOf: '{source}: {searches} of {limit} searches this month.',
-            searchLimit: '{source} has had its {limit} searches this month; it is used again next month. Raise its "monthly" in tools.web.providers to go on (it may cost).',
-            searchExhausted: '{source} says its searches are used up; it is tried again next month.',
-            searchRefused: '{source} is refusing searches since {since} ({reason}). It is left alone for a while; the others answer meanwhile.',
-            searchUnauthorized: '{source} refused its API key since {since} ({reason}). Check the key in .env and tools.web.providers.',
-            searchUnreadable: '{source}’s answers couldn’t be read since {since} ({reason}).',
-            searchUnreachable: '{source} couldn’t be reached since {since} ({reason}).',
-            searchNoApi: 'No search API is set up, so searches go to DuckDuckGo’s page, which blocks after a few searches close together. Add one or more under tools.web.providers.',
-            searchOff: 'Web search is off: no search API is set up and DuckDuckGo is off (tools.web).',
             usedBy: 'Used by',
             unused: 'No agent has it.',
             changeEffect: 'What it does',
@@ -1751,5 +1744,8 @@ export default {
             jsonHint: 'What these settings make in the file, as you typed the paths (the saved file has them absolute). To change them, go back to Rows.',
             restart: 'Stop and start {name} to use it: audio.cpp reads its models when it starts.'
         }
+    },
+    module: {
+        web
     }
 } as const;

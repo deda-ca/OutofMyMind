@@ -57,9 +57,22 @@ function list(): void {
     }
 }
 
-/** package.json for the host: production dependencies pinned to the versions installed here, which the tests ran on. */
-function pinDependencies(stage: string, repo: string): void {
-    const file = path.join(stage, 'package.json');
+/**
+ * Jarvis's own packages, not on npm: their source ships next to the server, at these folders of the stage, and is
+ * installed from there. A module (docs/modules.md) is one of them.
+ */
+const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
+    '@jarvis/shared': { from: 'apps/shared', to: 'shared' },
+    '@jarvis/module': { from: 'apps/module', to: 'module' },
+    '@jarvis/module-web': { from: 'modules/web', to: 'modules/web' }
+};
+
+/**
+ * A staged package.json for the host: production dependencies pinned to the versions installed here, which the tests
+ * ran on, and Jarvis's own packages as `file:` links from `folder` (a folder of the stage).
+ */
+function pinDependencies(stage: string, repo: string, folder = '.', scripts?: Record<string, string>): void {
+    const file = path.join(stage, folder, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
     const installed = (name: string): string => {
         for (const dir of [path.join(repo, 'apps/server/node_modules'), path.join(repo, 'node_modules')]) {
@@ -68,11 +81,14 @@ function pinDependencies(stage: string, repo: string): void {
         }
         throw new Failure(`${name} is not installed: run npm install.`);
     };
-    // @jarvis/shared isn't on npm: its source ships next to the server and is installed from there.
-    const pinned = (name: string) => (name === '@jarvis/shared' ? 'file:./shared' : installed(name));
-    pkg.dependencies = Object.fromEntries(Object.keys(pkg.dependencies).map((name) => [name, pinned(name)]));
+    const pinned = (name: string) => {
+        const local = LOCAL_PACKAGES[name];
+        return local ? `file:${path.posix.relative(folder, local.to) || '.'}` : installed(name);
+    };
+    pkg.dependencies = Object.fromEntries(Object.keys(pkg.dependencies ?? {}).map((name) => [name, pinned(name)]));
     delete pkg.devDependencies;
-    pkg.scripts = { start: 'node app.js' };
+    if (scripts) pkg.scripts = scripts;
+    else delete pkg.scripts;
     fs.writeFileSync(file, `${JSON.stringify(pkg, null, 4)}\n`);
 }
 
@@ -142,8 +158,12 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
     const copy = (from: string, to: string) => fs.cpSync(path.join(repo, from), path.join(stage, to), { recursive: true });
     for (const item of ['app.js', 'package.json', 'src', 'models']) copy(`apps/server/${item}`, item);
     copy('apps/client/dist', 'client');
-    for (const item of ['package.json', 'index.ts', 'src']) copy(`apps/shared/${item}`, `shared/${item}`);
-    pinDependencies(stage, repo);
+    // Jarvis's own packages: their package.json, entry and source (a module's text too), not their tests.
+    for (const { from, to } of Object.values(LOCAL_PACKAGES)) {
+        for (const item of ['package.json', 'index.ts', 'src', 'i18n']) if (fs.existsSync(path.join(repo, from, item))) copy(`${from}/${item}`, `${to}/${item}`);
+        pinDependencies(stage, repo, to);
+    }
+    pinDependencies(stage, repo, '.', { start: 'node app.js' });
     run('npm', ['install', '--package-lock-only', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: stage });
     // What /health reports (apps/server/src/router.ts).
     const repoVersion = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).version;

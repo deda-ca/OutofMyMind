@@ -189,7 +189,7 @@ export class Toolset {
                 ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
                 ...(this.model !== undefined ? { model: this.model } : {})
             });
-            if (found.provider.source !== 'builtin' || found.tool.external) this.tainted = true;
+            if (found.provider.source === 'plugin' || found.tool.external) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {
             if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };

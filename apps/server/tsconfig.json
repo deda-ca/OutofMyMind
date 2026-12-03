@@ -14,7 +14,7 @@
         "lib": ["ES2022"],
         "types": ["node"],
         "outDir": "./dist",
-        "rootDir": ".."
+        "rootDir": "../.."
     },
     "include": ["index.ts", "src/**/*.ts", "tests/**/*.ts"],
     "exclude": ["node_modules", "dist"]

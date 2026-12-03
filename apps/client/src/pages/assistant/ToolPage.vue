@@ -220,7 +220,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     </button>
                     <span class="provider-icon" aria-hidden="true">{{ provider.icon || '•' }}</span>
                     <h2 :id="`provider-${provider.id}`" class="h6 mb-0">{{ provider.name }}</h2>
-                    <span class="badge theme-secondary">{{ provider.source === 'builtin' ? t('assistant.tool.builtin') : t('assistant.tool.plugin') }}</span>
+                    <span class="badge theme-secondary">{{ t(`assistant.tool.${provider.source}`) }}</span>
                     <span v-if="provider.from" class="text-xs fg-2 font-monospace">{{ t('assistant.tool.from', { from: provider.from }) }}</span>
                     <span v-if="provider.status === 'starting'" class="badge theme-info"
                         ><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('assistant.tool.starting') }}</span

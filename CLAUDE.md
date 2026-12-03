@@ -1,12 +1,13 @@
 # Jarvis
 
-A private, fully local voice assistant. An npm-workspaces monorepo (`apps/shared`, `apps/server`, `apps/api`, `apps/client`), all TypeScript.
+A private, fully local voice assistant. An npm-workspaces monorepo (`apps/shared`, `apps/module`, `apps/server`, `apps/api`, `apps/client`, and the modules in `modules/*`), all TypeScript.
 
 ## Read first
 
 The design docs are in [`docs/`](docs/index.md). Before adding a feature, read [Adding a module](docs/adding-a-module.md): it walks one feature from its types, through the model and routes and the API client, to its client screen, and ends with a checklist.
 
 - [Architecture](docs/architecture.md): the apps, the request flow, the naming rules.
+- [Modules](docs/modules.md): a feature you may turn off, or with packages of its own, is a module in `modules/<id>/` that imports only `@jarvis/module`; the 🌐 Web is one.
 - [Authentication](docs/auth.md), [Database](docs/database.md), [Server](docs/server.md), [Configuration](docs/config.md), [Error handling](docs/error-handler.md), [Logger](docs/logger.md)
 - [API client](docs/api-client.md), [Client](docs/client.md), [Deployment](docs/deployment.md)
 

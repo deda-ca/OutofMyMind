@@ -3,6 +3,7 @@ import type { LogModule } from '@jarvis/shared';
 import type { Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import type { JsonDB } from '../db/index.ts';
+import { Modules } from '../modules/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
@@ -143,7 +144,28 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const telegram = config.notification.telegram;
     if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
     const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
-    // The tools replies may call: built in, and the plugins (the plugins folder and the config file).
+    // The modules (docs/modules.md), started with the tools: each with its own log, its data in the database, and the
+    // model to ask (web__fetch reads a page for a question with the model replying, once and without tools).
+    const modules = new Modules({
+        logger: (module) => log(module.name as LogModule),
+        store: (id) => ({ get: (key) => db.modules.get(id, key), set: (key, value) => db.modules.set(id, key, value) }),
+        ask: async (model, system, user, signal) => {
+            let text = '';
+            for await (const piece of engine.chat(
+                model,
+                [
+                    { role: 'system', content: system },
+                    { role: 'user', content: user }
+                ],
+                signal,
+                { effort: 'off' }
+            ))
+                if ('text' in piece) text += piece.text;
+            return text;
+        },
+        settings: config.modules
+    });
+    // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool = new ToolModel({
         logger: log('Tool'),
         db,
@@ -156,27 +178,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,
         file: config.file,
-        // The Web tools (docs/web.md): web__fetch reads a page for a question with the model replying, once and without tools.
-        web: {
-            settings: config.tools.web,
-            logger: log('Web'),
-            // Each search API's searches this month, so each stops at its free allowance (docs/web.md, Taking turns).
-            usage: { findMonth: (month) => db.assistant.webSearchUsage.findMonth(month), record: (provider, month, change) => db.assistant.webSearchUsage.record(provider, month, change) },
-            ask: async (model, system, user, signal) => {
-                let text = '';
-                for await (const piece of engine.chat(
-                    model,
-                    [
-                        { role: 'system', content: system },
-                        { role: 'user', content: user }
-                    ],
-                    signal,
-                    { effort: 'off' }
-                ))
-                    if ('text' in piece) text += piece.text;
-                return text;
-            }
-        },
+        // The modules (docs/modules.md): the Web, and those to come.
+        modules,
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.

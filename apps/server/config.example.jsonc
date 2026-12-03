@@ -481,16 +481,22 @@
             //     "env": {},
             //     "timeout": "60s"
             // }
-        ],
-        // Searching the web: the search APIs web__search takes turns with, and DuckDuckGo as the fallback
-        // (docs/web.md).
+        ]
+    },
+
+    // The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.
+    "modules": {
+        // Searching the web through the search APIs set up, taking turns within their free searches (DuckDuckGo’s page
+        // as the fallback), and reading web pages and PDFs as text (docs/web.md).
         "web": {
             // The search APIs web__search uses, taking turns: [{ "id": "tavily", "apiKey": "${TAVILY_API_KEY}" }, …].
             // Each stops at its free searches a month unless "monthly" says otherwise.
             "providers": [],
             // Search DuckDuckGo’s page when no API answers (none set up, or all used up). It blocks after a few
             // searches close together, so it is paced.
-            "duckduckgo": true
+            "duckduckgo": true,
+            // Turn Web on or off.
+            "enabled": true
         }
     }
 }

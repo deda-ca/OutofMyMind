@@ -1,6 +1,6 @@
 # Web: searching, reading pages, and (later) a browser
 
-> **Status: step 1 built (2026-12-03), not yet tried live with API keys.** Step 1 is [search](#searching) and [reading a page](#reading-a-page), as a built-in provider, 🌐 Web. [Research](#later-research-on-its-own) that runs on its own and [the browser](#later-the-browser) are designed here and built later.
+> **Status: step 1 built (2026-12-03), not yet tried live with API keys.** Step 1 is [search](#searching) and [reading a page](#reading-a-page), as a [module](modules.md), 🌐 Web (`modules/web/`). [Research](#later-research-on-its-own) that runs on its own and [the browser](#later-the-browser) are designed here and built later.
 
 Jarvis goes on the web for you: "what time does the hardware store close", "what changed in Node 26", "find me reviews of this dishwasher". The model searches, reads the pages worth reading, and answers with where it found it.
 
@@ -57,7 +57,7 @@ The first design read DuckDuckGo's and Bing's plain result pages in-process, as 
 
 ### The search APIs
 
-All six are built (`apps/server/src/utility/web-search/apis.ts`), each a small class that turns the query into the API's request and its answer into results. Checked against their docs on 2026-12-03:
+All six are built (`modules/web/src/search/apis.ts`), each a small class that turns the query into the API's request and its answer into results. Checked against their docs on 2026-12-03:
 
 | API                                    | Free each month                                                 | Card   | Per search         | Recency                      | Notes                                                                                                                                                  |
 | -------------------------------------- | --------------------------------------------------------------- | ------ | ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -68,7 +68,7 @@ All six are built (`apps/server/src/utility/web-search/apis.ts`), each a small c
 | [Firecrawl](https://firecrawl.dev)     | 1,000 credits (about 500 searches)                              | no     | 2 credits per 10   | `tbs` (`qdr:d`, …)           | 10 searches a minute on the free plan.                                                                                                                 |
 | [Serper](https://serper.dev)           | 2,500 searches **once**, not monthly                            | no     | 1                  | `tbs`                        | Google's results, with its answer box first. Its docs couldn't be read when this was built: the request is from v1-era knowledge, to check with a key. |
 
-Each search API's free allowance is in `SEARCH_FREE_MONTHLY` (`types/web.ts`); Serper's is `null` (no monthly allowance: set `monthly` to cap it).
+Each search API's free allowance is in `SEARCH_FREE_MONTHLY` (`modules/web/src/types.ts`); Serper's is `null` (no monthly allowance: set `monthly` to cap it).
 
 ### Taking turns
 
@@ -81,10 +81,10 @@ One search is **one API call**, not all of them at once:
     - its **key was refused** (401, 403, Brave's `SUBSCRIPTION_TOKEN_INVALID`): not asked again until the key changes;
     - it **refused searches** (429): rested for 15 minutes.
 3. **When one fails** (any of the above, no answer in 10 seconds, an answer that can't be read), the same search goes on to the next.
-4. **DuckDuckGo's page** is the last resort when no API answers (and `tools.web.duckduckgo` is on, the default): one search at a time, at least 5 seconds apart, and rested for an hour after a CAPTCHA.
+4. **DuckDuckGo's page** is the last resort when no API answers (and `modules.web.duckduckgo` is on, the default): one search at a time, at least 5 seconds apart, and rested for an hour after a CAPTCHA.
 5. **When nothing answers**, the tool fails with what each one said, and tells the model to say so rather than answer as if it had searched.
 
-Each search an API answers is counted in db.json, `assistant.webSearchUsage`: a record per API and month (`provider`, `month` as `YYYY-MM` in local time, `searches`, `exhausted`), kept for 12 months. The count is Jarvis's own; an API's dashboard is the truth, and `monthly` can be set lower to leave a margin.
+Each search an API answers is counted in the module's store (db.json, `modules.web.usage`): a record per API and month (`provider`, `month` as `YYYY-MM` in local time, `searches`, `exhausted`), kept for 12 months. The count is Jarvis's own; an API's dashboard is the truth, and `monthly` can be set lower to leave a margin.
 
 The results are `count` at most (default 5), each a title, an address, a snippet (cleaned of tags and Markdown, cut near 300 characters) and a date when the API gives one. The result says which API answered.
 
@@ -165,11 +165,12 @@ When tools.md's **asking before acting** is built, the browser's actions (and an
 
 ## Settings
 
-In `config.jsonc`, `tools.web`, beside `tools.mcp`. All optional: without it, `web__fetch` works and `web__search` uses DuckDuckGo's page alone.
+In `config.jsonc`, the module's section, `modules.web` ([Modules → Settings](modules.md#settings)). All optional: without it, `web__fetch` works and `web__search` uses DuckDuckGo's page alone.
 
 ```jsonc
-"tools": {
+"modules": {
     "web": {
+        "enabled": true,
         "providers": [
             { "id": "tavily", "apiKey": "${TAVILY_API_KEY}" },
             { "id": "exa", "apiKey": "${EXA_API_KEY}" },
@@ -182,13 +183,13 @@ In `config.jsonc`, `tools.web`, beside `tools.mcp`. All optional: without it, `w
 
 The keys go in `.data/.env` (`TAVILY_API_KEY=…`) and are written as `${NAME}` here, as for the model engines.
 
-| Path                            | Default            | Description                                                                                                |
-| ------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `tools.web.providers`           | `[]`               | The search APIs, taking turns. Each id once: `brave`, `tavily`, `exa`, `parallel`, `firecrawl`, `serper`.  |
-| `tools.web.providers[].apiKey`  |                    | Its key, as `${NAME}` from `.env`.                                                                         |
-| `tools.web.providers[].monthly` | its free allowance | The most searches a month Jarvis sends it. Lower it for a margin; raise it only knowing it may cost.       |
-| `tools.web.providers[].enabled` | `true`             | `false` keeps it set up but unused.                                                                        |
-| `tools.web.duckduckgo`          | `true`             | DuckDuckGo's page as the last resort. With it off and no API, search is off (`web__search` isn't offered). |
+| Path                              | Default            | Description                                                                                                |
+| --------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `modules.web.providers`           | `[]`               | The search APIs, taking turns. Each id once: `brave`, `tavily`, `exa`, `parallel`, `firecrawl`, `serper`.  |
+| `modules.web.providers[].apiKey`  |                    | Its key, as `${NAME}` from `.env`.                                                                         |
+| `modules.web.providers[].monthly` | its free allowance | The most searches a month Jarvis sends it. Lower it for a margin; raise it only knowing it may cost.       |
+| `modules.web.providers[].enabled` | `true`             | `false` keeps it set up but unused.                                                                        |
+| `modules.web.duckduckgo`          | `true`             | DuckDuckGo's page as the last resort. With it off and no API, search is off (`web__search` isn't offered). |
 
 Applied on save. The page limits (3 MB, 15 seconds) and the search time limit (10 seconds) are constants, not settings, until something needs them changed.
 
@@ -202,32 +203,37 @@ A new log module, `Web` (`LOG_MODULES`). The queries and addresses are yours, so
 
 ## Code
 
-| Piece                                                                                          | Where                                                          |
-| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| The 🌐 Web provider: `search`, `fetch`, the instructions, the wrapper, reading with a question | `apps/server/src/tools/web.ts`                                 |
-| `SearchSource`, `SearchError`, calling an API, cleaning snippets                               | `apps/server/src/utility/web-search/engine.ts`                 |
-| The six search APIs                                                                            | `apps/server/src/utility/web-search/apis.ts`                   |
-| DuckDuckGo's page                                                                              | `apps/server/src/utility/web-search/duckduckgo.ts`             |
-| `WebSearch`: taking turns, limits, rests, pacing, the notices                                  | `apps/server/src/utility/web-search/index.ts`                  |
-| Fetching: public addresses, redirects, the size limit, HTML / PDF to text                      | `apps/server/src/utility/web-page.ts`                          |
-| Settings, usage records                                                                        | `apps/server/src/types/web.ts`, `tools.web` in `types/tool.ts` |
-| Counting searches                                                                              | `assistant.webSearchUsage` in `db/json-db.ts`                  |
-| `notices` on the provider card                                                                 | `ToolProviderView`, `ToolPage.vue`                             |
+All in `modules/web/` ([Modules](modules.md)):
 
-No routes and no screen of its own: the tools are on the Tools screen like any provider, and calls show in the conversation like any tool call. New dependencies on the server: `@mozilla/readability`, `linkedom`, `undici`.
+| Piece                                                                             | Where                                                                                 |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| The module: its settings, and its parts imported when it is on                    | `index.ts`                                                                            |
+| The 🌐 Web provider: `search`, `fetch`, the instructions, reading with a question | `src/provider.ts`                                                                     |
+| `SearchSource`, `SearchError`, calling an API, cleaning snippets                  | `src/search/engine.ts`                                                                |
+| The six search APIs                                                               | `src/search/apis.ts`                                                                  |
+| DuckDuckGo's page                                                                 | `src/search/duckduckgo.ts`                                                            |
+| `WebSearch`: taking turns, limits, rests, pacing, the notices                     | `src/search/index.ts`                                                                 |
+| Counting searches, in the module's store                                          | `src/usage.ts`                                                                        |
+| Fetching: public addresses, redirects, the size limit, HTML / PDF to text         | `src/page.ts`                                                                         |
+| Settings, results, usage records                                                  | `src/types.ts`                                                                        |
+| The notices' text                                                                 | `i18n/en.ts`                                                                          |
+| The web-text wrapper                                                              | `wrapWeb` in `@jarvis/module` (`apps/module/src/untrusted.ts`), for other modules too |
 
-The provider is in `builtInProviders()` and `BUILTIN_PROVIDER_IDS`. The built-in agent, Jarvis, gets every built-in tool only while it has never had a tool list; an agent that already has one needs `web__search` and `web__fetch` ticked in the Agents dialog.
+No routes and no screen of its own: the tools are on the Tools screen like any provider, and calls show in the conversation like any tool call. Its packages: `@mozilla/readability`, `linkedom`, `undici`, `unpdf`.
+
+The built-in agent, Jarvis, gets every built-in and module tool only while it has never had a tool list; an agent that already has one needs `web__search` and `web__fetch` ticked in the Agents dialog.
 
 ## Building it
 
-1. **Fetching** (`web-page.ts`): built and tested.
+1. **Fetching** (`src/page.ts`): built and tested.
 2. **The search APIs, DuckDuckGo, taking turns**: built and tested over a stubbed `fetch`.
-3. **The provider** (`tools/web.ts`), notices, the `Web` log module, reading with a question: built and tested.
-4. **With keys, by hand**: each API once, live (Serper especially, whose request is unchecked); then in a conversation with the local model: "what's the weather in Ottawa this weekend", "what's new in the latest Node release", "read this article and tell me what it says about X", with and without `question`, comparing the context used.
+3. **The provider** (`src/provider.ts`), notices, the `Web` log module, reading with a question: built and tested.
+4. **Moved onto the [module host](modules.md)**, as `modules/web/`: built, every test unchanged.
+5. **With keys, by hand**: each API once, live (Serper especially, whose request is unchecked); then in a conversation with the local model: "what's the weather in Ottawa this weekend", "what's new in the latest Node release", "read this article and tell me what it says about X", with and without `question`, comparing the context used.
 
 ## Tests
 
-`tests/utility/web-page.test.ts` (addresses, redirects, rebinding, limits, the text), `tests/utility/web-search.test.ts` (each API's request and answer, its errors, DuckDuckGo on saved pages, taking turns, limits, rests, pacing), `tests/tools/web.test.ts` (the tools, the wrapper, the notices, reading with a question), and `webSearchUsage` in `tests/db.test.ts`. The saved pages are in `tests/fixtures/web/`. No test reaches the internet.
+In `modules/web/tests/`: `page.test.ts` (addresses, redirects, rebinding, limits, the text), `search.test.ts` (each API's request and answer, its errors, DuckDuckGo on saved pages, taking turns, limits, rests, pacing), `provider.test.ts` (the tools, the wrapper, the notices, reading with a question), `module.test.ts` (the definition, starting with a host, the usage records). The saved pages are in `tests/fixtures/`. No test reaches the internet.
 
 ## Later: pages kept in the cache
 
@@ -252,41 +258,7 @@ Built once search and reading have been used for a while and it is clear what a 
 
 ## Later: the browser
 
-Some of the web needs a real browser: pages built by JavaScript, Google's results, anything behind a sign-in, filling in a form, a CAPTCHA a person has to answer. v1 had one; v2 builds it after search and reading.
-
-### What v1 did (`plugins/browser/`)
-
-- It **started the Chrome already installed** on the machine (`google-chrome`, or `BROWSER_EXECUTABLE`). It downloaded nothing: `playwright-core` comes without a browser.
-- **Its own profile** in `data/browser/profile`, never your everyday Chrome. You signed it in to accounts with `npm run browser`.
-- **Remote control on `127.0.0.1:9333`** (the DevTools Protocol). Playwright MCP attached to it; so did the web plugin's fallback search, in a background tab.
-- **Started detached**, by you or on Jarvis's first browser call, so it stayed open when the server restarted.
-- **`BROWSER_HEADLESS=1`** for a machine with no screen (`--headless=new`).
-- **17 tools** (Playwright MCP's `browser_navigate`, `browser_snapshot`, `browser_click`, …): about 17,700 characters of tool descriptions, half of all of them, so v1 made the browser **load on demand** (v1's `docs/tool-loading.md`).
-- **Safety**: `browser_run_code_unsafe` was left out; Playwright MCP ran inside the browser folder, so an upload couldn't reach other files; Jarvis was told to ask before sending, buying, posting or deleting, and to hand sign-ins and CAPTCHAs to you.
-
-### Decided for v2
-
-- **Jarvis downloads its own Chromium**, into the data folder (`<dataDir>/browser/chromium/`), with its profile beside it (`<dataDir>/browser/profile/`). Nothing system-wide, nothing to install by hand, the same version on every machine. Playwright's `playwright install chromium` (about 150 MB) or Chrome for Testing, both pinned to a version; a button (or `npm run browser -- --update`) moves to a newer one. On a bare Linux server Chromium needs a few system libraries (`libnss3` and others); the first start says which are missing.
-- **Where Jarvis runs is your own machine, most of the time, and you are in front of it.** There the browser is **headed**: a window you see working, and can take over in. On a host with no screen it runs **headless**.
-- **Jarvis is never deployed to cPanel.** The hosts are your machine, or a server under pm2 or systemd that can run Chromium.
-- **CAPTCHAs and sign-ins are handed to you**, never worked around.
-
-### Seeing it from the browser you are in
-
-When Jarvis runs somewhere you aren't (headless on a server), or you are on your phone, the browser should still be visible and usable from the **Jarvis screen you have open**. The idea, to be worked out when it is built:
-
-- **A live view in the Jarvis client.** The DevTools Protocol can stream a tab as pictures (`Page.startScreencast`, a JPEG frame when the page changes). The server passes them to the client over a live connection (the server has WebSocket and event-stream routes already); a Browser panel shows them.
-- **Your clicks and keys go back**: the panel sends them to the server, which plays them into the tab (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`). So you can answer a CAPTCHA, sign in, or take over, from any Jarvis screen.
-- **Jarvis points you there**: "A page wants a CAPTCHA answered; it's open in the Browser panel", and a notification when you aren't on a Jarvis screen.
-
-Heavier ways, if the screencast isn't enough: a VNC server beside a headed Chromium with noVNC in the client, or Chrome's own remote debugging (`chrome://inspect`) for a developer.
-
-### Open questions
-
-- **A port or a pipe.** Jarvis starts its own Chromium, so it can control it through a pipe (`--remote-debugging-pipe`) instead of a port. Then no other program on the machine can drive it (and its signed-in accounts), as any program could with v1's port. But a browser on a pipe ends with the server, where v1's outlived restarts. Leaning to the pipe.
-- **Its tools.** Playwright MCP's 17 tools as a plugin, or a few built-in ones over Playwright (`open`, `read` the page as text, `click`, `type`, `tabs`). Fewer tools is better for a small model; either way, loaded on demand (tools.md's "Tools on demand").
-- **Asking before acting** (tools.md's Later) is needed before the browser can send, buy, post or delete anything.
-- **Where it helps the rest**: Google as a third search engine; `web__fetch` opening a page that needs JavaScript in the browser when the plain fetch comes back empty.
+Designed in [Browser](browser.md): Jarvis's own downloaded Chromium, driven in-process with `playwright-core` through a few tools of its own, headed on your machine and seen from the Jarvis screen you are on; and the first module.
 
 ## Decided
 

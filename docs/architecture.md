@@ -4,14 +4,16 @@
 
 A single npm-workspaces repository. Each folder under `apps/` is a package.
 
-| Package           | Folder         | Role                                                                                       |
-| ----------------- | -------------- | ------------------------------------------------------------------------------------------ |
-| `@jarvis/shared`  | `apps/shared`  | Code and types used by more than one app (the health response, the log module names).     |
-| `@jarvis/server`  | `apps/server`  | The Express REST API and everything behind it.                                             |
-| `@jarvis/api`     | `apps/api`     | The typed TypeScript client for the REST API. No UI.                                       |
-| `@jarvis/client`  | `apps/client`  | The Vue web client. Talks to the server only through `@jarvis/api`.                        |
+| Package               | Folder         | Role                                                                                                                              |
+| --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `@jarvis/shared`      | `apps/shared`  | Code and types used by more than one app (the health response, the log module names).                                             |
+| `@jarvis/module`      | `apps/module`  | What a [module](modules.md) sees of Jarvis: `defineModule`, `defineTool`, the host. The built-in tools use its tool contract too. |
+| `@jarvis/module-<id>` | `modules/<id>` | A [module](modules.md): a feature turned on or off in the config, imported by the server (and its text by the client).            |
+| `@jarvis/server`      | `apps/server`  | The Express REST API and everything behind it.                                                                                    |
+| `@jarvis/api`         | `apps/api`     | The typed TypeScript client for the REST API. No UI.                                                                              |
+| `@jarvis/client`      | `apps/client`  | The Vue web client. Talks to the server only through `@jarvis/api`.                                                               |
 
-Dependencies point one way: `client → api → shared` and `server → shared`. The client never imports the server, and the API client never imports the server. The server and the API client each describe the wire format separately (the server with zod schemas, the client with plain interfaces), and a test or a typecheck keeps them honest.
+Dependencies point one way: `client → api → shared` and `server → shared`; `server → module-<id> → module` (a module never imports the server), and `client → module-<id>` for its text only. The client never imports the server, and the API client never imports the server. The server and the API client each describe the wire format separately (the server with zod schemas, the client with plain interfaces), and a test or a typecheck keeps them honest.
 
 All packages are TypeScript run as is: Node runs the server's `.ts` files directly (type stripping, so `erasableSyntaxOnly` is on: no enums, no parameter properties), and Vite builds the client. Imports include the `.ts` extension.
 
@@ -35,15 +37,15 @@ flowchart LR
 
 ## Layers, in the order you build them
 
-| # | Layer          | Where                                       | Responsibility                                                              |
-| - | -------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
-| 1 | Types          | `apps/server/src/types/<domain>.ts`         | Zod schemas; every type is inferred from them. The shape of the data.       |
-| 2 | Data           | `apps/server/src/db/`                       | Where records live: one class, `JsonDB`, with queries like `db.auth.user.findOne(id)`, over one JSON file held in memory and written whole, and one file per conversation. See [Database](database.md). |
-| 3 | Model          | `apps/server/src/models/<domain>.ts`        | The rules. Takes parsed input, returns plain objects, throws `AppError`.    |
-| 4 | Routes         | `apps/server/src/router.ts`                 | URLs, validation, calling the model. No rules of its own.                   |
-| 5 | Error keys     | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                          |
-| 6 | API client     | `apps/api/src/`                             | Types and one method per route.                                             |
-| 7 | Client screen  | `apps/client/src/pages/<area>/`             | The page, its menu entry and route, its text.                               |
+| #   | Layer         | Where                                         | Responsibility                                                                                                                                                                                          |
+| --- | ------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Types         | `apps/server/src/types/<domain>.ts`           | Zod schemas; every type is inferred from them. The shape of the data.                                                                                                                                   |
+| 2   | Data          | `apps/server/src/db/`                         | Where records live: one class, `JsonDB`, with queries like `db.auth.user.findOne(id)`, over one JSON file held in memory and written whole, and one file per conversation. See [Database](database.md). |
+| 3   | Model         | `apps/server/src/models/<domain>.ts`          | The rules. Takes parsed input, returns plain objects, throws `AppError`.                                                                                                                                |
+| 4   | Routes        | `apps/server/src/router.ts`                   | URLs, validation, calling the model. No rules of its own.                                                                                                                                               |
+| 5   | Error keys    | `apps/client/src/i18n/en.ts` (`api.<domain>`) | Every `AppError` key, translated.                                                                                                                                                                       |
+| 6   | API client    | `apps/api/src/`                               | Types and one method per route.                                                                                                                                                                         |
+| 7   | Client screen | `apps/client/src/pages/<area>/`               | The page, its menu entry and route, its text.                                                                                                                                                           |
 
 Each layer only talks to the one next to it. A route never reaches into storage, and a screen never calls `fetch` itself.
 
@@ -51,18 +53,18 @@ Each layer only talks to the one next to it. A route never reaches into storage,
 
 One **domain** name (singular, camelCase in code, kebab-case in URLs) runs through every layer. Paths also start with the domain's **area**, the group it sits under in the side menu (`assistant`, `system`), so the client and the API share one tree instead of putting everything at the top level. The area is in paths, page folders, text keys and the database's grouping only; elsewhere the domain alone names things, since it is unique across the app. For the domain `skill`, in the area `assistant`:
 
-| Where                | Name                                                                        |
-| -------------------- | --------------------------------------------------------------------------- |
-| Types file           | `types/skill.ts`: `SkillSchema`, `SkillCreateSchema`, `SkillUpdateSchema`   |
-| Model                | `models/skill.ts`: `SkillModel`; `Model.skill`                              |
-| Log module           | `'Skill'` in `LOG_MODULES` (`apps/shared`)                                  |
-| Routes               | `/api/v1/assistant/skill`, `/api/v1/assistant/skill/:id`                    |
-| Error keys           | `api.skill.notFound`, `api.skill.nameTaken`                                 |
-| API client           | `api.skill.list()`, `.get(id)`, `.create(input)`, `.update(id, input)`, `.delete(id)` |
-| Database queries     | `db.assistant.skill.findAll()`                                              |
-| Client route         | `ai-skill` (path `/ai/skill`), from `pages/sections.ts`       |
-| Client page          | `pages/assistant/SkillPage.vue`                                             |
-| Menu / card text     | `menu.item.skill`, `menu.card.skill`; the page's own text `assistant.skill.*` |
+| Where            | Name                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| Types file       | `types/skill.ts`: `SkillSchema`, `SkillCreateSchema`, `SkillUpdateSchema`             |
+| Model            | `models/skill.ts`: `SkillModel`; `Model.skill`                                        |
+| Log module       | `'Skill'` in `LOG_MODULES` (`apps/shared`)                                            |
+| Routes           | `/api/v1/assistant/skill`, `/api/v1/assistant/skill/:id`                              |
+| Error keys       | `api.skill.notFound`, `api.skill.nameTaken`                                           |
+| API client       | `api.skill.list()`, `.get(id)`, `.create(input)`, `.update(id, input)`, `.delete(id)` |
+| Database queries | `db.assistant.skill.findAll()`                                                        |
+| Client route     | `ai-skill` (path `/ai/skill`), from `pages/sections.ts`                               |
+| Client page      | `pages/assistant/SkillPage.vue`                                                       |
+| Menu / card text | `menu.item.skill`, `menu.card.skill`; the page's own text `assistant.skill.*`         |
 
 `auth` is an area too (`/api/v1/auth/*`, `/auth/sign-in`, `/auth/account`), and `/api/v1/health` stays at the top level.
 

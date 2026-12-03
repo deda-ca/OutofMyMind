@@ -25,6 +25,8 @@
     "private": true,
     "workspaces": [
         "apps/shared",
+        "apps/module",
+        "modules/*",
         "apps/api",
         "apps/server",
         "apps/client"

@@ -1,0 +1,109 @@
+# Modules
+
+> **Status: built (2026-12-03), first step.** The host, and 🌐 Web moved onto it. The browser ([Browser](browser.md)) is the first new module. Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
+
+A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
+
+|              | Built-in tools           | Module                                  | Plugin                                    |
+| ------------ | ------------------------ | --------------------------------------- | ----------------------------------------- |
+| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own | `<dataDir>/plugins/<id>/`, or `tools.mcp` |
+| Imports      | the server               | `@jarvis/module` only                   | nothing of Jarvis                         |
+| Runs         | in Jarvis                | in Jarvis                               | its own process                           |
+| Effects      | declared in code         | declared in code                        | hints, which you can change               |
+| On or off    | always there             | `modules.<id>.enabled`                  | its folder, or the config entry           |
+| Its packages | the server's             | its own `package.json`                  | its own                                   |
+
+## The pieces
+
+```
+apps/module/              @jarvis/module: the contract, what a module sees of Jarvis
+  src/tool.ts               defineTool, ToolFailure, BuiltInProvider, ModuleProvider, the ToolProvider interface
+  src/module.ts             defineModule, ModuleDefinition, ModuleHost, ModuleStore, ModuleLogger
+  src/untrusted.ts          wrapWeb, WEB_LABEL (docs/web.md, Untrusted text)
+modules/web/              @jarvis/module-web: the first module
+  index.ts                  its definition (light: the rest is imported when it is on)
+  src/                      its code
+  i18n/en.ts                its text
+  tests/                    its tests, run with the rest by npm test
+apps/server/src/modules/  the host
+  registry.ts               the modules this Jarvis has
+  index.ts                  Modules: starts, reloads and stops them; the `modules` config section
+```
+
+The tool contract (`defineTool`, `ToolProvider`, …) moved from the server into `@jarvis/module`, so the built-in tools and the modules share one definition; `apps/server/src/tools/tool.ts` re-exports it.
+
+## A module
+
+```ts
+// modules/web/index.ts
+export default defineModule({
+    id: 'web',
+    name: 'Web',
+    icon: '🌐',
+    description: '…',
+    enabledByDefault: true,
+    settings: WebSettingsSchema, // zod, every field with a default
+    async create(host) {
+        const { WebProvider } = await import('./src/provider.ts');
+        return { provider: new WebProvider({ logger: host.logger, settings: host.settings, ask: host.ask, usage: usageStore(host.store) }) };
+    }
+});
+```
+
+- **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (`modules.web` in `db.json`). No plugin can take it.
+- **`index.ts` stays light**: the definition and its settings schema. `create` imports the rest, so a module that is off loads nothing of its code or its packages.
+- **`create`** returns `{ provider, stop? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`) and what to do at shutdown. A module that throws in `create` is logged and left out; the others start.
+
+## The host
+
+What Jarvis gives a module, and all it gets. Built only from what the modules use: add to it when a module needs more.
+
+| `host.`                            | What                                                                                                                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `logger`                           | A child of Jarvis's log, with the module's name as its `module` (that name is in `LOG_MODULES`, `apps/shared`, for the log viewer).                                                                            |
+| `settings()`                       | Its config section, checked by its schema, without `enabled`. Read on each use: a saved config file reaches a running module.                                                                                  |
+| `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema. |
+| `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                             |
+
+Coming with the browser: its data and cache folders, a WebSocket path for its panel, notifications, and the paths to leave out of backups.
+
+## Settings
+
+`modules.<id>` in `config.jsonc`: the module's own settings and `enabled`. The section is checked by the module's schema with `enabled` added, so the config editor and `config.example.jsonc` know it like any other section. **Applied on save**: a module turned on is started, one turned off is stopped, and a running one reads its new settings.
+
+```jsonc
+"modules": {
+    "web": {
+        "enabled": true,
+        "providers": [{ "id": "tavily", "apiKey": "${TAVILY_API_KEY}" }],
+        "duckduckgo": true
+    }
+}
+```
+
+## Its text
+
+A module's English text is its own file, `i18n/en.ts`, exported by its package as `@jarvis/module-<id>/i18n`. The client's catalog (`apps/client/src/i18n/en.ts`) puts it under `module.<id>`, so its keys are type-checked like the rest. A notice from the Web uses `module.web.searchRefused`.
+
+## The Tools screen
+
+A module's provider shows with a **Module** badge. It behaves as a built-in provider: its tools start on, their effects can't be changed, the built-in agent gets them, and the taint rule counts it as built in (only its `external` tools taint a reply).
+
+## Deploying
+
+`scripts/deploy.sh` stages Jarvis's own packages next to the server (`shared/`, `module/`, `modules/<id>/`: each one's `package.json`, `index.ts`, `src/` and `i18n/`) and links them as `file:` dependencies, with every other dependency pinned to the version the tests ran on. A new module is added to `LOCAL_PACKAGES` in `scripts/deploy/deploy.ts`.
+
+## Adding a module
+
+1. `modules/<id>/` with `package.json` (`@jarvis/module-<id>`, its dependencies, `@jarvis/module: "*"`), `tsconfig.json` (as the Web's), `index.ts` (`defineModule`), `src/`, `tests/`.
+2. Its provider extends `ModuleProvider`; its tools use `defineTool` with their effects.
+3. Its text in `i18n/en.ts`, exported as `./i18n`; added under `module` in the client's catalog.
+4. Its log name in `LOG_MODULES`.
+5. The server's dependencies get `@jarvis/module-<id>`; `apps/server/src/modules/registry.ts` lists it.
+6. `LOCAL_PACKAGES` in the deploy script.
+7. `npm install`, then `npm run config-example`; `npm run typecheck`, `npm test`, `npm run build`.
+8. A doc, `docs/<id>.md`.
+
+## Not yet (v3)
+
+Installing or removing a module's packages on their own, loading its client code without building the client again, modules depending on each other, versions, and the log names and text registered at run time instead of listed. See [v3](v3-plugins.md).
