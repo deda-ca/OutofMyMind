@@ -9,6 +9,7 @@ import {
     fileType,
     folderPaths,
     isImage,
+    mediaKind,
     isMarkdown,
     normalizePath,
     resolveFilePath,
@@ -91,6 +92,10 @@ describe('links and images in a file', () => {
         expect(normalizePath('../x')).toBeNull();
         expect(isImage('a/b.JPG')).toBe(true);
         expect(isImage('a/b.svg')).toBe(false);
+        expect(mediaKind('clips/Talk.MP4')).toBe('video');
+        expect(mediaKind('song.flac')).toBe('audio');
+        expect(mediaKind('notes.md')).toBeNull();
+        expect(mediaKind('clip.avi')).toBeNull();
     });
 });
 
@@ -150,8 +155,9 @@ describe('the store', () => {
         const files = new Map<string, FileContent>([['a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: at }]]);
         let conflict = false;
         const api = {
-            list: vi.fn(async () => [file('a.md', 4), file('pics/cat.jpg', 2048)]),
+            list: vi.fn(async () => [file('a.md', 4), file('pics/cat.jpg', 2048), file('clips/talk.mp4', 9_000_000), file('song.mp3', 4_000_000)]),
             image: vi.fn(async () => new ArrayBuffer(2)),
+            mediaUrl: vi.fn(async (path: string) => ({ url: `https://jarvis.test/media?path=${path}`, expireAt: at })),
             read: vi.fn(async (path: string) => {
                 const found = files.get(path);
                 if (!found) throw new ApiError(404, 'api.file.notFound');
@@ -274,19 +280,36 @@ describe('the store', () => {
         expect(store.state.image).toBe(false);
     });
 
+    it('opens audio and video to play, without reading them as text, and never edits them', async () => {
+        const { api } = fakeApi();
+        const store = createFileStore(api);
+        await store.loadList();
+        await store.open('clips/talk.mp4');
+        expect(api.read).not.toHaveBeenCalled();
+        expect(store.state).toMatchObject({ media: 'video', image: false, other: false });
+        expect(store.state.file).toMatchObject({ path: 'clips/talk.mp4', bytes: 9_000_000 });
+        store.edit('x');
+        await store.flush();
+        expect(api.save).not.toHaveBeenCalled();
+        await store.open('song.mp3');
+        expect(store.state.media).toBe('audio');
+        await store.open('a.md');
+        expect(store.state.media).toBeNull();
+    });
+
     it('shows a file that isn’t text by its name, type and size, and never edits it', async () => {
         const { api } = fakeApi();
-        api.list.mockResolvedValue([file('a.md', 4), file('sandbox/talk.mp4', 4096)]);
+        api.list.mockResolvedValue([file('a.md', 4), file('sandbox/notes.zip', 4096)]);
         api.read.mockImplementation(async (path: string) => {
-            if (path === 'sandbox/talk.mp4') throw new ApiError(422, 'api.file.notText');
+            if (path === 'sandbox/notes.zip') throw new ApiError(422, 'api.file.notText');
             return { path, text: 'One.', bytes: 4, updatedAt: at };
         });
         const store = createFileStore(api);
         await store.loadList();
-        await store.open('sandbox/talk.mp4');
+        await store.open('sandbox/notes.zip');
         expect(store.state.other).toBe(true);
         expect(store.state.error).toBe('');
-        expect(store.state.file).toMatchObject({ path: 'sandbox/talk.mp4', bytes: 4096 });
+        expect(store.state.file).toMatchObject({ path: 'sandbox/notes.zip', bytes: 4096 });
         store.edit('x');
         await store.flush();
         expect(api.save).not.toHaveBeenCalled();

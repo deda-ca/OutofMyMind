@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from 'vue';
 import { t } from '../../i18n/index.ts';
-import { buildTree, isImage, visibleRows, type FileNode, type FileStore } from './common/file.ts';
+import { buildTree, isImage, mediaKind, visibleRows, type FileNode, type FileStore } from './common/file.ts';
 
 /**
  * The files folder as a tree, in the Files page's right-hand panel (docs/files.md): folders first, then files. A click on
@@ -31,6 +31,8 @@ function pick(node: FileNode): void {
 
 function icon(node: FileNode): string {
     if (node.folder) return props.expanded.has(node.path) ? 'fa-folder-open' : 'fa-folder';
+    const media = mediaKind(node.path);
+    if (media) return media === 'video' ? 'fa-file-video' : 'fa-file-audio';
     return isImage(node.path) ? 'fa-image' : 'fa-file-lines';
 }
 </script>

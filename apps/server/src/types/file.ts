@@ -11,6 +11,15 @@ export const FilePathSchema = z.string().trim().min(1).max(500);
 /** `?path=`: the file to open. */
 export const FileReadQuerySchema = z.object({ path: FilePathSchema });
 
+/** `?path=&token=`: an audio or video file to play, with its link token (docs/auth.md, Link tokens). */
+export const FileMediaQuerySchema = z.object({ path: FilePathSchema, token: z.string().max(4096).optional() });
+
+/** A URL's token to play one audio or video file, and when it stops working. */
+export interface FileMediaLink {
+    token: string;
+    expireAt: Date;
+}
+
 /** Saving a file's text. `updatedAt`: when it was last changed as the editor knows it; absent: saved over whatever is there. */
 export const FileSaveSchema = z.object({
     path: FilePathSchema,

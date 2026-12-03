@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FolderPathError, isText, resolveInFolder, walkFolder, writeAtomic } from '../utility/files-folder.ts';
+import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FILE_MEDIA_TYPES, FolderPathError, isText, resolveInFolder, walkFolder, writeAtomic } from '../utility/files-folder.ts';
 import type { FileContent, FileEntry, FileSave } from '../types/index.ts';
 
 /** The largest image, in bytes: a photo straight from a phone. */
@@ -62,6 +62,18 @@ export class FileModel {
         const stat = await this.statFile(file, name);
         if (stat.size > FILE_IMAGE_MAX_BYTES) throw new AppError(StatusCode.UnprocessableEntity, 'api.file.tooLarge', { params: { size: FILE_IMAGE_MAX_BYTES / 1024 } });
         return { type, bytes: await fs.readFile(file) };
+    }
+
+    /**
+     * An audio or video file in the folder, to play: where it is on disk, its type and size. The route sends it in
+     * pieces (HTTP ranges), so any size plays and seeks. `422 api.file.notMedia` for anything but an audio or video type.
+     */
+    public async media(name: string): Promise<{ file: string; type: string; bytes: number }> {
+        const file = await this.resolve(name);
+        const type = FILE_MEDIA_TYPES[path.extname(file).toLowerCase()];
+        if (!type) throw new AppError(StatusCode.UnprocessableEntity, 'api.file.notMedia');
+        const stat = await this.statFile(file, name);
+        return { file, type, bytes: stat.size };
     }
 
     /**

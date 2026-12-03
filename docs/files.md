@@ -11,7 +11,8 @@
 - **Reading aloud.** The player is Read aloud's: ⏮, Play / Pause / Resume, ⏹, ⏭, where it is, the voice button, A− and A+ (remembered as `jarvis.file.zoom`), and the same keys (Space, ← →, + −). A **double click on a word** reads from there. Reading goes on when the page is left, in the floating player, which comes back here. Where reading stopped isn't kept: a file opens at its start.
 - **Tasks.** A task in Markdown (`- [ ] eggs`, `- [x] milk`; a shopping list) shows a box in place of its bullet, a done one greyed and struck through. A click on the box (or Space or Enter on it) ticks or unticks it: its line changes from `[ ]` to `[x]` and back, saved as an edit is. The boxes are matched to the lines top to bottom (`toggleTask`, `common/file.ts`; lines in a fenced code block aren't tasks); if the file has more or fewer task lines than boxes shown (Markdown read another way), nothing changes and the page says to tick it with Edit. The box is a `<span role="checkbox">`, not an `<input>`, which `markdown.ts` removes; in a conversation the box shows but can't be ticked.
 - **Editing.** **Edit** shows the text in a box, saved 0.8 s after the last keystroke (as is); **Done** shows it again. There is no New, rename or delete yet: Jarvis's tool makes and deletes files.
-- **A file that isn't text** (a video, an archive, a PDF; or a text file over 256 KB): the page shows its name, its type (from its extension: "MP4 file") and its size, with a line saying Jarvis can work on it ("extract the audio from this"); it can't be edited or read aloud (`state.other` in `common/file.ts`). Its path still goes to the bubble.
+- **Audio and video** play in the page, in the browser's own player: see [Audio and video](#audio-and-video).
+- **A file that isn't text** (an archive, a PDF, a video the browser can't play; or a text file over 256 KB): the page shows its name, its type (from its extension: "MP4 file") and its size, with a line saying Jarvis can work on it ("extract the audio from this"); it can't be edited or read aloud (`state.other` in `common/file.ts`). Its path still goes to the bubble.
 - **The bubble** is told which file is open, by its path, and its text, so "add eggs to this" means this file (`useScreen`, `fileScreen`). For a file that isn't text, its path, type and size, and that a script or command can work on it ([Scripts](scripts.md#worked-through-extract-the-audio)).
 - **`sandbox/` and `scripts/`** are made at start by [Scripts and commands](scripts.md): `sandbox/` is the one folder scripts and commands see (drop things in for Jarvis), `scripts/` holds the saved scripts. Both show in the tree like any folder; the Files tools read `scripts/` but never write or delete there (`scripts__save` does).
 
@@ -25,6 +26,18 @@ A file can show images and link to other files in the folder, as Markdown writes
 - An image file picked in the tree (or linked to) is shown on its own; it can't be edited or read aloud.
 
 How: the route needs the access token, which an `<img>` can't send, so `renderMarkdown(text, { localImages: true })` (`markdown.ts`) leaves an image at a path as an empty placeholder, `<span class="md-image" data-src="…">`, and the page fills it with the image it fetched (`GET /assistant/file/image`), shown from an object URL (`createFileImages`, freed when the page closes). An image on the web stays a link, and in conversations every image is still a link: nothing is loaded from elsewhere. The paths are worked out in `resolveFilePath` (`common/file.ts`), which only answers a path the tree has.
+
+## Audio and video
+
+An audio or video file picked in the tree (or linked to) plays in the page, in the browser's own `<video>` or `<audio>` player; no package does the decoding. The tree marks them with a film or a sound icon.
+
+- **What plays:** MP4 and M4V, WebM, OGV, MOV and MKV (video, when the browser has the codec: H.264, VP9, AV1); MP3, M4A, AAC, Ogg, Opus, WAV, FLAC and WEBA (audio). AVI, WMV and the like don't play in a browser: the page says so and suggests asking Jarvis to convert it ([Scripts](scripts.md)). The list is `FILE_MEDIA_TYPES` (server) and `MEDIA_TYPES` (`common/file.ts`), kept in step.
+- **Any size, at once.** The file isn't fetched whole: the player asks for it in pieces (HTTP `Range`, `206 Partial Content`) as it plays and when it seeks, so a two-hour film starts at once and jumps anywhere.
+- **Keys:** Space plays or pauses, ← and → go back or forward 5 seconds (outside the player; on it, the browser's own keys). Playing stops reading aloud.
+- **In a file:** `![Talk](clips/talk.mp4)` shows a player in place, found as an image is.
+- It can't be edited or read aloud. The bubble is told it is audio or video, with its type and size.
+
+How: a `<video src>` can't send the access token, so the page asks `GET /assistant/file/media-link?path=` for a **link token** for that one file ([Authentication → Link tokens](auth.md#link-tokens)), and plays `GET /assistant/file/media?path=&token=` (`api.file.mediaUrl`). That route is public but checks the token: for this file, and a session still signed in. It sends the file with Express's `sendFile` (ranges, `ETag`, `Last-Modified`), only for the types above, with `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so nothing in the folder can be served from it as a page. The token lasts 6 hours; if a request is refused (a long pause), the player gets a new link once and carries on from where it was.
 
 ## A change made meanwhile
 
@@ -44,12 +57,14 @@ The screen and the Files tool share them (`apps/server/src/utility/files-folder.
 
 ## Routes
 
-| Route                         | Body / query                    | Answer                                                                                     |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------ |
-| `GET /assistant/file`         |                                 | Every file and folder: `{ path, folder, bytes, updatedAt }`, by path.                      |
-| `GET /assistant/file/content` | `?path=recipes/soup.md`         | `{ path, text, bytes, updatedAt }`.                                                        |
-| `GET /assistant/file/image`   | `?path=recipes/images/soup.jpg` | The image's bytes, with its type and `nosniff`; `422 api.file.notImage` for anything else. |
-| `PUT /assistant/file/content` | `{ path, text, updatedAt? }`    | `{ success, bytes, updatedAt }`; `409 api.file.changed` when it changed since `updatedAt`. |
+| Route                            | Body / query                    | Answer                                                                                                                         |
+| -------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /assistant/file`            |                                 | Every file and folder: `{ path, folder, bytes, updatedAt }`, by path.                                                          |
+| `GET /assistant/file/content`    | `?path=recipes/soup.md`         | `{ path, text, bytes, updatedAt }`.                                                                                            |
+| `GET /assistant/file/image`      | `?path=recipes/images/soup.jpg` | The image's bytes, with its type and `nosniff`; `422 api.file.notImage` for anything else.                                     |
+| `GET /assistant/file/media-link` | `?path=clips/talk.mp4`          | `{ token, expireAt }`: a link token for that file; `422 api.file.notMedia`, `404 api.file.notFound`.                           |
+| `GET /assistant/file/media`      | `?path=clips/talk.mp4&token=…`  | The file, in pieces (`Range`), with its type, `nosniff` and a sandbox. Public, with the link token: `401` without a right one. |
+| `PUT /assistant/file/content`    | `{ path, text, updatedAt? }`    | `{ success, bytes, updatedAt }`; `409 api.file.changed` when it changed since `updatedAt`.                                     |
 
 The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 

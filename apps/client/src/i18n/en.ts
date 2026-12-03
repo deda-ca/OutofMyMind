@@ -157,6 +157,7 @@ export default {
             tooLarge: 'That file is too large: a file can be up to {size} KB.',
             notText: 'That is not a text file, so it can’t be shown.',
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
+            notMedia: 'That is not an audio or video file Jarvis can play.',
             changed: '“{name}” changed since it was opened (Jarvis may have written to it).'
         },
         voice: {
@@ -725,6 +726,8 @@ export default {
             keepMine: 'Keep mine',
             imageMissing: 'The image “{path}” isn’t in the files folder.',
             otherType: '{type} file',
+            mediaHint: 'Keys: Space plays or pauses, ← and → go back or forward 5 seconds.',
+            mediaFailed: 'This browser can’t play this {type} file. Ask Jarvis to convert it: “make this an MP4”.',
             otherNoType: 'A file',
             otherHint: 'This file isn’t text, so it isn’t shown here. Ask Jarvis to work on it: “extract the audio from this”, “how long is this video”.',
             linkMissing: 'There is no file “{path}” in the files folder.'

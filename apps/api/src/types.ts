@@ -2222,6 +2222,12 @@ export interface FileSave {
     updatedAt?: string;
 }
 
+/** `GET /assistant/file/media-link`: a URL's token to play one audio or video file, and when it stops working. */
+export interface FileMediaLink {
+    token: string;
+    expireAt: string;
+}
+
 /** A file saved: its size and when it changed now. */
 export interface FileSaved {
     success: true;

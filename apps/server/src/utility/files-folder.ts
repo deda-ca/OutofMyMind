@@ -19,6 +19,28 @@ export const FILE_IMAGE_TYPES: Record<string, string> = {
     '.bmp': 'image/bmp'
 };
 
+/**
+ * The audio and video the Files screen plays, by extension (docs/files.md, Audio and video): what browsers play
+ * themselves. Kept in step with `MEDIA_TYPES` in the client's `common/file.ts`.
+ */
+export const FILE_MEDIA_TYPES: Record<string, string> = {
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.webm': 'video/webm',
+    '.ogv': 'video/ogg',
+    '.mov': 'video/quicktime',
+    '.mkv': 'video/x-matroska',
+    '.mp3': 'audio/mpeg',
+    '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg',
+    '.oga': 'audio/ogg',
+    '.opus': 'audio/ogg',
+    '.wav': 'audio/wav',
+    '.flac': 'audio/flac',
+    '.weba': 'audio/webm'
+};
+
 /** Why a path was refused: `outside` (absolute, or `..`), `dot` (a name starts with a dot), `link` (a symbolic link leads out). */
 export type FolderPathProblem = 'outside' | 'dot' | 'link';
 

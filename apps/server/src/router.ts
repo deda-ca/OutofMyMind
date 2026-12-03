@@ -68,6 +68,7 @@ import {
     VoicePrepareSchema,
     VoiceUpdateSchema,
     ReadingCreateSchema,
+    FileMediaQuerySchema,
     FileReadQuerySchema,
     FileSaveSchema,
     ReadingUpdateSchema,
@@ -162,6 +163,10 @@ export class Routes {
         router.delete('/auth/sign-out', this.auth.signOut);
         router.get('/auth/profile', this.auth.profile);
         router.get('/auth/refresh', authLimiter, this.auth.refresh);
+
+        // An audio or video file played on the Files screen: a `<video src>` can't send the access token, so the URL
+        // carries a link token for that one file (docs/auth.md, Link tokens), checked by the handler.
+        router.get('/assistant/file/media', this.file.media);
 
         // Everything below needs the signed-in user's access token (`Authorization: Bearer <jwt>`). There is one user,
         // who is the admin: no roles or permissions to check.
@@ -353,6 +358,7 @@ export class Routes {
         authed.get('/assistant/file', this.file.list);
         authed.get('/assistant/file/content', this.file.read);
         authed.get('/assistant/file/image', this.file.image);
+        authed.get('/assistant/file/media-link', this.file.mediaLink);
         authed.put('/assistant/file/content', this.file.save);
 
         return router;
@@ -1087,6 +1093,34 @@ export class Routes {
             const { type, bytes } = await this.model.file.image(FileReadQuerySchema.parse(request.query).path);
             response.set('X-Content-Type-Options', 'nosniff');
             response.type(type).send(bytes);
+        },
+
+        /** GET /assistant/file/media-link?path=: a link token to play an audio or video file. `422 api.file.notMedia`, `404 api.file.notFound`. */
+        mediaLink: async (request: Request, response: Response): Promise<void> => {
+            const { path } = FileReadQuerySchema.parse(request.query);
+            await this.model.file.media(path);
+            response.json(this.model.auth.linkToken(request.ctx!, `file:${path}`));
+        },
+
+        /**
+         * GET /assistant/file/media?path=&token=: an audio or video file, played in the page. Public, but the link token
+         * must be for this file and a session still signed in. Sent in pieces as the player asks (`Range`), so a long
+         * film starts at once and seeks; only audio and video types, with `nosniff` and a sandbox, so nothing else can
+         * be served from here as a page.
+         */
+        media: async (request: Request, response: Response): Promise<void> => {
+            const { path, token } = FileMediaQuerySchema.parse(request.query);
+            await this.model.auth.checkLink(token, `file:${path}`);
+            const { file, type } = await this.model.file.media(path);
+            response.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-cache' });
+            response.type(type);
+            await new Promise<void>((resolve, reject) => {
+                response.sendFile(file, { dotfiles: 'allow', acceptRanges: true, etag: true, lastModified: true }, (error?: Error & { code?: string }) => {
+                    // The player stops reading when it seeks or the page closes: not a failure.
+                    if (!error || response.headersSent || error.code === 'ECONNABORTED' || error.code === 'ECONNRESET' || error.code === 'EPIPE') resolve();
+                    else reject(error);
+                });
+            });
         },
 
         /** PUT /assistant/file/content: `{ path, text, updatedAt? }`; `409 api.file.changed` when it changed since `updatedAt`. */

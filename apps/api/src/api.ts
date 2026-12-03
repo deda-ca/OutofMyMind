@@ -123,6 +123,7 @@ import {
     type FileContent,
     type FileEntry,
     type FileSave,
+    type FileMediaLink,
     type FileSaved
 } from './types.ts';
 
@@ -805,6 +806,16 @@ export default class ApiClient {
         read: (path: string): Promise<FileContent> => this.fetch<FileContent>('GET', '/assistant/file/content', undefined, { query: { path } }),
         /** An image's bytes, to show in a file. `422 api.file.notImage`. */
         image: (path: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', '/assistant/file/image', undefined, { query: { path }, binary: true }),
+        /**
+         * A URL that plays an audio or video file, for a `<video src>` or `<audio src>`: it carries a link token for that
+         * one file, since the element can't send the access token (docs/auth.md, Link tokens). The server sends it in
+         * pieces, so it starts at once and seeks. `422 api.file.notMedia`, `404 api.file.notFound`.
+         */
+        mediaUrl: async (path: string): Promise<{ url: string; expireAt: string }> => {
+            const { token, expireAt } = await this.fetch<FileMediaLink>('GET', '/assistant/file/media-link', undefined, { query: { path } });
+            const url = new URL(this.options.baseUrl + '/assistant/file/media' + queryString({ path, token }), globalThis.location?.href).href;
+            return { url, expireAt };
+        },
         /** Saves its text. `409 api.file.changed` when it changed since `updatedAt`. */
         save: (input: FileSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/file/content', input)
     };

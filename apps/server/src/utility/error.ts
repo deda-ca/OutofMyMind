@@ -200,7 +200,8 @@ export function expressErrorHandler(logger: Logger): ErrorRequestHandler {
                 statusCode: appError.statusCode,
                 key: appError.key,
                 method: request.method,
-                url: request.originalUrl,
+                // A link token (docs/auth.md) opens a file for hours: never written to the log.
+                url: request.originalUrl.replace(/([?&]token=)[^&#]*/g, '$1…'),
                 userId: request.ctx?.userId,
                 ip: request.ip,
                 headersSent: response.headersSent,

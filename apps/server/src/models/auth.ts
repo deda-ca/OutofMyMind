@@ -34,6 +34,12 @@ export interface PasswordHash {
 /** How often the expired sessions and lock counts are dropped. */
 const CLEAN_INTERVAL_MS = 60 * 60_000;
 
+/**
+ * How long a link token lasts: a film watched with a pause or two. The browser asks for more of the file as it plays,
+ * each time with the token; the page asks for a new one if a request is refused.
+ */
+const LINK_TOKEN_TTL = '6h';
+
 /** What gets hashed when the email isn't the user's, so a wrong email takes as long to refuse as a wrong password. */
 const NO_ONE = { passwordSalt: crypto.randomBytes(16).toString('hex'), passwordHash: crypto.randomBytes(32).toString('hex') };
 
@@ -194,12 +200,42 @@ export class AuthModel {
         if (typeof authHeader !== 'string' || authHeader.trim() === '') throw new AppError(StatusCode.Unauthorized, 'api.auth.missingToken');
         const [scheme, jwt] = authHeader.trim().split(/\s+/);
         if (!jwt || scheme?.toLowerCase() !== 'bearer') throw new AppError(StatusCode.Unauthorized, 'api.auth.missingToken');
+        return this.verify(jwt, 'access', {});
+    }
 
+    /**
+     * A link token: lets a URL open one thing (`resource`, such as `file:clips/talk.mp4`) without the `Authorization`
+     * header, which a `<video src>` can't send (docs/auth.md, Link tokens). Its own type (`typ: link`), so it is never
+     * taken as an access token, and only for that resource; for the caller's session, so signing out ends it too.
+     */
+    public linkToken(ctx: RequestContext, resource: string): { token: string; expireAt: Date } {
+        const key = this.keys.getActive();
+        const expireAt = expiresIn(LINK_TOKEN_TTL);
+        const token = JWT.encode(
+            { typ: 'link', kid: key._id, alg: 'RS256' },
+            { jti: generateId(), sid: ctx.sessionId, sub: ctx.userId, iss: this.config.token.issuer, iat: new Date(), exp: expireAt, res: resource },
+            key.privateKeyObject
+        );
+        if (token instanceof JwtError) throw new AppError(StatusCode.ServerError, 'api.auth.signingFailed', { cause: token });
+        return { token: token.jwt, expireAt };
+    }
+
+    /** Checks a link token for `resource`: `401 api.auth.missingToken` without one, `401 api.auth.invalidToken` for a wrong one. */
+    public async checkLink(jwt: string | undefined, resource: string): Promise<RequestContext> {
+        if (!jwt) throw new AppError(StatusCode.Unauthorized, 'api.auth.missingToken');
+        return this.verify(jwt, 'link', { res: resource });
+    }
+
+    /**
+     * A token of type `typ` with the claims `expected`: ours, unexpired, for the user, and for a session that still
+     * exists, so signing out (or a password change, which ends the other sessions) ends access within a request.
+     */
+    private async verify(jwt: string, typ: 'access' | 'link', expected: Record<string, string>): Promise<RequestContext> {
         const token = JWT.decode(jwt);
         if (token instanceof JwtError) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
         const key = this.keys.get(token.header.kid);
         if (!key) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
-        const result = JWT.isValid(token, { typ: 'access', kid: key._id, alg: 'RS256' }, { iss: this.config.token.issuer }, key.publicKeyObject);
+        const result = JWT.isValid(token, { typ, kid: key._id, alg: 'RS256' }, { iss: this.config.token.issuer, ...expected }, key.publicKeyObject);
         if (result instanceof JwtError) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
 
         const { sub, sid } = token.payload;

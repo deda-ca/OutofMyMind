@@ -8,6 +8,7 @@ import { startTestServer, type TestServer } from './helpers.ts';
 let t: TestServer;
 let jwt: string;
 let files: string;
+let cookie: string;
 
 afterEach(async () => {
     await t?.close();
@@ -16,7 +17,7 @@ afterEach(async () => {
 async function setup(): Promise<void> {
     t = await startTestServer();
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
-    const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
+    cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
     jwt = ((await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string }).jwt;
     files = path.join(t.dir, 'files');
     fs.mkdirSync(path.join(files, 'recipes/old'), { recursive: true });
@@ -118,6 +119,55 @@ describe('/assistant/file', () => {
         expect(await keyOf(await call('/image?path=nope.png'))).toBe('api.file.notFound');
         expect(await keyOf(await call(`/image?path=${encodeURIComponent('../x.png')}`))).toBe('api.file.badPath');
         expect((await call('/image?path=recipes/images/soup.jpg', { token: false })).status).toBe(401);
+    });
+
+    it('plays audio and video from a link for that one file, in pieces', async () => {
+        await setup();
+        const video = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256));
+        fs.mkdirSync(path.join(files, 'clips'));
+        fs.writeFileSync(path.join(files, 'clips/talk.mp4'), video);
+        fs.writeFileSync(path.join(files, 'song.mp3'), Buffer.from([1, 2, 3]));
+        const linkOf = async (name: string) => (await (await call(`/media-link?path=${encodeURIComponent(name)}`)).json()) as { token: string; expireAt: string };
+        const media = (name: string, token?: string, headers: Record<string, string> = {}) =>
+            fetch(`${t.url}/assistant/file/media?path=${encodeURIComponent(name)}${token === undefined ? '' : `&token=${encodeURIComponent(token)}`}`, { headers });
+
+        // The link needs the access token, and is only for audio and video that is there.
+        expect((await call('/media-link?path=clips/talk.mp4', { token: false })).status).toBe(401);
+        expect(await keyOf(await call('/media-link?path=shopping.md'))).toBe('api.file.notMedia');
+        expect(await keyOf(await call('/media-link?path=nope.mp4'))).toBe('api.file.notFound');
+        expect(await keyOf(await call(`/media-link?path=${encodeURIComponent('../x.mp4')}`))).toBe('api.file.badPath');
+
+        const { token, expireAt } = await linkOf('clips/talk.mp4');
+        expect(new Date(expireAt).getTime()).toBeGreaterThan(Date.now() + 60 * 60_000);
+        const whole = await media('clips/talk.mp4', token);
+        expect(whole.status).toBe(200);
+        expect(whole.headers.get('content-type')).toBe('video/mp4');
+        expect(whole.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(whole.headers.get('content-security-policy')).toContain('sandbox');
+        expect(whole.headers.get('accept-ranges')).toBe('bytes');
+        expect(Buffer.from(await whole.arrayBuffer())).toEqual(video);
+
+        // A piece, as a player asks when it seeks.
+        const piece = await media('clips/talk.mp4', token, { Range: 'bytes=100-199' });
+        expect(piece.status).toBe(206);
+        expect(piece.headers.get('content-range')).toBe('bytes 100-199/1000');
+        expect(Buffer.from(await piece.arrayBuffer())).toEqual(video.subarray(100, 200));
+
+        // No token, a wrong one, one for another file, or the access token: refused.
+        expect(await keyOf(await media('clips/talk.mp4'))).toBe('api.auth.missingToken');
+        expect(await keyOf(await media('clips/talk.mp4', 'nonsense'))).toBe('api.auth.invalidToken');
+        expect(await keyOf(await media('song.mp3', token))).toBe('api.auth.invalidToken');
+        expect(await keyOf(await media('clips/talk.mp4', jwt))).toBe('api.auth.invalidToken');
+        // Nor is a link token taken as an access token.
+        expect((await fetch(`${t.url}/assistant/file`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
+
+        // Audio has its own type.
+        const song = await media('song.mp3', (await linkOf('song.mp3')).token);
+        expect(song.headers.get('content-type')).toBe('audio/mpeg');
+
+        // Signing out ends the link too.
+        await fetch(`${t.url}/auth/sign-out`, { method: 'DELETE', headers: { Cookie: cookie } });
+        expect((await media('clips/talk.mp4', token)).status).toBe(401);
     });
 
     it('says when a file is missing, a folder, too large, or not text', async () => {

@@ -152,6 +152,35 @@ export function isImage(path: string): boolean {
     return extension(path) in IMAGE_TYPES;
 }
 
+/**
+ * The audio and video the page plays (`GET /assistant/file/media`), by extension, and in which player: what browsers
+ * play themselves. Kept in step with `FILE_MEDIA_TYPES` on the server.
+ */
+export const MEDIA_TYPES: Record<string, MediaKind> = {
+    mp4: 'video',
+    m4v: 'video',
+    webm: 'video',
+    ogv: 'video',
+    mov: 'video',
+    mkv: 'video',
+    mp3: 'audio',
+    m4a: 'audio',
+    aac: 'audio',
+    ogg: 'audio',
+    oga: 'audio',
+    opus: 'audio',
+    wav: 'audio',
+    flac: 'audio',
+    weba: 'audio'
+};
+
+export type MediaKind = 'video' | 'audio';
+
+/** Whether the page plays a file, and in which player; null for anything else. */
+export function mediaKind(path: string): MediaKind | null {
+    return MEDIA_TYPES[extension(path)] ?? null;
+}
+
 /** A path with `.` and `..` worked out: `a/./b/../c.md` → `a/c.md`. Null when it goes above the files folder. */
 export function normalizePath(path: string): string | null {
     const parts: string[] = [];
@@ -278,8 +307,15 @@ export function fileType(path: string): string {
 }
 
 /** The open file, for the bubble (docs/bubble.md): which file, by its path, and its text; a file that isn't text, by its type and size. */
-export function fileScreen(file: FileContent | null, text: string, editing: boolean, other = false): ScreenContext {
+export function fileScreen(file: FileContent | null, text: string, editing: boolean, other = false, media: MediaKind | null = null): ScreenContext {
     if (!file) return { app: 'file', title: t('menu.item.file'), view: 'No file is open.' };
+    if (media) {
+        const lines = [
+            `Open file: ${file.path} (its path in the files folder, as the Files tools and scripts take it).`,
+            `It is ${media === 'video' ? 'a video' : 'audio'} (${fileType(file.path)}, ${file.bytes} bytes), shown in a player on the page. The Files tools can’t read it; a script or a command can work on it.`
+        ];
+        return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
+    }
     if (other) {
         const type = fileType(file.path);
         const lines = [
@@ -305,6 +341,8 @@ export function createFileStore(api: FileApi) {
         file: null as FileContent | null,
         /** The open file is an image. */
         image: false,
+        /** The open file is audio or video, played in the page; null for anything else. */
+        media: null as MediaKind | null,
         /** The open file isn't text, or is too large to show (a video, an archive): the page shows its name, type and size. */
         other: false,
         /** Its text as shown or edited. */
@@ -345,17 +383,20 @@ export function createFileStore(api: FileApi) {
         state.conflict = false;
         state.dirty = false;
         state.image = false;
+        state.media = null;
         state.other = false;
         if (path === null) {
             state.file = null;
             state.text = '';
             return;
         }
-        if (isImage(path)) {
+        const media = mediaKind(path);
+        if (isImage(path) || media) {
             const entry = state.entries.find((item) => item.path === path);
             state.file = { path, text: '', bytes: entry?.bytes ?? 0, updatedAt: entry?.updatedAt ?? '' };
             state.text = '';
-            state.image = true;
+            state.image = !media;
+            state.media = media;
             state.loading = false;
             return;
         }
@@ -384,7 +425,7 @@ export function createFileStore(api: FileApi) {
 
     /** The text was edited: saved shortly after the last change. */
     function edit(text: string): void {
-        if (!state.file || state.image || state.other) return;
+        if (!state.file || state.image || state.media || state.other) return;
         state.text = text;
         pending = { path: state.file.path, text };
         state.dirty = true;
@@ -454,7 +495,7 @@ export function createFileStore(api: FileApi) {
      */
     async function changed(path: string, editing: boolean): Promise<void> {
         await loadList();
-        if (state.file?.path !== path || state.image || state.conflict) return;
+        if (state.file?.path !== path || state.image || state.media || state.conflict) return;
         const token = openToken;
         const still = () => token === openToken && state.file?.path === path && !state.conflict;
         let fresh: FileContent;

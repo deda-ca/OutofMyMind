@@ -33,6 +33,7 @@ import {
     folderPaths,
     isMarkdown,
     loadExpanded,
+    mediaKind,
     parentFolders,
     resolveFilePath,
     saveExpanded,
@@ -189,6 +190,26 @@ function fillImages(root: HTMLElement): void {
             holder.title = t('assistant.file.imageMissing', { path: src });
             continue;
         }
+        const media = mediaKind(found);
+        if (media) {
+            // `![Talk](talk.mp4)`: a player in place, streamed from its link (docs/files.md, Audio and video).
+            api.file.mediaUrl(found).then(
+                ({ url }) => {
+                    const player = document.createElement(media);
+                    player.controls = true;
+                    player.preload = 'metadata';
+                    player.src = url;
+                    player.title = holder.getAttribute('aria-label') || found;
+                    player.addEventListener('play', stopReading);
+                    holder.replaceChildren(player);
+                },
+                () => {
+                    holder.classList.add('is-missing');
+                    holder.title = t('assistant.file.imageMissing', { path: src });
+                }
+            );
+            continue;
+        }
         images.url(found).then(
             (url) => {
                 const image = document.createElement('img');
@@ -219,6 +240,46 @@ watch(
         }
     }
 );
+
+/**
+ * An audio or video file open on its own (docs/files.md, Audio and video): played from a URL with a link token for it,
+ * which the server sends in pieces, so it starts at once and seeks. A refused request (the token ran out during a long
+ * pause) gets a new URL once, from where it was; a second failure is the browser not playing this type.
+ */
+const mediaUrl = ref('');
+const player = useTemplateRef<HTMLMediaElement>('player');
+let mediaRetried = false;
+async function loadMedia(at: string, resumeAt = 0): Promise<void> {
+    try {
+        const { url } = await api.file.mediaUrl(at);
+        if (state.file?.path !== at) return;
+        mediaUrl.value = url;
+        if (resumeAt > 0) {
+            await nextTick();
+            if (player.value) player.value.currentTime = resumeAt;
+        }
+    } catch (error) {
+        if (state.file?.path === at) state.error = errorMessage(error);
+    }
+}
+watch(
+    () => (state.media ? state.file?.path : null),
+    (at) => {
+        mediaUrl.value = '';
+        mediaRetried = false;
+        if (at) void loadMedia(at);
+    }
+);
+function onMediaError(): void {
+    const at = state.file?.path;
+    if (!at || !mediaUrl.value) return;
+    if (!mediaRetried) {
+        mediaRetried = true;
+        void loadMedia(at, player.value?.currentTime ?? 0);
+        return;
+    }
+    state.error = t('assistant.file.mediaFailed', { type: fileType(at) });
+}
 
 /** A task's box (`- [ ] eggs`) was clicked: its line is ticked or unticked, and saved as an edit is. */
 function tick(box: HTMLElement, viewer: HTMLElement): void {
@@ -281,12 +342,26 @@ function doneEditing(): void {
 // The text size: A− and A+, remembered in this browser (shared with Read aloud and To-do, its own key).
 const { zoom, setZoom } = useTextSize(ZOOM_KEY);
 
-// Keys, outside the text box: Space plays or pauses, ← and → move a sentence, + and − change the text size.
+// Keys, outside the text box: Space plays or pauses, ← and → move a sentence, + and − change the text size. With audio or
+// video open, Space plays or pauses it and ← and → go back or forward 5 seconds.
+const MEDIA_STEP_S = 5;
+function playMedia(): void {
+    const media = player.value;
+    if (!media) return;
+    if (media.paused) void media.play().catch(() => undefined);
+    else media.pause();
+}
+function seekMedia(by: number): void {
+    const media = player.value;
+    if (media) media.currentTime = Math.max(0, media.currentTime + by);
+}
 function onKeydown(event: KeyboardEvent): void {
     if (editing.value || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, button, [role="checkbox"], [contenteditable="true"]')) return;
-    const actions: Record<string, () => void> = { ' ': play, ArrowLeft: () => step(-1), ArrowRight: () => step(1), '+': () => setZoom(1), '=': () => setZoom(1), '-': () => setZoom(-1) };
+    if (target?.closest('input, textarea, select, button, video, audio, [role="checkbox"], [contenteditable="true"]')) return;
+    const actions: Record<string, () => void> = state.media
+        ? { ' ': playMedia, ArrowLeft: () => seekMedia(-MEDIA_STEP_S), ArrowRight: () => seekMedia(MEDIA_STEP_S) }
+        : { ' ': play, ArrowLeft: () => step(-1), ArrowRight: () => step(1), '+': () => setZoom(1), '=': () => setZoom(1), '-': () => setZoom(-1) };
     const action = actions[event.key];
     if (!action) return;
     event.preventDefault();
@@ -351,7 +426,7 @@ async function refresh(): Promise<void> {
     }
 }
 
-useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editing.value, state.other)));
+useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editing.value, state.other, state.media)));
 </script>
 
 <template>
@@ -419,7 +494,14 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.file.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>
-            <button v-else type="button" class="btn-outline theme-primary btn-sm" :disabled="!state.file || state.image || state.other" :title="t('assistant.file.editTitle')" @click="startEditing">
+            <button
+                v-else
+                type="button"
+                class="btn-outline theme-primary btn-sm"
+                :disabled="!state.file || state.image || !!state.media || state.other"
+                :title="t('assistant.file.editTitle')"
+                @click="startEditing"
+            >
                 <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('app.reading.edit') }}
             </button>
         </div>
@@ -464,6 +546,21 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                     </div>
                 </div>
                 <p class="form-text mt-3">{{ t('assistant.file.otherHint') }}</p>
+            </div>
+            <div v-else-if="state.file && state.media" class="file-media">
+                <video
+                    v-if="state.media === 'video' && mediaUrl"
+                    ref="player"
+                    :src="mediaUrl"
+                    :title="state.file.path"
+                    class="file-video"
+                    controls
+                    preload="metadata"
+                    @play="stopReading"
+                    @error="onMediaError"
+                ></video>
+                <audio v-else-if="mediaUrl" ref="player" :src="mediaUrl" :title="state.file.path" class="file-audio" controls preload="metadata" @play="stopReading" @error="onMediaError"></audio>
+                <p class="form-text mt-3">{{ t('assistant.file.mediaHint') }}</p>
             </div>
             <div v-else-if="state.file && state.image" class="file-text">
                 <img v-if="imageUrl" :src="imageUrl" :alt="state.file.path" class="file-image" />
@@ -512,6 +609,28 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
     max-height: 70vh;
     margin-block: 0.5em;
     border-radius: 0.375rem;
+}
+
+/* A video fills the width it has, below the toolbar; audio is a bar. */
+.file-media {
+    max-width: 64em;
+}
+
+.file-video,
+.file-text :deep(.md-image video) {
+    display: block;
+    width: 100%;
+    max-height: 75vh;
+    background: #000;
+    border-radius: 0.375rem;
+}
+
+.file-audio,
+.file-text :deep(.md-image audio) {
+    display: block;
+    width: 100%;
+    max-width: 40em;
+    margin-block: 0.5em;
 }
 
 /* An image that isn't in the folder: a small broken-image mark, its path in the title. */
