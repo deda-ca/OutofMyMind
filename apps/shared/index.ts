@@ -56,6 +56,7 @@ export const LOG_MODULES = [
     'Weather',
     'Mail',
     'Calendar',
+    'Contacts',
     'Debug'
 ] as const;
 

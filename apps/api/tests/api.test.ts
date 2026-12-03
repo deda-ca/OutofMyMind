@@ -299,7 +299,7 @@ describe('vault', () => {
     it('reaches each of the Vault’s routes', async () => {
         const seen = install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : json({ success: true })));
         const api = client();
-        const account = { name: 'Gmail', email: 'ada@gmail.com', servers: { imap: null, smtp: null, caldav: 'https://example.com/dav/' }, uses: ['calendar' as const], password: 'pw' };
+        const account = { name: 'Gmail', email: 'ada@gmail.com', servers: { imap: null, smtp: null, caldav: 'https://example.com/dav/', carddav: null }, uses: ['calendar' as const], password: 'pw' };
         await api.vault.get();
         await api.vault.unlock('a passphrase');
         await api.vault.lock();

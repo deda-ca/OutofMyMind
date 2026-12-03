@@ -1,5 +1,6 @@
 import browser from '@jarvis/module-browser/i18n';
 import calendar from '@jarvis/module-calendar/i18n';
+import contacts from '@jarvis/module-contacts/i18n';
 import mail from '@jarvis/module-mail/i18n';
 import web from '@jarvis/module-web/i18n';
 
@@ -73,6 +74,7 @@ export default {
             passwordMissing: 'Type its password (or app password).',
             noMailServers: 'Mail needs both an IMAP and an SMTP server.',
             noCalendarServer: 'Calendar needs a CalDAV address.',
+            noContactsServer: 'Contacts needs a CardDAV address.',
             nothingToImport: 'There is nothing in the config file to import.',
             tryFailed: 'Not saved: signing in failed (see below). Fix it, or save anyway.',
             importFailed: 'It couldn’t be saved.',
@@ -237,7 +239,7 @@ export default {
             debug: 'What the models are sent and answer, live, exactly as it goes.',
             config: "The server's settings.",
             maintenance: 'Backups, the server, and its storage.',
-            vault: 'Your mail and calendar accounts and their passwords, kept encrypted, with an optional passphrase.',
+            vault: 'Your mail, calendar and contacts accounts and their passwords, kept encrypted, with an optional passphrase.',
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
@@ -349,10 +351,10 @@ export default {
     system: {
         overview: { title: 'Overview', lead: 'Manage Jarvis from here.' },
         vault: {
-            intro: 'Your mail and calendar accounts, and their passwords, kept encrypted. Mail and Calendar use them; the model never sees a password.',
+            intro: 'Your mail, calendar and contacts accounts, and their passwords, kept encrypted. Mail, Calendar and Contacts use them; the model never sees a password.',
             loading: 'Loading…',
             lockedTitle: 'The Vault is locked',
-            lockedLead: 'Its passphrase is asked after each start. Until it is unlocked, Mail and Calendar wait.',
+            lockedLead: 'Its passphrase is asked after each start. Until it is unlocked, Mail, Calendar and Contacts wait.',
             passphrase: 'Passphrase',
             unlock: 'Unlock',
             lockedOut: 'Too many wrong passphrases: try again after {when}.',
@@ -392,9 +394,10 @@ export default {
             deleted: 'Deleted',
             restore: 'Restore',
             delete: 'Delete',
-            deleteConfirm: 'Delete {name}? Mail and Calendar stop using it. It can be restored.',
+            deleteConfirm: 'Delete {name}? Mail, Calendar and Contacts stop using it. It can be restored.',
             usesMail: 'Mail',
             usesCalendar: 'Calendar',
+            usesContacts: 'Contacts',
             usedFor: 'For {uses}',
             usedForNothing: 'For nothing yet',
             signInPassword: 'Signs in with a password',
@@ -422,6 +425,7 @@ export default {
             imap: 'IMAP (reading mail)',
             smtp: 'SMTP (sending mail)',
             caldav: 'CalDAV address (calendars)',
+            carddav: 'CardDAV address (contacts)',
             host: 'Host',
             port: 'Port',
             securityLabel: 'Security',
@@ -1936,6 +1940,7 @@ export default {
         web,
         browser,
         mail,
-        calendar
+        calendar,
+        contacts
     }
 } as const;

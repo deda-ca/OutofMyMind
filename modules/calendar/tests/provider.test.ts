@@ -383,7 +383,7 @@ describe('the Vault’s accounts', () => {
         fromName: null,
         user: null,
         provider: 'other',
-        servers: { imap: null, smtp: null, caldav },
+        servers: { imap: null, smtp: null, caldav, carddav: null },
         uses: ['calendar'],
         signIn: 'password',
         needsReconnect: false

@@ -16,10 +16,11 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
     revoke: 'https://oauth2.googleapis.com/revoke'
 };
 
-/** Google's scope for each of Jarvis's: full Gmail (IMAP and SMTP need it), and Google Calendar (CalDAV). */
+/** Google's scope for each of Jarvis's: full Gmail (IMAP and SMTP need it), Google Calendar (CalDAV) and Google Contacts (CardDAV). */
 export const GOOGLE_SCOPES: Record<VaultUse, string> = {
     mail: 'https://mail.google.com/',
-    calendar: 'https://www.googleapis.com/auth/calendar'
+    calendar: 'https://www.googleapis.com/auth/calendar',
+    contacts: 'https://www.googleapis.com/auth/carddav'
 };
 
 /** Asked with every sign-in: the address, from the ID token. */

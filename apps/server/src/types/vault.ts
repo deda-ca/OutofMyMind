@@ -7,7 +7,7 @@ import { IsoDate } from './common.ts';
 // encrypted with the vault key, which is kept wrapped (and, with a passphrase, wrapped twice).
 
 /** What an account may be used for. As `VaultUse` in @jarvis/module; also a Google sign-in's scopes. */
-export const VaultUseSchema = z.enum(['mail', 'calendar']);
+export const VaultUseSchema = z.enum(['mail', 'calendar', 'contacts']);
 export type VaultUse = z.infer<typeof VaultUseSchema>;
 
 /** Who an account is with, as found. */
@@ -44,8 +44,8 @@ export const MailServerSchema = z
     .refine((server) => server.security !== 'none' || isLoopback(server.host), 'security "none" is only for a server on this machine (localhost)');
 export type MailServer = z.infer<typeof MailServerSchema>;
 
-/** The CalDAV address: https, or http on this machine only. */
-const CaldavUrl = z
+/** A CalDAV or CardDAV address: https, or http on this machine only. */
+const DavUrl = z
     .url()
     .max(500)
     .refine((value) => {
@@ -53,7 +53,8 @@ const CaldavUrl = z
         return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopback(url.hostname));
     }, 'Expected an https:// address (http only for a server on this machine)');
 
-export const VaultServersSchema = z.object({ imap: MailServerSchema.nullable(), smtp: MailServerSchema.nullable(), caldav: CaldavUrl.nullable() }).strict();
+/** An account's servers. `carddav` came with Contacts: an account kept before it has none. */
+export const VaultServersSchema = z.object({ imap: MailServerSchema.nullable(), smtp: MailServerSchema.nullable(), caldav: DavUrl.nullable(), carddav: DavUrl.nullable().default(null) }).strict();
 export type VaultServers = z.infer<typeof VaultServersSchema>;
 
 /** Why a Google sign-in needs doing again: Google refused its refresh token (`invalid_grant`). */
@@ -143,7 +144,7 @@ export const VaultAccountInputSchema = z
         user: z.string().trim().max(320).nullable().default(null),
         provider: VaultProviderSchema.default('other'),
         servers: VaultServersSchema,
-        uses: z.array(VaultUseSchema).min(1).max(2),
+        uses: z.array(VaultUseSchema).min(1).max(3),
         password: z.string().min(1).max(1000).optional(),
         force: z.boolean().default(false)
     })
@@ -159,7 +160,7 @@ export const VaultImportSchema = z.object({ emails: z.array(z.email().max(320)).
 export type VaultImport = z.infer<typeof VaultImportSchema>;
 
 /** `POST /system/vault/account/google`: starts Sign in with Google, for an account being added (`uses`) or one already there. */
-export const VaultGoogleStartSchema = z.object({ account: VaultIdSchema.optional(), uses: z.array(VaultUseSchema).min(1).max(2) }).strict();
+export const VaultGoogleStartSchema = z.object({ account: VaultIdSchema.optional(), uses: z.array(VaultUseSchema).min(1).max(3) }).strict();
 export type VaultGoogleStart = z.infer<typeof VaultGoogleStartSchema>;
 
 /** A sign-in's id, in the route's path. */
@@ -296,7 +297,7 @@ export interface VaultDiscovery {
     /** The domain's mail is Google's or Microsoft's (Workspace, Microsoft 365), found from its MX records. */
     hostedBy: 'google' | 'microsoft' | null;
     servers: VaultServers;
-    /** What was found: mail, calendar. */
+    /** What was found: mail, calendar, contacts. */
     uses: VaultUse[];
     /** The sign-in name the servers want, when it isn't the address. */
     user: string | null;

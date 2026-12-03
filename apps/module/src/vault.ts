@@ -4,11 +4,11 @@ import { ToolFailure } from './tool.ts';
 // their secrets, and a secret only for one of the account's own servers. The host holds the secrets and checks the server
 // each time, so a module can't send a password anywhere else. A module keeps no secret of its own.
 
-/** What an account may be used for: Mail (IMAP and SMTP), Calendar (CalDAV). Also the scopes of a Google sign-in. */
-export type VaultUse = 'mail' | 'calendar';
+/** What an account may be used for: Mail (IMAP and SMTP), Calendar (CalDAV), Contacts (CardDAV). Also the scopes of a Google sign-in. */
+export type VaultUse = 'mail' | 'calendar' | 'contacts';
 
 /** Every use there is, in order. */
-export const VAULT_USES: readonly VaultUse[] = ['mail', 'calendar'];
+export const VAULT_USES: readonly VaultUse[] = ['mail', 'calendar', 'contacts'];
 
 /** How a connection is made safe: TLS from the start, STARTTLS after connecting, or none (a server on this machine only). */
 export type ServerSecurity = 'tls' | 'starttls' | 'none';
@@ -26,6 +26,8 @@ export interface VaultServers {
     smtp: MailServer | null;
     /** The CalDAV address (a principal, a calendar home, or a server's root). */
     caldav: string | null;
+    /** The CardDAV address (an address book, an address book home, a principal, or a server's root). */
+    carddav: string | null;
 }
 
 /** Who the account is with, as found: only for what the screen says and which sign-ins it offers. */
@@ -93,7 +95,7 @@ export interface SignInWindow {
 
 /** One check of an account being tried (docs/vault.md, Adding an account): a server signed in to, and what it found. */
 export interface AccountCheck {
-    /** Which server: `imap`, `smtp`, `caldav`. */
+    /** Which server: `imap`, `smtp`, `caldav`, `carddav`. */
     server: string;
     ok: boolean;
     /** Its text, in the module's i18n (`module.mail.tryInbox`), with `params`. */

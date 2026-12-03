@@ -21,6 +21,8 @@ interface Known {
     smtp: MailServer;
     /** The CalDAV address for an address, or none (Outlook has no CalDAV). */
     caldav: ((email: string) => string) | null;
+    /** The CardDAV address for an address, or none (Outlook has no CardDAV). */
+    carddav: ((email: string) => string) | null;
     signIns: VaultDiscovery['signIns'];
     appPasswordUrl: string | null;
 }
@@ -34,6 +36,13 @@ export const googleCaldav = (email: string) => `https://www.google.com/calendar/
 /** Google's newer CalDAV address, for an account signed in with Google (a Bearer token). */
 export const googleOauthCaldav = (email: string) => `https://apidata.googleusercontent.com/caldav/v2/${encodeURIComponent(email)}/user`;
 
+/**
+ * Google's contacts: the default address book of Google's CardDAV API (docs/contacts.md). Google documents it for OAuth
+ * (Sign in with Google, scope `carddav`); whether it takes an app password is to be tried. Contacts finds the other
+ * address books from it (the principal, then its home), and uses it alone when that can't be done.
+ */
+export const googleCarddav = (email: string) => `https://www.googleapis.com/carddav/v1/principals/${encodeURIComponent(email)}/lists/default/`;
+
 export const GMAIL: Pick<Known, 'imap' | 'smtp'> = {
     imap: { host: 'imap.gmail.com', port: 993, security: 'tls' },
     smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' }
@@ -45,6 +54,7 @@ export const KNOWN: readonly Known[] = [
         domains: ['gmail.com', 'googlemail.com'],
         ...GMAIL,
         caldav: googleCaldav,
+        carddav: googleCarddav,
         signIns: ['appPassword', 'google'],
         appPasswordUrl: 'https://myaccount.google.com/apppasswords'
     },
@@ -54,6 +64,7 @@ export const KNOWN: readonly Known[] = [
         imap: { host: 'imap.mail.me.com', port: 993, security: 'tls' },
         smtp: { host: 'smtp.mail.me.com', port: 587, security: 'starttls' },
         caldav: () => 'https://caldav.icloud.com/',
+        carddav: () => 'https://contacts.icloud.com/',
         signIns: ['appPassword'],
         appPasswordUrl: 'https://account.apple.com/account/manage'
     },
@@ -63,6 +74,7 @@ export const KNOWN: readonly Known[] = [
         imap: { host: 'imap.fastmail.com', port: 993, security: 'tls' },
         smtp: { host: 'smtp.fastmail.com', port: 465, security: 'tls' },
         caldav: () => 'https://caldav.fastmail.com/dav/',
+        carddav: () => 'https://carddav.fastmail.com/dav/',
         signIns: ['appPassword'],
         appPasswordUrl: 'https://app.fastmail.com/settings/security/apps'
     },
@@ -73,6 +85,7 @@ export const KNOWN: readonly Known[] = [
         imap: { host: 'outlook.office365.com', port: 993, security: 'tls' },
         smtp: { host: 'smtp.office365.com', port: 587, security: 'starttls' },
         caldav: null,
+        carddav: null,
         signIns: ['password'],
         appPasswordUrl: null
     }
@@ -81,6 +94,16 @@ export const KNOWN: readonly Known[] = [
 /** The provider of Jarvis's list a preset or a domain names, if any. */
 export function knownProvider(provider: VaultProvider): Known | null {
     return KNOWN.find((known) => known.provider === provider) ?? null;
+}
+
+/**
+ * An account's servers with its CardDAV address filled in from Jarvis's list when Contacts is ticked without one and the
+ * provider is on it: an account added before Contacts gets it by ticking Contacts, nothing typed (docs/contacts.md).
+ */
+export function withKnownCarddav<T extends { email: string; provider: VaultProvider; uses: readonly VaultUse[]; servers: VaultServers }>(input: T): T {
+    if (!input.uses.includes('contacts') || input.servers.carddav) return input;
+    const carddav = knownProvider(input.provider)?.carddav?.(input.email.trim().toLowerCase()) ?? null;
+    return carddav ? { ...input, servers: { ...input.servers, carddav } } : input;
 }
 
 /** What discovery reaches out with (tests give fakes: no network). */
@@ -121,14 +144,16 @@ export async function discover(email: string, options: { ispdb: boolean }, deps:
         if (listed) return withCalendar(address, domain, listed, 'ispdb', null, deps);
     }
     const srv = await srvMail(domain, deps);
-    const caldav = await calendarOf(domain, deps);
+    const caldav = await davOf('caldav', domain, deps);
+    const carddav = await davOf('carddav', domain, deps);
     // Mail not found without Thunderbird's list: the screen asks whether it may be asked.
-    if (srv.imap || srv.smtp || caldav) return result(address, 'dns', 'other', null, { imap: srv.imap, smtp: srv.smtp, caldav }, null, ['password'], null, !options.ispdb && !(srv.imap && srv.smtp));
-    return result(address, 'none', 'other', null, { imap: null, smtp: null, caldav: null }, null, ['password'], null, !options.ispdb);
+    if (srv.imap || srv.smtp || caldav || carddav)
+        return result(address, 'dns', 'other', null, { imap: srv.imap, smtp: srv.smtp, caldav, carddav }, null, ['password'], null, !options.ispdb && !(srv.imap && srv.smtp));
+    return result(address, 'none', 'other', null, { imap: null, smtp: null, caldav: null, carddav: null }, null, ['password'], null, !options.ispdb);
 }
 
 function fromKnown(email: string, known: Known, source: VaultDiscovery['source'], hostedBy: VaultDiscovery['hostedBy']): VaultDiscovery {
-    const servers = { imap: { ...known.imap }, smtp: { ...known.smtp }, caldav: known.caldav?.(email) ?? null };
+    const servers = { imap: { ...known.imap }, smtp: { ...known.smtp }, caldav: known.caldav?.(email) ?? null, carddav: known.carddav?.(email) ?? null };
     return result(email, source, known.provider, hostedBy, servers, null, [...known.signIns], known.appPasswordUrl, false);
 }
 
@@ -146,10 +171,11 @@ function result(
     const uses: VaultUse[] = [];
     if (servers.imap && servers.smtp) uses.push('mail');
     if (servers.caldav) uses.push('calendar');
+    if (servers.carddav) uses.push('contacts');
     return { email, source, provider, hostedBy, servers, uses, user, signIns, appPasswordUrl, askIspdb };
 }
 
-/** Mail found from a settings file; the calendar from DNS, as such files say nothing of it. */
+/** Mail found from a settings file; the calendar and the contacts from DNS, as such files say nothing of them. */
 async function withCalendar(
     email: string,
     domain: string,
@@ -158,8 +184,9 @@ async function withCalendar(
     hostedBy: VaultDiscovery['hostedBy'],
     deps: DiscoverDeps
 ): Promise<VaultDiscovery> {
-    const caldav = await calendarOf(domain, deps);
-    return result(email, source, 'other', hostedBy, { imap: config.imap, smtp: config.smtp, caldav }, config.user, ['password'], null, false);
+    const caldav = await davOf('caldav', domain, deps);
+    const carddav = await davOf('carddav', domain, deps);
+    return result(email, source, 'other', hostedBy, { imap: config.imap, smtp: config.smtp, caldav, carddav }, config.user, ['password'], null, false);
 }
 
 /** Google or Microsoft, when the domain's mail goes to them. */
@@ -225,23 +252,27 @@ async function srvMail(domain: string, deps: DiscoverDeps): Promise<{ imap: Mail
     return { imap, smtp };
 }
 
-/** The calendar's address: the CalDAV SRV record (with its TXT path, RFC 6764), else the domain's /.well-known/caldav when it answers. */
-async function calendarOf(domain: string, deps: DiscoverDeps): Promise<string | null> {
-    const records = (await quiet(deps.resolveSrv(`_caldavs._tcp.${domain}`), [])).filter((record) => record.name && record.name !== '.' && record.port > 0);
+/**
+ * The calendar's or the contacts' address: the CalDAV or CardDAV SRV record (with its TXT path, RFC 6764), else the
+ * domain's /.well-known/caldav or /.well-known/carddav when it answers.
+ */
+export async function davOf(kind: 'caldav' | 'carddav', domain: string, deps: DiscoverDeps): Promise<string | null> {
+    const name = `_${kind}s._tcp.${domain}`;
+    const records = (await quiet(deps.resolveSrv(name), [])).filter((record) => record.name && record.name !== '.' && record.port > 0);
     records.sort((a, b) => a.priority - b.priority || b.weight - a.weight);
     const record = records[0];
     if (record) {
-        const txt = (await quiet(deps.resolveTxt(`_caldavs._tcp.${domain}`), [])).map((parts) => parts.join(''));
-        const path = txt.map((line) => /^path=(.+)$/.exec(line)?.[1]).find(Boolean) ?? '/.well-known/caldav';
+        const txt = (await quiet(deps.resolveTxt(name), [])).map((parts) => parts.join(''));
+        const path = txt.map((line) => /^path=(.+)$/.exec(line)?.[1]).find(Boolean) ?? `/.well-known/${kind}`;
         const host = record.name.toLowerCase().replace(/\.$/, '');
         return `https://${host}${record.port === 443 ? '' : `:${record.port}`}${path.startsWith('/') ? path : `/${path}`}`;
     }
-    const wellKnown = `https://${domain}/.well-known/caldav`;
+    const wellKnown = `https://${domain}/.well-known/${kind}`;
     const answer = await quiet(
         deps.fetch(wellKnown, { method: 'PROPFIND', headers: { Depth: '0' }, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) }).then((response) => response.status),
         0
     );
-    // A redirect, a sign-in asked for, or a multistatus: a CalDAV server is there.
+    // A redirect, a sign-in asked for, or a multistatus: a CalDAV (or CardDAV) server is there.
     return [207, 301, 302, 303, 307, 308, 401].includes(answer) ? wellKnown : null;
 }
 

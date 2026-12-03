@@ -7,7 +7,7 @@ import { SecretBox } from '../secrets/secrets.ts';
 import type { LegacyAccount, VaultAccountRecord, VaultAccountView, VaultHistory, VaultKeyRecord, VaultProvider, VaultServers, VaultSignIn, VaultUse } from '../types/index.ts';
 import type { Logger } from '../utility/index.ts';
 import { Google, GoogleError, GOOGLE_ENDPOINTS, type GoogleClient, type GoogleEndpoints, type GoogleGrant } from '../accounts/google.ts';
-import { GMAIL, domainOf, googleOauthCaldav } from './discover.ts';
+import { GMAIL, domainOf, googleCarddav, googleOauthCaldav } from './discover.ts';
 import { FieldBox, SCRYPT_PARAMS, WrongPassphrase, newVaultKey, unwrapVaultKey, wrapVaultKey, type ScryptParams } from './keys.ts';
 
 export * from './discover.ts';
@@ -389,8 +389,7 @@ export class Vault {
         const signIn = account.signIn;
         if (signIn.type !== 'google') throw new VaultFailure('notFound', `${account.name} signs in with a password, not with Google.`);
         if (signIn.error) throw new VaultFailure('reconnect', `Google no longer accepts Jarvis's access to ${account.email}: sign in with Google again on System → Vault.`);
-        if (!signIn.scopes.includes(scope))
-            throw new VaultFailure('scope', `${account.email} isn't allowed ${scope}: sign in with Google again on System → Vault, with ${scope === 'mail' ? 'Mail' : 'Calendar'} ticked.`);
+        if (!signIn.scopes.includes(scope)) throw new VaultFailure('scope', `${account.email} isn't allowed ${scope}: sign in with Google again on System → Vault, with ${USE_NAMES[scope]} ticked.`);
         const held = this.tokens.get(id);
         const token = !options.fresh && held && held.expiresAt - EARLY_MS > Date.now() ? held : await this.refresh(account);
         await this.used(account);
@@ -708,15 +707,19 @@ export class VaultError extends Error {
     }
 }
 
-/** Google's servers for an account signed in with Google: Gmail's, and the CalDAV address that takes a token. */
+/** A use as the screens name it, for the Vault's messages. */
+const USE_NAMES: Record<VaultUse, string> = { mail: 'Mail', calendar: 'Calendar', contacts: 'Contacts' };
+
+/** Google's servers for an account signed in with Google: Gmail's, and the CalDAV and CardDAV addresses that take a token. */
 export function googleServers(email: string): VaultServers {
-    return { imap: { ...GMAIL.imap }, smtp: { ...GMAIL.smtp }, caldav: googleOauthCaldav(email) };
+    return { imap: { ...GMAIL.imap }, smtp: { ...GMAIL.smtp }, caldav: googleOauthCaldav(email), carddav: googleCarddav(email) };
 }
 
 /** The hosts an account's password may go to: its servers'. */
 export function serverHosts(servers: VaultServers): string[] {
     const hosts = [servers.imap?.host, servers.smtp?.host];
     if (servers.caldav) hosts.push(new URL(servers.caldav).hostname);
+    if (servers.carddav) hosts.push(new URL(servers.carddav).hostname);
     return hosts.filter((host): host is string => Boolean(host)).map((host) => host.toLowerCase());
 }
 
@@ -732,7 +735,8 @@ function publicFields(fields: Omit<AccountFields, 'signIn'> | VaultAccountRecord
         fromName: fields.fromName,
         user: fields.user,
         provider: fields.provider,
-        servers: structuredClone(fields.servers),
+        // An earlier version, kept before Contacts, has no CardDAV address.
+        servers: { ...structuredClone(fields.servers), carddav: fields.servers.carddav ?? null },
         uses: [...new Set(fields.uses)]
     };
 }

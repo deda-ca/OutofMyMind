@@ -180,9 +180,10 @@ defineExpose({ load });
                 <legend class="text-md fw-semibold">{{ t('system.vault.uses') }}</legend>
                 <label class="d-flex align-items-center gap-2"><input v-model="form.mail" type="checkbox" class="check" />{{ t('system.vault.usesMail') }}</label>
                 <label class="d-flex align-items-center gap-2"><input v-model="form.calendar" type="checkbox" class="check" />{{ t('system.vault.usesCalendar') }}</label>
+                <label class="d-flex align-items-center gap-2"><input v-model="form.contacts" type="checkbox" class="check" />{{ t('system.vault.usesContacts') }}</label>
             </fieldset>
 
-            <fieldset v-if="form.mail || form.calendar" class="d-grid gap-2">
+            <fieldset v-if="form.mail || form.calendar || form.contacts" class="d-grid gap-2">
                 <legend class="text-md fw-semibold">{{ t('system.vault.servers') }}</legend>
                 <template v-if="form.mail">
                     <div v-for="kind in ['imap', 'smtp'] as const" :key="kind" class="d-grid gap-1">
@@ -201,6 +202,10 @@ defineExpose({ load });
                 <div v-if="form.calendar" class="d-grid gap-1">
                     <label for="vault-caldav" class="text-sm">{{ t('system.vault.caldav') }}</label>
                     <input id="vault-caldav" v-model="form.caldav" type="url" class="form-control" placeholder="https://" />
+                </div>
+                <div v-if="form.contacts" class="d-grid gap-1">
+                    <label for="vault-carddav" class="text-sm">{{ t('system.vault.carddav') }}</label>
+                    <input id="vault-carddav" v-model="form.carddav" type="url" class="form-control" placeholder="https://" />
                 </div>
             </fieldset>
 

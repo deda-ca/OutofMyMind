@@ -292,7 +292,7 @@ describe('vault', () => {
         fromName: null,
         user: null,
         provider: 'gmail' as const,
-        servers: { imap: { host: 'imap.gmail.com', port: 993, security: 'tls' as const }, smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' as const }, caldav: null },
+        servers: { imap: { host: 'imap.gmail.com', port: 993, security: 'tls' as const }, smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' as const }, caldav: null, carddav: null },
         uses: ['mail' as const],
         signIn: { type: 'password' as const, password: 'v1.a.b.c' },
         createdAt: new Date('2026-12-03T10:00:00Z'),

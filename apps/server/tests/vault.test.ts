@@ -93,7 +93,7 @@ const mail = (password = 'app-password-1', email = 'ada@example.com'): AccountFi
     fromName: 'Ada Lovelace',
     user: null,
     provider: 'other',
-    servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: { host: 'smtp.example.com', port: 465, security: 'tls' }, caldav: 'https://dav.example.com/ada/' },
+    servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: { host: 'smtp.example.com', port: 465, security: 'tls' }, caldav: 'https://dav.example.com/ada/', carddav: null },
     uses: ['mail', 'calendar'],
     signIn: { type: 'password', password }
 });

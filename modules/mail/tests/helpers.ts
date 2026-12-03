@@ -60,7 +60,7 @@ export function vaultAccount(id: string, email: string, imapPort: number, smtpPo
         fromName: null,
         user: null,
         provider: 'other',
-        servers: { imap: { host: '127.0.0.1', port: imapPort, security: 'none' }, smtp: { host: '127.0.0.1', port: smtpPort, security: 'none' }, caldav: null },
+        servers: { imap: { host: '127.0.0.1', port: imapPort, security: 'none' }, smtp: { host: '127.0.0.1', port: smtpPort, security: 'none' }, caldav: null, carddav: null },
         uses: ['mail'],
         signIn: 'password',
         needsReconnect: false,

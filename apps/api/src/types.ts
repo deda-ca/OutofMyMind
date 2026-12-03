@@ -746,8 +746,8 @@ export interface ToolProviderView {
     tools: ToolView[];
 }
 
-/** What a Vault account may be used for (docs/vault.md): Mail (IMAP and SMTP), Calendar (CalDAV). */
-export type VaultUse = 'mail' | 'calendar';
+/** What a Vault account may be used for (docs/vault.md): Mail (IMAP and SMTP), Calendar (CalDAV), Contacts (CardDAV). */
+export type VaultUse = 'mail' | 'calendar' | 'contacts';
 
 /** Who an account is with, as found. */
 export type VaultProvider = 'gmail' | 'icloud' | 'fastmail' | 'outlook' | 'other';
@@ -764,6 +764,7 @@ export interface VaultServers {
     imap: MailServer | null;
     smtp: MailServer | null;
     caldav: string | null;
+    carddav: string | null;
 }
 
 /** A module, as the Vault's screen names it. */

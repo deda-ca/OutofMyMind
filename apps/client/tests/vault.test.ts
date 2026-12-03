@@ -9,7 +9,7 @@ const account: VaultAccountView = {
     fromName: null,
     user: null,
     provider: 'other',
-    servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: { host: 'smtp.example.com', port: 465, security: 'tls' }, caldav: null },
+    servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: { host: 'smtp.example.com', port: 465, security: 'tls' }, caldav: null, carddav: null },
     uses: ['mail'],
     signIn: 'password',
     needsReconnect: false,
@@ -52,7 +52,7 @@ describe('System → Vault', () => {
             source: 'autoconfig',
             provider: 'other',
             hostedBy: null,
-            servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: null, caldav: 'https://dav.example.com/' },
+            servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: null, caldav: 'https://dav.example.com/', carddav: null },
             uses: ['mail', 'calendar'],
             user: 'ada@example.com',
             signIns: ['password'],
@@ -67,9 +67,14 @@ describe('System → Vault', () => {
             fromName: null,
             user: null,
             provider: 'other',
-            servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: null, caldav: 'https://dav.example.com/' },
+            servers: { imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: null, caldav: 'https://dav.example.com/', carddav: null },
             uses: ['mail', 'calendar'],
             password: 'secret'
+        });
+        // Contacts ticked: its CardDAV address is sent with it.
+        expect(inputOf({ ...form, contacts: true, carddav: ' https://dav.example.com/card/ ' })).toMatchObject({
+            servers: { carddav: 'https://dav.example.com/card/' },
+            uses: ['mail', 'calendar', 'contacts']
         });
         // A saved account: its password not sent unless one is typed; a use unticked drops its servers.
         const saved = inputOf({ ...formFromAccount(account), calendar: true, caldav: '' });

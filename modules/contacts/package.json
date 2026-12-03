@@ -1,0 +1,28 @@
+{
+    "name": "@jarvis/module-contacts",
+    "version": "2.0.0",
+    "description": "📇 Contacts: your address books over CardDAV (Google, iCloud, Fastmail, any server), from the Vault's accounts: finding, reading, adding, changing and deleting contacts (docs/contacts.md)",
+    "main": "index.ts",
+    "exports": {
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "tsc -p tsconfig.json"
+    },
+    "dependencies": {
+        "@jarvis/module": "*",
+        "tsdav": "2.5.2",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+        "vitest": "*"
+    }
+}

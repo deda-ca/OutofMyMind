@@ -1,6 +1,7 @@
 import type { ModuleDefinition } from '@jarvis/module';
 import browser from '@jarvis/module-browser';
 import calendar from '@jarvis/module-calendar';
+import contacts from '@jarvis/module-contacts';
 import mail from '@jarvis/module-mail';
 import weather from '@jarvis/module-weather';
 import web from '@jarvis/module-web';
@@ -13,7 +14,8 @@ export const MODULES: readonly ModuleDefinition[] = [
     browser as unknown as ModuleDefinition,
     weather as unknown as ModuleDefinition,
     mail as unknown as ModuleDefinition,
-    calendar as unknown as ModuleDefinition
+    calendar as unknown as ModuleDefinition,
+    contacts as unknown as ModuleDefinition
 ];
 
 /** The modules' ids: their config sections, and provider ids no plugin can take. */

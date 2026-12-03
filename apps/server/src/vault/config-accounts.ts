@@ -139,7 +139,8 @@ function plan(email: string, group: ConfigAccount[]): ImportPlan {
     const servers: VaultServers = {
         imap: mailEntry ? server(mailEntry.imap, preset?.imap) : null,
         smtp: mailEntry ? server(mailEntry.smtp, preset?.smtp) : null,
-        caldav: calendarEntry ? (calendarEntry.url ?? (calendarEntry.preset ? (CALENDAR_PRESETS[calendarEntry.preset]?.(calendarEntry.user ?? email) ?? null) : null)) : null
+        caldav: calendarEntry ? (calendarEntry.url ?? (calendarEntry.preset ? (CALENDAR_PRESETS[calendarEntry.preset]?.(calendarEntry.user ?? email) ?? null) : null)) : null,
+        carddav: null
     };
     const password = mail?.password ?? calendar?.password ?? null;
     const user = mailEntry?.user ?? (calendarEntry?.user && calendarEntry.user.toLowerCase() !== email ? calendarEntry.user : null);

@@ -22,7 +22,7 @@ import type {
 } from '../types/index.ts';
 import { PASSPHRASE_MIN } from '../types/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { DISCOVER_DEPS, Vault, VaultError, discover, toModuleAccount, type AccountFields, type DiscoverDeps } from '../vault/index.ts';
+import { DISCOVER_DEPS, Vault, VaultError, discover, toModuleAccount, withKnownCarddav, type AccountFields, type DiscoverDeps } from '../vault/index.ts';
 import { configAccounts, importPlans, supersedingAccount } from '../vault/config-accounts.ts';
 
 /** How long trying an account may take, all its servers together. */
@@ -149,8 +149,9 @@ export class VaultModel {
     }
 
     /** Signs in to each server of the account as typed (the modules do, for their use), changing nothing. */
-    public async try(input: VaultTry): Promise<VaultTryResult> {
+    public async try(given: VaultTry): Promise<VaultTryResult> {
         this.unlocked();
+        const input = withKnownCarddav(given);
         this.checkServers(input);
         let password = input.password ?? null;
         let signIn: VaultAccount['signIn'] = 'password';
@@ -177,8 +178,9 @@ export class VaultModel {
     }
 
     /** Adds an account: tried first, unless `force`. `id` null: the try failed, and nothing was saved. */
-    public async add(input: VaultAccountInput): Promise<VaultSaved> {
+    public async add(given: VaultAccountInput): Promise<VaultSaved> {
         this.unlocked();
+        const input = withKnownCarddav(given);
         if (!input.password) throw new AppError(StatusCode.BadRequest, 'api.vault.passwordMissing');
         const tried = input.force ? null : await this.try(input);
         if (tried && !tried.ok) return { id: null, tried };
@@ -187,8 +189,9 @@ export class VaultModel {
     }
 
     /** Changes an account: tried first (with its new password, else its own), unless `force`. */
-    public async change(id: string, input: VaultAccountInput): Promise<VaultSaved> {
+    public async change(id: string, given: VaultAccountInput): Promise<VaultSaved> {
         this.unlocked();
+        const input = withKnownCarddav(given);
         const saved = await this.vault.fields(id).catch((error: unknown) => this.rethrow(error));
         if (!saved) throw new AppError(StatusCode.NotFound, 'api.vault.notFound');
         const tried = input.force ? null : await this.try({ ...input, id });
@@ -377,10 +380,11 @@ export class VaultModel {
         return configAccounts({ mail: modules.section('mail'), calendar: modules.section('calendar') });
     }
 
-    /** Mail needs its IMAP and SMTP servers, Calendar its CalDAV address. */
+    /** Mail needs its IMAP and SMTP servers, Calendar its CalDAV address, Contacts its CardDAV address. */
     private checkServers(input: Pick<VaultAccountInput, 'uses' | 'servers'>): void {
         if (input.uses.includes('mail') && (!input.servers.imap || !input.servers.smtp)) throw new AppError(StatusCode.BadRequest, 'api.vault.noMailServers');
         if (input.uses.includes('calendar') && !input.servers.caldav) throw new AppError(StatusCode.BadRequest, 'api.vault.noCalendarServer');
+        if (input.uses.includes('contacts') && !input.servers.carddav) throw new AppError(StatusCode.BadRequest, 'api.vault.noContactsServer');
     }
 
     private unlocked(): void {

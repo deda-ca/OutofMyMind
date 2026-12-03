@@ -20,6 +20,7 @@
         "@jarvis/module": "*",
         "@jarvis/module-browser": "*",
         "@jarvis/module-calendar": "*",
+        "@jarvis/module-contacts": "*",
         "@jarvis/module-mail": "*",
         "@jarvis/module-weather": "*",
         "@jarvis/module-web": "*",

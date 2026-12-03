@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { VaultAccount } from '@jarvis/module';
 import { configAccounts, importPlans, supersedingAccount } from '../src/vault/config-accounts.ts';
-import { discover, parseAutoconfig, type DiscoverDeps } from '../src/vault/index.ts';
+import { discover, parseAutoconfig, withKnownCarddav, type DiscoverDeps } from '../src/vault/index.ts';
 
 // Finding an account's servers (docs/vault.md, Adding an account) against fake DNS and a fake web: no network. And the
 // accounts written in the config file: what Import brings in, and which entries the Vault takes over.
@@ -55,13 +55,45 @@ describe('discover', () => {
             email: 'ada@gmail.com',
             source: 'list',
             provider: 'gmail',
-            uses: ['mail', 'calendar'],
+            uses: ['mail', 'calendar', 'contacts'],
             signIns: ['appPassword', 'google'],
             appPasswordUrl: 'https://myaccount.google.com/apppasswords',
             askIspdb: false
         });
         expect(found.servers.caldav).toBe('https://www.google.com/calendar/dav/ada%40gmail.com/user/');
+        // Google's CardDAV: the default address book (docs/contacts.md, Google).
+        expect(found.servers.carddav).toBe('https://www.googleapis.com/carddav/v1/principals/ada%40gmail.com/lists/default/');
         expect(asked).toEqual([]);
+    });
+
+    it('gives the CardDAV address of iCloud and Fastmail, and none for Outlook', async () => {
+        const { deps } = fakes({});
+        expect((await discover('ada@icloud.com', { ispdb: false }, deps)).servers.carddav).toBe('https://contacts.icloud.com/');
+        expect((await discover('ada@fastmail.com', { ispdb: false }, deps)).servers.carddav).toBe('https://carddav.fastmail.com/dav/');
+        const outlook = await discover('ada@outlook.com', { ispdb: false }, deps);
+        expect(outlook.servers.carddav).toBeNull();
+        expect(outlook.uses).not.toContain('contacts');
+    });
+
+    it('fills in a known provider’s CardDAV address when Contacts is ticked without one, and only then', () => {
+        const servers = { imap: null, smtp: null, caldav: null, carddav: null };
+        expect(withKnownCarddav({ email: 'Ada@gmail.com', provider: 'gmail' as const, uses: ['contacts' as const], servers }).servers.carddav).toBe(
+            'https://www.googleapis.com/carddav/v1/principals/ada%40gmail.com/lists/default/'
+        );
+        expect(withKnownCarddav({ email: 'ada@gmail.com', provider: 'gmail' as const, uses: ['mail' as const], servers }).servers.carddav).toBeNull();
+        expect(withKnownCarddav({ email: 'ada@x.org', provider: 'other' as const, uses: ['contacts' as const], servers }).servers.carddav).toBeNull();
+        const typed = { ...servers, carddav: 'https://dav.example.org/' };
+        expect(withKnownCarddav({ email: 'ada@gmail.com', provider: 'gmail' as const, uses: ['contacts' as const], servers: typed }).servers.carddav).toBe('https://dav.example.org/');
+    });
+
+    it('finds the contacts from the CardDAV SRV record and its path, or the domain’s /.well-known/carddav', async () => {
+        const { deps } = fakes(
+            { 'https://autoconfig.example.org/mail/config-v1.1.xml': { status: 200, body: AUTOCONFIG } },
+            { srv: { '_carddavs._tcp.example.org': { name: 'dav.example.org.', port: 443 } }, txt: { '_carddavs._tcp.example.org': 'path=/carddav/' } }
+        );
+        expect(await discover('ada@example.org', { ispdb: false }, deps)).toMatchObject({ uses: ['mail', 'contacts'], servers: { caldav: null, carddav: 'https://dav.example.org/carddav/' } });
+        const { deps: wellKnown } = fakes({ 'https://example.org/.well-known/carddav': { status: 301 } });
+        expect(await discover('ada@example.org', { ispdb: false }, wellKnown)).toMatchObject({ source: 'dns', uses: ['contacts'], servers: { carddav: 'https://example.org/.well-known/carddav' } });
     });
 
     it('reads the domain’s autoconfig, passing over servers without TLS, and finds the calendar from DNS', async () => {
@@ -138,7 +170,7 @@ const vaultAccount = (id: string, email: string, uses: VaultAccount['uses']): Va
     fromName: null,
     user: null,
     provider: 'gmail',
-    servers: { imap: null, smtp: null, caldav: null },
+    servers: { imap: null, smtp: null, caldav: null, carddav: null },
     uses,
     signIn: 'password',
     needsReconnect: false
