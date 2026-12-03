@@ -58,6 +58,8 @@ export type {
     ScreenEventHandlers,
     ToolCallRecord,
     ToolCallView,
+    ToolApprovalDecision,
+    ToolAsk,
     ToolEffect,
     ToolEffects,
     ToolIssue,

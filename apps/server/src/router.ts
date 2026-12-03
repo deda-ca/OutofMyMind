@@ -34,6 +34,8 @@ import {
     ToolNameSchema,
     ToolProviderUpdateSchema,
     ToolUpdateSchema,
+    ToolApprovalSchema,
+    ToolCallIdParamSchema,
     ConfigSaveSchema,
     ConfigValidateSchema,
     ConversationCreateSchema,
@@ -161,6 +163,7 @@ export class Routes {
         authed.post('/assistant/conversation/:id/message', this.conversation.send);
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
         authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
+        authed.post('/assistant/conversation/:id/tool/:callId/approval', this.conversation.approve);
         authed.post('/assistant/conversation/:id/message/:messageId/speak', this.conversation.speak);
         // The files given in conversations (docs/attachments.md).
         authed.post('/assistant/attachment', this.attachment.add);
@@ -803,6 +806,16 @@ export class Routes {
         stop: (request: Request, response: Response): void => {
             const stopped = this.model.conversation.stopReply(IdParamSchema.parse(request.params.id));
             response.json({ success: true, stopped });
+        },
+
+        /**
+         * POST /assistant/conversation/:id/tool/:callId/approval: `{ allow }`, the owner's answer to a call waiting for it
+         * (docs/tools.md, Asking before acting). The reply's stream goes on. `404` when no such call is waiting.
+         */
+        approve: (request: Request, response: Response): void => {
+            const { allow } = ToolApprovalSchema.parse(request.body);
+            this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow);
+            response.json({ success: true });
         }
     };
 

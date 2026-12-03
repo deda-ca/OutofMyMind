@@ -18,7 +18,7 @@ const skill = (id: number, extra: Partial<Skill> = {}): Skill => ({
 
 const tool = (name: string, extra: Partial<ToolView> = {}): ToolView => {
     const [, short] = name.split('__');
-    return { name, tool: short!, description: '', effect: 'read', external: false, declared: { effect: 'read', external: false }, enabled: true, ...extra };
+    return { name, tool: short!, description: '', effect: 'read', external: false, declared: { effect: 'read', external: false }, enabled: true, ask: null, asksByDefault: false, ...extra };
 };
 
 const view: ToolListView = {

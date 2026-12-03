@@ -1,5 +1,6 @@
 import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
+import { IsoDate } from './common.ts';
 import type { ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
 
 import { MODULE_IDS } from '../modules/registry.ts';
@@ -23,6 +24,11 @@ export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids a plugin can't take: the built-in providers', the modules' (docs/modules.md), and `skill`. */
 export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, ...MODULE_IDS, SKILL_PROVIDER_ID];
+
+/** The longest summary of what a call will do, in characters. */
+export const APPROVAL_SUMMARY_MAX = 300;
+/** How long a call waits for the owner's answer: then it is not done. */
+export const APPROVAL_WAIT_MS = 5 * 60_000;
 
 /** How a tool is named for the model: `<provider>__<tool>`. */
 export const TOOL_NAME_SEPARATOR = '__';
@@ -148,10 +154,16 @@ export const ToolStateSchema = z.object({
     enabled: z.boolean().optional(),
     /** A plugin tool's effect, changed from its hint. */
     effect: ToolEffectSchema.optional(),
-    external: z.boolean().optional()
+    external: z.boolean().optional(),
+    /** Whether its calls ask the owner first (docs/tools.md, Asking before acting): every call, or none. Absent: as the tool says. */
+    ask: z.enum(['always', 'never']).optional()
 });
 
 export type ToolState = z.infer<typeof ToolStateSchema>;
+
+/** A tool's asking, as the owner set it: every call, none, or (absent) as the tool says. */
+export const TOOL_ASK = ['always', 'never'] as const;
+export type ToolAsk = (typeof TOOL_ASK)[number];
 
 /** The effects' switches (docs/tools.md, Effects): off, no tool with that effect is offered. */
 export const ToolEffectsSchema = z.object({ read: z.boolean(), write: z.boolean(), destructive: z.boolean(), external: z.boolean() });
@@ -176,6 +188,10 @@ export interface ToolView extends ToolNature {
     /** What the tool itself says, before a change of yours. */
     declared: ToolNature;
     enabled: boolean;
+    /** Whether its calls ask first, as you set it; null: as the tool says (docs/tools.md, Asking before acting). */
+    ask: ToolAsk | null;
+    /** Whether the tool asks, for some calls at least, when you haven't said. */
+    asksByDefault: boolean;
 }
 
 /** One provider, as the Tools screen sees it. */
@@ -212,7 +228,13 @@ export interface ToolListView {
 }
 
 /** `PUT /assistant/tool/:name`: `null` puts a plugin tool's effect or external back to what it declares. */
-export const ToolUpdateSchema = z.object({ enabled: z.boolean().optional(), effect: ToolEffectSchema.nullable().optional(), external: z.boolean().nullable().optional() });
+export const ToolUpdateSchema = z.object({
+    enabled: z.boolean().optional(),
+    effect: ToolEffectSchema.nullable().optional(),
+    external: z.boolean().nullable().optional(),
+    /** `null`: as the tool says. */
+    ask: z.enum(TOOL_ASK).nullable().optional()
+});
 
 export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
 
@@ -244,12 +266,34 @@ export const ToolCallRecordSchema = z.object({
     durationMs: z.number().nonnegative(),
     /** The provider's name and icon as they were then, to show the call after it is renamed or removed. */
     providerName: z.string().max(200),
-    providerIcon: z.string().max(16)
+    providerIcon: z.string().max(16),
+    /** When it asked the owner first (docs/tools.md, Asking before acting): what it said it would do, and what became of it. */
+    approval: z
+        .object({
+            summary: z.string().max(APPROVAL_SUMMARY_MAX),
+            /** `allowed`, `denied`; `expired`: no answer in time; `unattended`: no one to ask (a scheduled task); `stopped`: the reply was. */
+            decision: z.enum(['allowed', 'denied', 'expired', 'unattended', 'stopped']),
+            at: IsoDate
+        })
+        .optional()
 });
 
 export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
 
-/** A call as the reply's stream sends it: `running` when it starts (no result yet), then `done`. */
-export interface ToolCallView extends ToolCallRecord {
-    status: 'running' | 'done';
+/**
+ * A call as the reply's stream sends it: `waiting` when it asks the owner first (with `approval.summary`, no decision
+ * yet), `running` when it starts (no result yet), then `done`.
+ */
+export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
+    status: 'waiting' | 'running' | 'done';
+    approval?: { summary: string; decision?: ToolApprovalDecision; at?: Date };
 }
+
+export type ToolApprovalDecision = NonNullable<ToolCallRecord['approval']>['decision'];
+
+/** `POST /assistant/conversation/:id/tool/:callId/approval`: the owner's answer to a call that asks. */
+export const ToolApprovalSchema = z.object({ allow: z.boolean() });
+
+/** A call's id in a route: the model's, as the stream sent it. */
+export const ToolCallIdParamSchema = z.string().min(1).max(200);
+export type ToolApproval = z.infer<typeof ToolApprovalSchema>;

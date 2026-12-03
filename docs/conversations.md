@@ -46,7 +46,7 @@ Jarvis has one user and no admin, operator or user split, so nothing is under `/
 | Area      | Screen (client)                                          | API (`/api/v1/…`)                              |
 | --------- | -------------------------------------------------------- | ---------------------------------------------- |
 | Assistant | `/assistant/conversation`, `/assistant/conversation/:id` | `/assistant/conversation…`                     |
-|           | `/assistant/skill` (placeholder)                      | later                                          |
+|           | `/assistant/skill` (placeholder)                         | later                                          |
 | System    | `/system/overview` (today's home page: status and cards) | `/system/info`                                 |
 |           | `/system/log`                                            | `/system/log`, `/system/log/stream`            |
 |           | `/system/config`                                         | `/system/config`, `/system/config/validate`    |
@@ -230,6 +230,7 @@ Sizes are **bytes of text**, not tokens: the engine only counts tokens for the w
 | `DELETE /assistant/conversation/:id`                        |                                    | `{ success: true }`                                                                                                                                                                                            |
 | `POST /assistant/conversation/:id/message`                  | `{ text, speak? }`                 | `201` [stream](#the-stream): the message, then the reply                                                                                                                                                       |
 | `POST /assistant/conversation/:id/reply`                    | `{ speak?, goOn? }`                | `201` [stream](#the-stream): Retry, when the last message is the user's and has no reply, or its reply was stopped (Retry or Go on, [replacing it](#retry-and-go-on)); `409 nothingToRetry` otherwise, as JSON |
+| `POST /assistant/conversation/:id/tool/:callId/approval`    | `{ allow }`                        | `{ success: true }`: answers a call waiting for the owner ([Tools → Asking before acting](tools.md#asking-before-acting)). `404 api.conversation.approvalNotFound` when nothing waits for it.                  |
 | `POST /assistant/conversation/:id/stop`                     |                                    | `{ success: true, stopped }`: stops the reply being written; its stream ends with `done`                                                                                                                       |
 | `POST /assistant/conversation/:id/message/:messageId/speak` |                                    | `201` [stream](#the-stream) of `audio` events, then `done` (`{ message: null }`) or `error`: says a reply again ([Voices](voices.md#saying-a-reply-again)). `404 messageNotFound` when it isn't a reply        |
 

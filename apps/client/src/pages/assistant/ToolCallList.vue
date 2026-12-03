@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { ToolCallRecord, ToolCallView } from '@jarvis/api';
-import { t } from '../../i18n/index.ts';
+import type { ToolApprovalDecision, ToolCallRecord, ToolCallView } from '@jarvis/api';
+import { t, type TranslationKey } from '../../i18n/index.ts';
 import { shortDuration } from './common/conversation-format.ts';
 
 /**
@@ -10,8 +10,21 @@ import { shortDuration } from './common/conversation-format.ts';
  */
 defineProps<{ calls: (ToolCallRecord | ToolCallView)[] }>();
 
+/** Not ended yet: running, or waiting for the owner's answer (docs/tools.md, Asking before acting). */
 function running(call: ToolCallRecord | ToolCallView): boolean {
-    return 'status' in call && call.status === 'running';
+    return 'status' in call && call.status !== 'done';
+}
+
+const DECISION_LABEL: Record<ToolApprovalDecision, TranslationKey> = {
+    allowed: 'assistant.tool.decisionAllowed',
+    denied: 'assistant.tool.decisionDenied',
+    expired: 'assistant.tool.decisionExpired',
+    unattended: 'assistant.tool.decisionUnattended',
+    stopped: 'assistant.tool.decisionStopped'
+};
+
+function waiting(call: ToolCallRecord | ToolCallView): boolean {
+    return 'status' in call && call.status === 'waiting';
 }
 
 /** The arguments, laid out when they are JSON. */
@@ -33,12 +46,20 @@ function prettyArgs(args: string): string {
                     <span v-if="call.providerIcon" aria-hidden="true">{{ call.providerIcon }}</span>
                     <span class="fw-semibold">{{ call.providerName }}</span>
                     <span class="fg-2 font-monospace text-xs">{{ call.tool }}</span>
-                    <span v-if="running(call)" class="spinner-border spinner-sm fg-2" role="status" :aria-label="t('assistant.tool.running')"></span>
+                    <i v-if="waiting(call)" class="fa-solid fa-hourglass-half fg-warning" role="status" :aria-label="t('assistant.tool.waiting')" :title="t('assistant.tool.waiting')"></i>
+                    <span v-else-if="running(call)" class="spinner-border spinner-sm fg-2" role="status" :aria-label="t('assistant.tool.running')"></span>
                     <i v-else-if="call.isError" class="fa-solid fa-circle-xmark fg-danger" :title="t('assistant.tool.failed')" :aria-label="t('assistant.tool.failed')"></i>
                     <i v-else class="fa-solid fa-circle-check fg-success" :title="t('assistant.tool.done')" :aria-label="t('assistant.tool.done')"></i>
+                    <span v-if="call.approval?.decision" class="badge text-xs" :class="call.approval.decision === 'allowed' ? 'theme-success' : 'theme-secondary'">{{
+                        t(DECISION_LABEL[call.approval.decision])
+                    }}</span>
                     <span v-if="!running(call)" class="fg-2 text-xs ms-auto">{{ shortDuration(call.durationMs) }}</span>
                 </summary>
                 <div class="px-2 pb-2 d-grid gap-1">
+                    <template v-if="call.approval">
+                        <div class="text-xs fg-2">{{ t('assistant.tool.asked') }}</div>
+                        <div class="text-xs text-break">{{ call.approval.summary }}</div>
+                    </template>
                     <template v-if="prettyArgs(call.args)">
                         <div class="text-xs fg-2">{{ t('assistant.tool.args') }}</div>
                         <pre class="tool-text font-monospace text-xs mb-0">{{ prettyArgs(call.args) }}</pre>

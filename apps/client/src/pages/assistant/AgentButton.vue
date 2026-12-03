@@ -33,12 +33,19 @@ const title = (): string => props.agent?.description || t('assistant.conversatio
             :title="title()"
             :aria-label="`${t('assistant.conversation.agentLabel')}: ${props.agent?.name ?? ''}`"
         >
-            <span v-if="props.agent?.icon" aria-hidden="true">{{ props.agent.icon }}</span
-            ><span class="text-truncate" :class="{ 'ms-1': props.agent?.icon }">{{ props.agent?.name }}</span
+            <span v-if="props.agent?.icon" aria-hidden="true">{{ props.agent.icon }}</span><span class="text-truncate" :class="{ 'ms-1': props.agent?.icon }">{{ props.agent?.name }}</span
             ><i class="fa-solid fa-caret-up ms-1 text-xs" aria-hidden="true"></i>
         </button>
         <div class="menu agent-menu">
-            <button v-for="item in props.agents" :key="item._id" type="button" class="menu-item" :class="{ active: item._id === props.agent?._id }" :title="item.description || undefined" @click="emit('choose', item._id)">
+            <button
+                v-for="item in props.agents"
+                :key="item._id"
+                type="button"
+                class="menu-item"
+                :class="{ active: item._id === props.agent?._id }"
+                :title="item.description || undefined"
+                @click="emit('choose', item._id)"
+            >
                 <span class="agent-icon" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
             </button>
         </div>

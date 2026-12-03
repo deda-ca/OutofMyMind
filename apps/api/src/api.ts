@@ -390,7 +390,11 @@ export default class ApiClient {
         speak: (id: Id, messageId: Id, handlers: Pick<ReplyHandlers, 'audio'>, signal?: AbortSignal): Promise<ReplyEnd> =>
             this.streamReply(`/assistant/conversation/${id}/message/${messageId}/speak`, undefined, handlers, false, signal),
         /** Stops the reply being written: its stream ends with what was written, saved. `stopped` is false when none was. */
-        stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`)
+        stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`),
+
+        /** The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). `404` when it isn't waiting any more. */
+        approve: (id: Id, callId: string, allow: boolean): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow })
     };
 
     /** The agents a conversation replies as, and the instructions they share (docs/agents.md). */

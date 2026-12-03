@@ -531,7 +531,7 @@ describe('ConversationModel', () => {
         responder.pieces = [{ model: 'fake/model' }, { text: 'Because.' }];
         const retried = await conversations.retry(first._id, recorder().events, signal());
         expect(responder.seen.at(-1)!.messages.map((message) => message.text)).toEqual(['Why?']);
-        expect(responder.options.at(-1)).toEqual({});
+        expect(responder.options.at(-1)).toEqual({ askOwner: expect.any(Function) });
         let messages = (await conversations.get(first._id)).messages;
         expect(messages.map((message) => message.text)).toEqual(['Why?', 'Because.']);
         expect(messages[1]!._id).toBe(retried.message!._id);
@@ -546,7 +546,7 @@ describe('ConversationModel', () => {
         responder.failWith = null;
         responder.pieces = [{ text: 'Whole.' }];
         await conversations.retry(first._id, recorder().events, signal(), { goOn: true });
-        expect(responder.options.at(-1)).toEqual({ earlier: half });
+        expect(responder.options.at(-1)).toEqual({ earlier: half, askOwner: expect.any(Function) });
         messages = (await conversations.get(first._id)).messages;
         expect(messages.map((message) => message.text)).toEqual(['Why?', 'Because.', 'More?', 'Whole.']);
     });

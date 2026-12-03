@@ -17,6 +17,7 @@ import { currentScreen, screenLine } from '../screen.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
 import HandsFreeButton from './HandsFreeButton.vue';
+import ToolApproval from './assistant/ToolApproval.vue';
 import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
 
 /**
@@ -448,11 +449,21 @@ const toolLine = computed(() => {
     return call ? t('ui.bubble.usingTool', { icon: call.providerIcon, provider: call.providerName || call.provider, tool: call.tool }).trim() : '';
 });
 
+/** The calls waiting for the owner's Allow or Deny (docs/tools.md, Asking before acting). One that starts waiting opens the panel, where the buttons are. */
+const waitingCalls = computed(() => (state.sending ? state.streamingTools.filter((item) => item.status === 'waiting') : []));
+watch(
+    () => waitingCalls.value.length,
+    (count, before) => {
+        if (count > (before ?? 0)) panelOpen.value = true;
+    }
+);
+
 /** Beside the bubble while the panel is closed: the reply as it comes, or the tool it is waiting on. */
 const caption = computed(() => {
     if (panelOpen.value) return '';
     if (phase.value === 'idle' && handsFree.hearing.value) return handsFree.hearing.value;
     if (phase.value === 'idle' && forYou.value) return t('ui.bubble.forYou');
+    if (waitingCalls.value.length) return t('assistant.tool.approvalTitle');
     if (toolLine.value) return toolLine.value;
     if (phase.value === 'thinking') return t('ui.bubble.thinking');
     if (phase.value === 'writing') return state.streaming.length > 160 ? `…${state.streaming.slice(-160)}` : state.streaming;
@@ -547,6 +558,7 @@ onUnmounted(() => {
                     <MarkdownText v-else :text="message.text" />
                 </div>
                 <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
+                <ToolApproval v-for="call in waitingCalls" :key="call.id" :call="call" :answered="state.answered.includes(call.id)" @answer="(allow) => store.approve(call, allow)" />
                 <p v-if="toolLine" class="fg-2 mb-0" role="status">{{ toolLine }}</p>
                 <p v-else-if="state.sending && !state.streaming" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
             </div>

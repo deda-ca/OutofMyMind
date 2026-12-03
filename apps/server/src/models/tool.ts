@@ -181,6 +181,8 @@ export class ToolModel {
         else if (change.effect !== undefined) state.effect = change.effect;
         if (change.external === null) delete state.external;
         else if (change.external !== undefined) state.external = change.external;
+        if (change.ask === null) delete state.ask;
+        else if (change.ask !== undefined) state.ask = change.ask;
         await this.db.assistant.toolState.set(state);
         this.logger.info({ tool: name, ...change }, 'Tool changed.');
     }
@@ -252,7 +254,10 @@ export class ToolModel {
                         const everyAgent = memory || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
-                    .map((tool) => ({ provider, tool }))
+                    .map((tool) => {
+                        const ask = states.get(toolName(provider.id, tool.name))?.ask;
+                        return { provider, tool, ...(ask ? { ask } : {}) };
+                    })
             );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
@@ -365,7 +370,9 @@ export class ToolModel {
                     description: tool.description,
                     ...this.nature(provider, tool, state),
                     declared: { effect: tool.effect, external: tool.external },
-                    enabled: state?.enabled ?? provider.source !== 'plugin'
+                    enabled: state?.enabled ?? provider.source !== 'plugin',
+                    ask: state?.ask ?? null,
+                    asksByDefault: tool.ask !== undefined
                 };
             })
         };

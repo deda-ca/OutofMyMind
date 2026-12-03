@@ -9,7 +9,8 @@ import {
     type EngineView,
     type ReplyAudio,
     type ReplyEnd,
-    type ReplyHandlers
+    type ReplyHandlers,
+    type ToolCallView
 } from '@jarvis/api';
 import { createConversationStore, messageKey, modelGroups, speedChoices, speedLabel, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
 import {
@@ -66,6 +67,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
         send: vi.fn(async (id, { text }, handlers) => replied(handlers, message(61, 'user', text), id, ['echo ', text], { message: message(62, 'assistant', `echo ${text}`) })),
         retry: vi.fn(async (id, handlers) => replied(handlers, null, id, ['late reply'], { message: message(71, 'assistant', 'late reply') })),
         stop: vi.fn(async () => ({ success: true as const, stopped: true })),
+        approve: vi.fn(async () => ({ success: true as const })),
         speak: vi.fn(async () => ({ message: null, error: null })),
         ...overrides
     };
@@ -362,6 +364,45 @@ describe('conversation store', () => {
         await sending;
         expect(store.state.stopping).toBe(false);
         expect(store.state.messages.map((m) => m._id)).toEqual([61, 62]);
+    });
+
+    it('answers a call waiting for the owner once, and goes on with the reply', async () => {
+        let finish!: (end: ReplyEnd) => void;
+        const waiting: ToolCallView = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'shop',
+            providerName: 'Shop',
+            providerIcon: '🛒',
+            tool: 'buy',
+            args: '{}',
+            result: '',
+            isError: false,
+            durationMs: 0,
+            status: 'waiting',
+            approval: { summary: 'Buy it' }
+        };
+        const api = fakeApi({
+            send: vi.fn((id: number, { text }: { text: string }, handlers?: ReplyHandlers) => {
+                handlers?.saved?.(message(61, 'user', text), id);
+                handlers?.tool?.(waiting);
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const sending = store.send('Buy it');
+        expect(store.state.streamingTools.map((call) => call.status)).toEqual(['waiting']);
+        await store.approve(waiting, true);
+        // A second press, or the other button, sends nothing more.
+        await store.approve(waiting, false);
+        expect(api.approve).toHaveBeenCalledTimes(1);
+        expect(api.approve).toHaveBeenCalledWith(9, 'c1', true);
+        expect(store.state.answered).toEqual(['c1']);
+        finish({ message: message(62, 'assistant', 'Bought.'), error: null });
+        await sending;
+        expect(store.state.answered).toEqual([]);
     });
 
     it('lists the chat models by engine, and replies with the one chosen', async () => {

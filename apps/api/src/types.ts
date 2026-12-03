@@ -656,12 +656,27 @@ export interface ToolCallRecord {
     /** The provider's name and icon as they were then. */
     providerName: string;
     providerIcon: string;
+    /** When it asked the owner first (docs/tools.md, Asking before acting): what it said it would do, and the answer. */
+    approval?: { summary: string; decision: ToolApprovalDecision; at: string };
 }
 
-/** A tool call as the reply's stream sends it: when it starts (`running`, no result yet), then when it ends. */
-export interface ToolCallView extends ToolCallRecord {
-    status: 'running' | 'done';
+/**
+ * What became of a call that asked: `allowed`, `denied`; `expired`: no answer in time; `unattended`: no one to ask (a
+ * scheduled task); `stopped`: the reply was.
+ */
+export type ToolApprovalDecision = 'allowed' | 'denied' | 'expired' | 'unattended' | 'stopped';
+
+/**
+ * A tool call as the reply's stream sends it: `waiting` when it asks the owner first (`approval.summary`, no decision
+ * yet), `running` when it starts (no result yet), then `done`.
+ */
+export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
+    status: 'waiting' | 'running' | 'done';
+    approval?: { summary: string; decision?: ToolApprovalDecision; at?: string };
 }
+
+/** Whether a tool's calls ask the owner first, as you set it: every call, or none (docs/tools.md, Asking before acting). */
+export type ToolAsk = 'always' | 'never';
 
 /** What a tool does to data (docs/tools.md, Effects). Whether it leaves the machine is `external`, apart. */
 export type ToolEffect = 'read' | 'write' | 'destructive';
@@ -695,6 +710,10 @@ export interface ToolView {
     /** What the tool itself says, before a change of yours. */
     declared: { effect: ToolEffect; external: boolean };
     enabled: boolean;
+    /** Whether its calls ask first, as you set it; null: as the tool says. */
+    ask: ToolAsk | null;
+    /** Whether the tool asks, for some calls at least, when you haven't said. */
+    asksByDefault: boolean;
 }
 
 /** A group of tools: built in, or a plugin (`GET /assistant/tool`). */
@@ -747,6 +766,8 @@ export interface ToolUpdate {
     enabled?: boolean;
     effect?: ToolEffect | null;
     external?: boolean | null;
+    /** `null`: as the tool says. */
+    ask?: ToolAsk | null;
 }
 
 /** `POST /assistant/tool/reload`. */

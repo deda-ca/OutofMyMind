@@ -1,4 +1,4 @@
-import { MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill } from '../types/index.ts';
+import { APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
 import type { Tool, ToolProvider } from './tool.ts';
 
 /** A tool as the model is offered it (OpenAI's chat completions `tools`). */
@@ -22,10 +22,11 @@ export interface ToolRun {
     isError: boolean;
 }
 
-/** A tool offered in a reply, with its provider. */
+/** A tool offered in a reply, with its provider, and whether the owner set it to ask first (docs/tools.md, Asking before acting). */
 export interface OfferedTool {
     provider: ToolProvider;
     tool: Tool;
+    ask?: ToolAsk;
 }
 
 /** `skill__load`'s provider, as the transcript shows its calls. */
@@ -152,8 +153,33 @@ export class Toolset {
         return skill.tools.filter((name) => !this.byName.has(name));
     }
 
-    /** Runs a call of the model's: `name` as it wrote it, `args` its JSON text. */
-    public async run(name: string, args: string, signal: AbortSignal): Promise<ToolRun> {
+    /**
+     * Whether a call asks the owner first (docs/tools.md, Asking before acting), and what it says it will do: the owner's
+     * setting for the tool (`always`, `never`), else the tool's own `ask`. Null: it runs without asking (a call that
+     * can't run, an unknown tool or arguments that aren't JSON, doesn't ask: it fails as it would).
+     */
+    public async approval(name: string, args: string): Promise<string | null> {
+        const found = this.byName.get(name);
+        if (!found || found.ask === 'never') return null;
+        const parsed = parseArgs(args);
+        if (!parsed) return null;
+        let summary: string | null;
+        try {
+            summary = found.ask === 'always' ? '' : ((await found.tool.ask?.(parsed)) ?? null);
+        } catch {
+            // A tool that can't say whether to ask, asks.
+            summary = '';
+        }
+        if (summary === null) return null;
+        const own = summary.trim() || `${found.provider.name}: ${found.tool.name} ${args.trim() || '{}'}`;
+        return own.length > APPROVAL_SUMMARY_MAX ? `${own.slice(0, APPROVAL_SUMMARY_MAX - 1)}…` : own;
+    }
+
+    /**
+     * Runs a call of the model's: `name` as it wrote it, `args` its JSON text. A call that asks first runs only with
+     * `approved` (the loop asked, and the owner allowed it); without, it is refused.
+     */
+    public async run(name: string, args: string, signal: AbortSignal, approved = false): Promise<ToolRun> {
         const provider = this.providerOf(name);
         const { tool } = splitToolName(name);
         const found = this.byName.get(name);
@@ -175,6 +201,8 @@ export class Toolset {
         }
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { provider, tool, result: 'The arguments must be a JSON object. Nothing was done.', isError: true };
         if (!found) return { provider, tool, ...this.loadSkill(parsed as Record<string, unknown>) };
+        if (!approved && (await this.approval(name, args)) !== null)
+            return { provider, tool, result: 'Not done: this needs the owner’s OK first, and it wasn’t asked for. Tell the user what you would do.', isError: true };
         if (found.provider.id === MEMORY_PROVIDER_ID && found.tool.effect !== 'read' && this.tainted)
             return {
                 provider,
@@ -217,6 +245,16 @@ export class Toolset {
         const missing = this.missingFor(skill);
         if (missing.length > 0) parts.push(`You can't use these tools here: ${missing.join(', ')}. If the task needs them, tell {{user}} it can't be done in this conversation.`);
         return this.fill(parts.join('\n\n'));
+    }
+}
+
+/** A call's arguments as an object, or null when they aren't a JSON object. Empty is `{}`. */
+function parseArgs(args: string): Record<string, unknown> | null {
+    try {
+        const parsed: unknown = args.trim() === '' ? {} : JSON.parse(args);
+        return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+        return null;
     }
 }
 

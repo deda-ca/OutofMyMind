@@ -6,6 +6,7 @@ import AttachmentChip from './AttachmentChip.vue';
 import AttachmentImage from './AttachmentImage.vue';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCallList from './ToolCallList.vue';
+import ToolApproval from './ToolApproval.vue';
 import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
@@ -257,6 +258,13 @@ function statsTitle(message: ShownMessage): string {
             <template v-if="state.sending">
                 <ThinkingBlock v-if="state.streamingThinking" :text="state.streamingThinking" :active="state.thinkingNow" />
                 <ToolCallList v-if="state.streamingTools.length" :calls="state.streamingTools" />
+                <ToolApproval
+                    v-for="call in state.streamingTools.filter((item) => item.status === 'waiting')"
+                    :key="`approval-${call.id}`"
+                    :call="call"
+                    :answered="state.answered.includes(call.id)"
+                    @answer="(allow) => store.approve(call, allow)"
+                />
                 <div v-if="state.streaming" class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                     <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />

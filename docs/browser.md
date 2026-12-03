@@ -193,7 +193,7 @@ In order, each step tested before the next:
 4. **By hand, with the local model**: a JavaScript-built page, a search on a site, a form filled in but not sent, a sign-in handed over.
 5. **The Browser panel**: frames, clicks and keys back, what Jarvis did; then from the phone.
 
-Asking before acting ([Tools → Later](tools.md#later)) is built as its own piece, in the tool loop, for every tool and module, before the browser is used for anything that sends or buys. Until then the instructions do what v1's did.
+Asking before acting ([Tools → Asking before acting](tools.md#asking-before-acting)) is built (2026-12-03), in the tool loop, for every tool and module. The browser's acting tools use its `ask` for what sends, buys, posts or deletes.
 
 ## Undo
 
@@ -216,7 +216,7 @@ The file holds live sign-ins in plain text, as the profile's own cookie files do
 - Closed with Jarvis by default; `keepOpen` keeps it open, at the cost of a local port.
 - Backups keep the sign-ins (`sign-ins.json`), not the profile or Chromium.
 - The Web moves onto the module host first; the browser is the first new module.
-- Asking before acting is built, for every tool, before the browser sends or buys.
+- Asking before acting is built, for every tool, before the browser sends or buys (done: [Tools](tools.md#asking-before-acting)).
 
 ## Open questions
 

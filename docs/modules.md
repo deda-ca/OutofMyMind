@@ -96,7 +96,7 @@ A module's provider shows with a **Module** badge. It behaves as a built-in prov
 ## Adding a module
 
 1. `modules/<id>/` with `package.json` (`@jarvis/module-<id>`, its dependencies, `@jarvis/module: "*"`), `tsconfig.json` (as the Web's), `index.ts` (`defineModule`), `src/`, `tests/`.
-2. Its provider extends `ModuleProvider`; its tools use `defineTool` with their effects.
+2. Its provider extends `ModuleProvider`; its tools use `defineTool` with their effects, and `ask` for what the owner allows first ([Tools → Asking before acting](tools.md#asking-before-acting)).
 3. Its text in `i18n/en.ts`, exported as `./i18n`; added under `module` in the client's catalog.
 4. Its log name in `LOG_MODULES`.
 5. The server's dependencies get `@jarvis/module-<id>`; `apps/server/src/modules/registry.ts` lists it.

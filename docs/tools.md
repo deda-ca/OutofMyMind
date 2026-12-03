@@ -236,6 +236,7 @@ round 2  →  "Done: milk is on your shopping list."   (no calls: the reply ends
 - **A tool that throws** is a failed result with the message; the reply goes on.
 - **Results are cut** to 8,000 characters for the model (`TOOL_RESULT_MAX`), with a note saying so.
 - **Leaked markup**: a model whose tool-call format the engine didn't parse writes it as text (`<tool_call>…`, `<function=…`). The text from there on is never shown or spoken (`ToolMarkupFilter` holds back a trailing `<…` until it knows), and the reply ends with a short note.
+- **A call that asks the owner first** waits for their Allow or Deny before it runs ([Asking before acting](#asking-before-acting)).
 - **Stats**: input tokens and speed are the last round's; output tokens are added up across rounds.
 
 ### What is saved
@@ -255,6 +256,8 @@ interface ToolCallRecord {
     durationMs: number;
     providerName: string; // the provider's name and icon as they were then, as a reply keeps its agent's
     providerIcon: string;
+    /** A call that asked the owner first: what it said it would do, and the answer. */
+    approval?: { summary: string; decision: 'allowed' | 'denied' | 'expired' | 'unattended' | 'stopped'; at: string };
 }
 ```
 
@@ -264,12 +267,49 @@ The history sent to the model is built back from `text` and `tools`: for each ro
 
 Two events on the reply's stream ([Conversations](conversations.md)):
 
-| Event  | Data                                                               | When                                          |
-| ------ | ------------------------------------------------------------------ | --------------------------------------------- |
-| `tool` | `{ call }`: the record with `status: 'running'` (no result yet)    | A call starts: shown at once, with a spinner. |
-| `tool` | the same, `status: 'done'`, with `result`, `isError`, `durationMs` | It ended.                                     |
+| Event  | Data                                                                   | When                                              |
+| ------ | ---------------------------------------------------------------------- | ------------------------------------------------- |
+| `tool` | `{ call }`: the record with `status: 'waiting'` and `approval.summary` | A call asks the owner first: Allow and Deny show. |
+| `tool` | `{ call }`: the record with `status: 'running'` (no result yet)        | A call starts: shown at once, with a spinner.     |
+| `tool` | the same, `status: 'done'`, with `result`, `isError`, `durationMs`     | It ended.                                         |
 
 `done`'s message carries `tools` as saved.
+
+## Asking before acting
+
+Some calls wait for the owner's **Allow** or **Deny** before they run: a purchase, a message sent, a post. The reply stops at the call, the transcript (and the bubble, which opens) shows what Jarvis wants to do, and the reply goes on with the answer. It is one piece in the tool loop, the same for built-in tools, modules and plugins.
+
+**Which calls ask.** A tool decides, in code, with `ask` in `defineTool`:
+
+```ts
+defineTool({
+    name: 'buy',
+    effect: 'write',
+    external: true,
+    args: z.object({ item: z.string(), amount: z.number() }),
+    // null: run it; a string: ask, saying this; `true`: always ask, with the call as the summary
+    ask: ({ item, amount }) => (amount > 0 ? `Buy ${item} for $${amount}` : null),
+    run: async (args) => { … }
+});
+```
+
+The summary is what the owner reads, so it says plainly what will happen (cut to 300 characters). The arguments are checked first: a call the schema refuses fails as it would, without asking. A tool whose `ask` throws asks, with the call as the summary.
+
+**The owner can change it**, per tool, on the Tools screen: **Ask first** is _as the tool says_, _Always_ or _Never_. _Always_ is how a plugin's tool asks (plugins can't say so themselves); _Never_ is for a tool you trust.
+
+**The answer**:
+
+| Decision     | When                                            | The model is told                          |
+| ------------ | ----------------------------------------------- | ------------------------------------------ |
+| `allowed`    | Allow                                           | the tool's result                          |
+| `denied`     | Deny                                            | it wasn't done: the user said no           |
+| `expired`    | no answer within 5 minutes (`APPROVAL_WAIT_MS`) | it wasn't done: they didn't answer in time |
+| `unattended` | no one to ask: a scheduled task's reply         | it wasn't done: no one is here to give it  |
+| `stopped`    | the reply was stopped while it waited           | (the reply ends)                           |
+
+Each is saved on the call (`approval`), and the transcript shows it. A call not allowed is a failed result, so the model can say so or try another way.
+
+**Safe by construction**: the toolset refuses to run a call that asks unless the loop passes the owner's OK, so a path that forgets to ask can't act. The answer is a route of its own, on the `authed` router: `POST /assistant/conversation/:id/tool/:callId/approval { allow }` (`404 api.conversation.approvalNotFound` when nothing waits for it: answered, timed out or stopped).
 
 ## Data
 
@@ -282,6 +322,7 @@ interface ToolState {
     enabled?: boolean;
     effect?: 'read' | 'write' | 'destructive'; // a plugin tool's, changed from its hint
     external?: boolean;
+    ask?: 'always' | 'never'; // asking before acting, changed from what the tool says
 }
 toolStates: ToolState[];
 toolProvidersOff: string[]; // ids of providers turned off as a whole; none at first. Their tools keep their own switches
@@ -290,13 +331,13 @@ toolEffects: { read: boolean; write: boolean; destructive: boolean; external: bo
 
 ## Routes (area `assistant`, domain `tool`, on the `authed` router)
 
-| Route                                     | Body                                                               | Answer                                                                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/assistant/tool`              |                                                                    | `{ providers: ToolProviderView[], effects, issues }`                                                                |
-| `PUT /api/v1/assistant/tool/effects`      | any of `{ read, write, destructive, external }`                    | `{ success }`                                                                                                       |
-| `PUT /api/v1/assistant/tool/provider/:id` | `{ enabled }`                                                      | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                         |
-| `PUT /api/v1/assistant/tool/:name`        | any of `{ enabled, effect, external }`; `null` resets the last two | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
-| `POST /api/v1/assistant/tool/reload`      |                                                                    | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
+| Route                                     | Body                                                                      | Answer                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/tool`              |                                                                           | `{ providers: ToolProviderView[], effects, issues }`                                                                |
+| `PUT /api/v1/assistant/tool/effects`      | any of `{ read, write, destructive, external }`                           | `{ success }`                                                                                                       |
+| `PUT /api/v1/assistant/tool/provider/:id` | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                         |
+| `PUT /api/v1/assistant/tool/:name`        | any of `{ enabled, effect, external, ask }`; `null` resets the last three | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
+| `POST /api/v1/assistant/tool/reload`      |                                                                           | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
 
 ```ts
 interface ToolProviderView {
@@ -321,6 +362,8 @@ interface ToolView {
     /** What the tool itself says (its declaration or the plugin's hints), before your change. */
     declared: { effect: 'read' | 'write' | 'destructive'; external: boolean };
     enabled: boolean;
+    ask: 'always' | 'never' | null; // the owner's choice; null: as the tool says
+    asksByDefault: boolean; // the tool has its own `ask`
 }
 ```
 
@@ -345,7 +388,6 @@ interface ToolView {
 
 ## Later
 
-- **Asking before acting.** A destructive or external tool (or any tool marked so) pauses the reply and shows the call in the transcript with **Allow** and **Deny**; the reply goes on with the answer. Unattended turns (schedules) could never allow one.
 - **Tools on demand**, as v1's `tools__load`, when the tool list grows enough to matter: a provider marked `onDemand` is listed by one line and loaded when the model asks.
 - **More built-in tools**: the conversations (search what was said before), Read aloud (hand a text to it), the agents (switch agent), the web (designed in [Web](web.md)).
 - **The v1 plugins with tabs and events** (email, calendar, contacts): v1's plugin protocol (events, triggers, tabs) is a larger design of its own.

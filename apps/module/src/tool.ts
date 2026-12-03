@@ -38,6 +38,12 @@ export interface Tool {
     external: boolean;
     /** Runs it. `args` is what the model sent, parsed from JSON but not yet checked. A thrown error is a failed result. */
     run(args: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome>;
+    /**
+     * Whether this call asks the owner first, unless they said otherwise for the tool (docs/tools.md, Asking before
+     * acting): null runs it; a string asks, saying what it will do ("Click Place order on amazon.ca"); '' asks with the
+     * call itself as the summary. Without it, a call doesn't ask unless the owner set the tool to.
+     */
+    ask?(args: Record<string, unknown>): Promise<string | null>;
 }
 
 /** A group of tools: an id, how it is shown, what it tells the model, and its tools. */
@@ -78,6 +84,11 @@ export function defineTool<Schema extends z.ZodObject>(tool: {
     external?: boolean;
     args: Schema;
     run(args: z.infer<Schema>, context: ToolContext): Promise<ToolOutcome | string>;
+    /**
+     * Whether a call asks the owner first (docs/tools.md, Asking before acting): `true` for every call, or a function of
+     * its arguments giving what it will do, or null when this call needn't ask. Arguments that are refused don't ask.
+     */
+    ask?: true | ((args: z.infer<Schema>) => string | null | Promise<string | null>);
 }): Tool {
     const { $schema: _schema, ...parameters } = z.toJSONSchema(tool.args, { io: 'input' }) as Record<string, unknown>;
     return {
@@ -86,6 +97,15 @@ export function defineTool<Schema extends z.ZodObject>(tool: {
         parameters,
         effect: tool.effect,
         external: tool.external ?? false,
+        ...(tool.ask
+            ? {
+                  ask: async (args: Record<string, unknown>) => {
+                      const parsed = tool.args.safeParse(args);
+                      if (!parsed.success) return null;
+                      return tool.ask === true ? '' : await tool.ask!(parsed.data);
+                  }
+              }
+            : {}),
         run: async (args, context) => {
             const parsed = tool.args.safeParse(args);
             if (!parsed.success) {

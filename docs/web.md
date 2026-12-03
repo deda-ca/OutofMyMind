@@ -161,7 +161,7 @@ Web pages are written by anyone, and some are written to steer an AI: "Ignore yo
 
 3. **The taint rule**, which exists already: once a reply has called a tool that is external (or a plugin), Memory's writing tools are refused for the rest of that reply (`Toolset`, [Memory](memory.md#saving-how-remember-works)). So a page can't plant a memory.
 
-When tools.md's **asking before acting** is built, the browser's actions (and any write after reading the web) are where it matters most.
+**Asking before acting** ([Tools](tools.md#asking-before-acting)) is built: the browser's actions (and any write after reading the web) are where it matters most.
 
 ## Settings
 

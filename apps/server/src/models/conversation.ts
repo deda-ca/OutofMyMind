@@ -1,10 +1,10 @@
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
-import { replyHistory, runToolLoop, type LoopPiece } from './tool-loop.ts';
+import { replyHistory, runToolLoop, type AskOwner, type LoopPiece } from './tool-loop.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine } from '../types/index.ts';
+import { APPROVAL_WAIT_MS, CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine } from '../types/index.ts';
 import type {
     Agent,
     Attachment,
@@ -41,6 +41,10 @@ export interface ReplyOptions {
     fresh?: boolean;
     /** Only the agent's tools that read are offered: an unattended run (docs/schedules.md). */
     readOnly?: boolean;
+    /** No one is there to answer (a scheduled task): a call that asks first isn't done. */
+    unattended?: boolean;
+    /** Asks the owner about a call that asks first (docs/tools.md, Asking before acting). Absent: no one to ask, so such a call isn't done. */
+    askOwner?: AskOwner;
 }
 
 /** Writes the assistant's reply to a conversation, whose last message is the user's, a piece at a time. */
@@ -163,7 +167,7 @@ export class EngineResponder implements ConversationResponder {
             for await (const piece of this.engines.chat(ref, all, signal, tuning)) if (!('toolCalls' in piece)) yield piece;
             return;
         }
-        yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, { ...options, ...tuning }), all, toolset, signal);
+        yield* runToolLoop((round, options) => this.engines.chat(ref, round, signal, { ...options, ...tuning }), all, toolset, signal, undefined, options.askOwner);
     }
 
     /**
@@ -475,6 +479,8 @@ export class ConversationModel {
     private readonly busy = new Map<Id, Promise<unknown>>();
     /** The reply being written per conversation, to stop it. */
     private readonly writing = new Map<Id, AbortController>();
+    /** The calls waiting for the owner's answer (docs/tools.md, Asking before acting), by conversation and call id. */
+    private readonly waiting = new Map<string, (decision: 'allowed' | 'denied') => void>();
 
     constructor(ctx: ConversationContext) {
         this.logger = ctx.logger;
@@ -633,9 +639,43 @@ export class ConversationModel {
         const quiet: ReplyEvents = { delta: () => undefined };
         const end = await this.exclusive(conversationId, async () => {
             if (!added) await this.db.assistant.conversation.appendMessages(conversationId, [message]);
-            return this.answer(conversationId, quiet, signal, false, undefined, { fresh: true, readOnly: !task.allowChanges });
+            return this.answer(conversationId, quiet, signal, false, undefined, { fresh: true, readOnly: !task.allowChanges, unattended: true });
         });
         return { ...end, conversationId };
+    }
+
+    /**
+     * The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). Throws
+     * `api.conversation.approvalNotFound` when no call of that id is waiting in the conversation (answered, timed out, or stopped).
+     */
+    public approve(id: Id, callId: string, allow: boolean): void {
+        const answer = this.waiting.get(`${id}:${callId}`);
+        if (!answer) throw new AppError(StatusCode.NotFound, 'api.conversation.approvalNotFound');
+        answer(allow ? 'allowed' : 'denied');
+        this.logger.info({ conversationId: id, callId, allow }, allow ? 'A tool call was allowed.' : 'A tool call was denied.');
+    }
+
+    /** Waits for the owner's answer to a call, at most `APPROVAL_WAIT_MS`; a stopped reply stops waiting. */
+    private askOwner(id: Id): AskOwner {
+        return (call, signal) =>
+            new Promise((resolve) => {
+                const key = `${id}:${call.id}`;
+                const end = (decision: 'allowed' | 'denied' | 'expired') => {
+                    clearTimeout(timer);
+                    signal.removeEventListener('abort', stopped);
+                    this.waiting.delete(key);
+                    resolve(decision);
+                };
+                const stopped = () => end('denied');
+                const timer = setTimeout(() => {
+                    this.logger.info({ conversationId: id, callId: call.id }, 'A tool call wasn’t answered in time.');
+                    end('expired');
+                }, APPROVAL_WAIT_MS);
+                this.waiting.set(key, end);
+                signal.addEventListener('abort', stopped, { once: true });
+                this.logger.info({ conversationId: id, callId: call.id, summary: call.summary }, 'A tool call is waiting for the owner.');
+                if (signal.aborted) stopped();
+            });
     }
 
     /** Stops the reply being written, which is saved as it is. False when none is. */
@@ -655,6 +695,8 @@ export class ConversationModel {
         const controller = new AbortController();
         this.writing.set(id, controller);
         const stop = AbortSignal.any([signal, controller.signal]);
+        // A reply on a screen can ask the owner first; a scheduled task's has no one to ask.
+        if (!options.unattended) options = { ...options, askOwner: this.askOwner(id) };
         const voice = speak && this.speaker ? new ReplyVoice(this.speaker, events, stop, this.logger) : null;
         try {
             const end = await this.write(id, events, stop, controller, voice, again, options);
@@ -698,7 +740,7 @@ export class ConversationModel {
                     thoughtEnds();
                     // A call that ended is part of the reply even when the reply was stopped as it ended.
                     const { status, ...record } = piece.toolCall;
-                    if (status === 'done') tools.push(record);
+                    if (status === 'done') tools.push(record as ToolCallRecord);
                     events.tool?.(piece.toolCall);
                     continue;
                 }

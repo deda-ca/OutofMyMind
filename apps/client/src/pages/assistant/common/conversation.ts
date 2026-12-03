@@ -166,6 +166,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         streamingTools: [] as ToolCallView[],
         /** Stop was pressed: waiting for the reply to end. */
         stopping: false,
+        /** The calls waiting for the owner that were answered here, by id: their buttons are off until the stream moves on. */
+        answered: [] as string[],
         /** The stopped reply a retry or Go on is replacing: hidden while the new one is written; null: none. */
         replacing: null as Id | null,
         /** Opening or sending failed: shown above the message box. */
@@ -491,6 +493,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.sending = true;
         state.streaming = '';
         state.streamingTools = [];
+        state.answered = [];
         state.streamingThinking = '';
         state.thinkingNow = false;
         state.error = '';
@@ -568,6 +571,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.stopping = false;
         state.streaming = '';
         state.streamingTools = [];
+        state.answered = [];
         state.streamingThinking = '';
         state.thinkingNow = false;
         state.replacing = null;
@@ -599,6 +603,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.replacing = replaces;
         state.streaming = '';
         state.streamingTools = [];
+        state.answered = [];
         state.streamingThinking = '';
         state.thinkingNow = false;
         state.replyError = '';
@@ -611,6 +616,21 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             if (token === openToken) state.replyError = errorMessage(error);
         } finally {
             if (mine === replyToken) settle();
+        }
+    }
+
+    /**
+     * Answers a call that asks the owner first (docs/tools.md, Asking before acting): the reply goes on. An answer that
+     * comes too late (timed out, or the reply stopped) shows as the reply's error.
+     */
+    async function approve(call: ToolCallView, allow: boolean): Promise<void> {
+        const conversation = state.conversation;
+        if (!conversation || call.status !== 'waiting' || state.answered.includes(call.id)) return;
+        state.answered.push(call.id);
+        try {
+            await api.approve(conversation._id, call.id, allow);
+        } catch (error) {
+            state.replyError = errorMessage(error);
         }
     }
 
@@ -688,6 +708,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         stoppedLast,
         retry,
         stop,
+        approve,
         replay,
         stopReplay,
         rename,

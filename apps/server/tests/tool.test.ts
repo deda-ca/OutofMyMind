@@ -217,6 +217,69 @@ describe('a conversation with tools', () => {
         expect(saved.messages[1]!.tools).toHaveLength(1);
     });
 
+    it('asks the owner first for a tool set to ask: waits, runs it when allowed, skips it when denied, and saves the answer', async () => {
+        const url = await startEngine(['--tool-call', 'calculator__calculate', '{"expression":"6*7"}']);
+        await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
+        expect(await api('/assistant/tool/calculator__calculate', 'PUT', { ask: 'always' })).toMatchObject({ status: 200 });
+        expect(toolOf(await list(), 'calculator__calculate')).toMatchObject({ ask: 'always', asksByDefault: false });
+
+        /** A reply whose waiting call is answered with `allow` as soon as it shows. */
+        const reply = async (allow: boolean) => {
+            const response = await api('/assistant/conversation', 'POST', { text: 'What is six times seven?' });
+            const reader = response.body!.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const calls: ToolCallView[] = [];
+            let conversationId = 0;
+            let done: Record<string, unknown> | null = null;
+            for (;;) {
+                const { value, done: ended } = await reader.read();
+                if (ended) break;
+                buffer += decoder.decode(value, { stream: true });
+                let at: number;
+                while ((at = buffer.indexOf('\n\n')) >= 0) {
+                    const block = buffer.slice(0, at);
+                    buffer = buffer.slice(at + 2);
+                    const event = block
+                        .split('\n')
+                        .find((line) => line.startsWith('event: '))
+                        ?.slice(7);
+                    const data = block.split('\n').find((line) => line.startsWith('data: '));
+                    if (!event || !data) continue;
+                    const parsed = JSON.parse(data.slice(6)) as Record<string, unknown>;
+                    if (event === 'message') conversationId = parsed.conversationId as number;
+                    if (event === 'tool') {
+                        const call = parsed.call as ToolCallView;
+                        calls.push(call);
+                        if (call.status === 'waiting') expect(await api(`/assistant/conversation/${conversationId}/tool/${call.id}/approval`, 'POST', { allow })).toMatchObject({ status: 200 });
+                    }
+                    if (event === 'done') done = parsed;
+                }
+            }
+            return { calls, done: done!.message as { tools: Record<string, unknown>[] }, conversationId };
+        };
+
+        const allowed = await reply(true);
+        expect(allowed.calls.map((call) => call.status)).toEqual(['waiting', 'running', 'done']);
+        expect(allowed.calls[0]!.approval).toEqual({ summary: 'Calculator: calculate {"expression":"6*7"}' });
+        expect(allowed.done.tools[0]).toMatchObject({
+            result: '6*7 = 42',
+            isError: false,
+            approval: { summary: 'Calculator: calculate {"expression":"6*7"}', decision: 'allowed', at: expect.any(String) }
+        });
+
+        const denied = await reply(false);
+        expect(denied.calls.map((call) => call.status)).toEqual(['waiting', 'done']);
+        expect(denied.done.tools[0]).toMatchObject({ isError: true, approval: { decision: 'denied' } });
+        expect(String(denied.done.tools[0]!.result)).toContain('the user said no');
+
+        // Answered already, or never asked: nothing is waiting.
+        expect(await api(`/assistant/conversation/${denied.conversationId}/tool/call_1/approval`, 'POST', { allow: true })).toMatchObject({ status: 404 });
+        // Back to as the tool says: it doesn't ask.
+        await api('/assistant/tool/calculator__calculate', 'PUT', { ask: null });
+        expect(toolOf(await list(), 'calculator__calculate')).toMatchObject({ ask: null });
+    });
+
     it('offers an agent only the tools it lists, while they are on and their effect is on', async () => {
         const url = await startEngine(['--tool-call', 'calculator__calculate', '{"expression":"1+1"}', '--reply', 'No tools here.']);
         await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });

@@ -1,7 +1,7 @@
 import { AppError } from '../utility/index.ts';
 import type { ChatPiece, ChatStats, ChatToolCall } from '../utility/engine.ts';
 import { ToolMarkupFilter } from '../utility/tool-markup.ts';
-import { TOOL_ARGS_MAX, TOOL_CALLS_MAX, TOOL_ROUNDS_MAX, type ConversationMessage, type ToolCallView } from '../types/index.ts';
+import { TOOL_ARGS_MAX, TOOL_CALLS_MAX, TOOL_ROUNDS_MAX, type ConversationMessage, type ToolApprovalDecision, type ToolCallView } from '../types/index.ts';
 import { splitToolName, toolName, type Toolset } from '../tools/index.ts';
 import type { ChatMessage, ChatOptions } from './engine.ts';
 
@@ -11,6 +11,20 @@ export type ChatRound = (messages: ChatMessage[], options: ChatOptions) => Async
 /** What the loop yields: text, the model's thinking, a tool call as it starts and ends, and the reply's stats (after each round, added up). */
 export type LoopPiece = { text: string } | { thinking: string } | { toolCall: ToolCallView } | { stats: ChatStats };
 
+/**
+ * Asks the owner about a call that asks first (docs/tools.md, Asking before acting) and resolves with their answer.
+ * Absent: there is no one to ask (a scheduled task), and such a call isn't done.
+ */
+export type AskOwner = (call: { id: string; summary: string }, signal: AbortSignal) => Promise<'allowed' | 'denied' | 'expired'>;
+
+/** What the model is told when a call that asked isn't done. */
+const NOT_ALLOWED: Record<Exclude<ToolApprovalDecision, 'allowed'>, string> = {
+    denied: 'Not done: the user said no. Don’t try it another way; ask them what they want instead.',
+    expired: 'Not done: the user didn’t answer in time. Tell them what you were going to do, so they can ask again.',
+    unattended: 'Not done: this needs the user’s OK first, and no one is here to give it (a scheduled task). Say what you would have done.',
+    stopped: 'Stopped before it ran.'
+};
+
 /** Said when tool-call markup turned up in the text and the reply can't go on. */
 export const LEAKED_NOTE = 'I couldn’t finish that in one go: ask me again and I’ll pick it up.';
 
@@ -19,7 +33,7 @@ export const LEAKED_NOTE = 'I couldn’t finish that in one go: ask me again and
  * results; and asks again, until it answers in words or `TOOL_ROUNDS_MAX` rounds are used (the last can't call tools).
  * Text streams as it comes. Aborting `signal` ends it quietly after the piece or call under way.
  */
-export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], toolset: Toolset, signal: AbortSignal, maxRounds = TOOL_ROUNDS_MAX): AsyncGenerator<LoopPiece> {
+export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], toolset: Toolset, signal: AbortSignal, maxRounds = TOOL_ROUNDS_MAX, askOwner?: AskOwner): AsyncGenerator<LoopPiece> {
     const tools = toolset.chatTools();
     if (tools.length === 0) {
         for await (const piece of chat(messages, {})) if (!('toolCalls' in piece)) yield piece;
@@ -113,6 +127,22 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                 providerName: (provider?.name ?? name).slice(0, 200),
                 providerIcon: provider?.icon ?? ''
             };
+            // A call that asks the owner first waits for their answer (shown as `waiting`), then runs or isn't done.
+            const summary = signal.aborted || broken.has(call.id) ? null : await toolset.approval(name, call.function.arguments);
+            let approval: ToolCallView['approval'];
+            if (summary !== null) {
+                yield { toolCall: { ...base, status: 'waiting', approval: { summary } } };
+                const decision: ToolApprovalDecision = askOwner ? await Promise.race([askOwner({ id: call.id, summary }, signal), whenAborted(signal)]) : 'unattended';
+                approval = { summary, decision: signal.aborted ? 'stopped' : decision, at: new Date() };
+            }
+            if (approval) base.approval = approval;
+            if (approval && approval.decision !== 'allowed') {
+                const result = NOT_ALLOWED[approval.decision as Exclude<ToolApprovalDecision, 'allowed'>];
+                yield { toolCall: { ...base, result, isError: true, status: 'done' } };
+                transcript.push({ role: 'tool', tool_call_id: call.id, content: `Error: ${result}` });
+                if (signal.aborted) return;
+                continue;
+            }
             yield { toolCall: base };
             const started = performance.now();
             // Stopped since: not run.
@@ -125,7 +155,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                             : `The arguments were not valid JSON, so nothing was done: ${call.function.arguments.slice(0, 200)}. Send the call again with valid JSON.`,
                         isError: true
                     }
-                  : await toolset.run(name, call.function.arguments, signal);
+                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed');
             const done: ToolCallView = { ...base, result: outcome.result, isError: outcome.isError, durationMs: Math.round(performance.now() - started), status: 'done' };
             yield { toolCall: done };
             transcript.push({ role: 'tool', tool_call_id: call.id, content: outcome.isError ? `Error: ${outcome.result}` : outcome.result });
@@ -177,6 +207,14 @@ async function* withoutToolsOnRefusal(first: AsyncIterable<ChatPiece>, fallback:
         if (started || !(error instanceof AppError) || error.key !== 'api.engine.replyFailed') throw error;
         for await (const piece of fallback()) if (!('toolCalls' in piece)) yield piece;
     }
+}
+
+/** Resolves `denied` once `signal` is aborted (at once if it is): a stopped reply stops waiting, whoever was asked. */
+function whenAborted(signal: AbortSignal): Promise<'denied'> {
+    return new Promise((resolve) => {
+        if (signal.aborted) resolve('denied');
+        else signal.addEventListener('abort', () => resolve('denied'), { once: true });
+    });
 }
 
 /** Whether a call's arguments are a JSON object (or nothing, read as `{}`). */

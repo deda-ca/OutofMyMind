@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { TOOL_EFFECTS, type Agent, type Skill, type ToolEffect, type ToolEffects, type ToolListView, type ToolNotice, type ToolProviderView, type ToolView } from '@jarvis/api';
+import { TOOL_EFFECTS, type Agent, type Skill, type ToolAsk, type ToolEffect, type ToolEffects, type ToolListView, type ToolNotice, type ToolProviderView, type ToolView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
@@ -110,6 +110,8 @@ const setProvider = (provider: ToolProviderView, enabled: boolean) => change(() 
 const setAll = (provider: ToolProviderView, enabled: boolean) =>
     change(() => Promise.all(provider.tools.filter((tool) => tool.enabled !== enabled).map((tool) => api.tool.update(tool.name, { enabled }))));
 const setEffect = (name: keyof ToolEffects, on: boolean) => change(() => api.tool.setEffects({ [name]: on }));
+/** Asking before acting (docs/tools.md): '' is as the tool says. */
+const setAsk = (tool: ToolView, ask: string) => change(() => api.tool.update(tool.name, { ask: ask ? (ask as ToolAsk) : null }));
 const setNature = (tool: ToolView, nature: { effect?: ToolEffect | null; external?: boolean | null }) => change(() => api.tool.update(tool.name, nature));
 
 async function reload(): Promise<void> {
@@ -275,6 +277,22 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                     </span>
                                     <span v-if="agentsWith(tool).length === 0 && skillsNeeding(tool).length === 0">{{ t('assistant.tool.unused') }}</span>
                                 </div>
+                                <label class="text-xs fg-2 d-flex flex-wrap align-items-center gap-1" :title="t('assistant.tool.askHint')">
+                                    <i class="fa-solid fa-hand" aria-hidden="true"></i>
+                                    <span>{{ t('assistant.tool.ask') }}:</span>
+                                    <select
+                                        class="form-control form-control-sm w-auto py-0 text-xs"
+                                        :value="tool.ask ?? ''"
+                                        :disabled="state.busy"
+                                        @change="setAsk(tool, ($event.target as HTMLSelectElement).value)"
+                                    >
+                                        <option value="">
+                                            {{ t('assistant.tool.askDefault', { default: t(tool.asksByDefault ? 'assistant.tool.askDefaultYes' : 'assistant.tool.askDefaultNo') }) }}
+                                        </option>
+                                        <option value="always">{{ t('assistant.tool.askAlways') }}</option>
+                                        <option value="never">{{ t('assistant.tool.askNever') }}</option>
+                                    </select>
+                                </label>
                                 <details v-if="provider.source === 'plugin'" class="text-xs">
                                     <summary class="fg-2">{{ t('assistant.tool.changeEffect') }}</summary>
                                     <p class="fg-2 my-1">
