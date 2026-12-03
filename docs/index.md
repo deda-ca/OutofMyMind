@@ -9,6 +9,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Authentication](auth.md): the single user, the sessions, tokens and signing key.
 - [Database](database.md): `JsonDB`, the one class that keeps `db.json`.
 - [Vault DB](vault-db.md) (design): one file for all of Jarvis's records, written a record at a time, in place of `db.json` and the conversation, reading and transcript files: every change a version, undo and redo by change, history kept by a rule per collection, collections Jarvis keeps through a Records tool, and what lives where in the data folder (settings, database, workspace).
+- [Search](search.md) (design): finding things by words and by meaning across records, messages, transcripts and the workspace's files: the word index, embeddings, and one `db.search`, built on Vault DB's change events.
 - [Server](server.md): the server's files, start-up and shutdown order, and the entry points.
 - [Configuration](config.md): the JSONC config file, `.env`, validation, and how to add a setting.
 - [Config editor](config-editor.md): System → Configuration, which opens the server's own config file, checks it by the server's rules, and saves it after keeping a timestamped copy.
