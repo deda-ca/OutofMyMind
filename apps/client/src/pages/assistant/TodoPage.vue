@@ -8,6 +8,8 @@ import { onScreenEvent } from '../../alerts.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
+import TextSizeButtons from '../../components/TextSizeButtons.vue';
+import { useTextSize, zoomKeyStep } from '../../components/text-size.ts';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
@@ -181,12 +183,21 @@ function edit(todo: Todo): void {
     rowDialog.value?.open(todo);
 }
 
-/** Esc clears the selection, unless a dialog or a box has the key. */
+// The text size of the list (A− and A+, + and −), remembered in this browser apart from Read aloud's.
+const { zoom, setZoom } = useTextSize('jarvis.todo.zoom');
+
+/** Esc clears the selection, + and − change the text size; not while a dialog or a box has the key. */
 function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || selectedId.value === null) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('dialog, input, textarea, select, [contenteditable]')) return;
-    selectedId.value = null;
+    if (event.key === 'Escape' && selectedId.value !== null) {
+        selectedId.value = null;
+        return;
+    }
+    const step = zoomKeyStep(event.key);
+    if (!step || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    setZoom(step);
 }
 
 watch(listId, () => (selectedId.value = null));
@@ -363,6 +374,7 @@ function onDeleted(): void {
 <template>
     <div>
         <PageHeader :title="title" :icon="ICONS.todo" truncate>
+            <TextSizeButtons :zoom="zoom" @step="setZoom" />
             <template v-if="foldKeys.length">
                 <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.todo.foldAll')" :aria-label="t('assistant.todo.foldAll')" :disabled="allFolded" @click="foldAll(true)">
                     <i class="fa-solid fa-angles-up" aria-hidden="true"></i>
@@ -403,8 +415,8 @@ function onDeleted(): void {
         <div v-if="notice && notice.listId === listId" class="alert theme-info" role="status">{{ notice.text }}</div>
         <p v-if="!lists && !error" class="fg-2">{{ t('assistant.todo.loading') }}</p>
 
-        <!-- The master: built from the lists, in parts. -->
-        <template v-else-if="listId === null && master">
+        <!-- The master: built from the lists, in parts. The list (not the header) is zoomed to its text size. -->
+        <div v-else-if="listId === null && master" :style="{ zoom: String(zoom) }">
             <p class="fg-2 text-sm mb-2">{{ t('assistant.todo.masterIntro') }}</p>
             <div v-if="master.lists.length" class="d-flex flex-wrap align-items-center gap-2 mb-3" role="group" :aria-label="t('assistant.todo.masterLists')">
                 <button
@@ -452,10 +464,10 @@ function onDeleted(): void {
                     </ul>
                 </section>
             </template>
-        </template>
+        </div>
 
         <!-- A list: by heading. -->
-        <template v-else-if="detail">
+        <div v-else-if="detail" :style="{ zoom: String(zoom) }">
             <p v-if="!detail.todos.length" class="fg-2 text-sm">{{ t('assistant.todo.emptyList', { name: detail.list.name }) }}</p>
             <input
                 v-if="addOpen === 'top'"
@@ -558,7 +570,7 @@ function onDeleted(): void {
             <button v-else type="button" class="btn-text btn-sm fg-2 heading-input" @click="openAdd('heading')">
                 <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('assistant.todo.newHeading') }}
             </button>
-        </template>
+        </div>
 
         <SidePanel :title="t('assistant.todo.listsTitle')">
             <template #actions>

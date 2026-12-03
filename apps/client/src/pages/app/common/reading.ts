@@ -24,14 +24,8 @@ export function readingKey(id: Id | null): string {
     return `reading:${id ?? 'new'}`;
 }
 
-/** The text sizes offered: A− and A+ step through them. */
-export const ZOOMS = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 2.8];
-
-/** The zoom one step from `zoom` (`step` -1 or 1), within `ZOOMS`. */
-export function zoomStep(zoom: number, step: number): number {
-    const nearest = ZOOMS.reduce((best, item, index) => (Math.abs(item - zoom) < Math.abs(ZOOMS[best]! - zoom) ? index : best), 0);
-    return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, nearest + step))]!;
-}
+/** The text sizes, shared with Files and To-do (components/text-size.ts). */
+export { ZOOMS, zoomStep } from '../../../components/text-size.ts';
 
 /** A text's name in the list and the header: its title, else its start; empty when it has neither. */
 export function readingLabel(reading: Pick<ReadingSummary, 'title' | 'preview'>): string {

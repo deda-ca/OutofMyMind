@@ -25,8 +25,10 @@ import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import { useSpeech } from '../../speech.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
+import TextSizeButtons from '../../components/TextSizeButtons.vue';
+import { useTextSize } from '../../components/text-size.ts';
 import ReadingList from './ReadingList.vue';
-import { READING_TEXT_MAX, createReadingStore, readingKey, readingLabel, readingStats, previewOf, zoomStep, ZOOMS } from './common/reading.ts';
+import { READING_TEXT_MAX, createReadingStore, readingKey, readingLabel, readingStats, previewOf } from './common/reading.ts';
 
 /**
  * Applications → Read aloud (docs/reading.md): a text pasted in, read aloud sentence by sentence with the sentence and the
@@ -189,22 +191,7 @@ function stopReading(): void {
 }
 
 // The text size: A− and A+, remembered in this browser.
-const ZOOM_KEY = 'jarvis.reading.zoom';
-const zoom = ref(1);
-try {
-    zoom.value = zoomStep(Number(localStorage.getItem(ZOOM_KEY)) || 1, 0);
-} catch {
-    // Storage refused (private browsing): the usual size.
-}
-
-function setZoom(step: number): void {
-    zoom.value = zoomStep(zoom.value, step);
-    try {
-        localStorage.setItem(ZOOM_KEY, String(zoom.value));
-    } catch {
-        // The size still applies on this page.
-    }
-}
+const { zoom, setZoom } = useTextSize('jarvis.reading.zoom');
 
 // Keys, outside the text box: Space plays or pauses, ← and → move a sentence, + and − change the text size.
 function onKeydown(event: KeyboardEvent): void {
@@ -419,28 +406,7 @@ async function remove(): Promise<void> {
             <button type="button" class="btn-outline theme-secondary btn-sm" :title="t('app.reading.pasteTitle')" @click="pasteClipboard">
                 <i class="fa-solid fa-paste me-1" aria-hidden="true"></i>{{ t('app.reading.paste') }}
             </button>
-            <div class="btn-group" role="group" :aria-label="t('app.reading.size')">
-                <button
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :disabled="zoom <= ZOOMS[0]!"
-                    :title="t('app.reading.smaller')"
-                    :aria-label="t('app.reading.smaller')"
-                    @click="setZoom(-1)"
-                >
-                    A−
-                </button>
-                <button
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :disabled="zoom >= ZOOMS.at(-1)!"
-                    :title="t('app.reading.bigger')"
-                    :aria-label="t('app.reading.bigger')"
-                    @click="setZoom(1)"
-                >
-                    A+
-                </button>
-            </div>
+            <TextSizeButtons :zoom="zoom" @step="setZoom" />
             <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :disabled="!state.text.trim()" :title="t('app.reading.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>

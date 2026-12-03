@@ -327,6 +327,7 @@ export default {
             modeHold: 'Hold to talk',
             turnOffItem: 'Turn hands-free off'
         },
+        textSize: { label: 'Text size', smaller: 'Smaller text (−)', bigger: 'Bigger text (+)' },
         readAloudBar: {
             label: 'Reading aloud',
             untitled: 'Reading aloud',
