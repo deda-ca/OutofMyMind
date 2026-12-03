@@ -62,10 +62,10 @@ const isClosed = (header: string) => !props.rail && collapsed.value.includes(hea
                 </router-link>
             </template>
         </div>
-        <!-- Extra content for the bottom of the open menu (the mini monitor); not rendered in the icon strip. -->
-        <div v-if="!rail && $slots.footer" class="mt-auto"><slot name="footer" /></div>
+        <!-- Extra content for the bottom of the menu (the monitor), told whether the menu is the icon strip. -->
+        <div v-if="$slots.footer" class="mt-auto"><slot name="footer" :rail="rail" /></div>
         <!-- The version, kept at the bottom of the panel. Hidden in the icon strip. -->
-        <div class="side-nav-footer px-3 py-2 border-top text-sm fg-2" :class="{ 'mt-auto': rail || !$slots.footer }">
+        <div class="side-nav-footer px-3 py-2 border-top text-sm fg-2" :class="{ 'mt-auto': !$slots.footer }">
             <strong>{{ t('ui.sideNav.version') }}</strong> <em>{{ appVersion }}</em>
         </div>
     </div>

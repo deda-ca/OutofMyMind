@@ -93,7 +93,7 @@ function toggle() {
                 <slot name="actions" :rail="rail" />
             </div>
             <SideNav :nav-id="navId" :sections="sections" :rail="rail">
-                <template v-if="$slots.footer" #footer><slot name="footer" /></template>
+                <template v-if="$slots.footer" #footer="{ rail: inRail }"><slot name="footer" :rail="inRail" /></template>
             </SideNav>
         </nav>
 

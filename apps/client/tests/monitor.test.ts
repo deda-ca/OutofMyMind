@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatPcie, loadTheme, nextMonitorMode, percentOf } from '../src/pages/system/common/monitor.ts';
+import { formatPcie, loadTheme, monitorGauges, nextMonitorMode, percentOf, readMonitorMode } from '../src/pages/system/common/monitor.ts';
 
 describe('percentOf', () => {
     test('rounds, and stays within 0 to 100', () => {
@@ -28,8 +28,41 @@ test('formatPcie', () => {
     expect(formatPcie(null, null)).toBeNull();
 });
 
-test('nextMonitorMode cycles full, mini, docked', () => {
+test('nextMonitorMode cycles full, mini, gauges', () => {
     expect(nextMonitorMode('full')).toBe('mini');
-    expect(nextMonitorMode('mini')).toBe('docked');
-    expect(nextMonitorMode('docked')).toBe('full');
+    expect(nextMonitorMode('mini')).toBe('gauges');
+    expect(nextMonitorMode('gauges')).toBe('full');
+});
+
+test('readMonitorMode takes the old docked icon as the gauges', () => {
+    const store = new Map<string, string>([['jarvis.monitor.mode', 'docked']]);
+    const saved = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (key: string) => store.get(key) ?? null, setItem: () => undefined }, configurable: true });
+    try {
+        expect(readMonitorMode()).toBe('gauges');
+    } finally {
+        Object.defineProperty(globalThis, 'localStorage', { value: saved, configurable: true });
+    }
+});
+
+describe('monitorGauges', () => {
+    const card = (vendor: 'nvidia' | 'amd', index: number, utilizationPct: number | null) => ({ id: `${vendor}:${index}`, vendor, index, name: `${vendor} ${index}`, utilizationPct });
+
+    test('the cards then the CPU, NVIDIA as NV<n>, utilization rounded and kept within 0 to 100', () => {
+        const gauges = monitorGauges([card('nvidia', 0, 12.6), card('nvidia', 1, null), card('amd', 0, 140)], 33.4, 'CPU');
+        expect(gauges.map((gauge) => [gauge.label, gauge.percent])).toEqual([
+            ['NV0', 13],
+            ['NV1', null],
+            ['AMD', 100],
+            ['CPU', 33]
+        ]);
+    });
+
+    test('several AMD cards are numbered', () => {
+        expect(monitorGauges([card('amd', 0, 1), card('amd', 1, 2)], 0, 'CPU').map((gauge) => gauge.label)).toEqual(['AMD0', 'AMD1', 'CPU']);
+    });
+
+    test('no card: the CPU alone', () => {
+        expect(monitorGauges([], 5, 'CPU')).toEqual([{ key: 'cpu', label: 'CPU', name: 'CPU', percent: 5 }]);
+    });
 });

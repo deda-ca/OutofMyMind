@@ -23,21 +23,22 @@ export function formatPcie(gen: number | null, width: number | null): string | n
 /** The temperature (°C) above which a card's reading is shown as a warning. */
 export const HOT_C = 80;
 
-/** How much of the monitor shows: everything, a shorter list, or only a docked icon. */
-export type MonitorMode = 'full' | 'mini' | 'docked';
+/** How much of the monitor shows: everything, a shorter list, or one small gauge per card and the CPU. */
+export type MonitorMode = 'full' | 'mini' | 'gauges';
 
-/** The state a double click goes to: full, then mini, then docked, then full again. */
+/** The state a double click goes to: full, then mini, then gauges, then full again. */
 export function nextMonitorMode(mode: MonitorMode): MonitorMode {
-    return mode === 'full' ? 'mini' : mode === 'mini' ? 'docked' : 'full';
+    return mode === 'full' ? 'mini' : mode === 'mini' ? 'gauges' : 'full';
 }
 
 const MODE_KEY = 'jarvis.monitor.mode';
 
-/** The remembered state in this browser; `full` when there is none or storage is refused. */
+/** The remembered state in this browser; `full` when there is none or storage is refused. `docked`, the old icon, is now the gauges. */
 export function readMonitorMode(): MonitorMode {
     try {
         const saved = localStorage.getItem(MODE_KEY);
-        return saved === 'mini' || saved === 'docked' ? saved : 'full';
+        if (saved === 'docked') return 'gauges';
+        return saved === 'mini' || saved === 'gauges' ? saved : 'full';
     } catch {
         return 'full';
     }
@@ -49,4 +50,31 @@ export function writeMonitorMode(mode: MonitorMode): void {
     } catch {
         // The choice still holds until reload.
     }
+}
+
+/** One gauge: a short label under it (NV0, AMD, CPU), the full name for the tooltip, and the load (null: not reported). */
+export interface MonitorGauge {
+    key: string;
+    label: string;
+    name: string;
+    percent: number | null;
+}
+
+/**
+ * The gauges, the cards first (as the panel lists them), then the CPU: utilization only, no memory or disk. An NVIDIA
+ * card is `NV<n>`; an AMD card is `AMD`, or `AMD<n>` when there are several.
+ */
+export function monitorGauges(
+    gpus: readonly { id: string; vendor: 'nvidia' | 'amd'; index: number; name: string; utilizationPct: number | null }[],
+    cpuPercent: number,
+    cpuName: string
+): MonitorGauge[] {
+    const amds = gpus.filter((gpu) => gpu.vendor === 'amd').length;
+    const cards = gpus.map((gpu) => ({
+        key: gpu.id,
+        label: gpu.vendor === 'nvidia' ? `NV${gpu.index}` : amds > 1 ? `AMD${gpu.index}` : 'AMD',
+        name: gpu.name,
+        percent: gpu.utilizationPct === null ? null : Math.max(0, Math.min(100, Math.round(gpu.utilizationPct)))
+    }));
+    return [...cards, { key: 'cpu', label: 'CPU', name: cpuName, percent: Math.max(0, Math.min(100, Math.round(cpuPercent))) }];
 }

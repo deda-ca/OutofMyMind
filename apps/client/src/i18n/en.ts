@@ -572,8 +572,9 @@ export default {
             miniDisk: 'Disk',
             temperature: 'Temp',
             power: 'Power',
-            next: 'Double-click to show less',
-            show: 'Show the monitor'
+            next: 'Double-click to change the view',
+            gauge: '{name}: {percent}%',
+            gaugeNone: '{name}: not reported'
         },
         debug: {
             lead: 'Each request to a model and its answer, exactly as the server sends and receives them: the headers, the whole JSON body (system prompt, messages, tools), and the raw streamed reply. Keys are hidden and images are shown by their size. Nothing is saved: requests are captured only while this page is open with Capture on, and the list is gone when you leave.',

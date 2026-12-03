@@ -30,7 +30,7 @@ onUnmounted(() => {
 <template>
     <SideNavLayout nav-id="app-nav" :title="t('nav.link.menu')" :sections="sections">
         <template #actions="{ rail }"><AccountMenu :rail="rail" /></template>
-        <template #footer><MiniMonitor /></template>
+        <template #footer="{ rail }"><MiniMonitor :rail="rail" /></template>
     </SideNavLayout>
     <ReadAloudBar />
     <JarvisBubble />
