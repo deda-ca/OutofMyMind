@@ -1,4 +1,4 @@
-import { createAccount, createCalendarObject, deleteCalendarObject, fetchCalendarObjects, fetchCalendars, isCollectionDirty, type DAVAccount, type DAVCalendar } from 'tsdav';
+import { createAccount, createCalendarObject, fetchHomeUrl, deleteCalendarObject, fetchCalendarObjects, fetchCalendars, isCollectionDirty, type DAVAccount, type DAVCalendar } from 'tsdav';
 
 import { ToolFailure, type ModuleAccounts, type ModuleLogger } from '@jarvis/module';
 
@@ -182,7 +182,10 @@ export class CalDav implements CalendarBackend {
         return this.run(signal, 'strict', async (fetchImpl) => (await isCollectionDirty({ collection: { url: calendarUrl }, fetch: fetchImpl })).newCtag);
     }
 
-    /** The account's calendar home: found from its address (principal, then home), or the address itself. */
+    /**
+     * The account's calendar home: found from its address (principal, then home); else, the address being a principal
+     * that doesn't say it is one (Google's `…/user/`), the home it points to; else the address itself.
+     */
     private async home(fetchImpl: typeof fetch): Promise<DAVAccount> {
         if (this.account) return this.account;
         const serverUrl = this.options.url;
@@ -190,9 +193,17 @@ export class CalDav implements CalendarBackend {
             this.account = await createAccount({ account: { accountType: 'caldav', serverUrl }, fetch: fetchImpl });
         } catch (error) {
             if (error instanceof CalendarError) throw error;
-            // The address given is the calendar home (or a calendar) itself.
-            this.options.logger.debug({ account: this.options.id, reason: (error as Error).message }, 'No principal found: the address is taken as the calendar home.');
-            this.account = { accountType: 'caldav', serverUrl, rootUrl: serverUrl, principalUrl: serverUrl, homeUrl: serverUrl };
+            const rootUrl = new URL('/', serverUrl).href;
+            try {
+                const homeUrl = await fetchHomeUrl({ account: { accountType: 'caldav', serverUrl, rootUrl, principalUrl: serverUrl }, fetch: fetchImpl });
+                this.options.logger.debug({ account: this.options.id, homeUrl }, 'The address is a principal: its calendar home is used.');
+                this.account = { accountType: 'caldav', serverUrl, rootUrl, principalUrl: serverUrl, homeUrl };
+            } catch (homeError) {
+                if (homeError instanceof CalendarError) throw homeError;
+                // The address given is the calendar home (or a calendar) itself.
+                this.options.logger.debug({ account: this.options.id, reason: (error as Error).message }, 'No principal found: the address is taken as the calendar home.');
+                this.account = { accountType: 'caldav', serverUrl, rootUrl: serverUrl, principalUrl: serverUrl, homeUrl: serverUrl };
+            }
         }
         return this.account;
     }

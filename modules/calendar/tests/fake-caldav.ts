@@ -25,6 +25,11 @@ export interface FakeOptions {
     /** The Authorization headers it takes. */
     accept: (authorization: string) => boolean;
     origin?: string;
+    /**
+     * As Google's older CalDAV address: the principal doesn't say it is one (`current-user-principal` is a 404), and
+     * listed (depth 1) it has a child whose properties are a 404, which tsdav refuses as a calendar home.
+     */
+    googleLike?: boolean;
 }
 
 const HOME = '/calendars/me/';
@@ -45,6 +50,9 @@ function multistatus(responses: string[]): Response {
         headers: { 'Content-Type': 'application/xml; charset=utf-8' }
     });
 }
+
+const missing = (href: string, props: string) =>
+    `<d:response><d:href>${escape(href)}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>`;
 
 const ok = (href: string, props: string) => `<d:response><d:href>${escape(href)}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
 
@@ -83,6 +91,9 @@ export function fakeCalDav(options: FakeOptions) {
 
         if (method === 'PROPFIND') {
             const depth = headers.get('depth');
+            if (options.googleLike && body.includes('current-user-principal')) return multistatus([missing(path, '<d:current-user-principal/>')]);
+            if (options.googleLike && path === PRINCIPAL && depth === '1')
+                return multistatus([ok(PRINCIPAL, '<d:resourcetype><d:collection/><d:principal/></d:resourcetype>'), missing(`${PRINCIPAL}calendar-proxy-read/`, '<d:resourcetype/>')]);
             if (body.includes('current-user-principal')) return multistatus([ok(path, `<d:current-user-principal><d:href>${PRINCIPAL}</d:href></d:current-user-principal>`)]);
             if (body.includes('calendar-home-set')) return multistatus([ok(path, `<c:calendar-home-set><d:href>${HOME}</d:href></c:calendar-home-set>`)]);
             if (path === HOME && depth === '1') {
@@ -155,6 +166,8 @@ export function fakeCalDav(options: FakeOptions) {
     return {
         fetch: fetchImpl,
         url: `${origin}/`,
+        /** The principal's own address (`googleLike`: what Google calls `…/user/`). */
+        principalUrl: `${origin}${PRINCIPAL}`,
         objects,
         requests,
         trouble,

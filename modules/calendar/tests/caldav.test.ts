@@ -40,6 +40,15 @@ describe('CalDAV', () => {
         ]);
     });
 
+    it('follows a principal that doesn’t say it is one to its calendar home (Google’s …/user/ address)', async () => {
+        const fake = fakeCalDav({ calendars: [{ path: 'events', name: 'me@gmail.com' }], accept: (header) => header === basic('me@gmail.com', 'pw'), googleLike: true });
+        const dav = new CalDav({ id: 'google', url: fake.principalUrl, user: 'me@gmail.com', auth: { password: 'pw' }, accounts: noAccounts, logger: quietLogger(), fetch: fake.fetch });
+        expect((await dav.calendars(signal())).map((calendar) => calendar.url)).toEqual(['https://dav.example.com/calendars/me/events/']);
+        // Asked for its calendar home, not listed as if it were one (which failed: "Calendar discovery failed: 404 Not Found").
+        expect(fake.requests.some((request) => request.path === '/principals/me/' && request.body.includes('calendar-home-set'))).toBe(true);
+        expect(fake.requests.some((request) => request.path === '/principals/me/' && request.headers.get('depth') === '1')).toBe(false);
+    });
+
     it('writes without overwriting edits made elsewhere, reads back by time range and by UID, deletes', async () => {
         const { fake, dav: make } = passwordServer();
         const dav = make();
