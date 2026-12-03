@@ -505,7 +505,7 @@ export const ListenSettingsSchema = z
         key: z.string().trim().min(1).max(30).regex(/^\S+$/, 'Expected a key name with no spaces, e.g. "F9"').default('F9').meta({
             kind: 'text',
             description:
-                'The key that is the button while a Jarvis page has the focus (a KeyboardEvent key or code: "F9", "Pause", "ScrollLock"). Never taken while you type in a text box. Applied on save.'
+                'The key that is the button while a Jarvis page has the focus (a KeyboardEvent key or code: "F9", "Pause", "ScrollLock"), or "MouseMiddle" for the middle mouse button (the wheel). Never taken while you type in a text box. Applied on save.'
         }),
         autoSleep: z
             .object({

@@ -303,7 +303,8 @@
         // overrides it. Applied on save.
         "mode": "wake",
         // The key that is the button while a Jarvis page has the focus (a KeyboardEvent key or code: "F9", "Pause",
-        // "ScrollLock"). Never taken while you type in a text box. Applied on save.
+        // "ScrollLock"), or "MouseMiddle" for the middle mouse button (the wheel). Never taken while you type in a text
+        // box. Applied on save.
         "key": "F9",
         // The safety timer: off by default. Applied on save.
         "autoSleep": {

@@ -115,6 +115,15 @@ export function isButtonKey(event: Pick<ButtonKeyEvent, 'key' | 'code'>, key: st
     return event.key?.toLowerCase() === wanted || event.code?.toLowerCase() === wanted;
 }
 
+/** The names `listen.key` gives mouse buttons, by `MouseEvent.button`: the middle one (the wheel). */
+const MOUSE_BUTTONS: Record<number, string> = { 1: 'MouseMiddle' };
+
+/** A mouse button press or release as a key event (its name for both `key` and `code`), or null for a button with no name (left, right). */
+export function mouseButtonKey(event: Pick<MouseEvent, 'button' | 'target' | 'ctrlKey' | 'altKey' | 'metaKey'>): ButtonKeyEvent | null {
+    const name = MOUSE_BUTTONS[event.button];
+    return name ? { key: name, code: name, repeat: false, target: event.target, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey } : null;
+}
+
 /** The last phrases kept for the panel. */
 const HEARD_LINES = 6;
 /** How long before a dropped socket is opened again. */

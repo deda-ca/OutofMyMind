@@ -2,7 +2,7 @@ import { watch } from 'vue';
 import type { HeardLine, Id, ListenMode, ListenPlayback, MessageSpeaker, MessageVoice, PlaybackAction } from '@jarvis/api';
 import { api } from './api/index.ts';
 import { dictating } from './components/dictation.ts';
-import { HandsFree, loadMode, saveMode } from './components/hands-free.ts';
+import { HandsFree, loadMode, mouseButtonKey, saveMode } from './components/hands-free.ts';
 import type { ReadKey } from './components/read-aloud.ts';
 import { useConversations } from './conversations.ts';
 import { useSpeech } from './speech.ts';
@@ -114,6 +114,16 @@ export function useHandsFree(): HandsFree {
     window.addEventListener('keyup', (event) => {
         if (session.keyEvent(event, false)) event.preventDefault();
     });
+    // A mouse button can be the key too ("MouseMiddle"); taken, its default (the wheel's scrolling) is stopped.
+    for (const [type, down] of [
+        ['mousedown', true],
+        ['mouseup', false]
+    ] as const) {
+        window.addEventListener(type, (event) => {
+            const button = mouseButtonKey(event);
+            if (button && session.keyEvent(button, down)) event.preventDefault();
+        });
+    }
     window.addEventListener('blur', () => session.blur());
     // What the app is doing: the server acts on what it hears by it.
     watch(

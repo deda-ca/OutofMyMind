@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Id } from '@jarvis/api';
-import { HandsFree, isTyping, loadMode, saveMode, MODE_KEY } from '../src/components/hands-free.ts';
+import { HandsFree, isTyping, loadMode, mouseButtonKey, saveMode, MODE_KEY } from '../src/components/hands-free.ts';
 import { t } from '../src/i18n/index.ts';
 
 // Hands-free in the browser (docs/hands-free.md), with stand-ins for the microphone, the audio graph and the socket.
@@ -365,5 +365,19 @@ describe('isTyping', () => {
         expect(isTyping({ tagName: 'SELECT' } as unknown as EventTarget)).toBe(true);
         expect(isTyping({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget)).toBe(true);
         expect(isTyping({ tagName: 'BUTTON', isContentEditable: false, closest: () => null } as unknown as EventTarget)).toBe(false);
+    });
+});
+
+describe('mouseButtonKey', () => {
+    const target = null;
+    const mouse = (button: number) => ({ button, target, ctrlKey: false, altKey: false, metaKey: false });
+
+    it('names the middle button, so listen.key can be "MouseMiddle"', () => {
+        expect(mouseButtonKey(mouse(1))).toMatchObject({ key: 'MouseMiddle', code: 'MouseMiddle', repeat: false });
+    });
+
+    it('leaves the left and right buttons alone', () => {
+        expect(mouseButtonKey(mouse(0))).toBeNull();
+        expect(mouseButtonKey(mouse(2))).toBeNull();
     });
 });
