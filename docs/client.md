@@ -29,7 +29,7 @@ Vite serves the app at `https://localhost:6081` (HTTPS when the server's certifi
 | `pages/sections.ts`                   | **The list of screens**, grouped by area. The side menu, the Overview cards and the routes are all generated from it. |
 | `pages/<area>/`                       | One folder per area: `<Domain>Page.vue` per screen, its parts beside it, and its logic in `common/`. `system/` has `OverviewPage.vue` (status + a card per screen), `LogPage.vue`, `ConfigPage.vue`, `MaintenancePage.vue`. |
 | `components/SideNavLayout.vue`, `SideNav.vue`, `side-nav.ts` | The collapsible side menu (see below).                                  |
-| `components/PageHeader.vue`           | A screen's title bar: icon, title, buttons in its slot, and the panel's button when the page has one. |
+| `components/PageHeader.vue`           | A screen's title bar: icon, title, buttons in its slot, and the panel's button when the page has one. Its `title` slot replaces the title's text, its parts in a row to cut each on its own; `after-title` holds a button right after the title (both for the Files page's path). |
 | `components/SidePanel.vue`, `SidePanelToggle.vue`, `side-panel.ts` | The right-hand panel (see below).                                     |
 | `components/PlaceholderPage.vue`      | The "not built yet" screen, shown for any route without a page.                                   |
 | `pages/system/ConfigPage.vue`, `ConfigFields.vue`, `common/config-editor.ts` | System → Configuration. See [Config editor](config-editor.md). |

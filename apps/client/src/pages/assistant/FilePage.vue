@@ -60,9 +60,11 @@ const stopFileEvents = onFileEvent((at) => {
 onUnmounted(stopFileEvents);
 
 const path = computed(() => state.file?.path ?? null);
-const title = computed(() => (path.value ? baseName(path.value) : t('menu.item.file')));
+// The header shows the open file's path in the files folder: its folders quieter and cut first, then its name.
+const title = computed(() => path.value ?? t('menu.item.file'));
+const folders = computed(() => (path.value ? path.value.slice(0, path.value.length - baseName(path.value).length) : ''));
 
-// The open file's path in the files folder, under the name, with a button to copy it (a check for a moment after).
+// A button by the path copies it (a check for a moment after).
 const pathCopied = ref(false);
 async function copyPath(): Promise<void> {
     if (!path.value) return;
@@ -365,19 +367,22 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
 
 <template>
     <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
-        <PageHeader :title="title" :icon="ICONS.file" truncate />
-        <div v-if="path" class="d-flex align-items-center gap-1 mb-2 min-w-0 text-sm fg-2">
-            <span class="font-monospace text-truncate min-w-0" :title="path">{{ path }}</span>
-            <button
-                type="button"
-                class="btn-text btn-icon btn-sm flex-shrink-0"
-                :aria-label="t('assistant.file.copyPath')"
-                :title="pathCopied ? t('assistant.file.pathCopied') : t('assistant.file.copyPath')"
-                @click="copyPath"
-            >
-                <i class="fa-solid" :class="pathCopied ? 'fa-check fg-success' : 'fa-copy'" aria-hidden="true"></i>
-            </button>
-        </div>
+        <PageHeader :title="title" :icon="ICONS.file" truncate>
+            <template v-if="path" #title>
+                <span v-if="folders" class="file-folders text-truncate fw-normal fg-3">{{ folders }}</span><span class="text-truncate">{{ baseName(path) }}</span>
+            </template>
+            <template v-if="path" #after-title>
+                <button
+                    type="button"
+                    class="btn-text btn-icon btn-sm flex-shrink-0"
+                    :aria-label="t('assistant.file.copyPath')"
+                    :title="pathCopied ? t('assistant.file.pathCopied') : t('assistant.file.copyPath')"
+                    @click="copyPath"
+                >
+                    <i class="fa-solid" :class="pathCopied ? 'fa-check fg-success' : 'fa-copy'" aria-hidden="true"></i>
+                </button>
+            </template>
+        </PageHeader>
 
         <!-- The player, where it is, then the voice, the text size, and editing. -->
         <div class="d-flex flex-wrap align-items-center gap-2 pb-2 border-bottom">
@@ -522,6 +527,11 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
 </template>
 
 <style scoped>
+/* The path in the header: its folders give way long before its name. */
+.file-folders {
+    flex-shrink: 1000;
+}
+
 .file-text {
     max-width: 48em;
     line-height: 1.65;
