@@ -60,6 +60,19 @@ onUnmounted(stopFileEvents);
 const path = computed(() => state.file?.path ?? null);
 const title = computed(() => (path.value ? baseName(path.value) : t('menu.item.file')));
 
+// The open file's path in the files folder, under the name, with a button to copy it (a check for a moment after).
+const pathCopied = ref(false);
+async function copyPath(): Promise<void> {
+    if (!path.value) return;
+    try {
+        await navigator.clipboard.writeText(path.value);
+        pathCopied.value = true;
+        setTimeout(() => (pathCopied.value = false), 1500);
+    } catch {
+        // No clipboard (an insecure page, or denied): the path is on screen to copy by hand.
+    }
+}
+
 // The tree: which folders are open, remembered in this browser.
 const expanded = ref(loadExpanded());
 function setExpanded(paths: Iterable<string>): void {
@@ -351,6 +364,18 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
 <template>
     <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
         <PageHeader :title="title" :icon="ICONS.file" truncate />
+        <div v-if="path" class="d-flex align-items-center gap-1 mb-2 min-w-0 text-sm fg-2">
+            <span class="font-monospace text-truncate min-w-0" :title="path">{{ path }}</span>
+            <button
+                type="button"
+                class="btn-text btn-icon btn-sm flex-shrink-0"
+                :aria-label="t('assistant.file.copyPath')"
+                :title="pathCopied ? t('assistant.file.pathCopied') : t('assistant.file.copyPath')"
+                @click="copyPath"
+            >
+                <i class="fa-solid" :class="pathCopied ? 'fa-check fg-success' : 'fa-copy'" aria-hidden="true"></i>
+            </button>
+        </div>
 
         <!-- The player, where it is, then the voice, the text size, and editing. -->
         <div class="d-flex flex-wrap align-items-center gap-2 pb-2 border-bottom">

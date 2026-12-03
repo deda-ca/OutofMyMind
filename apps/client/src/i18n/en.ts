@@ -688,6 +688,8 @@ export default {
             expandAll: 'Open every folder',
             collapseAll: 'Close every folder',
             refresh: 'Load the files again (to see what Jarvis just wrote)',
+            copyPath: 'Copy the path',
+            pathCopied: 'Copied',
             editTitle: 'Change the file: it is saved as you type',
             doneTitle: 'Show the file, ready to read',
             textLabel: 'The text of {name}',
