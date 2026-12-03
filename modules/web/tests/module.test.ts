@@ -14,7 +14,15 @@ describe('the Web module', () => {
 
     it('starts with its host: a provider named for it, reading the settings as they are now', async () => {
         let settings = WebSettingsSchema.parse({});
-        const instance = await webModule.create({ logger: quietLogger(), settings: () => settings, store: memoryStore(), ask: async () => '' });
+        const instance = await webModule.create({
+            logger: quietLogger(),
+            settings: () => settings,
+            store: memoryStore(),
+            ask: async () => '',
+            dataDir: '/nowhere',
+            notify: async () => undefined,
+            changed: () => undefined
+        });
         expect(instance.provider.id).toBe('web');
         expect(instance.provider.source).toBe('module');
         expect(instance.provider.tools().map((tool) => tool.name)).toEqual(['search', 'fetch']);

@@ -163,7 +163,13 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 if ('text' in piece) text += piece.text;
             return text;
         },
-        settings: config.modules
+        settings: config.modules,
+        dataDir: config.dataDir,
+        // The browser's handoff ("take over to sign in"): to the screens, and Telegram.
+        notify: async (text, title) => {
+            await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
+        },
+        changed: () => event.publish({ type: 'tool' })
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool = new ToolModel({
@@ -281,7 +287,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         dataDir: config.dataDir,
         dbFile: config.dbFile,
         origin: { env: config.env, domain: config.domain, address: hostAddress(), port: config.port },
-        logger: log('Backup')
+        logger: log('Backup'),
+        // The modules write what belongs in the zip first: the browser's sign-ins (docs/browser.md, Backups).
+        beforeRun: () => modules.beforeBackup()
     });
     // Replies come from the conversation's agent and model (or the defaults), on its engine.
     const conversation = new ConversationModel({

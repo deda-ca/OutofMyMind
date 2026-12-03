@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { PageFetcher, WebError, extractHtml, isPrivateAddress, publicFetch, type PageFetch } from '../src/page.ts';
+import { isPrivateAddress } from '@jarvis/module';
+import { PageFetcher, WebError, extractHtml, publicFetch, type PageFetch } from '../src/page.ts';
 
 // Reading a page (docs/web.md, Reading a page): only public addresses, every redirect checked; HTML through reader view,
 // PDFs and text; the limits. No test reaches the internet: `fetch` and the DNS lookup are stand-ins.

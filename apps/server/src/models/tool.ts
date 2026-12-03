@@ -194,6 +194,18 @@ export class ToolModel {
         this.logger.info({ provider: id, enabled }, 'Tool provider changed.');
     }
 
+    /**
+     * Does one of a provider's actions (the browser's Open and Close: a button on the Tools screen). Throws
+     * `api.tool.providerNotFound`, `api.tool.actionNotFound`. A failure the provider reports in its status or notices.
+     */
+    public async act(id: string, action: string): Promise<void> {
+        const provider = this.all().find((item) => item.id === id);
+        if (!provider) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
+        if (!provider.act || !(provider.actions?.() ?? []).some((item) => item.id === action)) throw new AppError(StatusCode.NotFound, 'api.tool.actionNotFound', { params: { action } });
+        this.logger.info({ provider: id, action }, 'Tool provider action.');
+        await provider.act(action);
+    }
+
     /** Turns effects on or off for every agent. */
     public async setEffects(change: Partial<ToolEffects>): Promise<void> {
         const effects = { ...(await this.db.assistant.toolEffects.get()), ...change };
@@ -361,6 +373,7 @@ export class ToolModel {
             error,
             enabled,
             notices: (await provider.notices?.()) ?? [],
+            actions: provider.actions?.() ?? [],
             tools: provider.tools().map((tool) => {
                 const name = toolName(provider.id, tool.name);
                 const state = states.get(name);

@@ -36,6 +36,7 @@ const view: ToolListView = {
             error: null,
             enabled: true,
             notices: [],
+            actions: [],
             tools: [tool('files__read'), tool('files__write', { effect: 'write' }), tool('files__delete', { effect: 'destructive' })]
         },
         {
@@ -49,6 +50,7 @@ const view: ToolListView = {
             error: null,
             enabled: true,
             notices: [],
+            actions: [],
             tools: [tool('weather__forecast', { external: true, enabled: false })]
         }
     ]

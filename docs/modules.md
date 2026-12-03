@@ -1,6 +1,6 @@
 # Modules
 
-> **Status: built (2026-12-03), first step.** The host, and 🌐 Web moved onto it. The browser ([Browser](browser.md)) is the first new module. Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
+> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, and 🧭 [Browser](browser.md), the first new module. Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
 
 A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
 
@@ -20,7 +20,9 @@ apps/module/              @jarvis/module: the contract, what a module sees of Ja
   src/tool.ts               defineTool, ToolFailure, BuiltInProvider, ModuleProvider, the ToolProvider interface
   src/module.ts             defineModule, ModuleDefinition, ModuleHost, ModuleStore, ModuleLogger
   src/untrusted.ts          wrapWeb, WEB_LABEL (docs/web.md, Untrusted text)
+  src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
 modules/web/              @jarvis/module-web: the first module
+modules/browser/          @jarvis/module-browser: Jarvis's own Chromium (docs/browser.md)
   index.ts                  its definition (light: the rest is imported when it is on)
   src/                      its code
   i18n/en.ts                its text
@@ -52,7 +54,8 @@ export default defineModule({
 
 - **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (`modules.web` in `db.json`). No plugin can take it.
 - **`index.ts` stays light**: the definition and its settings schema. `create` imports the rest, so a module that is off loads nothing of its code or its packages.
-- **`create`** returns `{ provider, stop? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`) and what to do at shutdown. A module that throws in `create` is logged and left out; the others start.
+- **`create`** returns `{ provider, stop?, beforeBackup? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`), what to do at shutdown, and what to write before each backup (the browser's sign-ins). A module that throws in `create` is logged and left out; the others start.
+- **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`), on the definition so the `npm run backup` command knows it too.
 
 ## The host
 
@@ -64,8 +67,13 @@ What Jarvis gives a module, and all it gets. Built only from what the modules us
 | `settings()`                       | Its config section, checked by its schema, without `enabled`. Read on each use: a saved config file reaches a running module.                                                                                  |
 | `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema. |
 | `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                             |
+| `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                   |
+| `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                           |
+| `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                |
 
-Coming with the browser: its data and cache folders, a WebSocket path for its panel, notifications, and the paths to leave out of backups.
+Its provider may also offer **actions**, buttons on its card on the Tools screen: `actions()` lists them now (an id and an i18n key), `act(id)` does one (`POST /assistant/tool/provider/:id/action/:action`). The browser's Open and Close.
+
+Not yet: a cache folder, a WebSocket path (the browser's panel), routes and screens of its own. Added when a module uses them.
 
 ## Settings
 

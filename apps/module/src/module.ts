@@ -37,12 +37,20 @@ export interface ModuleHost<Settings> {
      * in `ToolContext.model`.
      */
     ask(model: string, system: string, user: string, signal: AbortSignal): Promise<string>;
+    /** Its own folder in the data folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`. */
+    dataDir: string;
+    /** Sends the owner a notification (the Jarvis screens, and Telegram when set up), as `notify__send` does. */
+    notify(text: string, title?: string): Promise<void>;
+    /** Its state changed (a download's progress, the browser opened): the Tools screen showing it loads it again. */
+    changed(): void;
 }
 
 /** A module running: its tools (a provider), and how to stop it. */
 export interface ModuleInstance {
     provider: ToolProvider;
     stop?(): Promise<void>;
+    /** Called before each backup of the data folder, to write what should be in it (the browser's sign-ins). */
+    beforeBackup?(): Promise<void>;
 }
 
 /** A module, as Jarvis knows it before starting it. Keep this light: `create` imports the rest when the module is on. */
@@ -57,6 +65,8 @@ export interface ModuleDefinition<Schema extends z.ZodObject = z.ZodObject> {
     enabledByDefault: boolean;
     /** Its settings, without `enabled` (the host adds it). Every field needs a default, so an empty section is valid. */
     settings: Schema;
+    /** What in its data folder is left out of the backups (relative paths; a folder leaves out what is in it). */
+    backupExclude?: readonly string[];
     create(host: ModuleHost<z.infer<Schema>>): Promise<ModuleInstance> | ModuleInstance;
 }
 

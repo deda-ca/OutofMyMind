@@ -132,6 +132,19 @@ describe('/assistant/tool', () => {
         expect((await list()).effects).toEqual({ read: true, write: true, destructive: false, external: false });
     });
 
+    it('does a provider’s actions only when it offers them', async () => {
+        await setup({});
+        const view = await list();
+        // No built-in provider has actions (the browser's Open and Close are a module's: modules/browser/tests).
+        expect(view.providers.every((provider) => Array.isArray(provider.actions) && provider.actions.length === 0)).toBe(true);
+        const missing = await api('/assistant/tool/provider/calculator/action/open', 'POST');
+        expect(missing.status).toBe(404);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.tool.actionNotFound');
+        const nobody = await api('/assistant/tool/provider/nope/action/open', 'POST');
+        expect(nobody.status).toBe(404);
+        expect((await api('/assistant/tool/provider/calculator/action/Bad!', 'POST')).status).toBe(400);
+    });
+
     it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the config file', async () => {
         await setup({});
         const plugins = path.join(t.dir, 'plugins');

@@ -398,6 +398,8 @@ export interface ScreenEventHandlers {
     memory?(): void;
     /** The people Jarvis knows by voice changed (named, let in, a clip learned): AI → People reloads. */
     person?(): void;
+    /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
+    tool?(): void;
     /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
     file?(path: string): void;
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
@@ -733,7 +735,18 @@ export interface ToolProviderView {
     enabled: boolean;
     /** What it says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
+    /** What the owner can do to it now, as buttons (the browser's Open and Close). */
+    actions: ProviderAction[];
     tools: ToolView[];
+}
+
+/** Something the owner can do to a provider from the Tools screen: a button. */
+export interface ProviderAction {
+    id: string;
+    /** An i18n key for its label: `module.browser.open`. */
+    key: string;
+    /** An i18n key for its tooltip. */
+    hint?: string;
 }
 
 /** Something a provider reports about itself (a search API used up, or how much it was used): an i18n key and its values. */

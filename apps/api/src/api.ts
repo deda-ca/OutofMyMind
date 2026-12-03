@@ -320,6 +320,7 @@ export default class ApiClient {
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
+                else if (name === 'tool') handlers.tool?.();
                 else if (name === 'file') handlers.file?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
@@ -423,6 +424,8 @@ export default class ApiClient {
         setEffects: (effects: Partial<ToolEffects>): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/tool/effects', effects),
         /** Turns a whole provider on or off; its tools keep their own switches. `404 api.tool.providerNotFound`. */
         setProvider: (id: string, enabled: boolean): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}`, { enabled }),
+        /** One of a provider's actions (the browser's Open). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. */
+        act: (id: string, action: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/tool/provider/${encodeURIComponent(id)}/action/${encodeURIComponent(action)}`),
         /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
         reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
     };

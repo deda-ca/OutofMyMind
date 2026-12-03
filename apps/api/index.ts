@@ -66,6 +66,7 @@ export type {
     ToolListView,
     ToolProviderView,
     ToolNotice,
+    ProviderAction,
     ToolReloaded,
     ToolUpdate,
     ToolView,

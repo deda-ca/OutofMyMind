@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import z from 'zod';
 
 import type { ModuleDefinition, ModuleHost, ModuleInstance, ToolProvider } from '@jarvis/module';
@@ -26,6 +28,11 @@ export function modulesSchema(modules: readonly ModuleDefinition[] = MODULES) {
 
 export const ModulesSchema = modulesSchema();
 
+/** What the modules leave out of the backups, from the data folder (`browser/profile`): each one's `backupExclude`, on or off. */
+export function modulesBackupExclude(modules: readonly ModuleDefinition[] = MODULES): string[] {
+    return modules.flatMap((module) => (module.backupExclude ?? []).map((item) => path.join(module.id, item)));
+}
+
 /** The `modules` section as read: by module id, its settings with `enabled`. */
 export type ModulesSettings = Record<string, Record<string, unknown> & { enabled: boolean }>;
 
@@ -35,6 +42,11 @@ export interface ModulesContext {
     /** A module's own data, in the database. */
     store: (id: string) => ModuleHost<unknown>['store'];
     ask: ModuleHost<unknown>['ask'];
+    /** The data folder: each module's own is `<dataDir>/<id>/`. */
+    dataDir: string;
+    notify: ModuleHost<unknown>['notify'];
+    /** A module's state changed: the Tools screens load again. */
+    changed: () => void;
     /** The `modules` section as the config file said at start. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -75,6 +87,17 @@ export class Modules {
         return this.running.map((item) => item.instance.provider);
     }
 
+    /** Before a backup: each running module writes what should be in it. A failure is logged; the backup goes on. */
+    public async beforeBackup(): Promise<void> {
+        for (const item of this.running) {
+            try {
+                await item.instance.beforeBackup?.();
+            } catch (error) {
+                this.ctx.logger(item.definition).warn({ error }, `${item.definition.name} couldn’t get ready for the backup: ${(error as Error).message}`);
+            }
+        }
+    }
+
     /** The `modules` section changed (the config file was saved): starts those turned on, stops those turned off. */
     public async reload(settings: ModulesSettings): Promise<void> {
         this.settings = settings;
@@ -97,14 +120,19 @@ export class Modules {
 
     private async startOne(definition: ModuleDefinition): Promise<Running | null> {
         const logger = this.ctx.logger(definition);
+        const dataDir = path.join(this.ctx.dataDir, definition.id);
         const host: ModuleHost<unknown> = {
             logger,
             // Read on every use, so a saved config file reaches a running module.
             settings: () => sectionOf(this.settings, definition),
             store: this.ctx.store(definition.id),
-            ask: this.ctx.ask
+            ask: this.ctx.ask,
+            dataDir,
+            notify: this.ctx.notify,
+            changed: this.ctx.changed
         };
         try {
+            await fs.mkdir(dataDir, { recursive: true });
             const instance = await definition.create(host as ModuleHost<never>);
             if (instance.provider.id !== definition.id) throw new Error(`its provider's id is "${instance.provider.id}", not "${definition.id}"`);
             logger.info(`${definition.name} started.`);

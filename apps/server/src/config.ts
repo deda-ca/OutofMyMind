@@ -12,7 +12,7 @@ import { parseDuration } from './utility/duration.ts';
 import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
-import { ModulesSchema, type ModulesSettings } from './modules/index.ts';
+import { ModulesSchema, modulesBackupExclude, type ModulesSettings } from './modules/index.ts';
 import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
 
 /** The host name used when `domain` isn't set. */
@@ -852,7 +852,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             fileLimit: e.log.fileLimit,
             bufferSize: e.log.bufferSize
         } satisfies LoggerOptions),
-        // Paths absolute; the interval in milliseconds. The excluded paths are from the data folder.
+        // Paths absolute; the interval in milliseconds. The excluded paths are from the data folder, with what the modules
+        // leave out (the browser's profile and Chromium: docs/browser.md, Backups).
         backup: Object.freeze({
             enabled: e.backup.enabled,
             interval: e.backup.interval,
@@ -860,7 +861,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             dir: backupDir,
             configDir: e.backup.configDir ? fromBase(e.backup.configDir) : path.join(backupDir, 'config'),
             keep: Object.freeze({ ...e.backup.keep }),
-            exclude: Object.freeze(e.backup.exclude.map((item) => path.resolve(dataDir, item)))
+            exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude()].map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
         /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */

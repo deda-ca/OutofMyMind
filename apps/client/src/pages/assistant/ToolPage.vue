@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { onMounted, onUnmounted, reactive, ref } from 'vue';
 import { TOOL_EFFECTS, type Agent, type Skill, type ToolAsk, type ToolEffect, type ToolEffects, type ToolListView, type ToolNotice, type ToolProviderView, type ToolView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
@@ -8,6 +8,7 @@ import { ICONS } from '../../icons.ts';
 import { has, t } from '../../i18n/index.ts';
 import { whenText } from './common/notification.ts';
 import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common/tools.ts';
+import { onScreenEvent } from '../../alerts.ts';
 
 /**
  * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in or a plugin)
@@ -88,7 +89,22 @@ async function load(): Promise<void> {
     }
 }
 
-onMounted(load);
+/** A provider's state changed on the server (a download's progress, the browser opened or closed): the list again, quietly. */
+async function refresh(): Promise<void> {
+    if (state.loading || state.busy) return;
+    try {
+        state.view = await api.tool.list();
+    } catch {
+        // The next change, or a reload, shows it.
+    }
+}
+
+let stopEvents: (() => void) | null = null;
+onMounted(() => {
+    void load();
+    stopEvents = onScreenEvent('tool', () => void refresh());
+});
+onUnmounted(() => stopEvents?.());
 
 /** Runs a change, then reads the list again (a change can move what is offered). */
 async function change(action: () => Promise<unknown>): Promise<void> {
@@ -105,6 +121,8 @@ async function change(action: () => Promise<unknown>): Promise<void> {
     }
 }
 
+/** One of a provider's actions (the browser's Open and Close). */
+const act = (provider: ToolProviderView, action: string) => change(() => api.tool.act(provider.id, action));
 const setEnabled = (tool: ToolView, enabled: boolean) => change(() => api.tool.update(tool.name, { enabled }));
 const setProvider = (provider: ToolProviderView, enabled: boolean) => change(() => api.tool.setProvider(provider.id, enabled));
 const setAll = (provider: ToolProviderView, enabled: boolean) =>
@@ -247,6 +265,17 @@ function skillsNeeding(tool: ToolView): Skill[] {
                 <div v-show="!isCollapsed(provider.id)" :id="`provider-body-${provider.id}`" class="card-body">
                     <div class="d-flex align-items-start gap-2 mb-2">
                         <p class="mb-0 text-sm me-auto">{{ provider.description }}</p>
+                        <button
+                            v-for="action in provider.actions"
+                            :key="action.id"
+                            type="button"
+                            class="btn-solid theme-primary btn-sm text-nowrap"
+                            :disabled="state.busy"
+                            :title="action.hint && has(action.hint) ? t(action.hint) : undefined"
+                            @click="act(provider, action.id)"
+                        >
+                            {{ has(action.key) ? t(action.key) : action.id }}
+                        </button>
                         <template v-if="provider.tools.length > 1">
                             <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="state.busy" @click="setAll(provider, true)">{{ t('assistant.tool.allOn') }}</button>
                             <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="state.busy" @click="setAll(provider, false)">

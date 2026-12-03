@@ -1,6 +1,6 @@
 # Browser: Jarvis's own Chromium, and the first module
 
-> **Status: proposal (2026-12-03), not built.** A real browser Jarvis drives for what [the Web tools](web.md) can't do: pages built by JavaScript, sites behind a sign-in, forms, clicking through. It is also **the first module**: a feature that lives in a folder of its own and is added or left out, so v2 starts growing the plugin system [v3](v3-plugins.md) is planned around.
+> **Status: built (2026-12-03): Chromium and the tools (steps 1–3 of [Building it](#building-it)).** Not yet: the Browser panel (step 5), and trying it by hand with the local model (step 4). A real browser Jarvis drives for what [the Web tools](web.md) can't do: pages built by JavaScript, sites behind a sign-in, forms, clicking through. It is also **the first module**: a feature that lives in a folder of its own and is added or left out, so v2 starts growing the plugin system [v3](v3-plugins.md) is planned around.
 
 "Check whether my library books are due", "find the cheapest flight to Halifax on the 20th", "fill in the change-of-address form on the city's site". Jarvis opens the page in its own browser, reads it, clicks and types, and you can watch it work and take over.
 
@@ -49,24 +49,26 @@ Not Google Chrome, not the Chrome you have: the same version everywhere, nothing
 - **Started on the first browser tool call**, or with **Open** on the Tools screen (to sign in to your accounts, or to use it yourself). It stays open until Jarvis stops, or **Close**.
 - **By default it closes when Jarvis stops or restarts**, unlike v1's. The profile is kept, so sign-ins, cookies and history survive; the open tabs don't (reopening them is [Later](#later)).
 - **`keepOpen`, off by default, keeps it open without Jarvis**, as v1's was. Jarvis then starts Chromium itself, detached, with remote control on a port on `127.0.0.1`, and attaches to it (`chromium.connectOverCDP`); after a restart it attaches again to the one still running. The price is v1's: **any program on this machine can drive it** through that port, with your signed-in accounts. So it is a setting you choose, and the Tools screen says it is on. (The live view over an attached browser is checked when built.)
-- **Headed or headless**: `auto` by default. Headed when there is a screen (a desktop session on Linux, always on macOS and Windows), so you see the window and can take over in it; headless on a host with no screen. A setting forces either.
+- **A window or none**: `window: auto` by default. A window when there is a screen (a desktop session on Linux: `DISPLAY` or `WAYLAND_DISPLAY`; always on macOS and Windows), so you see it and can take over in it; none (headless) on a host with no screen. `shown` or `hidden` forces either.
 - **No automation bar.** Playwright adds `--enable-automation`, which shows "Chrome is being controlled by automated test software" and tells sites it is automated. It is left out (`ignoreDefaultArgs`), so the window is an ordinary browser you can use, as v1's was. Nothing else is done to hide that Jarvis is driving it, and CAPTCHAs are never worked around.
+- **Signing in: Sign in, with Jarvis not driving it.** A browser Playwright launches tells every page it is automated (`navigator.webdriver` is true, with or without the bar), and Google refuses to sign in there ("This browser or app may not be secure"). So **Sign in** on its card starts the same Chromium, with the same profile, **on its own**: no pipe, no port, nothing driving it, an ordinary browser. Jarvis's own is closed first, and its tools wait (a failed result saying so) until you close that window; then Jarvis uses the profile, signed in. It needs a screen. You sign in where there is no automation. (Found 2026-12-03, trying it.)
+- **Or `webdriver: false`**, the owner's choice (2026-12-03): Jarvis drives it as before, started with `--disable-blink-features=AutomationControlled`, so `navigator.webdriver` reads false and sites that refuse an automated browser let it in. On by default (sites are told); the Tools screen says when it is off. It changes only that flag: sites may still tell in other ways, their terms may not allow automated use, and CAPTCHAs are still never worked around (the instructions).
 - **One profile, yours.** There is one user, so one profile; it holds the accounts you signed it in to.
 
 ### The tools: eight, not 24
 
 Provider `browser`, 🧭 Browser. Every tool is **external**. Results with page text are wrapped as web text, as the Web tools' are ([Untrusted text](web.md#untrusted-text)), so once a reply has used the browser, Memory's write tools are refused (the taint rule).
 
-| Tool               | Effect | Arguments                                       | Returns                                                                                                                                                 |
-| ------------------ | ------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `browser__open`    | read   | `url`, `newTab?`                                | The page's title and address, and its elements (the AI snapshot), cut to fit.                                                                           |
-| `browser__read`    | read   | `as?` (`elements` or `text`), `find?`, `start?` | The page now: its elements with refs (to act on), or its text (reader view, as `web__fetch`); `find` keeps the lines that match; parts as `web__fetch`. |
-| `browser__click`   | write  | `ref`                                           | What changed: the new address and title if it moved, else the elements again.                                                                           |
-| `browser__type`    | write  | `ref`, `text`, `submit?`                        | As `click`. A `<select>` takes the option's text.                                                                                                       |
-| `browser__press`   | write  | `key` (`Enter`, `Escape`, `PageDown`, …)        | As `click`.                                                                                                                                             |
-| `browser__back`    | read   |                                                 | As `open`.                                                                                                                                              |
-| `browser__tabs`    | read   | `action?` (`list`, `switch`, `close`), `tab?`   | The tabs, the one in use marked. Closes only tabs Jarvis opened.                                                                                        |
-| `browser__handoff` | read   | `reason`                                        | Asks you to take over (a sign-in, a code, a CAPTCHA): a notification, and the browser brought up. Returns at once; the model says so and stops.         |
+| Tool               | Effect | Arguments                                       | Returns                                                                                                                                                                                              |
+| ------------------ | ------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser__open`    | read   | `url`, `newTab?`                                | The page's title and address, and its elements (the AI snapshot), cut to fit.                                                                                                                        |
+| `browser__read`    | read   | `as?` (`elements` or `text`), `find?`, `start?` | The page now: its elements with refs (to act on), or its text (what a person sees, the page's `innerText`); `find` keeps the lines that match, with the lines they sit under; parts as `web__fetch`. |
+| `browser__click`   | write  | `ref`                                           | What changed: the new address and title if it moved, else the elements again.                                                                                                                        |
+| `browser__type`    | write  | `ref`, `text`, `submit?`                        | As `click`. A `<select>` takes the option's text.                                                                                                                                                    |
+| `browser__press`   | write  | `key` (`Enter`, `Escape`, `PageDown`, …)        | As `click`.                                                                                                                                                                                          |
+| `browser__back`    | read   |                                                 | As `open`.                                                                                                                                                                                           |
+| `browser__tabs`    | read   | `action?` (`list`, `switch`, `close`), `tab?`   | The tabs, the one in use marked. Closes only tabs Jarvis opened.                                                                                                                                     |
+| `browser__handoff` | read   | `reason`                                        | Asks you to take over (a sign-in, a code, a CAPTCHA): a notification, and the browser brought up. Returns at once; the model says so and stops.                                                      |
 
 Why our own and not Playwright MCP's 24 (or more, with its capabilities):
 
@@ -98,6 +100,18 @@ On your machine you watch the window. From elsewhere (Jarvis headless on a host,
 
 Heavier ways, only if this isn't enough: VNC beside a headed Chromium with noVNC in the client.
 
+### Asking before acting
+
+The acting tools ask the owner first ([Tools → Asking before acting](tools.md#asking-before-acting)) when what they do may send, buy, post or delete. Read from the element's name in the last snapshot, so it errs towards asking:
+
+- **`click`** on an element whose name has a word such as send, post, reply, buy, pay, order, checkout, book, confirm, delete, remove, cancel, subscribe, accept, sign up, submit or place: "Click button “Place order” on shop.example".
+- **`type` with `submit`** into a field that isn't a search: "Type into textbox “Message” and send it (Enter) on …".
+- **`press` Enter** in a form that isn't a search.
+
+Everything else runs without asking: opening and reading pages, typing without sending, links and buttons like "Show more". The instructions still tell the model to ask in words before anything that can't be undone; asking is the check the model can't skip. A tool can be set to **Always** or **Never** on the Tools screen.
+
+Typing into a password field is refused outright: the model is told to use `browser__handoff`.
+
 ### Logging
 
 You asked for the browser's work to be logged in full. A log module `Browser`:
@@ -112,12 +126,13 @@ Each call is also saved on its reply, as for every tool, so a conversation shows
 
 The module's own section, `modules.browser`:
 
-| Path                       | Default | Description                                                                                                            |
-| -------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `modules.browser.enabled`  | `false` | The module on: Chromium downloaded, the tools offered, the panel shown.                                                |
-| `modules.browser.headless` | `auto`  | `auto` (headed when there is a screen), `true`, `false`.                                                               |
-| `modules.browser.private`  | `false` | Let `browser__open` reach this machine and its network (your router's page, a NAS).                                    |
-| `modules.browser.keepOpen` | `false` | Keep the browser open when Jarvis stops or restarts. It is then reached on a port any program on this machine can use. |
+| Path                        | Default | Description                                                                                                                                                                  |
+| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `modules.browser.enabled`   | `false` | The module on: Chromium downloaded, the tools offered, the panel shown.                                                                                                      |
+| `modules.browser.window`    | `auto`  | `auto` (a window when there is a screen), `shown`, `hidden`. Applies the next time it opens.                                                                                 |
+| `modules.browser.private`   | `false` | Let `browser__open` reach this machine and its network (your router's page, a NAS).                                                                                          |
+| `modules.browser.webdriver` | `true`  | Sites are told the browser is driven (`navigator.webdriver`). Off: they aren't (see [Signing in](#one-browser-started-by-jarvis-on-a-pipe)). Applies the next time it opens. |
+| `modules.browser.keepOpen`  | `false` | Keep the browser open when Jarvis stops or restarts. It is then reached on a port any program on this machine can use.                                                       |
 
 ### Its folder
 
@@ -142,9 +157,9 @@ The user's plan for v3 is a Jarvis made of modules you add or leave out ([v3](v3
 modules/
   browser/
     package.json        @jarvis/module-browser; its dependencies (playwright-core)
-    module.ts           defineModule({ id, name, icon, settings, create })
-    src/                the browser, the tools
-    client/             BrowserPanel.vue
+    index.ts            defineModule({ id, name, icon, settings, backupExclude, create })
+    src/                chromium.ts (download, start, close, sign-ins), provider.ts (the tools), snapshot.ts
+    client/             BrowserPanel.vue (step 5, not yet)
     i18n/en.ts          its text, under module.browser.*
     tests/
     README.md           or docs/browser.md
@@ -187,13 +202,15 @@ The Web stays on by default, as now; the browser is off until you turn it on.
 
 In order, each step tested before the next:
 
+Steps 1–3 are done (2026-12-03). Step 3 is tested in a real headless Chromium against pages the test serves (`modules/browser/tests/browser.test.ts`), skipped where playwright-core's Chromium isn't downloaded; the download, a window, `keepOpen` attaching after a restart, and Close were tried by hand on this machine.
+
 1. **The host and the Web on it**: `@jarvis/module`, the loader, `modules.*` settings (validated, in the config editor, applied on save), the Web moved to `modules/web/`. Every existing test passes.
-2. **Chromium**: the download into the data folder with progress on the Tools screen, the start (headed, headless, the missing-library message), Open and Close, the stop at shutdown. Tested by hand on this machine, headed and headless.
+2. **Chromium**: the download into the data folder with progress on the Tools screen, the start (a window or none, the missing-library message), Open and Close (actions on its card), the stop at shutdown. Tested by hand on this machine, with a window and without.
 3. **The tools**: open, read (elements and text), click, type, press, back, tabs, handoff; the settling, the size limits, dialogs, refused addresses, the wrapper. Tested against pages served by the test itself, in the real headless Chromium.
 4. **By hand, with the local model**: a JavaScript-built page, a search on a site, a form filled in but not sent, a sign-in handed over.
 5. **The Browser panel**: frames, clicks and keys back, what Jarvis did; then from the phone.
 
-Asking before acting ([Tools → Asking before acting](tools.md#asking-before-acting)) is built (2026-12-03), in the tool loop, for every tool and module. The browser's acting tools use its `ask` for what sends, buys, posts or deletes.
+Asking before acting ([Tools → Asking before acting](tools.md#asking-before-acting)) is built (2026-12-03), in the tool loop, for every tool and module; the browser's rules are [above](#asking-before-acting).
 
 ## Undo
 
@@ -213,6 +230,7 @@ The file holds live sign-ins in plain text, as the profile's own cookie files do
 
 - Jarvis's own Chromium, downloaded by `playwright-core` into the data folder; one profile; headed when there is a screen.
 - In-process, eight tools of our own, not Playwright MCP.
+- Sites are told it is automated by default; `webdriver: false` stops that, the owner's choice. Sign in opens it with nothing driving it.
 - Closed with Jarvis by default; `keepOpen` keeps it open, at the cost of a local port.
 - Backups keep the sign-ins (`sign-ins.json`), not the profile or Chromium.
 - The Web moves onto the module host first; the browser is the first new module.
@@ -220,7 +238,7 @@ The file holds live sign-ins in plain text, as the profile's own cookie files do
 
 ## Open questions
 
-1. **On demand?** Eight tools may be small enough to always be offered. Measure when built; if not, this is when [tools on demand](tools.md#later) is built.
+1. **On demand?** The eight tools' schemas and descriptions are about 3,200 characters (v1’s 24 were 17,700), the instructions about 1,100: small enough to always be offered for now. Check with the local model (step 4).
 2. **A screenshot for vision models.** Tool results are text today; a picture of the page would help a vision model with layouts the snapshot misses.
 3. **`web__fetch` falling back to the browser** for a page that needs JavaScript, when the browser module is on: a dependency between two modules, the first.
 

@@ -1,7 +1,7 @@
 import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
 import { IsoDate } from './common.ts';
-import type { ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
 
 import { MODULE_IDS } from '../modules/registry.ts';
 
@@ -11,6 +11,9 @@ import { MODULE_IDS } from '../modules/registry.ts';
 
 /** A provider's id: a slug. It starts its tools' names (`files__write`), so no `_` and no `/`. */
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "weather"');
+
+/** `POST /assistant/tool/provider/:id/action/:action`. */
+export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
 export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript'];
@@ -143,7 +146,7 @@ export const ToolsSchema = z
 export type ToolsSettings = z.infer<typeof ToolsSchema>;
 
 /** Where a provider comes from, whether it is ready, and what it reports: from @jarvis/module (docs/modules.md). */
-export type { ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
 
 /**
  * What was changed about a tool, as db.json keeps it. A tool with no record has its defaults: on when built in, off when
@@ -210,6 +213,8 @@ export interface ToolProviderView {
     enabled: boolean;
     /** What a provider says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
+    /** What the owner can do to it now, as buttons (the browser's Open and Close). */
+    actions: ProviderAction[];
     tools: ToolView[];
 }
 

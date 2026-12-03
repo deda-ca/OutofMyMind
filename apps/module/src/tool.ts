@@ -1,6 +1,6 @@
 import z from 'zod';
 
-import type { ProviderSource, ProviderStatus, ToolEffect, ToolNotice } from './types.ts';
+import type { ProviderAction, ProviderSource, ProviderStatus, ToolEffect, ToolNotice } from './types.ts';
 
 // What a tool is (docs/tools.md, Concepts): one function the model may call, with what it does to data. Tools come in
 // groups, a provider each: built-in providers and modules implement `ToolProvider` here; a plugin (an MCP server) is
@@ -63,6 +63,10 @@ export interface ToolProvider {
     tools(): Tool[];
     /** What isn't working as it should while it still is (a search engine refusing), for the Tools screen. */
     notices?(): ToolNotice[] | Promise<ToolNotice[]>;
+    /** What the owner can do to it now, as buttons on the Tools screen (the browser's Open and Close). */
+    actions?(): ProviderAction[];
+    /** Does one of `actions()`. A failure it reports in its status or notices; a throw is an unexpected error. */
+    act?(action: string): Promise<void>;
     /** Called when the server starts and stops (a plugin's process). */
     start?(): Promise<void>;
     stop?(): Promise<void>;

@@ -1,3 +1,4 @@
+import browser from '@jarvis/module-browser/i18n';
 import web from '@jarvis/module-web/i18n';
 
 /** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
@@ -78,6 +79,7 @@ export default {
         tool: {
             notFound: 'There is no tool “{name}”. Reload the Tools screen.',
             providerNotFound: 'There is no tool group “{id}”. Reload the Tools screen.',
+            actionNotFound: 'That can’t be done to this tool group now (“{action}”). Reload the Tools screen.',
             builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.'
         },
         conversation: {
@@ -1764,6 +1766,7 @@ export default {
         }
     },
     module: {
-        web
+        web,
+        browser
     }
 } as const;

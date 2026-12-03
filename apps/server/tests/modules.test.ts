@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import z from 'zod';
 
 import { ModuleProvider, defineModule, defineTool, type ModuleDefinition } from '@jarvis/module';
 import { createLogger } from '../src/utility/logger.ts';
-import { MODULE_IDS, Modules, modulesSchema, type ModulesSettings } from '../src/modules/index.ts';
+import { MODULE_IDS, Modules, modulesBackupExclude, modulesSchema, type ModulesSettings } from '../src/modules/index.ts';
 import { RESERVED_PROVIDER_IDS } from '../src/types/index.ts';
 
 /** A module whose tool says its setting, and that counts its starts and stops. */
@@ -39,6 +42,9 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         logger: () => createLogger({ console: false }),
         store: () => ({ get: async (key) => values.get(key), set: async (key, value) => void values.set(key, value) }),
         ask: async () => '',
+        dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-modules-')),
+        notify: async () => undefined,
+        changed: () => undefined,
         settings,
         modules: definitions
     });
@@ -94,6 +100,47 @@ describe('Modules', () => {
         expect(schema.safeParse({ alpha: { word: 3 } }).success).toBe(false);
         expect(schema.safeParse({ alpha: { other: 1 } }).success).toBe(false);
         expect(schema.safeParse({ omega: {} }).success).toBe(false);
+    });
+
+    it('gives each module a data folder of its own, and asks the running ones to get ready before a backup', async () => {
+        const seen: { dataDir?: string; backups: number } = { backups: 0 };
+        const definition = defineModule({
+            id: 'keeper',
+            name: 'Keeper',
+            icon: '🧪',
+            description: '',
+            enabledByDefault: true,
+            settings: z.object({}).strict(),
+            backupExclude: ['cache', 'big/file'],
+            create(host) {
+                seen.dataDir = host.dataDir;
+                class Provider extends ModuleProvider {
+                    readonly id = 'keeper';
+                    readonly name = 'Keeper';
+                    readonly icon = '🧪';
+                    readonly description = '';
+                    readonly instructions = '';
+                    protected makeTools() {
+                        return [];
+                    }
+                }
+                return {
+                    provider: new Provider(),
+                    beforeBackup: async () => {
+                        seen.backups++;
+                        throw new Error('a failure is only logged');
+                    }
+                };
+            }
+        }) as unknown as ModuleDefinition;
+        const running = modules([definition]);
+        await running.start();
+        expect(path.basename(seen.dataDir!)).toBe('keeper');
+        expect(fs.statSync(seen.dataDir!).isDirectory()).toBe(true);
+        await running.beforeBackup();
+        expect(seen.backups).toBe(1);
+        expect(modulesBackupExclude([definition])).toEqual([path.join('keeper', 'cache'), path.join('keeper', 'big/file')]);
+        await running.stop();
     });
 
     it('reserves the modules’ ids, so no plugin takes one', () => {

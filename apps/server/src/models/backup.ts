@@ -22,6 +22,8 @@ export interface BackupContext {
     now?: () => Date;
     /** The free bytes on a folder's disk. Tests replace it. */
     freeBytes?: (dir: string) => number;
+    /** Run before each backup: the modules write what should be in it (the browser's sign-ins). */
+    beforeRun?: () => Promise<void>;
 }
 
 /** The zips on disk, summed up for the Maintenance page. */
@@ -51,6 +53,7 @@ export class BackupModel {
     private readonly logger: Logger;
     private readonly clock: () => Date;
     private readonly freeBytes?: (dir: string) => number;
+    private readonly beforeRun?: () => Promise<void>;
     private startedAt: Date;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private stopped = true;
@@ -71,6 +74,7 @@ export class BackupModel {
         this.logger = ctx.logger;
         this.clock = ctx.now ?? (() => new Date());
         this.freeBytes = ctx.freeBytes;
+        this.beforeRun = ctx.beforeRun;
         this.startedAt = this.clock();
         this.lastFailure = lastFailureAt(this.config.dir);
     }
@@ -150,33 +154,39 @@ export class BackupModel {
 
     /** One run, logged. A failure is logged as an error and rethrown, so the caller can answer with it. */
     private execute(trigger: 'schedule' | 'manual'): Promise<RunResult> {
-        const run = runBackup({
-            dataDir: this.dataDir,
-            dbFile: this.dbFile,
-            dir: this.config.dir,
-            keep: this.config.keep,
-            exclude: this.config.exclude,
-            origin: this.origin,
-            now: this.clock(),
-            manual: trigger === 'manual',
-            freeBytes: this.freeBytes
-        }).then(
-            (result) => {
-                const recovered = this.lastFailure !== null;
-                this.lastSuccess = this.clock();
-                this.lastFailure = null;
-                this.logger.info(
-                    { trigger, archive: path.basename(result.archive), deleted: result.deleted, bytes: result.bytes, durationMs: result.durationMs },
-                    recovered ? 'Backup finished; backups are working again.' : 'Backup finished.'
-                );
-                return result;
-            },
-            (error: unknown) => {
-                this.lastFailure = this.clock();
-                this.logger.error({ trigger, err: error }, 'Backup failed.');
-                throw error;
-            }
-        );
+        // The modules write what should be in the zip first (the browser's sign-ins); that failing doesn't stop the backup.
+        const ready = this.beforeRun ? this.beforeRun().catch((error: unknown) => this.logger.warn({ err: error }, 'Getting ready for the backup failed; backing up anyway.')) : Promise.resolve();
+        const run = ready
+            .then(() =>
+                runBackup({
+                    dataDir: this.dataDir,
+                    dbFile: this.dbFile,
+                    dir: this.config.dir,
+                    keep: this.config.keep,
+                    exclude: this.config.exclude,
+                    origin: this.origin,
+                    now: this.clock(),
+                    manual: trigger === 'manual',
+                    freeBytes: this.freeBytes
+                })
+            )
+            .then(
+                (result) => {
+                    const recovered = this.lastFailure !== null;
+                    this.lastSuccess = this.clock();
+                    this.lastFailure = null;
+                    this.logger.info(
+                        { trigger, archive: path.basename(result.archive), deleted: result.deleted, bytes: result.bytes, durationMs: result.durationMs },
+                        recovered ? 'Backup finished; backups are working again.' : 'Backup finished.'
+                    );
+                    return result;
+                },
+                (error: unknown) => {
+                    this.lastFailure = this.clock();
+                    this.logger.error({ trigger, err: error }, 'Backup failed.');
+                    throw error;
+                }
+            );
         this.current = run;
         return run.finally(() => {
             if (this.current === run) this.current = null;

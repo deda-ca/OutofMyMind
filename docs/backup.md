@@ -12,19 +12,20 @@ Code: `src/utility/backup.ts` (the run, the retention, the due time, the status 
 
 Built from `dataDir` (see [Configuration → Data directory](config.md#data-directory)):
 
-| Path | In the zip | Why |
-| --- | --- | --- |
-| `config.jsonc` | yes | The settings. Secrets are `${NAME}` references. |
-| `.env` | yes | The secrets the config refers to. Without it the config can't start. |
-| `.key-encryption.key` | yes | Without it the signing keys in `db.json` can't be read. |
-| `tls/` | yes | The certificate and key, so a restored server keeps the same certificate. |
-| `db.json` | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not. |
-| `db.json.tmp` | **no** | A write in progress. |
-| `.admin-password` | **no** | Meant to be deleted after the first sign-in. |
-| `logs/` | **no** | Logs are big, and the log viewer covers the recent part. |
-| `backups/` | **no** | Would copy the backups into themselves. The backup folder is always left out, wherever it is. |
-| `server.lock` | **no** | A running process's lock. |
-| `manifest.json` | **replaced** | Each zip gets its own (below). One at the data folder's root is an older backup's, left by a restore: it's left out. |
+| Path                                    | In the zip     | Why                                                                                                                                                                                                                                                                                       |
+| --------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.jsonc`                          | yes            | The settings. Secrets are `${NAME}` references.                                                                                                                                                                                                                                           |
+| `.env`                                  | yes            | The secrets the config refers to. Without it the config can't start.                                                                                                                                                                                                                      |
+| `.key-encryption.key`                   | yes            | Without it the signing keys in `db.json` can't be read.                                                                                                                                                                                                                                   |
+| `tls/`                                  | yes            | The certificate and key, so a restored server keeps the same certificate.                                                                                                                                                                                                                 |
+| `db.json`                               | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not.                                                                                                                                           |
+| `db.json.tmp`                           | **no**         | A write in progress.                                                                                                                                                                                                                                                                      |
+| `.admin-password`                       | **no**         | Meant to be deleted after the first sign-in.                                                                                                                                                                                                                                              |
+| `logs/`                                 | **no**         | Logs are big, and the log viewer covers the recent part.                                                                                                                                                                                                                                  |
+| `backups/`                              | **no**         | Would copy the backups into themselves. The backup folder is always left out, wherever it is.                                                                                                                                                                                             |
+| `server.lock`                           | **no**         | A running process's lock.                                                                                                                                                                                                                                                                 |
+| `browser/chromium/`, `browser/profile/` | **no**         | The [browser](browser.md#backups-the-sign-ins-not-the-profile)'s downloaded Chromium (downloaded again) and its profile (mostly caches). Left out by the module itself (`backupExclude`), so `backup.exclude` needn't say so. Its `sign-ins.json` is in, written just before each backup. |
+| `manifest.json`                         | **replaced**   | Each zip gets its own (below). One at the data folder's root is an older backup's, left by a restore: it's left out.                                                                                                                                                                      |
 
 The **no** rows are `backup.exclude`'s defaults. Symbolic links are not followed or included. A file removed while the backup runs is left out, not a failed backup. The zip is written with mode `600`, in a `700` folder.
 

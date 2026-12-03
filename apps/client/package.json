@@ -17,6 +17,7 @@
     "dependencies": {
         "@fortawesome/fontawesome-free": "^7.3.1",
         "@jarvis/api": "*",
+        "@jarvis/module-browser": "*",
         "@jarvis/module-web": "*",
         "@jarvis/shared": "*",
         "dompurify": "^3.5.0",

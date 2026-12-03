@@ -75,7 +75,7 @@ What the Web did, to keep doing:
 
 ## Starting in v2
 
-**Built (2026-12-03): [Modules](modules.md).** As proposed in [Browser → The first module](browser.md#the-first-module), v2 has a small module host now, in-process, with a contract package (`@jarvis/module`) modules import instead of the server, and modules as npm workspaces in `modules/`. The Web moved onto it first (no new behaviour, its tests unchanged); the browser is the first new module. The host gets only what those two use; the rest of this page is what v3 adds to it.
+**Built (2026-12-03): [Modules](modules.md).** As proposed in [Browser → The first module](browser.md#the-first-module), v2 has a small module host now, in-process, with a contract package (`@jarvis/module`) modules import instead of the server, and modules as npm workspaces in `modules/`. The Web moved onto it first (no new behaviour, its tests unchanged); the browser is the first new module. The host gets only what those two use (the browser added its data folder, notifications, a "changed" signal, backup paths, and actions on the Tools screen); the rest of this page is what v3 adds to it.
 
 ## Open questions
 

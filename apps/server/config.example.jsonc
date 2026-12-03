@@ -497,6 +497,26 @@
             "duckduckgo": true,
             // Turn Web on or off.
             "enabled": true
+        },
+        // Jarvis’s own Chromium, downloaded into the data folder when turned on, with its own profile you sign in to:
+        // it opens pages, reads them, clicks and types, and hands over to you for sign-ins and CAPTCHAs
+        // (docs/browser.md).
+        "browser": {
+            // auto: the window shows when there is a screen (a desktop session), so you can watch and take over; shown
+            // or hidden to choose. Applies the next time it opens.
+            "window": "auto",
+            // Let browser__open reach this machine and its network (your router’s page, a NAS). Off: public addresses
+            // only.
+            "private": false,
+            // Tell sites the browser is driven by Jarvis (navigator.webdriver true, as Chromium does when it is
+            // automated). Off: it reads false, so sites that refuse an automated browser (a Google sign-in) let Jarvis
+            // in. Sites may still tell; their terms may not allow it. Applies the next time it opens.
+            "webdriver": true,
+            // Keep the browser open when Jarvis stops or restarts. It is then reached on a port on 127.0.0.1 that any
+            // program on this machine can use, with your signed-in accounts. Off: it closes with Jarvis.
+            "keepOpen": false,
+            // Turn Browser on or off.
+            "enabled": false
         }
     }
 }

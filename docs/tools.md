@@ -331,13 +331,14 @@ toolEffects: { read: boolean; write: boolean; destructive: boolean; external: bo
 
 ## Routes (area `assistant`, domain `tool`, on the `authed` router)
 
-| Route                                     | Body                                                                      | Answer                                                                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/assistant/tool`              |                                                                           | `{ providers: ToolProviderView[], effects, issues }`                                                                |
-| `PUT /api/v1/assistant/tool/effects`      | any of `{ read, write, destructive, external }`                           | `{ success }`                                                                                                       |
-| `PUT /api/v1/assistant/tool/provider/:id` | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                         |
-| `PUT /api/v1/assistant/tool/:name`        | any of `{ enabled, effect, external, ask }`; `null` resets the last three | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).           |
-| `POST /api/v1/assistant/tool/reload`      |                                                                           | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed. |
+| Route                                                     | Body                                                                      | Answer                                                                                                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/tool`                              |                                                                           | `{ providers: ToolProviderView[], effects, issues }`                                                                                                                |
+| `PUT /api/v1/assistant/tool/effects`                      | any of `{ read, write, destructive, external }`                           | `{ success }`                                                                                                                                                       |
+| `PUT /api/v1/assistant/tool/provider/:id`                 | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                                                                         |
+| `PUT /api/v1/assistant/tool/:name`                        | any of `{ enabled, effect, external, ask }`; `null` resets the last three | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).                                                           |
+| `POST /api/v1/assistant/tool/provider/:id/action/:action` |                                                                           | `{ success }`: one of the provider's `actions` (the browser's Open and Close: buttons on its card). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. |
+| `POST /api/v1/assistant/tool/reload`                      |                                                                           | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed.                                                 |
 
 ```ts
 interface ToolProviderView {
