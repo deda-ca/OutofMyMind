@@ -233,12 +233,101 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 | Jarvis → browser | `{ "type": "heard", "text", "use", "recording", "speaker" }` | a phrase ended: its words, what it was, its recording when kept, who said it (`SpeakerTag`, or null) |
 | Jarvis → browser | `{ "type": "request", "text", "recordings" }`                | send this to Jarvis, with the recordings it was said in                                              |
 | Jarvis → browser | `{ "type": "say", "what" }`                                  | say `yes` ("Yes?") or `okay` ("Okay.")                                                               |
-| Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `pause`, `resume`, `stop` (and the reply being written), `repeat` |
+| Jarvis → browser | `{ "type": "playback", "action" }`                           | to what is said: `pause`, `resume`, `stop` (and the reply being written), `repeat`                   |
 | Jarvis → browser | `{ "type": "new" }`                                          | start a new conversation                                                                             |
 | Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
 - **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
 - Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`.
+
+## Satellites: small devices around the house
+
+> **Design (2026-12-03), not built.** The reference device is M5Stack's **Atom VoiceS3R**, chosen over the Atom Voice (ESP32-PICO-D4, SPM1423 PDM microphone, no PSRAM) because only the S3R can clean its own audio before sending it.
+
+Today Jarvis hears you through a browser. A **satellite** is a small device on a desk or a shelf, in a room, that hears for Jarvis and speaks its replies: "Jarvis, what's on today?" in the kitchen, with no screen open.
+
+### The reference device: Atom VoiceS3R
+
+| Part                                        | What it gives                                                                                                                                                                                                                                                          |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ESP32-S3 (ESP32-S3-PICO-1-N8R8), 8 MB PSRAM | Enough to run Espressif's speech front end (ESP-SR's AFE), which needs an S3 with PSRAM: **echo cancellation** against what its own speaker plays, **noise suppression**, and **voice detection** on the device. The original ESP32 without PSRAM can't do these well. |
+| ES8311 codec, NS4150B amplifier, a speaker  | A proper audio path both ways: the microphone through a codec with gain control, and Jarvis's replies played on the device.                                                                                                                                            |
+| Wi-Fi, 8 MB flash                           | Streaming to Jarvis; room for the firmware and updates.                                                                                                                                                                                                                |
+| **One microphone**                          | Best within a few metres in a normal room. No array, so no aiming at a voice: across a large noisy room it hears less than a speakerphone or a multi-microphone board. (Its microphone's exact SNR is checked on its data sheet when one is in hand.)                  |
+
+### What it does, and what Jarvis does
+
+The rule of the browser holds: **the device sends and plays, the server decides.** Voice detection, the wake word, the end of a turn, who is speaking (voiceprints) and the rules stay on the server, as they are; a satellite is another way in.
+
+- **On the device**: the microphone through ESP-SR's front end (echo cancelled against its speaker, noise suppressed), as **16 kHz mono 16-bit PCM** (the socket's format). It sends **only while it hears speech**, with half a second before it (its own voice detection gating the stream), so a quiet room isn't streamed all day; a setting sends always, for tuning.
+- **Its echo**: cancelled on the device, where the speaker's own signal is known, which is better than the browser's. The server's check by words ([Interrupting](#interrupting)) stays, for what is left.
+- **On the server**: everything else, unchanged. What changes is who acts on a request ([below](#replies-on-the-server)).
+- **Its button** (when the device has one): a tap is `addressed` (the next phrase is for Jarvis, as tapping the bubble); a long press **mutes** the microphone, shown on its light and on the screens.
+
+### Replies on the server
+
+In the browser, the server says `request` and the **bubble** sends it as a message, and the **reader** speaks the reply. A satellite has neither, so for it the server does both:
+
+- **The request goes to a conversation on the server** (`ConversationModel`, as the bubble's would): the satellite's own conversation, one per device, so the kitchen and the office don't share a thread; "continue on my screen" later.
+- **The reply is spoken on the server**: each sentence through the chosen voice ([Voices](voices.md)), as the reader asks for it today, and streamed to the satellite on the same socket (binary, 24 kHz mono 16-bit PCM, with `say` begin and end messages). `pause`, `resume`, `stop` and `repeat` ([Interrupting](#interrupting)) act on that stream instead of the reader.
+- **No screen context**: a satellite's message carries its device and room in place of 📍 the screen.
+- **Tools that ask first** ([Asking before acting](tools.md#asking-before-acting)) ask by voice on the satellite ("Send it? Say yes or no"), and on the screens as today.
+
+This "voice turn on the server" is the biggest piece of work here, and it is also what a phone app would use.
+
+### Pairing and signing in
+
+A satellite can't sign in as you: your access token is short-lived and opens everything. So:
+
+1. **AI → Devices → Add a satellite** shows a **six-digit code** (valid 10 minutes) and Jarvis's address.
+2. The device, new or reset, opens its own Wi-Fi network for setup; you join it from your phone, and its page asks for your Wi-Fi, Jarvis's address and the code.
+3. Jarvis exchanges the code for a **device token**: long-lived, kept on the device, stored by Jarvis only as its hash (as sessions are, [Authentication](auth.md)), **good only for the listen socket** (it can't read your mail or call any other route), and revoked from AI → Devices. The exchange also gives the device **Jarvis's certificate fingerprint**, which it pins, since Jarvis's certificate is self-signed.
+4. The device has a **name and a room** ("Kitchen"), set on AI → Devices, where each shows online or not, muted or not, last heard, its firmware, and **Remove**.
+
+### Your voice on it
+
+Voiceprints differ by microphone, so **Train my voice** is done once on each satellite (AI → People, the device chosen as the microphone): the clips record it, as they already record the browser's device.
+
+### Several satellites
+
+Two satellites hearing the same phrase (an open-plan room) would both send it. The server keeps **the first phrase that starts within 300 ms of another with the same words** and the device that heard it **loudest** answers; the other is told it was heard (`heard` with `elsewhere`) and stays quiet.
+
+### The firmware
+
+- **Jarvis's own firmware**, in this repository (`apps/satellite/`, ESP-IDF in C, with ESP-SR), small and doing only the above. Not ESPHome's voice assistant, which speaks Home Assistant's protocol, not this socket; its code is a reference.
+- **Installed from the browser**: AI → Devices → **Install firmware** flashes a device plugged in by USB from the page (Web Serial, as ESP Web Tools does, in Chrome or Edge), from a build shipped with Jarvis's release. No toolchain on your machine.
+- **Updated by Jarvis** over Wi-Fi (OTA) when a release has a newer one, after asking.
+
+### The socket for devices
+
+The same `/api/v1/assistant/listen`, signed in with the device token (`['jarvis', 'device.<token>']`), with what differs:
+
+| Direction       | Message                                    | Meaning                                                                         |
+| --------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |
+| device → Jarvis | binary                                     | 16 kHz mono 16-bit PCM, only while it hears speech (and the half second before) |
+| device → Jarvis | `{ "type": "hello", "firmware", "gated" }` | its firmware version, and whether it sends only speech                          |
+| device → Jarvis | `{ "type": "button", "press" }`            | `tap` (addressed), `long` (mute or unmute)                                      |
+| device → Jarvis | `{ "type": "playback", "state" }`          | what it is playing: `playing`, `paused`, `idle` (as the browser's `activity`)   |
+| Jarvis → device | binary                                     | speech to play: 24 kHz mono 16-bit PCM                                          |
+| Jarvis → device | `{ "type": "say", "begin" \| "end" }`      | a sentence's audio starts or has ended                                          |
+| Jarvis → device | `{ "type": "playback", "action" }`         | `pause`, `resume`, `stop`, as to the browser                                    |
+| Jarvis → device | `{ "type": "light", "state" }`             | `listening`, `thinking`, `speaking`, `muted`, `idle`                            |
+| Jarvis → device | `{ "type": "update", "url", "version" }`   | a firmware update to fetch                                                      |
+
+`state`, `speech`, `hearing`, `heard`, `warning` and `error` are sent as to the browser; the device uses what it can (its light), and ignores the rest.
+
+### Order of work
+
+1. **The voice turn on the server**: a request handled and its reply spoken by the server, tried first with a browser page that plays it (no device needed).
+2. **Device tokens and pairing**, AI → Devices.
+3. **The firmware** on the Atom VoiceS3R: Wi-Fi setup, pairing, ESP-SR's front end, gated streaming, playback, the button and light.
+4. **Install from the browser**, and updates over Wi-Fi.
+5. **Several satellites** in one room.
+
+### Open questions
+
+- Does the S3R's microphone hear well enough at 2–3 m for the wake word and your voiceprint? Measured with the first device, against a USB speakerphone.
+- On-device wake word (ESP-SR's WakeNet, "Jarvis" needs a custom model) to send nothing until the name is said, or the voice-gated stream as above? The gated stream keeps the server's rules (follow-ups without the name) and is the first choice.
 
 ## Code
 
@@ -298,7 +387,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 - **Timed grants** ("for the next hour").
 - **Correcting a phrase's tag** ("that wasn't Maria, it was Tom"), which moves its clip, on the screen and by voice. (Merging people is built: [Scribe](scribe.md#naming-merging-ignoring).)
 - **Opus** for the recordings, and a **clean-up** of old audio that spares what is marked to keep.
-- **The phone and a speakerphone**: the same socket; training on each device.
+- **The phone and a speakerphone**: the same socket; training on each device. Small devices around the house are designed: [Satellites](#satellites-small-devices-around-the-house).
 - **A key to talk** on the keyboard, and a speakerphone's button.
 - **Meetings**: designed in [Scribe](scribe.md), which also replaces naming voices not known with numbered speakers.
 
