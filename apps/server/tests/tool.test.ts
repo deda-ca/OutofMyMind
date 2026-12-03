@@ -94,6 +94,7 @@ describe('/assistant/tool', () => {
             ['people', 'builtin', null, 'ready'],
             ['transcript', 'builtin', null, 'ready'],
             ['web', 'module', null, 'ready'],
+            ['weather', 'module', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
         ]);
         expect(toolOf(view, 'files__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
@@ -135,7 +136,7 @@ describe('/assistant/tool', () => {
 
     it('lists the modules that are on, and refuses a socket to one that is off or has none', async () => {
         await setup({});
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
+        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
         const status = (id: string) =>
             new Promise<number>((resolve) => {
                 const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/module/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
@@ -192,6 +193,7 @@ describe('/assistant/tool', () => {
             ['people', 'People', null, 'ready'],
             ['transcript', 'Transcripts', null, 'ready'],
             ['web', 'Web', null, 'ready'],
+            ['weather', 'Weather', null, 'ready'],
             ['bare', 'bare', 'plugins/bare', 'ready'],
             ['echoes', 'Echoes', 'plugins/echoes', 'ready']
         ]);

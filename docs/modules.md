@@ -1,6 +1,6 @@
 # Modules
 
-> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, and 🧭 [Browser](browser.md), the first new module. Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
+> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new module, and 🌤️ [Weather](weather.md). Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
 
 A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
 
@@ -23,6 +23,7 @@ apps/module/              @jarvis/module: the contract, what a module sees of Ja
   src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
 modules/web/              @jarvis/module-web: the first module
 modules/browser/          @jarvis/module-browser: Jarvis's own Chromium (docs/browser.md)
+modules/weather/          @jarvis/module-weather: the weather, from Open-Meteo (docs/weather.md)
   index.ts                  its definition (light: the rest is imported when it is on)
   src/                      its code
   i18n/en.ts                its text

@@ -7,7 +7,7 @@ import { PluginFileSchema, ProviderIdSchema, RESERVED_PROVIDER_IDS, type McpEntr
 /** The files a plugin folder may run without a `plugin.json` that names a command, in order. */
 export const PLUGIN_SERVER_FILES = ['server.ts', 'server.js', 'index.ts', 'index.js'];
 
-/** A plugin found in the plugins folder: its entry, as a `tools.mcp` one, and where it is (`plugins/weather`). */
+/** A plugin found in the plugins folder: its entry, as a `tools.mcp` one, and where it is (`plugins/stocks`). */
 export interface FoundPlugin {
     entry: McpEntry;
     from: string;

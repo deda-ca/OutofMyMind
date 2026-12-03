@@ -19,6 +19,7 @@
     "dependencies": {
         "@jarvis/module": "*",
         "@jarvis/module-browser": "*",
+        "@jarvis/module-weather": "*",
         "@jarvis/module-web": "*",
         "@jarvis/shared": "*",
         "cookie-parser": "^1.4.7",

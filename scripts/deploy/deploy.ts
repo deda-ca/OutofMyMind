@@ -65,7 +65,8 @@ const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
     '@jarvis/shared': { from: 'apps/shared', to: 'shared' },
     '@jarvis/module': { from: 'apps/module', to: 'module' },
     '@jarvis/module-web': { from: 'modules/web', to: 'modules/web' },
-    '@jarvis/module-browser': { from: 'modules/browser', to: 'modules/browser' }
+    '@jarvis/module-browser': { from: 'modules/browser', to: 'modules/browser' },
+    '@jarvis/module-weather': { from: 'modules/weather', to: 'modules/weather' }
 };
 
 /**

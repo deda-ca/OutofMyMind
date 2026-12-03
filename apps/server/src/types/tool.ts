@@ -10,7 +10,7 @@ import { MODULE_IDS } from '../modules/registry.ts';
 // each tool (on or off, a plugin tool's effect) and the effects' switches are kept in db.json.
 
 /** A provider's id: a slug. It starts its tools' names (`files__write`), so no `_` and no `/`. */
-export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "weather"');
+export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "stocks"');
 
 /** `POST /assistant/tool/provider/:id/action/:action`. */
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
@@ -76,7 +76,7 @@ const Duration = z
 
 /** How a plugin is run and shown: a `tools.mcp` entry without its id, or a plugin folder's `plugin.json`. */
 const pluginFields = {
-    name: z.string().trim().min(1).max(60).meta({ kind: 'text', description: 'The name shown for it.', example: 'Weather' }),
+    name: z.string().trim().min(1).max(60).meta({ kind: 'text', description: 'The name shown for it.', example: 'Stocks' }),
     icon: z.string().trim().max(16).default('').meta({ kind: 'text', description: 'An emoji shown with its name.', example: '🌦️' }),
     description: z.string().trim().max(300).default('').meta({ kind: 'text', description: 'What it does, for the Tools screen. Default: the name the server gives itself.' }),
     command: z
@@ -89,15 +89,15 @@ const pluginFields = {
         .array(z.string().max(4000))
         .max(100)
         .default([])
-        .meta({ kind: 'json', description: 'Its arguments as a JSON list, passed exactly as written (no shell). ${NAME} is replaced from .env.', example: ['/opt/plugins/weather/server.ts'] }),
-    cwd: z.string().trim().min(1).max(1000).optional().meta({ kind: 'text', description: "The folder it runs in. Default: the command's folder when it is a path.", example: '/opt/plugins/weather' }),
+        .meta({ kind: 'json', description: 'Its arguments as a JSON list, passed exactly as written (no shell). ${NAME} is replaced from .env.', example: ['/opt/plugins/stocks/server.ts'] }),
+    cwd: z.string().trim().min(1).max(1000).optional().meta({ kind: 'text', description: "The folder it runs in. Default: the command's folder when it is a path.", example: '/opt/plugins/stocks' }),
     env: z
         .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Expected an environment variable name'), z.string().max(10_000))
         .default({})
         .meta({
             kind: 'json',
             description: 'Its environment, as a JSON object: added to a small base (PATH, HOME, LANG), not all of Jarvis’s, so it only gets the secrets given here.',
-            example: { WEATHER_HOME: 'Ottawa, Ontario, Canada' }
+            example: { STOCKS_API_KEY: '${STOCKS_API_KEY}' }
         }),
     timeout: Duration.default(parseDuration('60s')).meta({ kind: 'duration', default: '60s', description: 'How long one call may take before it fails.' })
 };
@@ -108,7 +108,7 @@ export const McpEntrySchema = z
         id: ProviderIdSchema.meta({
             kind: 'text',
             description: 'A slug that names it: its tools are offered as <id>__<tool>. Not a built-in provider’s (files, calculator, clock) nor "skill".',
-            example: 'weather'
+            example: 'stocks'
         }),
         ...pluginFields
     })
@@ -204,7 +204,7 @@ export interface ToolProviderView {
     icon: string;
     description: string;
     source: ProviderSource;
-    /** A plugin's: its folder (`plugins/weather`), or `config.jsonc`. */
+    /** A plugin's: its folder (`plugins/stocks`), or `config.jsonc`. */
     from: string | null;
     status: ProviderStatus;
     /** Why it failed (a plugin that exited or didn't start), in its own words. */
@@ -218,7 +218,7 @@ export interface ToolProviderView {
     tools: ToolView[];
 }
 
-/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */
+/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/stocks`). */
 export interface ToolIssue {
     path: string;
     message: string;

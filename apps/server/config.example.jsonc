@@ -471,13 +471,13 @@
         "mcp": [
             // An item, to copy and change:
             // {
-            //     "id": "weather",
-            //     "name": "Weather",
+            //     "id": "stocks",
+            //     "name": "Stocks",
             //     "icon": "",
             //     "description": "",
             //     "command": "node",
             //     "args": [],
-            //     "cwd": "/opt/plugins/weather",
+            //     "cwd": "/opt/plugins/stocks",
             //     "env": {},
             //     "timeout": "60s"
             // }
@@ -517,6 +517,17 @@
             "keepOpen": false,
             // Turn Browser on or off.
             "enabled": false
+        },
+        // The weather now and for the coming days, for your home or any place, from Open-Meteo: free, no key; the
+        // place’s name and coordinates go to open-meteo.com (docs/weather.md).
+        "weather": {
+            // Where you live, used when no place is named: a city with its province or state and country, so the right
+            // one is found. Empty: Jarvis asks where.
+            "home": "",
+            // celsius (°C, km/h, mm) or fahrenheit (°F, mph, inches), unless you ask for the other.
+            "units": "celsius",
+            // Turn Weather on or off.
+            "enabled": true
         }
     }
 }

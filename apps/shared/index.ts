@@ -52,6 +52,7 @@ export const LOG_MODULES = [
     'Transcript',
     'Web',
     'Browser',
+    'Weather',
     'Debug'
 ] as const;
 

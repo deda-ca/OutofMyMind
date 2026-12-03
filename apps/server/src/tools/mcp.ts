@@ -38,7 +38,7 @@ export class McpProvider implements ToolProvider {
     private failedAt = 0;
     private starting: Promise<void> | null = null;
 
-    /** `from` says where it came from (`plugins/weather`); `env` is where the base environment is taken from (Jarvis's own). */
+    /** `from` says where it came from (`plugins/stocks`); `env` is where the base environment is taken from (Jarvis's own). */
     constructor(entry: McpEntry, from: string, logger: Logger, env: NodeJS.ProcessEnv = process.env) {
         this.entry = entry;
         this.from = from;
