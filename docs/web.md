@@ -237,7 +237,7 @@ In `modules/web/tests/`: `page.test.ts` (addresses, redirects, rebinding, limits
 
 ## Later: pages kept in the cache
 
-Today a page read is kept in memory for 10 minutes, and is gone on restart. The data folder will have a **cache** ([Vault DB → What lives where](vault-db.md#what-lives-where)): files Jarvis keeps for reference, safe to delete. Pages read go to `cache/web/` (the text, its address, title and when it was read), so "that article you read me last week" can be opened again without the web, and a research report's sources stay readable after the page changes. Cleaned by age and size; never backed up.
+Today a page read is kept in memory for 10 minutes, and is gone on restart. The data folder will have a **cache** ([Ledger DB → What lives where](ledger-db.md#what-lives-where)): files Jarvis keeps for reference, safe to delete. Pages read go to `cache/web/` (the text, its address, title and when it was read), so "that article you read me last week" can be opened again without the web, and a research report's sources stay readable after the page changes. Cleaned by age and size; never backed up.
 
 ## Later: a module of its own
 
@@ -252,7 +252,7 @@ v3 makes each feature a module the user adds or not. The Web is built to lift ou
 - **Ends** with a report in Markdown, its sources numbered: saved in Files (`research/<date>-<slug>.md`), so it is read, read aloud and edited like any file. You get a notification ([Notify](notifications.md)) with a link, and the conversation gets the link, for follow-up questions against the report.
 - **Read-only, except its report**: it writes nothing but that one file.
 - **Seen while it runs**: the searches and pages so far, and Stop.
-- With [Vault DB](vault-db.md), the report is a record with history and undo like the rest.
+- With [Ledger DB](ledger-db.md), the report is a record with history and undo like the rest.
 
 Built once search and reading have been used for a while and it is clear what a report should look like.
 

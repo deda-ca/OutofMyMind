@@ -1,6 +1,6 @@
-# Vault DB: one file, written a record at a time, every version kept
+# Ledger DB: one file, written a record at a time, every version kept
 
-> **Status: design (2026-12-02), not built.** Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on Vault DB (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db).
+> **Status: design (2026-12-02), not built.** Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on the owner's **Vault DB** project (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db). In Jarvis it is **Ledger DB** (renamed 2026-12-03, so that "Vault" names the [password manager](vault.md)): written in order, never erased, every change a version. Below, "Vault DB" always means that project.
 
 ## Why
 
@@ -22,7 +22,7 @@ It is built for Jarvis first, and only what Jarvis uses. Kept in two layers, it 
 
 1. **A change writes only what changed**, not the file, and not a whole conversation.
 2. **Every change is a version.** Any record can go back to an earlier version; a change can be undone and redone, whoever made it. Old versions are let go by a rule per collection, and [compaction](#compaction) takes their space back.
-3. **One file for all of Jarvis's records**, `db.vault`. The data folder holds four things: the settings, the database, the workspace and the cache ([What lives where](#what-lives-where)).
+3. **One file for all of Jarvis's records**, `db.ledger`. The data folder holds four things: the settings, the database, the workspace and the cache ([What lives where](#what-lives-where)).
 4. **Nothing is lost to a crash.** A crash at any moment leaves each change done whole or not at all.
 5. **The rules of today hold**: a record is checked by its schema before it is written; a query returns a copy; a damaged record is never overwritten; the queries are async and grouped `db.<area>.<entity>`.
 6. **Readable where it counts.** Each record is plain JSON in the file (search's vectors aside); only the small header in front of it is binary. A command prints the whole file as plain JSON, and loads plain JSON back.
@@ -34,7 +34,7 @@ It is built for Jarvis first, and only what Jarvis uses. Kept in two layers, it 
 | Part                                                                | What                                                                                                                                                                                                                                 | Changed by                                    |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
 | **Settings**: `config.jsonc`, `.env`, `.key-encryption.key`, `tls/` | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.      |
-| **Database**: `db.vault`                                            | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
+| **Database**: `db.ledger`                                           | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
 | **Workspace**: `workspace/` (`files/` today, renamed)               | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Files.                                                                                                           | You and Jarvis, as files.                     |
 | **Cache**: `cache/`                                                 | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. A folder for each module (`cache/web/`). Files, not records.                                                | Jarvis. **Safe to delete**, whole or in part. |
 
@@ -57,7 +57,7 @@ Two kinds of folder stay beside these, because they hold bytes, not records:
 - **Binary files** the database points to: recordings (`dictations/`), voiceprints (`people/`), voices, attachments, models. Their details (who, when, length) are records; the audio stays a file, named by the record's id.
 - **The server's own**: `logs/` (rotated text, read with `tail`), `backups/`, `engines/` (files the engines read: generated from records, not edited).
 
-No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transcripts/` all move into `db.vault`.
+No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transcripts/` all move into `db.ledger`.
 
 ## The idea: a log
 
@@ -84,8 +84,8 @@ Vault DB reused the space of freed blocks in place (a free list, best fit, paddi
 
 | Topic             | Proposal                                                                                                                                                                              |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives    | `apps/server/src/db/vault/`: the engine and its file storage. Only the server uses it. A workspace of its own later, if another project wants it.                                     |
-| The file          | `<data>/db.vault`, mode `600` (it holds the password hash and the signing key).                                                                                                       |
+| Where it lives    | `apps/server/src/db/ledger/`: the engine and its file storage. Only the server uses it. A workspace of its own later, if another project wants it.                                    |
+| The file          | `<data>/db.ledger`, mode `600` (it holds the password hash and the signing key).                                                                                                      |
 | The shape         | An append-only log: every write goes at the end, nothing is written over, compaction takes space back. No free list, no padding, no state in the header.                              |
 | Header            | 44 bytes, binary, fixed fields ([Header](#header)). Vault DB's was 128 bytes of JSON text. A text header is possible again ([Open questions](#open-questions)).                       |
 | Ids               | Jarvis's own ids (`generateId()`), unique across the whole file. The engine never makes an id.                                                                                        |
@@ -95,7 +95,7 @@ Vault DB reused the space of freed blocks in place (a free list, best fit, paddi
 | History           | Kept per collection by a rule, set in the config: for ever, or none, at first ([Versions](#versions)).                                                                                |
 | Memory            | The index of every version is in memory. Small collections are held decoded; old versions, messages and transcript lines stay on disk, read when asked for ([In memory](#in-memory)). |
 | Damaged record    | Logged, left out, never overwritten. The server stops only when the user, the keys or the sessions can't be read.                                                                     |
-| Binary data       | Not in the vault (files, named by their record's id), except search's vectors, which are small and kept as bytes.                                                                     |
+| Binary data       | Not in the ledger (files, named by their record's id), except search's vectors, which are small and kept as bytes.                                                                    |
 | Search            | Not in this design: [Search](search.md) listens to the database's changes ([Search](#search)).                                                                                        |
 
 ## The format
@@ -118,7 +118,7 @@ Every header holds only numbers, so it is binary: fixed fields at fixed places, 
 | 38–39 | schema     | The version of the collection's schema the record was written with ([Changing a schema](#changing-a-schema)).                                           |
 | 40–43 | crc        | A CRC-32 (`zlib.crc32`) of bytes 2–39 and the record: a half-written header or record fails it.                                                         |
 
-A header is written once and never touched again: there is no state to flip and no size apart from the record's length. Ids are 64-bit on disk and JavaScript numbers in memory (Jarvis's ids stay below 2⁵³). The file itself starts with a 16-byte file header: `VAULTDB`, the format's version, and room for later.
+A header is written once and never touched again: there is no state to flip and no size apart from the record's length. Ids are 64-bit on disk and JavaScript numbers in memory (Jarvis's ids stay below 2⁵³). The file itself starts with a 16-byte file header: `LEDGERDB`, the format's version, and room for later.
 
 **What 44 bytes buys.** A to-do (~450 bytes) carries 10% more, not 57%; a transcript line (~200 bytes) is one block of its own with no grouping; and the start reads a million headers in a few tens of milliseconds. The records stay JSON; for the headers, `npm run db -- dump` is the readable view.
 
@@ -145,7 +145,7 @@ Each collection's history rule comes from the config ([Versions](#versions)), no
 A collection is declared once, in `db/`, with everything the database needs to know about it:
 
 ```ts
-const todos = vault.collection('assistant.todo', {
+const todos = ledger.collection('assistant.todo', {
     schema: TodoSchema, // from types/todo.ts: the record's only definition
     version: 1, // the schema's version (Changing a schema, below)
     parent: 'listId', // the field that is the header's parent, and must be a record that exists
@@ -314,11 +314,11 @@ The database versions records; the workspace's files are versioned by **Git**, a
 - **Out of sight.** `.git` is hidden from Assistant → Files, the folder watcher and search.
 - **Backed up** with the workspace, so the zips hold its history.
 
-Why not the database's own versions: the files' history would be a copy of every version of every file inside `db.vault`, Git's work done again and less well (no line diffs, no compact storage), and the files would no longer be plain files you can use with anything. The database already notes which commit a change made, which is all undo needs.
+Why not the database's own versions: the files' history would be a copy of every version of every file inside `db.ledger`, Git's work done again and less well (no line diffs, no compact storage), and the files would no longer be plain files you can use with anything. The database already notes which commit a change made, which is all undo needs.
 
 ## Collections Jarvis keeps
 
-Some records belong to no app: "keep track of my car's oil changes", "log what I spend on coffee", "my blood pressure each morning". Today there is nowhere for them but a note in the workspace, which Jarvis can't sort, sum or filter. So Jarvis can make collections of its own, in the vault, through a **Records** tool (a provider in [Tools](tools.md)):
+Some records belong to no app: "keep track of my car's oil changes", "log what I spend on coffee", "my blood pressure each morning". Today there is nowhere for them but a note in the workspace, which Jarvis can't sort, sum or filter. So Jarvis can make collections of its own, in the ledger, through a **Records** tool (a provider in [Tools](tools.md)):
 
 | Tool                              | Does                                                                                                                                           | Effect      |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
@@ -362,30 +362,30 @@ No. For one user and one process it holds up at a scale Jarvis will take years t
 
 ## Compaction
 
-The file only grows: old versions that were let go, drafts that were replaced and changes that never finished all stay in it until compaction. Compaction writes what is still wanted (current versions, the old versions their collection's rule keeps, and the change records with a version left), in the file's order, to `db.vault.compact`, syncs it, and renames it over `db.vault` (atomic). It is the one place the file gets smaller, and the one place history is let go.
+The file only grows: old versions that were let go, drafts that were replaced and changes that never finished all stay in it until compaction. Compaction writes what is still wanted (current versions, the old versions their collection's rule keeps, and the change records with a version left), in the file's order, to `db.ledger.compact`, syncs it, and renames it over `db.ledger` (atomic). It is the one place the file gets smaller, and the one place history is let go.
 
-It runs at start, before the server takes requests, when over a third of the file is no longer wanted and the file is over 1 MB; each night on the same test; and on demand, from the Maintenance page and the command line. Writes wait while it runs (seconds at a gigabyte). A crash during it leaves `db.vault` as it was; a leftover `db.vault.compact` is deleted at the next start.
+It runs at start, before the server takes requests, when over a third of the file is no longer wanted and the file is over 1 MB; each night on the same test; and on demand, from the Maintenance page and the command line. Writes wait while it runs (seconds at a gigabyte). A crash during it leaves `db.ledger` as it was; a leftover `db.ledger.compact` is deleted at the next start.
 
 ## Backups
 
-A backup can no longer zip the file as it is: a write could be under way. Instead it asks the database for a **snapshot**: a compaction written to the backup's folder, in the write queue, so it is one consistent moment. `db.vault` and `db.vault.compact` join `exclude`; the snapshot goes in the zip as `db.vault`. `manifest.json`'s `dbVersion` is the format's version, from the file's header. The file is the whole database, its schemas included: nothing beside it is backed up for it.
+A backup can no longer zip the file as it is: a write could be under way. Instead it asks the database for a **snapshot**: a compaction written to the backup's folder, in the write queue, so it is one consistent moment. `db.ledger` and `db.ledger.compact` join `exclude`; the snapshot goes in the zip as `db.ledger`. `manifest.json`'s `dbVersion` is the format's version, from the file's header. The file is the whole database, its schemas included: nothing beside it is backed up for it.
 
 ## Reading and fixing it by hand
 
 The file is text, but its lengths and offsets mean a hand edit breaks it. So:
 
 - `npm run db -- dump [collection] [--history]` prints the current records as JSON (`{ "auth.user": [...], ... }`), as `db.json` looked; with `--history`, every version and change.
-- `npm run db -- load <file.json>` builds a new `db.vault` from such a file (the server stopped), checked by the schemas. A dump made with `--history` loads back with every version and change; a plain dump loads as one change by `system`, and **the history is gone**, which `load` says before it writes.
+- `npm run db -- load <file.json>` builds a new `db.ledger` from such a file (the server stopped), checked by the schemas. A dump made with `--history` loads back with every version and change; a plain dump loads as one change by `system`, and **the history is gone**, which `load` says before it writes.
 - `npm run db -- check` reads every block, checks every record against its collection's schema copy, and reports damaged ones, unfinished changes, and the space that is empty or history, by collection.
 
 Fixing by hand is: dump with `--history`, edit, load.
 
-## Moving to the vault
+## Moving to the ledger
 
-At start, when there is no `db.vault`:
+At start, when there is no `db.ledger`:
 
 1. Read `db.json`, `conversations/`, `readings/` and `transcripts/` as today (through their schemas, so a damaged file stops the move and nothing is changed).
-2. Write everything to `db.vault.new` as one change by `system` (a memory's history array becomes its versions), sync, rename to `db.vault`.
+2. Write everything to `db.ledger.new` as one change by `system` (a memory's history array becomes its versions), sync, rename to `db.ledger`.
 3. Rename `db.json` to `db.json.migrated`, and the folders likewise (as `engines.jsonc.migrated` was). Nothing is deleted.
 
 A failure at any step leaves the old files in use, and the server stops with the reason.
@@ -417,10 +417,10 @@ The review's open items either go with the code they were in (the update's rollb
 
 ## Order of work
 
-1. **The engine**, `db/vault/`: the log's format, load and the cut-back of an unfinished change, versions, changes, the two history rules, compaction, the CRC, the system collections, loading at start or when asked for, the events, with tests that crash it mid-write (the failing storage) and check what loads.
-2. **`db.json`'s data into the vault**, and `files/` renamed `workspace/`: collections declared with their schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the move from `db.json`, the `db` command. `tests/db.test.ts` passes unchanged.
+1. **The engine**, `db/ledger/`: the log's format, load and the cut-back of an unfinished change, versions, changes, the two history rules, compaction, the CRC, the system collections, loading at start or when asked for, the events, with tests that crash it mid-write (the failing storage) and check what loads.
+2. **`db.json`'s data into the ledger**, and `files/` renamed `workspace/`: collections declared with their schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the move from `db.json`, the `db` command. `tests/db.test.ts` passes unchanged.
 3. **Backups** take a snapshot.
-4. **Conversations, readings and transcripts** into the vault: messages and lines as records, drafts for a streamed reply, the move from their folders.
+4. **Conversations, readings and transcripts** into the ledger: messages and lines as records, drafts for a streamed reply, the move from their folders.
 5. **[Search](search.md)**, its own design: the word index and the vectors, `db.search`, the `search__find` tool, the workspace's files in it; `memory__recall` and `transcript__search` moved onto it.
 6. **Memories on versions**: their history array becomes versions.
 7. **Undo**: its own design (the screens, the bubble, a tool), on the changes.
@@ -428,7 +428,7 @@ The review's open items either go with the code they were in (the update's rollb
 9. **Contacts**: its own design, on People.
 10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Files.
 
-Each step is its own release; after step 2, Jarvis runs on the vault.
+Each step is its own release; after step 2, Jarvis runs on the ledger.
 
 ## Open questions
 
@@ -439,9 +439,9 @@ Decided since: the file is an append-only log, with no free list, padding or sta
 
 ## Later
 
-- A **workspace of its own** (`apps/vault-db`), or back into the Vault DB project, once it has settled here.
+- A **workspace of its own** (`apps/ledger-db`), or back into the Vault DB project, once it has settled here.
 - **History rules that trim**: `{ "days": 90 }` (and always the last version before the current), `{ "versions": 10 }`, when `check` shows a collection whose history is worth trimming. Compaction already is where versions are let go.
-- **Segments**: the log as several files (`db.vault.0001`, ...), cut by age, so that compaction rewrites the old ones while writes go on in the newest, and leaves alone those where nothing changed (years of transcript lines). A change is still written in one place. For when writes waiting on a compaction is felt.
+- **Segments**: the log as several files (`db.ledger.0001`, ...), cut by age, so that compaction rewrites the old ones while writes go on in the newest, and leaves alone those where nothing changed (years of transcript lines). A change is still written in one place. For when writes waiting on a compaction is felt.
 - **Indexes on a field** (to-dos by list, records by date), if a scan in memory ever shows up as slow. The parent in the header covers the one case needed now.
 - **Unique fields** (`unique: ['email']`), kept with a `Map`, when a collection needs one (contacts).
 - **Only the headers read at start**, jumping from one to the next and checking a body when it is read, not all at start, if reading through the file gets slow (many GB).

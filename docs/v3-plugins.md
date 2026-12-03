@@ -20,12 +20,12 @@ The 🌐 Web provider was written against one interface, `WebBackend` (`apps/ser
 
 1. **A logger**, a child with the module's name (today a `LOG_MODULES` entry in `apps/shared`).
 2. **Its settings section**, checked by the module's own zod schema, and read again when the config is saved (today `tools.web` in `types/tool.ts`).
-3. **A place for its data**: records of its own (today `assistant.webSearchUsage` in `JsonDB`, seen by the web code only as `SearchUsageStore`, two functions). With [Vault DB](vault-db.md), collections the module declares with their schemas.
+3. **A place for its data**: records of its own (today `assistant.webSearchUsage` in `JsonDB`, seen by the web code only as `SearchUsageStore`, two functions). With [Ledger DB](ledger-db.md), collections the module declares with their schemas.
 4. **The model**: ask a model once, without tools (today `WebBackend.ask`, through `engine.chat`), and the reply's own model in `ToolContext.model`.
 5. **Notices on the Tools screen**: an i18n key, its parameters, a level and a since (`ToolNotice`, `ToolProvider.notices()`). Already generic: any provider can use them.
 6. **Its own text.** Today all text is in the client's one catalog, `en.ts` (the Web's ten `assistant.tool.search*` keys). A module needs to bring its own keys and English text, still type-checked.
 7. **Its tools**, registered, with their effects (today `builtInProviders()` and `BUILTIN_PROVIDER_IDS` in `tools/index.ts`).
-8. **The cache folder** ([What lives where](vault-db.md#what-lives-where)), a folder of its own in it, for what it fetched.
+8. **The cache folder** ([What lives where](ledger-db.md#what-lives-where)), a folder of its own in it, for what it fetched.
 9. **Its npm packages** (the Web's are `@mozilla/readability`, `linkedom`, `undici`), installed with it, not with Jarvis.
 
 Later modules will add to this: routes, a client screen and a menu entry, a place on the bubble, events from other modules.

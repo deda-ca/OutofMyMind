@@ -148,7 +148,7 @@ The module's own section, `modules.browser`:
   sign-ins.json your sign-ins only (backed up)
 ```
 
-This is the module's **data folder**, given it by the host. Screenshots and downloads, when they come, go to its **cache folder**, `<dataDir>/cache/browser/` ([What lives where](vault-db.md#what-lives-where)).
+This is the module's **data folder**, given it by the host. Screenshots and downloads, when they come, go to its **cache folder**, `<dataDir>/cache/browser/` ([What lives where](ledger-db.md#what-lives-where)).
 
 ## The first module
 

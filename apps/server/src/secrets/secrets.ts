@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 // Secrets kept in db.json, encrypted (docs/accounts.md): AES-256-GCM, with a key derived from the key encryption secret
 // (docs/auth.md) for one purpose, so each use has its own key and the secret itself is never used as one. The connected
-// accounts' refresh tokens are the first; a password vault may be next.
+// accounts' refresh tokens are the first; the Vault (docs/vault.md) is next.
 
 /** Encrypts and decrypts for one purpose (`accounts`). */
 export class SecretBox {
