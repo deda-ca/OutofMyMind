@@ -14,7 +14,9 @@ import { t } from '../../i18n/index.ts';
 import { useScreen } from '../../screen.ts';
 import { useSpeech } from '../../speech.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
-import { readingStats, zoomStep, ZOOMS } from '../app/common/reading.ts';
+import { readingStats } from '../app/common/reading.ts';
+import TextSizeButtons from '../../components/TextSizeButtons.vue';
+import { useTextSize } from '../../components/text-size.ts';
 import { formatBytes } from '../system/common/maintenance.ts';
 import FileTree from './FileTree.vue';
 import {
@@ -276,21 +278,8 @@ function doneEditing(): void {
     void store.flush();
 }
 
-// The text size: A− and A+, remembered in this browser.
-const zoom = ref(1);
-try {
-    zoom.value = zoomStep(Number(localStorage.getItem(ZOOM_KEY)) || 1, 0);
-} catch {
-    // Storage refused: the usual size.
-}
-function setZoom(delta: number): void {
-    zoom.value = zoomStep(zoom.value, delta);
-    try {
-        localStorage.setItem(ZOOM_KEY, String(zoom.value));
-    } catch {
-        // The size still applies on this page.
-    }
-}
+// The text size: A− and A+, remembered in this browser (shared with Read aloud and To-do, its own key).
+const { zoom, setZoom } = useTextSize(ZOOM_KEY);
 
 // Keys, outside the text box: Space plays or pauses, ← and → move a sentence, + and − change the text size.
 function onKeydown(event: KeyboardEvent): void {
@@ -426,28 +415,7 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             <span class="flex-grow-1"></span>
             <span v-if="state.file && state.dirty" class="text-sm fg-2">{{ t('assistant.file.saving') }}</span>
             <VoiceButton id-prefix="file" placement="bottom-end" />
-            <div class="btn-group" role="group" :aria-label="t('app.reading.size')">
-                <button
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :disabled="zoom <= ZOOMS[0]!"
-                    :title="t('app.reading.smaller')"
-                    :aria-label="t('app.reading.smaller')"
-                    @click="setZoom(-1)"
-                >
-                    A−
-                </button>
-                <button
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :disabled="zoom >= ZOOMS.at(-1)!"
-                    :title="t('app.reading.bigger')"
-                    :aria-label="t('app.reading.bigger')"
-                    @click="setZoom(1)"
-                >
-                    A+
-                </button>
-            </div>
+            <TextSizeButtons :zoom="zoom" @step="setZoom" />
             <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.file.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>

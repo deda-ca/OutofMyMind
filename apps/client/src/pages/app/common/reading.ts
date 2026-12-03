@@ -24,9 +24,6 @@ export function readingKey(id: Id | null): string {
     return `reading:${id ?? 'new'}`;
 }
 
-/** The text sizes, shared with Files and To-do (components/text-size.ts). */
-export { ZOOMS, zoomStep } from '../../../components/text-size.ts';
-
 /** A text's name in the list and the header: its title, else its start; empty when it has neither. */
 export function readingLabel(reading: Pick<ReadingSummary, 'title' | 'preview'>): string {
     return reading.title || reading.preview;

@@ -9,7 +9,6 @@ import {
     previewOf,
     readingLabel,
     readingStats,
-    zoomStep,
     type ReadingApi
 } from '../src/pages/app/common/reading.ts';
 import type { SpokenWords } from '../src/components/spoken-words.ts';
@@ -54,14 +53,6 @@ describe('helpers', () => {
         expect(readingLabel({ title: '', preview: 'Start' })).toBe('Start');
         expect(previewOf('  Line one\n\nline two  ')).toBe('Line one line two');
         expect(previewOf('word '.repeat(50))).toHaveLength(120);
-    });
-
-    it('steps the zoom within its sizes', () => {
-        expect(zoomStep(1, 1)).toBe(1.15);
-        expect(zoomStep(1, -1)).toBe(0.85);
-        expect(zoomStep(0.85, -1)).toBe(0.85);
-        expect(zoomStep(2.8, 1)).toBe(2.8);
-        expect(zoomStep(1.2, 0)).toBe(1.15);
     });
 
     it('tells where reading is: the sentence, how far, and the time left', () => {
