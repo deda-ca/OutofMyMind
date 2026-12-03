@@ -28,6 +28,8 @@ A calendar Jarvis can only read says so: adding to it fails with "that calendar 
 
 ## Accounts
 
+> **Moving to the [Vault](vault.md) (design, 2026-12-03).** Accounts will be added on System → Vault from an email address and read from `host.vault`; the `accounts` below, and the config editing, go, brought in once by Import from the config file. Which calendars to use and remind become choices on the account's page. **Google with an app password works** (tried on 2026-12-03) on Google's older CalDAV address, `https://www.google.com/calendar/dav/<address>/user/` (or the calendar home, `…/<address with @ as %40>/`), as `url` with `user` and `auth.password`; the `google` preset (the newer address) takes only a connected account.
+
 ```jsonc
 "modules": {
     "calendar": {

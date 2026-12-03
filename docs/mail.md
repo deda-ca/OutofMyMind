@@ -23,6 +23,8 @@ Kept from v1: IMAP IDLE with a full check every 15 minutes, the triage prompt, s
 
 ## Accounts
 
+> **Moving to the [Vault](vault.md) (design, 2026-12-03).** Accounts will be added on System → Vault from an email address (the servers found, an app password pasted, tried before saving) and read from `host.vault`; the `accounts` below, and the config editing, go, brought in once by Import from the config file. Watch becomes a choice on the account's page. Tried on 2026-12-03: Gmail with an app password, as written below.
+
 ```jsonc
 "modules": {
     "mail": {

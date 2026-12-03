@@ -1,5 +1,7 @@
 # Connected accounts: signing Jarvis in to Google (and others) with OAuth
 
+> **Being folded into the [Vault](vault.md) (design, 2026-12-03).** The owner tried Gmail and Google Calendar with an app password, which both took (Calendar on Google's older CalDAV address), and wants no client ID to make and no config to edit. So accounts are added in the Vault from an email address, with app passwords; this Google sign-in stays as one way an account signs in, for when Google refuses app passwords. Its refresh tokens move into the Vault's accounts, its Accounts page and routes go, and `host.accounts` becomes `host.vault.token` ([Vault → Signing in with Google](vault.md#signing-in-with-google)). What follows is the piece as built.
+
 > **Status: built (2026-12-03), not yet tried with a real Google account.** The host piece the 📧 [Mail](mail.md) and 📅 [Calendar](calendar.md) modules sign in with when a password won't do. Built: steps 1–5 of [Building it](#building-it), tested against a fake Google token endpoint (the code exchange with PKCE, a refresh, `invalid_grant`, the state, the pasted address, revoking) and the Browser's Sign in window with a stand-in process. Not tried: Google itself (step 6, which needs the owner's Google client).
 
 "Connect my Google account" once, and Jarvis can read and send its mail and read and change its calendars. You allow it on Google's own page, opened in Jarvis's browser, and Jarvis keeps the permission (a refresh token) without ever seeing your password.
