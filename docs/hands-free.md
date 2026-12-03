@@ -34,6 +34,58 @@ Everything runs locally, as the rest of Jarvis.
 - **Other people:** while you talk with Jarvis, others' phrases are passed to it as context ("Maria (sure): can it be done by Friday?"), so "answer Maria's question" works. They can't give commands unless you grant it.
 - **Tapping the bubble** still works as today, and while hands-free is on it means "this is for you" (no name needed).
 
+### Modes: wake word, button, hold to talk
+
+> **Design (2026-12-03), not built.** The owner's choice after the wake word proved unreliable in use: a button to wake Jarvis and to put it back to sleep.
+
+`listen.mode` picks how a conversation starts and ends; switched on the bubble too (a small menu by the ear button), remembered on the device.
+
+| Mode                     | Start                                                | While awake                                                                                                  | End                                                                                                        |
+| ------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| **`wake`** (the default) | "Jarvis, …" (the button too)                         | A conversation with follow-ups, as above                                                                     | "That's all", or the follow-up time (`listen.followUp`) after Jarvis stops talking                         |
+| **`button`**             | **Press the button**: a rising chime, the bubble lit | A conversation: everything you say goes to Jarvis, sent when you finish talking; interrupting works as above | **Press it again**: a falling chime. Or "that's all", "thanks, Jarvis"; or the safety timer, when it is on |
+| **`hold`**               | **Hold the button** and speak                        | Only what is said while it is held counts                                                                    | **Let go**: the phrase ends at once (no wait for a pause) and is sent                                      |
+
+- **Asleep, the microphone is closed** in `button` and `hold` (the owner's choice): nothing is sent or heard until the button, so the wake word is never needed. The browser stops the microphone (its in-use light goes off); the socket stays open, so waking is instant. While asleep, a ringing alarm can't be stopped by voice: the screen or Telegram stops it.
+- **No follow-up time in `button`**: awake until you press again. **The safety timer** puts Jarvis to sleep after a stretch with no speech, in case it is left on by mistake; **off by default**, its on and its length both settings ([below](#settings-for-the-modes)). It says "Going to sleep." first.
+- **Who counts as you is unchanged**: once your voice is trained, others' speech while awake is context, never a request; untrained, anyone's voice counts.
+- **Voice controls still work while awake**: stop, go on, say that again, new conversation.
+- **In `wake` mode the button keeps today's meaning**: the next phrase is for Jarvis, without its name.
+
+**The button**:
+
+- **The bubble's ear button**: in `button`, a press wakes or sleeps; in `hold`, press and hold.
+- **A key**, while a Jarvis page has the focus (`listen.key`, `F9` by default: a browser can't take a key while another app is in front; that is the satellite's or a speakerphone's job). Pressed as the bubble's button is, held in `hold`. Not taken while you type in a text box.
+- **A satellite's button** ([Satellites](#satellites-small-devices-around-the-house)): the same, on the device.
+- **A speakerphone's button**, later, where it reports the press.
+
+#### Settings for the modes
+
+In `listen` (`config.jsonc`, applied on save):
+
+```jsonc
+"listen": {
+    "mode": "button",            // "wake" (default), "button", or "hold"
+    "key": "F9",                 // the key that is the button, on a Jarvis page
+    "autoSleep": {
+        "enabled": false,        // the safety timer, off by default
+        "after": "10m"           // how long awake with no speech before Jarvis goes to sleep
+    }
+}
+```
+
+#### On the socket
+
+| Direction        | Message                                   | Meaning                                                                                                       |
+| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| browser → Jarvis | `{ "type": "wake" }`                      | the button was pressed to wake (`button`), or is held (`hold`)                                                |
+| browser → Jarvis | `{ "type": "sleep" }`                     | pressed again (`button`): the phrase under way is dropped, the conversation ends                              |
+| browser → Jarvis | `{ "type": "release" }`                   | let go (`hold`): the phrase ends now and is sent                                                              |
+| Jarvis → browser | `{ "type": "state", …, "mode", "awake" }` | the mode, and awake or asleep, added to `state`                                                               |
+| Jarvis → browser | `{ "type": "asleep", "why" }`             | `pressed`, `dismissed` ("that's all"), `timer`: the browser plays the falling chime and closes the microphone |
+
+The server keeps the rules: in `button` and `hold`, an idle phrase never wakes it (no name needed, none heard), the follow-up time doesn't end a conversation, and the safety timer counts from the last speech.
+
 ## How it works
 
 ```mermaid
@@ -262,7 +314,7 @@ The rule of the browser holds: **the device sends and plays, the server decides.
 - **On the device**: the microphone through ESP-SR's front end (echo cancelled against its speaker, noise suppressed), as **16 kHz mono 16-bit PCM** (the socket's format). It sends **only while it hears speech**, with half a second before it (its own voice detection gating the stream), so a quiet room isn't streamed all day; a setting sends always, for tuning.
 - **Its echo**: cancelled on the device, where the speaker's own signal is known, which is better than the browser's. The server's check by words ([Interrupting](#interrupting)) stays, for what is left.
 - **On the server**: everything else, unchanged. What changes is who acts on a request ([below](#replies-on-the-server)).
-- **Its button** (when the device has one): a tap is `addressed` (the next phrase is for Jarvis, as tapping the bubble); a long press **mutes** the microphone, shown on its light and on the screens.
+- **Its button** (when the device has one) is the button of [the modes](#modes-wake-word-button-hold-to-talk): in `button`, a tap wakes or sleeps (asleep, the microphone is closed and nothing is streamed); in `hold`, press and hold; in `wake`, a tap is `addressed` (the next phrase is for Jarvis) and a long press **mutes** the microphone. Shown on its light and on the screens.
 
 ### Replies on the server
 
@@ -361,6 +413,7 @@ On the `authed` router (area `ai`, domain `person`). Error keys: `api.person.not
 3. ✅ **Interrupting.** Pause and resume through the reader (the duck was taken out, 2026-12-02); stop, go on and repeat; a reply being written is stopped when you go on talking; the echo check by words.
 4. ✅ **Know you.** CAM++ ported, AI → People with Train my voice, every phrase tagged, only your voice gives commands, Jarvis's own voice known, the similarity in the bubble for tuning.
 5. ✅ **Other people.** Naming (on screen and `people__name`), libraries that learn, others' words as context (`heard`), grants (read-only), the People screen with Restore, who said a message in the transcript. (Correcting one phrase's tag: [Later](#later).)
+6. **Modes**: `button` and `hold` beside `wake`, the bubble's button and the key, the microphone closed while asleep, the chimes, the safety timer ([Modes](#modes-wake-word-button-hold-to-talk)).
 
 After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only you can ask it.
 
@@ -388,7 +441,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 - **Correcting a phrase's tag** ("that wasn't Maria, it was Tom"), which moves its clip, on the screen and by voice. (Merging people is built: [Scribe](scribe.md#naming-merging-ignoring).)
 - **Opus** for the recordings, and a **clean-up** of old audio that spares what is marked to keep.
 - **The phone and a speakerphone**: the same socket; training on each device. Small devices around the house are designed: [Satellites](#satellites-small-devices-around-the-house).
-- **A key to talk** on the keyboard, and a speakerphone's button.
+- **A speakerphone's button** as the modes' button (the key is designed: [Modes](#modes-wake-word-button-hold-to-talk)).
 - **Meetings**: designed in [Scribe](scribe.md), which also replaces naming voices not known with numbered speakers.
 
 ## Open questions
