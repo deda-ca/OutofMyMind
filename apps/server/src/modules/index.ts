@@ -52,6 +52,8 @@ export interface ModulesContext {
     /** A module's own data, in the database. */
     store: (id: string) => ModuleHost<unknown>['store'];
     ask: ModuleHost<unknown>['ask'];
+    /** The model for work with no reply: a scheduled task's (the default agent's, else the default model). */
+    model: ModuleHost<unknown>['model'];
     /** The data folder: each module's own is `<dataDir>/<id>/`. */
     dataDir: string;
     notify: ModuleHost<unknown>['notify'];
@@ -137,8 +139,19 @@ export class Modules {
 
     /** The `modules` section changed (the config file was saved): starts those turned on, stops those turned off. */
     public async reload(settings: ModulesSettings): Promise<void> {
+        const before = this.settings;
         this.settings = settings;
         await this.apply();
+        // A running module whose section changed is told, once its settings() gives the new ones.
+        for (const item of this.running) {
+            const id = item.definition.id;
+            if (!item.instance.reload || JSON.stringify(before[id]) === JSON.stringify(settings[id])) continue;
+            try {
+                await item.instance.reload();
+            } catch (error) {
+                this.ctx.logger(item.definition).warn({ error }, `${item.definition.name} couldn’t apply its new settings: ${(error as Error).message}`);
+            }
+        }
     }
 
     private async apply(): Promise<void> {
@@ -164,6 +177,7 @@ export class Modules {
             settings: () => sectionOf(this.settings, definition),
             store: this.ctx.store(definition.id),
             ask: this.ctx.ask,
+            model: this.ctx.model,
             dataDir,
             notify: this.ctx.notify,
             changed: this.ctx.changed,

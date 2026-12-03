@@ -1,8 +1,9 @@
 import z from 'zod';
 
+import { describeIn, describeRepeat, describeTime } from '@jarvis/shared';
+
 import { AppError } from '../utility/index.ts';
 import { ScheduleChangeSchema, ScheduleError, ScheduleKindSchema, ScheduleSetSchema, type Id, type Schedule, type ScheduleChange, type ScheduleListView, type ScheduleSet } from '../types/index.ts';
-import { describeIn, describeRepeat, describeTime } from '../utility/when.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 
 /** What the Schedule tools need: the schedule model's methods (it throws `ScheduleError` with words for the model). */

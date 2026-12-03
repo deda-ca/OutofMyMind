@@ -182,6 +182,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 if ('text' in piece) text += piece.text;
             return text;
         },
+        // Work no reply waits on (Mail's triage) uses the model a scheduled task with no agent does (docs/schedules.md).
+        model: async () => (await agent.resolve()).model ?? engine.defaultModel() ?? null,
         settings: config.modules,
         dataDir: config.dataDir,
         // The browser's handoff ("take over to sign in"): to the screens, and Telegram.

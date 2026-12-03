@@ -42,6 +42,7 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         logger: () => createLogger({ console: false }),
         store: () => ({ get: async (key) => values.get(key), set: async (key, value) => void values.set(key, value) }),
         ask: async () => '',
+        model: async () => null,
         dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-modules-')),
         notify: async () => undefined,
         changed: () => undefined,
@@ -88,6 +89,38 @@ describe('Modules', () => {
         await running.stop();
         expect(beta).toEqual({ started: 1, stopped: 1 });
         expect(running.providers()).toEqual([]);
+    });
+
+    it('tells a running module that has reload when its section changed, and only then', async () => {
+        let reloads = 0;
+        const definition = defineModule({
+            id: 'alpha',
+            name: 'Alpha',
+            icon: '🧪',
+            description: '',
+            enabledByDefault: true,
+            settings: z.object({ word: z.string().default('hello') }).strict(),
+            create(host) {
+                class Provider extends ModuleProvider {
+                    readonly id = 'alpha';
+                    readonly name = 'Alpha';
+                    readonly icon = '🧪';
+                    readonly description = '';
+                    readonly instructions = '';
+                    protected makeTools() {
+                        return [];
+                    }
+                }
+                return { provider: new Provider(), reload: () => void (reloads += host.settings().word === 'changed' ? 1 : 100) };
+            }
+        }) as unknown as ModuleDefinition;
+        const running = modules([definition], { alpha: { enabled: true, word: 'hello' } });
+        await running.start();
+        await running.reload({ alpha: { enabled: true, word: 'hello' } });
+        expect(reloads).toBe(0);
+        await running.reload({ alpha: { enabled: true, word: 'changed' } });
+        expect(reloads).toBe(1);
+        await running.stop();
     });
 
     it('leaves out a module that fails to start; the others start', async () => {

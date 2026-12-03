@@ -179,7 +179,7 @@ A built-in provider, **📝 To-do** (`todo`):
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | The shared rules: priorities, sorts, the master's parts, due days | `apps/shared/src/todo.ts`: `TODO_PRIORITIES`, `TODO_SORTS`, `masterPart`, `compareTodos`, `compareMaster`, `endOfWeek`  |
 | Types                                                             | `apps/server/src/types/todo.ts`: `TodoListSchema`, `TodoSchema`, the create, update and import schemas                  |
-| Due days said ("this week", "end of month", "Dec 24")             | `apps/server/src/utility/when.ts`: `parseDue`, `describeDue`                                                            |
+| Due days said ("this week", "end of month", "Dec 24")             | `apps/shared/src/when.ts` (`@jarvis/shared`): `parseDue`, `describeDue`                                                 |
 | v1's files                                                        | `apps/server/src/utility/todo-import.ts`: `parseV1Todo`                                                                 |
 | The rules: lists, headings, to-dos, the master, finding           | `apps/server/src/models/todo.ts`: `TodoModel`                                                                           |
 | The tools                                                         | `apps/server/src/tools/todo.ts`: `TodoProvider`                                                                         |

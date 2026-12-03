@@ -1,8 +1,7 @@
 import z from 'zod';
-import { TODO_DEFAULT_PRIORITY, TODO_PRIORITIES, TODO_SORTS, type TodoMasterPart } from '@jarvis/shared';
+import { TODO_DEFAULT_PRIORITY, TODO_PRIORITIES, TODO_SORTS, WhenError, describeDue, parseDue, type TodoMasterPart } from '@jarvis/shared';
 
 import { AppError } from '../utility/index.ts';
-import { WhenError, describeDue, parseDue } from '../utility/when.ts';
 import type { Id, Todo, TodoCreate, TodoList, TodoListDetail, TodoListUpdate, TodoListsView, TodoMasterView, TodoSource, TodoUpdate } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 

@@ -4,7 +4,7 @@ import { IdSchema, IsoDate } from './common.ts';
 import { REPEAT_TIMES_MAX, REPEAT_TIMES_MIN, SNOOZE_MAX } from './notification.ts';
 
 // Timers, alarms, reminders and tasks (docs/schedules.md): something Jarvis does at a time, once or repeatedly. Kept in
-// db.json. When says what was said ("10m", "7pm", "weekdays"); utility/when.ts works out the times.
+// db.json. When says what was said ("10m", "7pm", "weekdays"); @jarvis/shared's when.ts works out the times.
 
 export const SCHEDULE_TITLE_MAX = 80;
 export const SCHEDULE_MESSAGE_MAX = 500;
@@ -20,7 +20,7 @@ export type ScheduleKind = z.infer<typeof ScheduleKindSchema>;
 
 export const WeekdaySchema = z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
 
-/** How it repeats (utility/when.ts, Repeat). */
+/** How it repeats (@jarvis/shared's when.ts, Repeat). */
 export const RepeatSchema = z.object({
     every: z.enum(['minute', 'hour', 'day', 'week', 'month', 'year']),
     interval: z.int().min(1).max(1000).optional(),

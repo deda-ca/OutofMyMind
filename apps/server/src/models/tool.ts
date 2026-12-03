@@ -175,6 +175,7 @@ export class ToolModel {
         const found = this.find(name);
         if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
         if (found.provider.source !== 'plugin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
+        if (change.ask === 'never' && found.tool.alwaysAsks) throw new AppError(StatusCode.BadRequest, 'api.tool.alwaysAsks');
         const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
         if (change.enabled !== undefined) state.enabled = change.enabled;
         if (change.effect === null) delete state.effect;
@@ -385,7 +386,8 @@ export class ToolModel {
                     declared: { effect: tool.effect, external: tool.external },
                     enabled: state?.enabled ?? provider.source !== 'plugin',
                     ask: state?.ask ?? null,
-                    asksByDefault: tool.ask !== undefined
+                    asksByDefault: tool.ask !== undefined,
+                    alwaysAsks: tool.alwaysAsks ?? false
                 };
             })
         };

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { describeDue, parseDue } from '@jarvis/shared';
+
 import { parseV1Todo } from '../../src/utility/todo-import.ts';
-import { describeDue, parseDue } from '../../src/utility/when.ts';
 
 // To-do lists (docs/todos.md): what the model says about a due day, and v1's to-do files brought over.
 

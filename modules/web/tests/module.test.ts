@@ -19,6 +19,7 @@ describe('the Web module', () => {
             settings: () => settings,
             store: memoryStore(),
             ask: async () => '',
+            model: async () => null,
             dataDir: '/nowhere',
             notify: async () => undefined,
             changed: () => undefined,

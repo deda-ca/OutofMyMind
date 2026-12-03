@@ -720,6 +720,8 @@ export interface ToolView {
     ask: ToolAsk | null;
     /** Whether the tool asks, for some calls at least, when you haven't said. */
     asksByDefault: boolean;
+    /** Every call asks, and Never can't be chosen (an email sent). */
+    alwaysAsks: boolean;
 }
 
 /** A group of tools: built in, or a plugin (`GET /assistant/tool`). */

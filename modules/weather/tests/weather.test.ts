@@ -70,6 +70,7 @@ describe('the Weather module', () => {
             settings: () => WeatherSettingsSchema.parse({}),
             store: memoryStore(),
             ask: async () => '',
+            model: async () => null,
             dataDir: '/nowhere',
             notify: async () => undefined,
             changed: () => undefined,

@@ -319,7 +319,9 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                             {{ t('assistant.tool.askDefault', { default: t(tool.asksByDefault ? 'assistant.tool.askDefaultYes' : 'assistant.tool.askDefaultNo') }) }}
                                         </option>
                                         <option value="always">{{ t('assistant.tool.askAlways') }}</option>
-                                        <option value="never">{{ t('assistant.tool.askNever') }}</option>
+                                        <option value="never" :disabled="tool.alwaysAsks" :title="tool.alwaysAsks ? t('assistant.tool.askNeverRefused') : undefined">
+                                            {{ t('assistant.tool.askNever') }}
+                                        </option>
                                     </select>
                                 </label>
                                 <details v-if="provider.source === 'plugin'" class="text-xs">

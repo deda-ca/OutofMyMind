@@ -185,7 +185,7 @@ A built-in provider, **⏰ Schedule** (`schedule`):
 | Piece                                                       | Where                                                                                                                           |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Types                                                       | `apps/server/src/types/schedule.ts`: `ScheduleSchema`, `RepeatSchema`, `ScheduleSetSchema`, `ScheduleChangeSchema`              |
-| When: parsing what was said, the next time, saying it       | `apps/server/src/utility/when.ts`: v1's `when.ts`, ported (pure functions, the clock passed in)                                 |
+| When: parsing what was said, the next time, saying it       | `apps/shared/src/when.ts`: v1's `when.ts`, ported (pure functions, the clock passed in); modules: `@jarvis/module`              |
 | The rules: the clock, going off, missed runs, pause, timers | `apps/server/src/models/schedule.ts`: `ScheduleModel`                                                                           |
 | Ringing                                                     | `ring` on a notification (`types/notification.ts`); the Telegram channel's ⏹ Stop                                               |
 | A task's run                                                | `ConversationModel.runTask(conversationId, text, { fresh, tools })`: a reply with no stream, made with the conversation's agent |

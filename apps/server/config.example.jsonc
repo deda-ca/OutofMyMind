@@ -528,6 +528,41 @@
             "units": "celsius",
             // Turn Weather on or off.
             "enabled": true
+        },
+        // Your email accounts through IMAP and SMTP, each with a password from .env or a connected account: search,
+        // read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into
+        // notifications (docs/mail.md).
+        "mail": {
+            // Your email accounts: { id, preset?, imap?, smtp?, address, name?, user?, auth, watch? } each. preset
+            // (gmail, icloud, fastmail, outlook) fills in the servers; otherwise imap and smtp are { host, port,
+            // security? } (security tls, starttls, or none for a server on this machine; by default tls on 993 and 465,
+            // else starttls). auth is { "password": "${NAME}" } from .env (a Gmail app password works), or { "account":
+            // "<id>" }, a connected account (System → Accounts). user is the login when it isn’t the address. watch
+            // (default true): tell you about new mail that needs you. The first account is the one written from when
+            // none is said.
+            "accounts": [],
+            // Your own rules for which new mail needs you, added to the triage prompt.
+            "triage": "",
+            // Turn Mail on or off.
+            "enabled": false
+        },
+        // Your calendars over CalDAV (Google through a connected account, iCloud, Fastmail, any server): what’s on,
+        // finding an event, free time, adding, moving and deleting events (deleting asks), and reminders before events
+        // (docs/calendar.md).
+        "calendar": {
+            // Your calendar accounts. Each: "id" (a slug: calendars are named <id>/<calendar>), "preset" (google,
+            // icloud, fastmail) or "url" (any CalDAV server), "auth": { "account": "<connected account>" } (System →
+            // Accounts, with Calendar on) or { "password": "${NAME}" } from .env with "user", "calendars" (which to
+            // use, by name or id; empty: all) and "remind" (which give reminders; empty: none, "*": all).
+            "accounts": [],
+            // Where new events go unless another calendar is named: <account>/<calendar>. Empty: the first calendar
+            // that can be written.
+            "default": "",
+            // Minutes before an event with no alarm of its own that its reminder comes (calendars in "remind" only).
+            // All-day events: 08:00 that day.
+            "reminderMinutes": 15,
+            // Turn Calendar on or off.
+            "enabled": false
         }
     },
 

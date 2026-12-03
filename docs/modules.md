@@ -1,6 +1,6 @@
 # Modules
 
-> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new module, and 🌤️ [Weather](weather.md). Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
+> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new module, 🌤️ [Weather](weather.md), 📧 [Mail](mail.md) and 📅 [Calendar](calendar.md). Where this is going: [v3: Jarvis as modules you add](v3-plugins.md).
 
 A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
 
@@ -19,12 +19,15 @@ A **module** is a feature that lives in a folder of its own, imports nothing of 
 apps/module/              @jarvis/module: the contract, what a module sees of Jarvis
   src/tool.ts               defineTool, ToolFailure, BuiltInProvider, ModuleProvider, the ToolProvider interface
   src/module.ts             defineModule, ModuleDefinition, ModuleHost, ModuleStore, ModuleLogger
-  src/untrusted.ts          wrapWeb, WEB_LABEL (docs/web.md, Untrusted text)
+  src/untrusted.ts          wrapUntrusted, wrapWeb, WEB_LABEL (docs/web.md, Untrusted text): web pages, emails, events
   src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
   src/account.ts            ModuleAccounts, AccountFailure, AccountScope: the connected accounts a module is lent (docs/accounts.md)
+  src/when.ts               what was said about a time, to a time and back: @jarvis/shared's when.ts, as Schedules reads it (docs/schedules.md)
 modules/web/              @jarvis/module-web: the first module
 modules/browser/          @jarvis/module-browser: Jarvis's own Chromium (docs/browser.md)
 modules/weather/          @jarvis/module-weather: the weather, from Open-Meteo (docs/weather.md)
+modules/mail/             @jarvis/module-mail: your email accounts over IMAP and SMTP, new mail watched (docs/mail.md)
+modules/calendar/         @jarvis/module-calendar: your calendars over CalDAV, with reminders (docs/calendar.md)
   index.ts                  its definition (light: the rest is imported when it is on)
   src/                      its code
   i18n/en.ts                its text
@@ -56,8 +59,9 @@ export default defineModule({
 
 - **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (`modules.web` in `db.json`). No plugin can take it.
 - **`index.ts` stays light**: the definition and its settings schema. `create` imports the rest, so a module that is off loads nothing of its code or its packages.
-- **`create`** returns `{ provider, stop?, beforeBackup? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`), what to do at shutdown, and what to write before each backup (the browser's sign-ins). A module that throws in `create` is logged and left out; the others start.
+- **`create`** returns `{ provider, stop?, beforeBackup?, reload? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`), what to do at shutdown, and what to write before each backup (the browser's sign-ins). A module that throws in `create` is logged and left out; the others start.
 - **`need`**: the account scopes it asks for (`['mail']`), on the definition: Connect on System → Accounts asks Google for those of the modules that are on ([Connected accounts](accounts.md)).
+- **`reload()`**, returned from `create` beside the provider: its section changed when the config file was saved, and `host.settings()` gives the new one now. For a module that keeps something running from its settings (Mail watches the accounts with `watch` on); the others just read `settings()` on each use.
 - **`signInPage(url)`**, returned from `create` beside the provider: opens a page for the owner to sign in on (the Browser's Sign in window, with Jarvis's own profile), or null when it can't (no screen). The host uses the first module offering it to open Google's consent page.
 - **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`), on the definition so the `npm run backup` command knows it too.
 
@@ -71,13 +75,14 @@ What Jarvis gives a module, and all it gets. Built only from what the modules us
 | `settings()`                       | Its config section, checked by its schema, without `enabled`. Read on each use: a saved config file reaches a running module.                                                                                           |
 | `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema.          |
 | `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                                      |
+| `model()`                          | The model for work no reply waits on (Mail's triage of new mail): the one a scheduled task with no agent uses, the default agent's model, else `ai.defaultModel`; null when none is set up. Asked each time.            |
 | `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                            |
 | `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                                    |
 | `publish(name, data?)`             | Tells the open Jarvis screens something: a `module` event (`{ module, name, data }`). The browser's `handoff`, which opens its panel.                                                                                   |
 | `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                         |
 | `accounts`                         | The connected accounts ([Connected accounts](accounts.md#what-a-module-sees)): `get(id)`, and `token(id, scope, { fresh? })`, an access token, or an `AccountFailure` (a `ToolFailure`) in words the model can pass on. |
 
-Its provider may also offer **actions**, buttons on its card on the Tools screen: `actions()` lists them now (an id and an i18n key), `act(id)` does one (`POST /assistant/tool/provider/:id/action/:action`). The browser's Open and Close.
+Its provider may also offer **actions**, buttons on its card on the Tools screen: `actions()` lists them now (an id and an i18n key), `act(id)` does one (`POST /assistant/tool/provider/:id/action/:action`). The browser's Open and Close, Mail's Check now.
 
 ## Its socket
 

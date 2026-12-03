@@ -160,12 +160,14 @@ export class Toolset {
      */
     public async approval(name: string, args: string): Promise<string | null> {
         const found = this.byName.get(name);
-        if (!found || found.ask === 'never') return null;
+        // A tool that always asks (an email sent) can't be set to Never.
+        if (!found || (found.ask === 'never' && !found.tool.alwaysAsks)) return null;
         const parsed = parseArgs(args);
         if (!parsed) return null;
         let summary: string | null;
         try {
             summary = found.ask === 'always' ? '' : ((await found.tool.ask?.(parsed)) ?? null);
+            if (summary === null && found.tool.alwaysAsks) summary = '';
         } catch {
             // A tool that can't say whether to ask, asks.
             summary = '';

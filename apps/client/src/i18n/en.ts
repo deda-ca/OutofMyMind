@@ -1,4 +1,6 @@
 import browser from '@jarvis/module-browser/i18n';
+import calendar from '@jarvis/module-calendar/i18n';
+import mail from '@jarvis/module-mail/i18n';
 import web from '@jarvis/module-web/i18n';
 
 /** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
@@ -89,7 +91,8 @@ export default {
             notFound: 'There is no tool “{name}”. Reload the Tools screen.',
             providerNotFound: 'There is no tool group “{id}”. Reload the Tools screen.',
             actionNotFound: 'That can’t be done to this tool group now (“{action}”). Reload the Tools screen.',
-            builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.'
+            builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.',
+            alwaysAsks: 'This tool always asks first: what it does can’t be undone.'
         },
         conversation: {
             notFound: 'That conversation no longer exists.',
@@ -1273,6 +1276,7 @@ export default {
             askDefault: 'As the tool says ({default})',
             askAlways: 'Always',
             askNever: 'Never',
+            askNeverRefused: 'This tool always asks: what it does can’t be undone.',
             askDefaultYes: 'asks',
             askDefaultNo: 'doesn’t ask',
             args: 'Arguments',
@@ -1822,6 +1826,8 @@ export default {
     },
     module: {
         web,
-        browser
+        browser,
+        mail,
+        calendar
     }
 } as const;

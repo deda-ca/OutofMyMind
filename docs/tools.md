@@ -296,7 +296,7 @@ defineTool({
 
 The summary is what the owner reads, so it says plainly what will happen (cut to 300 characters). The arguments are checked first: a call the schema refuses fails as it would, without asking. A tool whose `ask` throws asks, with the call as the summary.
 
-**The owner can change it**, per tool, on the Tools screen: **Ask first** is _as the tool says_, _Always_ or _Never_. _Always_ is how a plugin's tool asks (plugins can't say so themselves); _Never_ is for a tool you trust.
+**The owner can change it**, per tool, on the Tools screen: **Ask first** is _as the tool says_, _Always_ or _Never_. _Always_ is how a plugin's tool asks (plugins can't say so themselves); _Never_ is for a tool you trust. A tool whose action can't be undone says `alwaysAsks: true` in `defineTool` (`mail__send`): every call asks, whatever its own `ask` says, and _Never_ can't be chosen for it (`400 api.tool.alwaysAsks`; the option is greyed out).
 
 **The answer**:
 

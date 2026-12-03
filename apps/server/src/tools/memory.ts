@@ -1,8 +1,7 @@
 import z from 'zod';
-import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MODES, MEMORY_TEXT_MAX, MEMORY_TOPIC_MAX } from '@jarvis/shared';
+import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MODES, MEMORY_TEXT_MAX, MEMORY_TOPIC_MAX, WhenError, describeDue, parseDue } from '@jarvis/shared';
 
 import { AppError } from '../utility/index.ts';
-import { WhenError, describeDue, parseDue } from '../utility/when.ts';
 import type { Id, Memory, MemoryCreate, MemorySource, MemoryUpdate } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 

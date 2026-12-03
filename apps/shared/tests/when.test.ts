@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeIn, describeRepeat, describeTime, nextAfter, parseSpokenDuration, parseTime, parseWhen } from '../../src/utility/when.ts';
+import { describeIn, describeRepeat, describeTime, nextAfter, parseSpokenDuration, parseTime, parseWhen } from '../src/when.ts';
 
 // When schedules go off (docs/schedules.md): v1's tests of what the model passes (durations, times, dates, repeats), the
 // next time, and saying it. Times are local.

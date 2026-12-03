@@ -1,0 +1,29 @@
+{
+    "name": "@jarvis/module-calendar",
+    "version": "2.0.0",
+    "description": "📅 Calendar: your calendars over CalDAV (Google through a connected account, iCloud, Fastmail, any server), read and changed, with reminders (docs/calendar.md)",
+    "main": "index.ts",
+    "exports": {
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "tsc -p tsconfig.json"
+    },
+    "dependencies": {
+        "@jarvis/module": "*",
+        "ical.js": "2.2.1",
+        "tsdav": "2.5.2",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+        "vitest": "*"
+    }
+}

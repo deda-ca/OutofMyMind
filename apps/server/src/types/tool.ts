@@ -195,6 +195,8 @@ export interface ToolView extends ToolNature {
     ask: ToolAsk | null;
     /** Whether the tool asks, for some calls at least, when you haven't said. */
     asksByDefault: boolean;
+    /** Every call asks, and Never can't be chosen (an email sent: docs/tools.md, Asking before acting). */
+    alwaysAsks: boolean;
 }
 
 /** One provider, as the Tools screen sees it. */

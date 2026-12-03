@@ -1,5 +1,6 @@
 // When schedules go off (docs/schedules.md): the first time, how they repeat, the next time after a moment, and how to
-// say it. Pure functions (the clock is passed in). Ported from v1's schedule/when.ts, with its tests.
+// say it. Pure functions (the clock is passed in). Ported from v1's schedule/when.ts, with its tests. Shared: the server's
+// schedule, to-do and memory tools use it, and the modules through `@jarvis/module` (the Calendar's times).
 //
 // Repeats are kept in local wall-clock time: "every weekday at 06:45" stays at
 // 06:45 across daylight-saving changes. Minute and hour repeats are plain
@@ -124,8 +125,11 @@ export interface WhenInput {
     until?: string;
 }
 
-/** What the LLM said → the first time and the repeat. Throws WhenError with a message for the LLM. */
-export function parseWhen(input: WhenInput, now = new Date()): { start: Date; repeat?: Repeat } {
+/**
+ * What the LLM said about repeating (`repeat`, `days`, `every`, `until`) → the repeat, or undefined for none. Throws
+ * WhenError with a message for the LLM. `parseWhen` uses it; the Calendar's repeating events too.
+ */
+export function parseRepeat(input: Pick<WhenInput, 'repeat' | 'days' | 'every' | 'until'>, now = new Date()): Repeat | undefined {
     const days = normaliseDays(input.days);
     const repeatWord =
         input.repeat
@@ -173,6 +177,12 @@ export function parseWhen(input: WhenInput, now = new Date()): { start: Date; re
     }
     if (days.length) repeat = repeat && repeat.every !== 'week' && repeat.every !== 'day' ? repeat : { ...(repeat ?? { every: 'week' }), days };
     if (repeat && input.until?.trim()) repeat.until = endOfDay(parseDate(input.until, now));
+    return repeat;
+}
+
+/** What the LLM said → the first time and the repeat. Throws WhenError with a message for the LLM. */
+export function parseWhen(input: WhenInput, now = new Date()): { start: Date; repeat?: Repeat } {
+    const repeat = parseRepeat(input, now);
 
     let start: Date;
     if (input.in?.trim()) {

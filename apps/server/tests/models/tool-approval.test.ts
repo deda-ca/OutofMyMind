@@ -138,6 +138,23 @@ describe('asking before acting', () => {
         expect(await toolsetOf(shop).approval('shop__nope', '{}')).toBeNull();
     });
 
+    it('asks for a tool that always asks even when the owner set it to never, and when its own rule says not to', async () => {
+        const send = defineTool({
+            name: 'send',
+            effect: 'write',
+            external: true,
+            description: 'Sends.',
+            args: z.object({ to: z.string() }),
+            alwaysAsks: true,
+            ask: ({ to }) => (to ? `Send to ${to}` : null),
+            run: async () => 'sent'
+        });
+        const provider = { ...new ShopProvider(), id: 'mail', name: 'Mail', tools: () => [send] } as unknown as ToolProvider;
+        expect(send.alwaysAsks).toBe(true);
+        expect(await toolsetOf(provider, { send: 'never' }).approval('mail__send', '{"to":"maria"}')).toBe('Send to maria');
+        expect(await toolsetOf(provider).approval('mail__send', '{"to":""}')).toBe('Mail: send {"to":""}');
+    });
+
     it('refuses a call that asks when it is run without the owner’s OK', async () => {
         const shop = new ShopProvider();
         const toolset = toolsetOf(shop);
