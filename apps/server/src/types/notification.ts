@@ -25,7 +25,7 @@ export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 
 /** Where a notification came from: a conversation (the model's tool), a reminder (later), the test button, Jarvis itself. */
 export const NotificationSourceSchema = z.object({
-    kind: z.enum(['conversation', 'schedule', 'test', 'system']),
+    kind: z.enum(['conversation', 'schedule', 'script', 'test', 'system']),
     id: IdSchema.optional()
 });
 export type NotificationSource = z.infer<typeof NotificationSourceSchema>;

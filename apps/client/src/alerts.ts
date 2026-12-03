@@ -37,6 +37,7 @@ type Listener = () => void;
 const listeners = {
     notification: new Set<Listener>(),
     schedule: new Set<Listener>(),
+    script: new Set<Listener>(),
     todo: new Set<Listener>(),
     skill: new Set<Listener>(),
     memory: new Set<Listener>(),
@@ -76,7 +77,7 @@ export function onModuleEvent(listener: ModuleListener): () => void {
 }
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
-export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person' | 'tool' | 'vault', listener: Listener): () => void {
+export function onScreenEvent(type: 'notification' | 'schedule' | 'script' | 'todo' | 'skill' | 'memory' | 'person' | 'tool' | 'vault', listener: Listener): () => void {
     listeners[type].add(listener);
     return () => listeners[type].delete(listener);
 }
@@ -328,6 +329,9 @@ export function startAlerts(): void {
                         notification: apply,
                         schedule: () => {
                             for (const listener of listeners.schedule) listener();
+                        },
+                        script: () => {
+                            for (const listener of listeners.script) listener();
                         },
                         todo: () => {
                             for (const listener of listeners.todo) listener();

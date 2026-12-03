@@ -398,7 +398,8 @@ describe('conversation store', () => {
         // A second press, or the other button, sends nothing more.
         await store.approve(waiting, false);
         expect(api.approve).toHaveBeenCalledTimes(1);
-        expect(api.approve).toHaveBeenCalledWith(9, 'c1', true);
+        // Allow once: not Always (docs/scripts.md, the third button).
+        expect(api.approve).toHaveBeenCalledWith(9, 'c1', true, false);
         expect(store.state.answered).toEqual(['c1']);
         finish({ message: message(62, 'assistant', 'Bought.'), error: null });
         await sending;

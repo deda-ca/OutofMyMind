@@ -57,6 +57,13 @@ import {
     type NotificationListView,
     type NotificationSend,
     type ScheduleListView,
+    type ScriptDetailView,
+    type ScriptListView,
+    type ScriptRule,
+    type ScriptRun,
+    type ScriptRunInput,
+    type ScriptRunQuery,
+    type ScriptUndoResult,
     type ScheduleUpdate,
     type TodoCreate,
     type TodoListDetail,
@@ -332,6 +339,7 @@ export default class ApiClient {
                 if (name === 'ready') handlers.ready?.();
                 else if (name === 'notification') handlers.notification?.(json.notification as Notification);
                 else if (name === 'schedule') handlers.schedule?.();
+                else if (name === 'script') handlers.script?.();
                 else if (name === 'todo') handlers.todo?.();
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
@@ -453,8 +461,8 @@ export default class ApiClient {
         stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`),
 
         /** The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). `404` when it isn't waiting any more. */
-        approve: (id: Id, callId: string, allow: boolean): Promise<SuccessResponse> =>
-            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow })
+        approve: (id: Id, callId: string, allow: boolean, always = false): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow, ...(always ? { always: true } : {}) })
     };
 
     /** The agents a conversation replies as, and the instructions they share (docs/agents.md). */
@@ -517,6 +525,30 @@ export default class ApiClient {
         run: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/schedule/${id}/run`),
         /** Deletes it, and stops it ringing. */
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/schedule/${id}`)
+    };
+
+    /** Scripts and commands (docs/scripts.md): made and run by talking to Jarvis; the screen lists, runs, stops and undoes. */
+    script = {
+        /** The scripts, the allowed folders, and whether the sandbox works here. */
+        list: (): Promise<ScriptListView> => this.fetch<ScriptListView>('GET', '/assistant/script'),
+        /** A script with its code and earlier versions. `404 api.script.notFound`. */
+        get: (name: string): Promise<ScriptDetailView> => this.fetch<ScriptDetailView>('GET', `/assistant/script/${encodeURIComponent(name)}`),
+        /** Your run, queued at once; `always` saves what it needs as rules. `409 api.script.running`, `503 .sandbox`, `429 .busy`. */
+        run: (name: string, input: ScriptRunInput = {}): Promise<{ run: ScriptRun }> => this.fetch<{ run: ScriptRun }>('POST', `/assistant/script/${encodeURIComponent(name)}/run`, input),
+        /** An earlier version back. `404 api.script.versionNotFound`. */
+        restore: (name: string, version: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/script/${encodeURIComponent(name)}/restore`, { version }),
+        /** The runs, newest first. */
+        runs: (query: ScriptRunQuery = {}): Promise<{ runs: ScriptRun[] }> => this.fetch<{ runs: ScriptRun[] }>('GET', '/assistant/script/run', undefined, { query: definedOnly({ ...query }) }),
+        /** A run and its whole output. `404 api.script.runNotFound`. */
+        runDetail: (id: Id): Promise<{ run: ScriptRun; output: string }> => this.fetch<{ run: ScriptRun; output: string }>('GET', `/assistant/script/run/${id}`),
+        /** Stops a run waiting or running. */
+        stop: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/script/run/${id}/stop`),
+        /** Undoes a run's changes in the allowed folders. `410 api.script.undoGone`. */
+        undo: (id: Id): Promise<ScriptUndoResult> => this.fetch<ScriptUndoResult>('POST', `/assistant/script/run/${id}/undo`),
+        /** Your rules, newest first. */
+        rules: (): Promise<{ rules: ScriptRule[] }> => this.fetch<{ rules: ScriptRule[] }>('GET', '/assistant/script/rule'),
+        /** Takes a rule back; `schedules` are the script schedules now refused. `404 api.script.ruleNotFound`. */
+        removeRule: (id: Id): Promise<SuccessResponse & { schedules: string[] }> => this.fetch<SuccessResponse & { schedules: string[] }>('DELETE', `/assistant/script/rule/${id}`)
     };
 
     /** To-do lists and the master to-do (docs/todos.md): Jarvis keeps them by talking; the screen shows and ticks them. */

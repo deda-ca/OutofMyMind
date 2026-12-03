@@ -17,7 +17,7 @@ export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
 /** The People tools (docs/hands-free.md): every agent has them too, as it has the Memory tools. */
@@ -200,6 +200,8 @@ export interface ToolView extends ToolNature {
     asksByDefault: boolean;
     /** Every call asks, and Never can't be chosen (an email sent: docs/tools.md, Asking before acting). */
     alwaysAsks: boolean;
+    /** Never can't be chosen: every call asks, or whether it asks is the tool's own rule (scripts and commands: docs/scripts.md). */
+    neverRefused: boolean;
 }
 
 /** One provider, as the Tools screen sees it. */
@@ -281,6 +283,9 @@ export const ToolCallRecordSchema = z.object({
     approval: z
         .object({
             summary: z.string().max(APPROVAL_SUMMARY_MAX),
+            /** The Always it offered ("Always allow ffmpeg"), and whether that was the answer: the tool saved its own rule. */
+            alwaysLabel: z.string().max(120).optional(),
+            always: z.boolean().optional(),
             /** `allowed`, `denied`; `expired`: no answer in time; `unattended`: no one to ask (a scheduled task); `stopped`: the reply was. */
             decision: z.enum(['allowed', 'denied', 'expired', 'unattended', 'stopped']),
             at: IsoDate
@@ -296,13 +301,13 @@ export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
  */
 export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
     status: 'waiting' | 'running' | 'done';
-    approval?: { summary: string; decision?: ToolApprovalDecision; at?: Date };
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: Date };
 }
 
 export type ToolApprovalDecision = NonNullable<ToolCallRecord['approval']>['decision'];
 
 /** `POST /assistant/conversation/:id/tool/:callId/approval`: the owner's answer to a call that asks. */
-export const ToolApprovalSchema = z.object({ allow: z.boolean() });
+export const ToolApprovalSchema = z.object({ allow: z.boolean(), always: z.boolean().optional() });
 
 /** A call's id in a route: the model's, as the stream sent it. */
 export const ToolCallIdParamSchema = z.string().min(1).max(200);

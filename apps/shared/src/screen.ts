@@ -23,6 +23,7 @@ export const MENU_SCREENS = [
     { area: 'assistant', domain: 'file', about: 'the files folder' },
     { area: 'assistant', domain: 'todo', about: 'the master to-do' },
     { area: 'assistant', domain: 'schedule', about: 'timers, alarms, reminders and tasks' },
+    { area: 'assistant', domain: 'script', about: 'scripts and commands: runs, undo, what is allowed' },
     { area: 'assistant', domain: 'notification', about: 'notifications sent to the phone' },
     { area: 'assistant', domain: 'transcript', about: 'what was heard, day by day' },
     { area: 'assistant', domain: 'browser', module: 'browser', about: 'Jarvis’s browser, live' },

@@ -79,6 +79,7 @@ export class FilesProvider extends BuiltInProvider {
                 const clean = name.replace(/\\/g, '/');
                 const withExt = path.extname(clean) !== '' ? clean : `${clean}${path.extname(given.attachment.name).toLowerCase()}`;
                 const file = await this.resolve(withExt, { folder: true });
+                this.checkNotScript(file);
                 const stat = await fs.lstat(file).catch(() => null);
                 if (stat && !stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is a folder: give a file name in it.`);
                 if (stat && !replace) throw new ToolFailure(`${this.relative(file)} exists already. Pick another name, or pass replace: true if the user asked to replace it.`);
@@ -151,6 +152,7 @@ export class FilesProvider extends BuiltInProvider {
                 args: z.object({ path: FilePath, content: z.string().max(FILE_MAX_BYTES).describe('The whole file.') }),
                 run: async ({ path: name, content }) => {
                     const file = await this.resolve(name);
+                    this.checkNotScript(file);
                     this.checkNotImage(file);
                     this.checkSize(content);
                     const existed = await exists(file);
@@ -167,6 +169,7 @@ export class FilesProvider extends BuiltInProvider {
                 args: z.object({ path: FilePath, content: z.string().min(1).max(FILE_MAX_BYTES).describe('The text to add, e.g. "- eggs".') }),
                 run: async ({ path: name, content }) => {
                     const file = await this.resolve(name);
+                    this.checkNotScript(file);
                     this.checkNotImage(file);
                     const before = (await exists(file)) ? await this.readText(file) : '';
                     // Always on a line of its own: a model often leaves the last line without its newline.
@@ -186,6 +189,7 @@ export class FilesProvider extends BuiltInProvider {
                 args: z.object({ path: FilePath }),
                 run: async ({ path: name }) => {
                     const file = await this.resolve(name);
+                    this.checkNotScript(file);
                     const stat = await fs.lstat(file).catch(() => null);
                     if (!stat) throw new ToolFailure(`There is no file "${this.relative(file)}". List the files to see their names.`);
                     if (!stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is not a file.`);
@@ -226,6 +230,16 @@ export class FilesProvider extends BuiltInProvider {
 
     private relative(file: string): string {
         return relativeInFolder(this.dir, file);
+    }
+
+    /**
+     * The scripts are changed only with `scripts__save` (docs/scripts.md, The Files tools and scripts): otherwise a reply
+     * that read a web page could write code into a script that a schedule runs. Reading them is fine.
+     */
+    private checkNotScript(file: string): void {
+        const name = this.relative(file);
+        if (name === 'scripts' || name.startsWith('scripts/'))
+            throw new ToolFailure(`${name} is in scripts/: scripts are changed with scripts__save, never with the Files tools. Nothing was changed.`);
     }
 
     /** Text can't be an image: the model is pointed at `save_attachment` instead. */

@@ -633,12 +633,12 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
      * Answers a call that asks the owner first (docs/tools.md, Asking before acting): the reply goes on. An answer that
      * comes too late (timed out, or the reply stopped) shows as the reply's error.
      */
-    async function approve(call: ToolCallView, allow: boolean): Promise<void> {
+    async function approve(call: ToolCallView, allow: boolean, always = false): Promise<void> {
         const conversation = state.conversation;
         if (!conversation || call.status !== 'waiting' || state.answered.includes(call.id)) return;
         state.answered.push(call.id);
         try {
-            await api.approve(conversation._id, call.id, allow);
+            await api.approve(conversation._id, call.id, allow, always);
         } catch (error) {
             state.replyError = errorMessage(error);
         }

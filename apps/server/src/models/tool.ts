@@ -14,6 +14,7 @@ import {
     type TranscriptBackend,
     type AttachmentBackend,
     type ScreenBackend,
+    type ScriptBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -80,6 +81,9 @@ export interface ToolContext {
     transcript?: () => TranscriptBackend;
     /** The to-do lists, the conversations and the modules on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
     screen?: () => ScreenBackend;
+    /** Scripts and commands, for the Scripts tools (docs/scripts.md): a getter too; and how long a conversation waits for a run. */
+    script?: () => ScriptBackend;
+    scriptWait?: number;
     /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
     modules?: Modules;
     /** Providers of its own instead of the built-in ones (tests). */
@@ -142,7 +146,9 @@ export class ToolModel {
                 ...(ctx.memory ? { memory: ctx.memory } : {}),
                 ...(ctx.people ? { people: ctx.people } : {}),
                 ...(ctx.transcript ? { transcript: ctx.transcript } : {}),
-                ...(ctx.screen ? { screen: ctx.screen } : {})
+                ...(ctx.screen ? { screen: ctx.screen } : {}),
+                ...(ctx.script ? { script: ctx.script } : {}),
+                ...(ctx.scriptWait ? { scriptWait: ctx.scriptWait } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -185,6 +191,7 @@ export class ToolModel {
         if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
         if (found.provider.source !== 'plugin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
         if (change.ask === 'never' && found.tool.alwaysAsks) throw new AppError(StatusCode.BadRequest, 'api.tool.alwaysAsks');
+        if (change.ask === 'never' && found.tool.asksByRule) throw new AppError(StatusCode.BadRequest, 'api.tool.asksByRule');
         const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
         if (change.enabled !== undefined) state.enabled = change.enabled;
         if (change.effect === null) delete state.effect;
@@ -261,7 +268,7 @@ export class ToolModel {
         agent: ToolsetAgent,
         fill?: (text: string) => string,
         conversationId?: Id,
-        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean } = {}
+        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; unattended?: boolean } = {}
     ): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
@@ -301,6 +308,7 @@ export class ToolModel {
             conversationId,
             ...(agent._id !== undefined ? { agentId: agent._id } : {}),
             ...(options.model ? { model: options.model } : {}),
+            ...(options.unattended ? { unattended: true } : {}),
             ...(this.filter ? { filter: this.filter } : {})
         });
     }
@@ -425,7 +433,8 @@ export class ToolModel {
                     enabled: state?.enabled ?? provider.source !== 'plugin',
                     ask: state?.ask ?? null,
                     asksByDefault: tool.ask !== undefined,
-                    alwaysAsks: tool.alwaysAsks ?? false
+                    alwaysAsks: tool.alwaysAsks ?? false,
+                    neverRefused: (tool.alwaysAsks || tool.asksByRule) ?? false
                 };
             })
         };

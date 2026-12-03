@@ -9,7 +9,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import { whenText } from './common/notification.ts';
-import { KIND_ICON, KIND_LABEL, clockText, groups, isDone, progress, timeLeft } from './common/schedule.ts';
+import { KIND_ICON, KIND_LABEL, NOTIFY_ON_LABEL, clockText, groups, isDone, progress, timeLeft } from './common/schedule.ts';
 
 /**
  * Assistant → Schedules (docs/schedules.md): timers counting down, alarms, reminders and tasks, soonest first. They are
@@ -111,6 +111,7 @@ function lastLine(item: Schedule): string {
                     <i :class="[KIND_ICON[item.kind], 'kind-icon']" :title="t(KIND_LABEL[item.kind])" aria-hidden="true"></i>
                     <button type="button" class="row-toggle flex-grow-1 min-w-0 text-start" :aria-expanded="open.has(item._id)" @click="toggle(item._id)">
                         <span class="fw-semibold me-2">{{ item.title }}</span>
+                        <span v-if="item.kind === 'script' && item.title !== item.script" class="font-monospace text-xs fg-2 me-2">{{ item.script }}</span>
                         <span v-if="item.ringing" class="badge me-2" :class="item.ringing.status === 'waiting' ? 'theme-danger' : 'theme-info'">
                             {{ item.ringing.status === 'waiting' ? t('assistant.schedule.ringing') : t('assistant.schedule.snoozed') }}
                         </span>
@@ -183,6 +184,12 @@ function lastLine(item: Schedule): string {
                 <div v-if="open.has(item._id)" class="details text-sm d-grid gap-1">
                     <div v-if="item.message" class="text-pre">{{ item.message }}</div>
                     <div v-if="item.instructions" class="text-pre">{{ item.instructions }}</div>
+                    <div v-if="item.kind === 'script'">
+                        {{ t('assistant.schedule.script', { name: item.script }) }}
+                        <template v-if="item.args.length"> {{ t('assistant.schedule.scriptArgs', { args: item.args.join(' ') }) }}</template>
+                        · {{ t(NOTIFY_ON_LABEL[item.notifyOn]) }}
+                        <template v-if="item.failures"> · {{ t('assistant.schedule.failures', { count: item.failures }) }}</template>
+                    </div>
                     <div class="fg-2">
                         {{ t(KIND_LABEL[item.kind]) }} · {{ t('assistant.schedule.snoozeLength', { minutes: Math.round(item.snooze / 60_000) }) }}
                         <template v-if="item.allowChanges"> · {{ t('assistant.schedule.allowChanges') }}</template>
@@ -195,6 +202,7 @@ function lastLine(item: Schedule): string {
                             t('assistant.schedule.madeIn')
                         }}</RouterLink>
                         <RouterLink v-if="item.conversationId" :to="{ name: 'assistant-conversation', params: { id: item.conversationId } }">{{ t('assistant.schedule.runs') }}</RouterLink>
+                        <RouterLink v-if="item.kind === 'script'" :to="{ name: 'assistant-script', query: { script: item.script } }">{{ t('assistant.schedule.openScript') }}</RouterLink>
                         <RouterLink :to="{ name: 'assistant-notification' }">{{ t('assistant.schedule.notifications') }}</RouterLink>
                     </div>
                 </div>

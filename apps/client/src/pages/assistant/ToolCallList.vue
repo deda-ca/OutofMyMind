@@ -51,7 +51,7 @@ function prettyArgs(args: string): string {
                     <i v-else-if="call.isError" class="fa-solid fa-circle-xmark fg-danger" :title="t('assistant.tool.failed')" :aria-label="t('assistant.tool.failed')"></i>
                     <i v-else class="fa-solid fa-circle-check fg-success" :title="t('assistant.tool.done')" :aria-label="t('assistant.tool.done')"></i>
                     <span v-if="call.approval?.decision" class="badge text-xs" :class="call.approval.decision === 'allowed' ? 'theme-success' : 'theme-secondary'">{{
-                        t(DECISION_LABEL[call.approval.decision])
+                        t(call.approval.always ? 'assistant.tool.decisionAlways' : DECISION_LABEL[call.approval.decision])
                     }}</span>
                     <span v-if="!running(call)" class="fg-2 text-xs ms-auto">{{ shortDuration(call.durationMs) }}</span>
                 </summary>

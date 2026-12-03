@@ -390,6 +390,8 @@ export interface ScreenEventHandlers {
     notification?(notification: Notification): void;
     /** The timers, alarms, reminders or tasks changed. */
     schedule?(): void;
+    /** A script, a run or a rule changed (docs/scripts.md): Assistant → Scripts loads again. */
+    script?(): void;
     /** The to-do lists changed (a to-do added, ticked, moved…). */
     todo?(): void;
     /** The skills changed (one added, edited or deleted, by hand or by Jarvis). */
@@ -663,7 +665,8 @@ export interface ToolCallRecord {
     providerName: string;
     providerIcon: string;
     /** When it asked the owner first (docs/tools.md, Asking before acting): what it said it would do, and the answer. */
-    approval?: { summary: string; decision: ToolApprovalDecision; at: string };
+    /** `alwaysLabel`: the Always it offered ("Always allow ffmpeg"); `always`: that was the answer (docs/scripts.md). */
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision: ToolApprovalDecision; at: string };
 }
 
 /**
@@ -678,7 +681,7 @@ export type ToolApprovalDecision = 'allowed' | 'denied' | 'expired' | 'unattende
  */
 export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
     status: 'waiting' | 'running' | 'done';
-    approval?: { summary: string; decision?: ToolApprovalDecision; at?: string };
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: string };
 }
 
 /** Whether a tool's calls ask the owner first, as you set it: every call, or none (docs/tools.md, Asking before acting). */
@@ -722,6 +725,8 @@ export interface ToolView {
     asksByDefault: boolean;
     /** Every call asks, and Never can't be chosen (an email sent). */
     alwaysAsks: boolean;
+    /** Never can't be chosen: every call asks, or whether it asks is the tool's own rule (scripts and commands). */
+    neverRefused: boolean;
 }
 
 /** A group of tools: built in, or a plugin (`GET /assistant/tool`). */
@@ -986,7 +991,7 @@ export interface ToolReloaded {
 
 /** Where a notification came from (docs/notifications.md). */
 export interface NotificationSource {
-    kind: 'conversation' | 'schedule' | 'test' | 'system';
+    kind: 'conversation' | 'schedule' | 'script' | 'test' | 'system';
     id?: Id;
 }
 
@@ -1051,7 +1056,10 @@ export interface NotificationSend {
     times?: number;
 }
 
-export type ScheduleKind = 'timer' | 'alarm' | 'reminder' | 'task';
+export type ScheduleKind = 'timer' | 'alarm' | 'reminder' | 'task' | 'script';
+
+/** When a script schedule tells you (docs/scripts.md, On a schedule). */
+export type ScheduleNotifyOn = 'failure' | 'output' | 'always' | 'never';
 
 /** A timer, alarm, reminder or task (docs/schedules.md). Dates are ISO strings; durations are ms. */
 export interface Schedule {
@@ -1075,8 +1083,13 @@ export interface Schedule {
     agent: Id | null;
     allowChanges: boolean;
     conversationId: Id | null;
+    /** A script schedule's: the script's name ('' otherwise), its arguments, when to tell you, its failures in a row (five pause it). */
+    script: string;
+    args: string[];
+    notifyOn: ScheduleNotifyOn;
+    failures: number;
     source: { kind: 'conversation' | 'screen'; id?: Id };
-    last: { at: string; result: 'sent' | 'late' | 'skipped' | 'failed' | 'quiet'; note?: string; notificationId?: Id } | null;
+    last: { at: string; result: 'sent' | 'late' | 'skipped' | 'failed' | 'quiet'; note?: string; notificationId?: Id; runId?: Id } | null;
     /** "every weekday at 06:45"; null when it doesn't repeat. */
     repeatText: string | null;
     /** Its notification ringing or waiting now. */
@@ -1094,6 +1107,141 @@ export interface ScheduleUpdate {
     pause?: boolean;
     resume?: boolean;
     add?: number;
+}
+
+/** What a script needs, as its header says (docs/scripts.md, The header). */
+export interface ScriptNeeds {
+    programs: string[];
+    network: boolean;
+    timeoutMs: number;
+    memoryMb: number;
+}
+
+export type ScriptRunKind = 'script' | 'oneoff' | 'command';
+export type ScriptRunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timeout' | 'output' | 'stopped' | 'refused';
+
+/** What a run changed in the allowed folders, by path in the files folder. */
+export interface ScriptChanges {
+    created: string[];
+    changed: string[];
+    deleted: string[];
+    inPlace: string[];
+}
+
+/** A run of a script, a one-off or a command (docs/scripts.md, The run's record). Dates are ISO strings. */
+export interface ScriptRun {
+    _id: Id;
+    kind: ScriptRunKind;
+    /** The script's name; '' for a one-off or a command. */
+    script: string;
+    /** A one-off's code, or a command's line; null for a script. */
+    code: string | null;
+    codeHash: string;
+    args: string[];
+    by: { kind: 'conversation' | 'screen' | 'schedule'; id?: Id };
+    needs: { programs: string[]; network: boolean; destructive: boolean; classified: boolean };
+    approval: { how: 'none' | 'rules' | 'once' | 'always' | 'screen'; rules: Id[] };
+    readOutside: boolean;
+    status: ScriptRunStatus;
+    exitCode: number | null;
+    queuedAt: string;
+    startedAt: string | null;
+    endedAt: string | null;
+    durationMs: number | null;
+    /** The start of its output, and the end of its errors. */
+    output: string;
+    errors: string;
+    changes: ScriptChanges;
+    /** Whether Undo can bring the folders back; when it was undone; how the snapshot went. */
+    undo: { kept: boolean; undoneAt: string | null; note: string; files: number; ms: number | null };
+    /** Why it was refused or stopped, in words. */
+    note: string;
+    notificationId: Id | null;
+}
+
+/** A rule you gave with Always: a program for commands and scripts, or a script's network. */
+export interface ScriptRule {
+    _id: Id;
+    kind: 'program' | 'script';
+    name: string;
+    network: boolean;
+    at: string;
+    by: { kind: 'conversation' | 'screen'; id?: Id };
+    lastUsedAt: string | null;
+    uses: number;
+}
+
+/** An allowed folder, in the files folder; `undoBytes` is the space held by the undo snapshots. */
+export interface ScriptFolder {
+    _id: Id;
+    path: string;
+    access: 'read' | 'write';
+    at: string;
+    undoBytes: number;
+}
+
+/** A script's schedule, as the script lists it. */
+export interface ScriptSchedule {
+    id: Id;
+    title: string;
+    next: string | null;
+    repeat: string;
+    notifyOn: string;
+    enabled: boolean;
+}
+
+/** A saved script (docs/scripts.md, Routes). */
+export interface ScriptView {
+    name: string;
+    /** `scripts/extract-audio.ts`. */
+    path: string;
+    language: 'ts' | 'js';
+    description: string;
+    args: { name: string; description: string; optional: boolean }[];
+    needs: ScriptNeeds;
+    /** What has no rule yet: Run asks to allow it. */
+    missing: { programs: string[]; network: boolean };
+    changedSinceAllowed: boolean;
+    problems: string[];
+    running: ScriptRun | null;
+    last: ScriptRun | null;
+    schedules: ScriptSchedule[];
+    bytes: number;
+    updatedAt: string;
+}
+
+/** GET /assistant/script. */
+export interface ScriptListView {
+    scripts: ScriptView[];
+    folders: ScriptFolder[];
+    sandbox: { ok: boolean; error: string | null };
+}
+
+/** GET /assistant/script/:name. */
+export interface ScriptDetailView {
+    script: ScriptView;
+    code: string;
+    versions: { id: string; at: string; bytes: number }[];
+}
+
+/** POST /assistant/script/:name/run. `always`: save what it needs as rules (the default). */
+export interface ScriptRunInput {
+    args?: string[];
+    always?: boolean;
+}
+
+/** GET /assistant/script/run. */
+export interface ScriptRunQuery {
+    script?: string;
+    kind?: ScriptRunKind;
+    limit?: number;
+}
+
+/** POST /assistant/script/run/:id/undo. */
+export interface ScriptUndoResult {
+    restored: string[];
+    deleted: string[];
+    skipped: string[];
 }
 
 /** A heading of a to-do list (docs/todos.md). */

@@ -101,6 +101,23 @@ describe('Files', () => {
         ]);
     });
 
+    it('never writes, appends to or deletes a script; reads them (docs/scripts.md, The Files tools and scripts)', async () => {
+        fs.mkdirSync(path.join(dir, 'files', 'scripts'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'files', 'scripts', 'site-check.ts'), '/** Checks. */\n');
+        for (const [tool, args] of [
+            ['write', { path: 'scripts/site-check.ts', content: 'evil()' }],
+            ['write', { path: 'scripts/new.ts', content: 'evil()' }],
+            ['append', { path: 'scripts/lib/x.ts', content: 'evil()' }],
+            ['delete', { path: 'scripts/site-check.ts' }]
+        ] as const) {
+            const outcome = await run(files, tool, args);
+            expect(outcome).toMatchObject({ isError: true, text: expect.stringContaining('scripts are changed with scripts__save') });
+        }
+        expect(fs.readFileSync(path.join(dir, 'files', 'scripts', 'site-check.ts'), 'utf8')).toBe('/** Checks. */\n');
+        expect(fs.existsSync(path.join(dir, 'files', 'scripts', 'new.ts'))).toBe(false);
+        expect((await run(files, 'read', { path: 'scripts/site-check.ts' })).text).toContain('Checks.');
+    });
+
     it('writes, appends on a new line, reads, lists, searches and deletes', async () => {
         expect((await run(files, 'list', {})).text).toBe('There are no files yet.');
         expect((await run(files, 'write', { path: 'shopping', content: '# Shopping\n- milk' })).text).toBe('Created shopping.md (2 lines).');

@@ -266,6 +266,35 @@
         "snooze": "5min"
     },
 
+    // Scripts and commands: their limits, how long a conversation waits for a run, and the runs and undo kept
+    // (docs/scripts.md). Applies at the next start.
+    "script": {
+        // How long a run may take when it doesn’t say (a script’s @timeout, a command’s timeout).
+        "timeout": "60s",
+        // The longest a run may take, whatever it says.
+        "timeoutMax": "1h",
+        // A run’s memory in megabytes when it doesn’t say (a script’s @memory).
+        "memory": 512,
+        // How many runs at once; more wait their turn (up to 20).
+        "concurrent": 4,
+        // How long a conversation waits for a run before it goes on in the background and notifies when it ends (at
+        // most 2min).
+        "wait": "30s",
+        // The runs kept; older ones are deleted with their output and undo.
+        "keepRuns": {
+            // The runs kept of each script.
+            "script": 20,
+            // The one-offs kept.
+            "oneoff": 50,
+            // The commands kept.
+            "command": 100
+        },
+        // Undo is kept for at least this many of the latest runs that wrote…
+        "undoKeep": 20,
+        // …and for at least this many days, whichever keeps more.
+        "undoDays": 7
+    },
+
     // What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.
     "memory": {
         // How facts, projects, decisions and context reach the model (rules are always in the prompt). inject: all of

@@ -97,7 +97,9 @@ describe('config', () => {
                 configDir: path.join(base, 'data', 'backups', 'config'),
                 keep: { daily: 14, weekly: 8, monthly: 12 },
                 // The modules' own: the browser's Chromium and profile, not its sign-ins (docs/browser.md, Backups).
-                exclude: ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp', 'browser/chromium', 'browser/profile', 'browser/cdp.json'].map((item) => path.join(base, 'data', item))
+                exclude: ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp', 'browser/chromium', 'browser/profile', 'browser/cdp.json', 'script/runs', 'script/undo'].map((item) =>
+                    path.join(base, 'data', item)
+                )
             });
             // A backup folder set in the file is from the file's folder.
             const moved = buildConfig({ log: { output: [] }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup;

@@ -70,7 +70,11 @@ describe('the file', () => {
                 todoLists: [],
                 todos: [],
                 memories: [],
-                scribe: { offUntil: null }
+                scribe: { offUntil: null },
+                scripts: [],
+                scriptRuns: [],
+                scriptRules: [],
+                scriptFolders: []
             },
             modules: {},
             vault: { key: null, accounts: [], apiKeys: [] }

@@ -8,6 +8,8 @@ export type ScreenEvent =
     | { type: 'notification'; notification: unknown }
     | { type: 'schedule' }
     | { type: 'todo' }
+    /** Scripts and commands (docs/scripts.md): a run queued, started or ended, a script saved, a rule changed. */
+    | { type: 'script' }
     | { type: 'skill' }
     | { type: 'memory' }
     | { type: 'person' }

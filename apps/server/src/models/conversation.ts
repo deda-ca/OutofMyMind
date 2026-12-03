@@ -91,7 +91,7 @@ export interface ReplyTools {
         agent: Pick<Agent, '_id' | 'tools' | 'skills'>,
         fill?: (text: string) => string,
         conversationId?: Id,
-        options?: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean }
+        options?: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; unattended?: boolean }
     ): Promise<Toolset>;
 }
 
@@ -147,7 +147,9 @@ export class EngineResponder implements ConversationResponder {
                   // web__fetch reads a page for a question with the model replying (docs/web.md).
                   model: ref,
                   // screen__open only for a message sent from a screen: the bubble's tab is the one that moves (docs/bubble.md, Step 3).
-                  screen: fromScreen(conversation.messages)
+                  screen: fromScreen(conversation.messages),
+                  // A scheduled task's reply: no one to ask (scripts__command is refused there: docs/scripts.md).
+                  unattended: options.unattended ?? false
               })
             : null;
         const system = await this.agents.systemPrompt(agent, now, [memory?.text ?? '', toolset?.prompt() ?? ''].filter(Boolean).join('\n\n'));
@@ -493,7 +495,7 @@ export class ConversationModel {
     /** The reply being written per conversation, to stop it. */
     private readonly writing = new Map<Id, AbortController>();
     /** The calls waiting for the owner's answer (docs/tools.md, Asking before acting), by conversation and call id. */
-    private readonly waiting = new Map<string, (decision: 'allowed' | 'denied') => void>();
+    private readonly waiting = new Map<string, { answer: (decision: 'allowed' | 'always' | 'denied') => void; always: string | null }>();
 
     constructor(ctx: ConversationContext) {
         this.logger = ctx.logger;
@@ -661,11 +663,13 @@ export class ConversationModel {
      * The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). Throws
      * `api.conversation.approvalNotFound` when no call of that id is waiting in the conversation (answered, timed out, or stopped).
      */
-    public approve(id: Id, callId: string, allow: boolean): void {
-        const answer = this.waiting.get(`${id}:${callId}`);
-        if (!answer) throw new AppError(StatusCode.NotFound, 'api.conversation.approvalNotFound');
-        answer(allow ? 'allowed' : 'denied');
-        this.logger.info({ conversationId: id, callId, allow }, allow ? 'A tool call was allowed.' : 'A tool call was denied.');
+    public approve(id: Id, callId: string, allow: boolean, always = false): void {
+        const waiting = this.waiting.get(`${id}:${callId}`);
+        if (!waiting) throw new AppError(StatusCode.NotFound, 'api.conversation.approvalNotFound');
+        // Always only where the call offered it (docs/scripts.md, Untrusted input: never after reading from outside).
+        if (allow && always && !waiting.always) throw new AppError(StatusCode.BadRequest, 'api.conversation.alwaysNotOffered');
+        waiting.answer(!allow ? 'denied' : always ? 'always' : 'allowed');
+        this.logger.info({ conversationId: id, callId, allow, always }, allow ? 'A tool call was allowed.' : 'A tool call was denied.');
     }
 
     /** Waits for the owner's answer to a call, at most `APPROVAL_WAIT_MS`; a stopped reply stops waiting. */
@@ -673,7 +677,7 @@ export class ConversationModel {
         return (call, signal) =>
             new Promise((resolve) => {
                 const key = `${id}:${call.id}`;
-                const end = (decision: 'allowed' | 'denied' | 'expired') => {
+                const end = (decision: 'allowed' | 'always' | 'denied' | 'expired') => {
                     clearTimeout(timer);
                     signal.removeEventListener('abort', stopped);
                     this.waiting.delete(key);
@@ -684,7 +688,7 @@ export class ConversationModel {
                     this.logger.info({ conversationId: id, callId: call.id }, 'A tool call wasn’t answered in time.');
                     end('expired');
                 }, APPROVAL_WAIT_MS);
-                this.waiting.set(key, end);
+                this.waiting.set(key, { answer: end, always: call.always });
                 signal.addEventListener('abort', stopped, { once: true });
                 this.logger.info({ conversationId: id, callId: call.id, summary: call.summary }, 'A tool call is waiting for the owner.');
                 if (signal.aborted) stopped();

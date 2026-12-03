@@ -272,9 +272,22 @@ export function toggleTask(text: string, index: number, count: number): string |
     return lines.join('\n');
 }
 
-/** The open file, for the bubble (docs/bubble.md): which file, by its path, and its text. */
-export function fileScreen(file: FileContent | null, text: string, editing: boolean): ScreenContext {
+/** "MP4", "PDF": a file's type as its extension says; '' without one. */
+export function fileType(path: string): string {
+    return extension(path).toUpperCase();
+}
+
+/** The open file, for the bubble (docs/bubble.md): which file, by its path, and its text; a file that isn't text, by its type and size. */
+export function fileScreen(file: FileContent | null, text: string, editing: boolean, other = false): ScreenContext {
     if (!file) return { app: 'file', title: t('menu.item.file'), view: 'No file is open.' };
+    if (other) {
+        const type = fileType(file.path);
+        const lines = [
+            `Open file: ${file.path} (its path in the files folder, as the Files tools and scripts take it).`,
+            `It isn’t text (${type ? `${type}, ` : ''}${file.bytes} bytes). The Files tools can’t read it; a script or a command can work on it.`
+        ];
+        return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
+    }
     const lines = [`Open file: ${file.path} (its path in the files folder, as the Files tools take it).`, editing ? 'It is open in the editor.' : 'It is shown, ready to read aloud.', '', text];
     return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
 }
@@ -292,6 +305,8 @@ export function createFileStore(api: FileApi) {
         file: null as FileContent | null,
         /** The open file is an image. */
         image: false,
+        /** The open file isn't text, or is too large to show (a video, an archive): the page shows its name, type and size. */
+        other: false,
         /** Its text as shown or edited. */
         text: '',
         loading: false,
@@ -330,6 +345,7 @@ export function createFileStore(api: FileApi) {
         state.conflict = false;
         state.dirty = false;
         state.image = false;
+        state.other = false;
         if (path === null) {
             state.file = null;
             state.text = '';
@@ -351,8 +367,15 @@ export function createFileStore(api: FileApi) {
             state.text = file.text;
         } catch (error) {
             if (token !== openToken) return;
-            state.file = null;
             state.text = '';
+            if (error instanceof ApiError && (error.key === 'api.file.notText' || error.key === 'api.file.tooLarge')) {
+                // Not text, or too large to show: shown by its name, type and size; a script can work on it.
+                const entry = state.entries.find((item) => item.path === path);
+                state.file = { path, text: '', bytes: entry?.bytes ?? 0, updatedAt: entry?.updatedAt ?? '' };
+                state.other = true;
+                return;
+            }
+            state.file = null;
             state.error = errorMessage(error);
         } finally {
             if (token === openToken) state.loading = false;
@@ -361,7 +384,7 @@ export function createFileStore(api: FileApi) {
 
     /** The text was edited: saved shortly after the last change. */
     function edit(text: string): void {
-        if (!state.file || state.image) return;
+        if (!state.file || state.image || state.other) return;
         state.text = text;
         pending = { path: state.file.path, text };
         state.dirty = true;

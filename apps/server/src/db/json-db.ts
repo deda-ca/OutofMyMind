@@ -20,6 +20,10 @@ import {
     MemorySchema,
     NotificationSchema,
     ScheduleSchema,
+    ScriptFolderSchema,
+    ScriptRecordSchema,
+    ScriptRuleSchema,
+    ScriptRunSchema,
     TodoListSchema,
     TodoSchema,
     ReadingSchema,
@@ -49,6 +53,10 @@ import {
     type Memory,
     type Notification,
     type Schedule,
+    type ScriptFolder,
+    type ScriptRecord,
+    type ScriptRule,
+    type ScriptRun,
     type Todo,
     type TodoList,
     normalizePreset,
@@ -131,7 +139,12 @@ const DbDataSchema = z.object({
             /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
             memories: z.array(MemorySchema).default([]),
             /** Whether Jarvis is writing the transcripts (docs/scribe.md): off the record until a time, or on. Their list is a file of its own. */
-            scribe: ScribeStateSchema.default({ offUntil: null })
+            scribe: ScribeStateSchema.default({ offUntil: null }),
+            /** Scripts and commands (docs/scripts.md): when each script was allowed, the runs' records, your rules, and the allowed folders. */
+            scripts: z.array(ScriptRecordSchema).default([]),
+            scriptRuns: z.array(ScriptRunSchema).default([]),
+            scriptRules: z.array(ScriptRuleSchema).default([]),
+            scriptFolders: z.array(ScriptFolderSchema).default([])
         })
         .default({
             agents: [],
@@ -145,7 +158,11 @@ const DbDataSchema = z.object({
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null }
+            scribe: { offUntil: null },
+            scripts: [],
+            scriptRuns: [],
+            scriptRules: [],
+            scriptFolders: []
         }),
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
     modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
@@ -187,7 +204,11 @@ function emptyDb(): DbData {
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null }
+            scribe: { offUntil: null },
+            scripts: [],
+            scriptRuns: [],
+            scriptRules: [],
+            scriptFolders: []
         },
         modules: {},
         vault: { key: null, accounts: [], apiKeys: [] }
@@ -281,7 +302,9 @@ export class JsonDB {
             throw new Error(`The transcripts' list ${(error as Error).message}. It was left as is.`, { cause: error });
         }
         // Ids continue after the largest stored one, so a clock set back can't reissue one.
-        initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load(), ...this.transcripts.map((item) => item._id)));
+        initIdGenerator(
+            Math.max(await this.conversations.load(), await this.readings.load(), ...this.transcripts.map((item) => item._id), ...this.current.assistant.scriptRuns.map((item) => item._id))
+        );
     }
 
     /** Waits for the writes in line. Call on shutdown. */
@@ -748,6 +771,100 @@ export class JsonDB {
                 if (!this.current.assistant.schedules.some((item) => item._id === id)) return false;
                 await this.update((data) => void (data.assistant.schedules = data.assistant.schedules.filter((item) => item._id !== id)));
                 return true;
+            }
+        },
+
+        /** What is kept about each saved script: when you last allowed it (docs/scripts.md). The scripts are files. */
+        script: {
+            findAll: async (): Promise<ScriptRecord[]> => copy(this.current.assistant.scripts),
+
+            findOne: async (name: string): Promise<ScriptRecord | null> => copy(this.current.assistant.scripts.find((item) => item.name === name) ?? null),
+
+            /** Adds it, or replaces the one of its name. */
+            upsert: async (record: ScriptRecord): Promise<void> => {
+                const stored = this.current.assistant.scripts.find((item) => item.name === record.name);
+                if (stored && JSON.stringify(ScriptRecordSchema.encode(stored)) === JSON.stringify(ScriptRecordSchema.encode(record))) return;
+                await this.update((data) => void (data.assistant.scripts = [...data.assistant.scripts.filter((item) => item.name !== record.name), copy(record)]));
+            },
+
+            /** `false` when there is none of that name. */
+            deleteOne: async (name: string): Promise<boolean> => {
+                if (!this.current.assistant.scripts.some((item) => item.name === name)) return false;
+                await this.update((data) => void (data.assistant.scripts = data.assistant.scripts.filter((item) => item.name !== name)));
+                return true;
+            }
+        },
+
+        /** The runs of scripts, commands and one-offs, oldest first (docs/scripts.md, The run's record). */
+        scriptRun: {
+            findAll: async (): Promise<ScriptRun[]> => copy(this.current.assistant.scriptRuns),
+
+            findOne: async (id: Id): Promise<ScriptRun | null> => copy(this.current.assistant.scriptRuns.find((item) => item._id === id) ?? null),
+
+            insertOne: async (run: ScriptRun): Promise<Id> => {
+                if (this.current.assistant.scriptRuns.some((item) => item._id === run._id)) throw new Error(`There is a run ${run._id} already.`);
+                await this.update((data) => void data.assistant.scriptRuns.push(copy(run)));
+                return run._id;
+            },
+
+            /** Replaces every field except `_id`; `false` when there is no such run. */
+            replaceOne: async (run: ScriptRun): Promise<boolean> => {
+                if (!this.current.assistant.scriptRuns.some((item) => item._id === run._id)) return false;
+                await this.update((data) => {
+                    const at = data.assistant.scriptRuns.findIndex((item) => item._id === run._id);
+                    if (at >= 0) data.assistant.scriptRuns[at] = { ...copy(run), _id: data.assistant.scriptRuns[at]!._id };
+                });
+                return true;
+            },
+
+            /** Deletes these runs; how many there were. */
+            deleteMany: async (ids: Id[]): Promise<number> => {
+                const gone = new Set(ids);
+                const count = this.current.assistant.scriptRuns.filter((item) => gone.has(item._id)).length;
+                if (count === 0) return 0;
+                await this.update((data) => void (data.assistant.scriptRuns = data.assistant.scriptRuns.filter((item) => !gone.has(item._id))));
+                return count;
+            }
+        },
+
+        /** The rules you gave with Always (docs/scripts.md, The rules). No script or file edit reaches them. */
+        scriptRule: {
+            findAll: async (): Promise<ScriptRule[]> => copy(this.current.assistant.scriptRules),
+
+            findOne: async (id: Id): Promise<ScriptRule | null> => copy(this.current.assistant.scriptRules.find((item) => item._id === id) ?? null),
+
+            insertOne: async (rule: ScriptRule): Promise<Id> => {
+                if (this.current.assistant.scriptRules.some((item) => item._id === rule._id)) throw new Error(`There is a rule ${rule._id} already.`);
+                await this.update((data) => void data.assistant.scriptRules.push(copy(rule)));
+                return rule._id;
+            },
+
+            /** Replaces every field except `_id`; `false` when there is no such rule. */
+            replaceOne: async (rule: ScriptRule): Promise<boolean> => {
+                if (!this.current.assistant.scriptRules.some((item) => item._id === rule._id)) return false;
+                await this.update((data) => {
+                    const at = data.assistant.scriptRules.findIndex((item) => item._id === rule._id);
+                    if (at >= 0) data.assistant.scriptRules[at] = { ...copy(rule), _id: data.assistant.scriptRules[at]!._id };
+                });
+                return true;
+            },
+
+            /** `false` when there is no such rule. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.assistant.scriptRules.some((item) => item._id === id)) return false;
+                await this.update((data) => void (data.assistant.scriptRules = data.assistant.scriptRules.filter((item) => item._id !== id)));
+                return true;
+            }
+        },
+
+        /** The folders scripts and commands may reach (docs/scripts.md, The sandbox folder): only you add to them. */
+        scriptFolder: {
+            findAll: async (): Promise<ScriptFolder[]> => copy(this.current.assistant.scriptFolders),
+
+            insertOne: async (folder: ScriptFolder): Promise<Id> => {
+                if (this.current.assistant.scriptFolders.some((item) => item._id === folder._id || item.path === folder.path)) throw new Error(`There is a folder ${folder.path} already.`);
+                await this.update((data) => void data.assistant.scriptFolders.push(copy(folder)));
+                return folder._id;
             }
         },
 

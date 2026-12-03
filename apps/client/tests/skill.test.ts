@@ -29,6 +29,7 @@ const tool = (name: string, extra: Partial<ToolView> = {}): ToolView => {
         ask: null,
         asksByDefault: false,
         alwaysAsks: false,
+        neverRefused: false,
         ...extra
     };
 };

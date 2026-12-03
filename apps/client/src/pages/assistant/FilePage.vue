@@ -15,6 +15,7 @@ import { useScreen } from '../../screen.ts';
 import { useSpeech } from '../../speech.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
 import { readingStats, zoomStep, ZOOMS } from '../app/common/reading.ts';
+import { formatBytes } from '../system/common/maintenance.ts';
 import FileTree from './FileTree.vue';
 import {
     FILE_MAX_BYTES,
@@ -26,6 +27,7 @@ import {
     createFileStore,
     fileKey,
     fileScreen,
+    fileType,
     folderPaths,
     isMarkdown,
     loadExpanded,
@@ -358,7 +360,7 @@ async function refresh(): Promise<void> {
     }
 }
 
-useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editing.value)));
+useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editing.value, state.other)));
 </script>
 
 <template>
@@ -444,7 +446,7 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.file.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>
-            <button v-else type="button" class="btn-outline theme-primary btn-sm" :disabled="!state.file || state.image" :title="t('assistant.file.editTitle')" @click="startEditing">
+            <button v-else type="button" class="btn-outline theme-primary btn-sm" :disabled="!state.file || state.image || state.other" :title="t('assistant.file.editTitle')" @click="startEditing">
                 <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('app.reading.edit') }}
             </button>
         </div>
@@ -477,6 +479,19 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                     @input="store.edit(($event.target as HTMLTextAreaElement).value)"
                 ></textarea>
             </template>
+            <div v-else-if="state.file && state.other" class="file-text">
+                <div class="d-flex align-items-center gap-3">
+                    <i class="fa-solid fa-file fa-2x fg-2" aria-hidden="true"></i>
+                    <div>
+                        <div class="fw-semibold">{{ baseName(state.file.path) }}</div>
+                        <div class="text-sm fg-2">
+                            {{ fileType(state.file.path) ? t('assistant.file.otherType', { type: fileType(state.file.path) }) : t('assistant.file.otherNoType') }} ·
+                            {{ formatBytes(state.file.bytes) }}
+                        </div>
+                    </div>
+                </div>
+                <p class="form-text mt-3">{{ t('assistant.file.otherHint') }}</p>
+            </div>
             <div v-else-if="state.file && state.image" class="file-text">
                 <img v-if="imageUrl" :src="imageUrl" :alt="state.file.path" class="file-image" />
             </div>

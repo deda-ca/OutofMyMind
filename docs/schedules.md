@@ -2,7 +2,7 @@
 
 > **Status: built (2026-12-01).** This release: named **timers** ("a 5-minute timer called turn off the oven"), **alarms** ("wake me at 5", "6 pm: pick up the kids"), **reminders** ("every weekday at 8: take your pills") and scheduled **tasks** ("every morning at 7, check the weather and tell me if I need an umbrella"), set up by talking to Jarvis and delivered as [notifications](notifications.md) on Telegram and on every open Jarvis screen. Timers and alarms **ring**: on the screen they pop up and beep without a break, and on Telegram they keep coming, until you press ⏹ Stop, or 💤 Snooze (5 minutes, or as set for each one).
 
-A **schedule** is something Jarvis does at a time, once or repeatedly. There are four kinds, and they differ in two ways: what is sent, and how insistently.
+A **schedule** is something Jarvis does at a time, once or repeatedly. There are four kinds here, and a fifth, **script** (a saved script run on a schedule, no model; see [Scripts → On a schedule](scripts.md#on-a-schedule), built 2026-12-03), and they differ in two ways: what is sent, and how insistently.
 
 | Kind         | Set as                                    | What is sent                                                    | How                              | Example                                                   |
 | ------------ | ----------------------------------------- | --------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------- |
@@ -10,6 +10,7 @@ A **schedule** is something Jarvis does at a time, once or repeatedly. There are
 | **alarm**    | a time (once, or repeating)               | "⏰ Pick up the kids"                                           | **rings**                        | "Wake me up at 5 am", "Alarm at 6 pm to pick up the kids" |
 | **reminder** | a time or a duration (once, or repeating) | its message, as written                                         | once, or until ✓ Got it if asked | "Remind me at 6 to call Sam"                              |
 | **task**     | a time (once, or repeating)               | the model's answer to its instructions, run then with its tools | once, or until ✓ Got it if asked | "Every morning at 7, tell me if I need an umbrella"       |
+| **script**   | a time, or every so often                 | nothing, unless it fails (or as its `notifyOn` says)            | once, or until ✓ Got it if asked | "Run site-check every 15 minutes, tell me if it fails"    |
 
 - **Rings** means it doesn't stop until you do: a notification that repeats every minute (`schedule.ring`, default every minute, 15 times), with a **⏹ Stop** button instead of ✓ Got it. On Telegram each repeat makes the phone buzz; on a Jarvis screen (next release) it beeps without a break until stopped.
 - **A reminder or task** is said once, unless you ask for it to be repeated until ✓ Got it ("…and make sure I see it").
@@ -53,7 +54,7 @@ interface Schedule {
     _id: Id;
     createdAt: Date;
     updatedAt: Date;
-    kind: 'timer' | 'alarm' | 'reminder' | 'task';
+    kind: 'timer' | 'alarm' | 'reminder' | 'task' | 'script';
     title: string; // the name: "Turn off the oven", "Pick up the kids", "Pills", "Weather"
     /** A reminder's message, sent as it is; an alarm's or a timer's optional line under the title. */
     message: string;
@@ -74,11 +75,16 @@ interface Schedule {
     agent: Id | null;
     allowChanges: boolean;
     conversationId: Id | null;
+    /** A script schedule's (docs/scripts.md): the script's name ('' otherwise), its arguments, when to tell you, its failures in a row (five pause it). */
+    script: string;
+    args: string[];
+    notifyOn: 'failure' | 'output' | 'always' | 'never';
+    failures: number;
     /** Where it was made: the conversation, for "where did this come from?". */
     source: { kind: 'conversation' | 'screen'; id?: Id };
     /** The last time it went off: when, what happened, and the notification sent (ringing, while it rings). */
     /** quiet: a task with nothing to tell. */
-    last: { at: Date; result: 'sent' | 'late' | 'skipped' | 'failed' | 'quiet'; note?: string; notificationId?: Id } | null;
+    last: { at: Date; result: 'sent' | 'late' | 'skipped' | 'failed' | 'quiet'; note?: string; notificationId?: Id; runId?: Id } | null; // runId: a script's run
 }
 
 interface Repeat {
@@ -122,13 +128,14 @@ One timer in the model, set for the soonest `next` (at most a minute's sleep, so
 
 A built-in provider, **⏰ Schedule** (`schedule`):
 
-| Tool               | Effect      | Arguments                                                                                                                                                                                                                                                                                                                                                                     | Does                                                                                                                                                                    |
-| ------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schedule__set`    | write       | `kind`; `title`; `message?`; `instructions` (a task); when: `in` ("10m": a timer's length) or `time` ("5am") with `date?` ("friday", "2026-12-24"); repeats: `repeat?` ("daily", "weekdays", "weekly", "monthly"…), `days?` (["mon","thu"]), `every?` ("2h"), `until?`; a reminder's or task's `untilAcknowledged?`, `notifyEvery?`, `notifyTimes?`; a task's `allowChanges?` | Makes it; answers with the real time ("Set: alarm _Pick up the kids_ today at 18:00 (in 2 h 10 min); it rings until you press Stop. Id 12.") for the model to say back. |
-| `schedule__list`   | read        | `kind?`; `all?` (with paused and done)                                                                                                                                                                                                                                                                                                                                        | What's coming, soonest first: id, kind, title, next time (a timer: what's left), repeat, paused.                                                                        |
-| `schedule__change` | write       | `id` or `title`; any of `set`'s fields; `enabled?`; a timer's `pause?`, `resume?`, `add?` ("2m")                                                                                                                                                                                                                                                                              | Changes it ("move the alarm to 5:30", "pause the oven timer", "add 2 minutes"); answers with the new time.                                                              |
-| `schedule__cancel` | destructive | `id` or `title`; `onlyNext?`                                                                                                                                                                                                                                                                                                                                                  | Deletes it, or skips only its next time ("no alarm tomorrow").                                                                                                          |
+| Tool               | Effect      | Arguments                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Does                                                                                                                                                                    |
+| ------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schedule__set`    | write       | `kind`; `title`; `message?`; `instructions` (a task); when: `in` ("10m": a timer's length) or `time` ("5am") with `date?` ("friday", "2026-12-24"); repeats: `repeat?` ("daily", "weekdays", "weekly", "monthly"…), `days?` (["mon","thu"]), `every?` ("2h"), `until?`; a reminder's or task's `untilAcknowledged?`, `notifyEvery?`, `notifyTimes?`; a task's `allowChanges?`; a script's `script`, `args?`, `notifyOn?` (`title` defaults to the script's name) | Makes it; answers with the real time ("Set: alarm _Pick up the kids_ today at 18:00 (in 2 h 10 min); it rings until you press Stop. Id 12.") for the model to say back. |
+| `schedule__list`   | read        | `kind?`; `all?` (with paused and done)                                                                                                                                                                                                                                                                                                                                                                                                                           | What's coming, soonest first: id, kind, title, next time (a timer: what's left), repeat, paused.                                                                        |
+| `schedule__change` | write       | `id` or `title`; any of `set`'s fields; `enabled?`; a timer's `pause?`, `resume?`, `add?` ("2m")                                                                                                                                                                                                                                                                                                                                                                 | Changes it ("move the alarm to 5:30", "pause the oven timer", "add 2 minutes"); answers with the new time.                                                              |
+| `schedule__cancel` | destructive | `id` or `title`; `onlyNext?`                                                                                                                                                                                                                                                                                                                                                                                                                                     | Deletes it, or skips only its next time ("no alarm tomorrow").                                                                                                          |
 
+- **A script schedule** is refused unless the script exists, has no problems and every rule it needs ([Scripts](scripts.md#on-a-schedule)). Its run doesn't hold up the clock or wait in the task queue; still running when due again, that time is `skipped`.
 - **Stopping what rings** is `notify__acknowledge`: "stop" stops everything ringing. **Snoozing** is `notify__snooze` ("snooze", "ten more minutes").
 - Found by id, or by title (exact, then partial: "cancel the oven one"); several matches are listed back for the model to ask which.
 - Times are said back in the server's time zone, the way people say them: "18:42 today", "tomorrow at 05:00", "Friday 4 December at 17:00".
@@ -156,6 +163,7 @@ A built-in provider, **⏰ Schedule** (`schedule`):
 - Timers count down live, from `next` (no polling needed for that; the list itself reloads every 10 seconds).
 - A row opens its details: the message or instructions, how it's sent, where it was made (a link to the conversation), a task's conversation (its runs), the last result.
 - **Pause / Resume**, **Run now** (goes off now, as if due; its next time doesn't move), **Delete**; a timer's **+1 min**.
+- **A script schedule** shows under Reminders and tasks with the script icon (📜): its details say the script and its arguments, when it tells you, its failures in a row, and link to Assistant → Scripts.
 - **Timer board** (in the title bar) opens the timer board.
 
 ### The timer board

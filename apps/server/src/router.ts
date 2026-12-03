@@ -22,6 +22,10 @@ import {
     NotificationSendSchema,
     NotificationSnoozeSchema,
     ScheduleUpdateSchema,
+    ScriptNameSchema,
+    ScriptRestoreSchema,
+    ScriptRunBodySchema,
+    ScriptRunQuerySchema,
     TodoCreateSchema,
     TodoImportSchema,
     TodoListCreateSchema,
@@ -251,6 +255,17 @@ export class Routes {
         authed.put('/assistant/schedule/:id', this.schedule.update);
         authed.post('/assistant/schedule/:id/run', this.schedule.run);
         authed.delete('/assistant/schedule/:id', this.schedule.delete);
+        // Scripts and commands (docs/scripts.md): made and run by talking to Jarvis; here, what the screen does. `run` and `rule` before `:name`.
+        authed.get('/assistant/script', this.script.list);
+        authed.get('/assistant/script/run', this.script.runs);
+        authed.get('/assistant/script/run/:id', this.script.runDetail);
+        authed.post('/assistant/script/run/:id/stop', this.script.stopRun);
+        authed.post('/assistant/script/run/:id/undo', this.script.undo);
+        authed.get('/assistant/script/rule', this.script.rules);
+        authed.delete('/assistant/script/rule/:id', this.script.removeRule);
+        authed.get('/assistant/script/:name', this.script.get);
+        authed.post('/assistant/script/:name/run', this.script.run);
+        authed.post('/assistant/script/:name/restore', this.script.restore);
         // To-do lists and the master to-do (docs/todos.md): what the screen does; Jarvis has the To-do tools.
         authed.get('/assistant/todo/list', this.todo.lists);
         authed.post('/assistant/todo/list', this.todo.createList);
@@ -735,6 +750,71 @@ export class Routes {
         }
     };
 
+    /** The scripts' handlers (docs/scripts.md, Routes). There is no route that makes a rule outside a run you start, nor one that adds a folder. */
+    private readonly script = {
+        /** GET /assistant/script: `{ scripts, folders, sandbox }`. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.script.list());
+        },
+
+        /** GET /assistant/script/:name: `{ script, code, versions }`. `404 notFound`. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.script.get(this.scriptName(request)));
+        },
+
+        /** POST /assistant/script/:name/run: `{ run }`, queued at once; with `always`, what it needs is saved as rules. `409 running`, `503 sandbox`, `429 busy`. */
+        run: async (request: Request, response: Response): Promise<void> => {
+            const run = await this.model.script.runFromScreen(this.scriptName(request), ScriptRunBodySchema.parse(request.body ?? {}));
+            response.json({ run });
+        },
+
+        /** POST /assistant/script/:name/restore: an earlier version back. `404 versionNotFound`. */
+        restore: async (request: Request, response: Response): Promise<void> => {
+            await this.model.script.restore(this.scriptName(request), ScriptRestoreSchema.parse(request.body).version);
+            response.json({ success: true });
+        },
+
+        /** GET /assistant/script/run: `{ runs }`, newest first. */
+        runs: async (request: Request, response: Response): Promise<void> => {
+            response.json({ runs: await this.model.script.runs(ScriptRunQuerySchema.parse(request.query)) });
+        },
+
+        /** GET /assistant/script/run/:id: `{ run, output }`. `404 runNotFound`. */
+        runDetail: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.script.runDetail(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** POST /assistant/script/run/:id/stop. `404 runNotFound`. */
+        stopRun: async (request: Request, response: Response): Promise<void> => {
+            await this.model.script.stopRun(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/script/run/:id/undo: `{ restored, deleted, skipped }`. `410 undoGone`. */
+        undo: async (request: Request, response: Response): Promise<void> => {
+            const { restored, deleted, skipped } = await this.model.script.undo(IdParamSchema.parse(request.params.id));
+            response.json({ restored, deleted, skipped });
+        },
+
+        /** GET /assistant/script/rule: `{ rules }`, newest first. */
+        rules: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ rules: await this.model.script.rules() });
+        },
+
+        /** DELETE /assistant/script/rule/:id: `{ success, schedules }`, the schedules now refused. `404 ruleNotFound`. */
+        removeRule: async (request: Request, response: Response): Promise<void> => {
+            const { schedules } = await this.model.script.removeRule(IdParamSchema.parse(request.params.id));
+            response.json({ success: true, schedules });
+        }
+    };
+
+    /** A script's name from the path: `404 api.script.notFound` when it can't be one. */
+    private scriptName(request: Request): string {
+        const name = ScriptNameSchema.safeParse(request.params.name);
+        if (!name.success) throw new AppError(StatusCode.NotFound, 'api.script.notFound');
+        return name.data;
+    }
+
     /** The to-do lists' handlers (docs/todos.md). */
     private readonly todo = {
         /** GET /assistant/todo/list: `{ lists }`, each with its open and overdue counts. */
@@ -918,8 +998,8 @@ export class Routes {
          * (docs/tools.md, Asking before acting). The reply's stream goes on. `404` when no such call is waiting.
          */
         approve: (request: Request, response: Response): void => {
-            const { allow } = ToolApprovalSchema.parse(request.body);
-            this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow);
+            const { allow, always } = ToolApprovalSchema.parse(request.body);
+            this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow, always ?? false);
             response.json({ success: true });
         }
     };

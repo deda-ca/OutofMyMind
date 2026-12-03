@@ -15,7 +15,11 @@ export const MAX_SCHEDULES = 200;
 /** Something the model asked for that can't be done, in words it can pass on ("7pm has already passed"). */
 export class ScheduleError extends Error {}
 
-export const ScheduleKindSchema = z.enum(['timer', 'alarm', 'reminder', 'task']);
+export const ScheduleKindSchema = z.enum(['timer', 'alarm', 'reminder', 'task', 'script']);
+
+/** When a script schedule tells you (docs/scripts.md, On a schedule). */
+export const ScheduleNotifyOnSchema = z.enum(['failure', 'output', 'always', 'never']);
+export type ScheduleNotifyOn = z.infer<typeof ScheduleNotifyOnSchema>;
 export type ScheduleKind = z.infer<typeof ScheduleKindSchema>;
 
 export const WeekdaySchema = z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
@@ -55,6 +59,11 @@ export const ScheduleSchema = z.object({
     agent: IdSchema.nullable(),
     allowChanges: z.boolean(),
     conversationId: IdSchema.nullable(),
+    /** A script schedule's: the script's name, its arguments, when to tell you, and its failures in a row (five pause it). */
+    script: z.string().max(64).default(''),
+    args: z.array(z.string().max(1000)).max(20).default([]),
+    notifyOn: ScheduleNotifyOnSchema.default('failure'),
+    failures: z.int().nonnegative().default(0),
     /** Where it was made. */
     source: z.object({ kind: z.enum(['conversation', 'screen']), id: IdSchema.optional() }),
     /** The last time it went off. */
@@ -63,7 +72,9 @@ export const ScheduleSchema = z.object({
             at: IsoDate,
             result: z.enum(['sent', 'late', 'skipped', 'failed', 'quiet']),
             note: z.string().max(500).optional(),
-            notificationId: IdSchema.optional()
+            notificationId: IdSchema.optional(),
+            /** A script schedule's run (docs/scripts.md). */
+            runId: IdSchema.optional()
         })
         .nullable()
 });
@@ -72,7 +83,8 @@ export type Schedule = z.infer<typeof ScheduleSchema>;
 /** What the model says when it sets one (`schedule__set`): what was said, not worked-out dates. */
 export const ScheduleSetSchema = z.object({
     kind: ScheduleKindSchema,
-    title: z.string().trim().min(1).max(SCHEDULE_TITLE_MAX),
+    /** Its name; a script schedule's defaults to the script's. */
+    title: z.string().trim().max(SCHEDULE_TITLE_MAX).optional(),
     message: z.string().trim().max(SCHEDULE_MESSAGE_MAX).optional(),
     instructions: z.string().trim().max(SCHEDULE_INSTRUCTIONS_MAX).optional(),
     in: z.string().trim().max(40).optional(),
@@ -86,12 +98,16 @@ export const ScheduleSetSchema = z.object({
     notifyEvery: z.string().trim().max(20).optional(),
     notifyTimes: z.int().min(REPEAT_TIMES_MIN).max(REPEAT_TIMES_MAX).optional(),
     snooze: z.string().trim().max(20).optional(),
-    allowChanges: z.boolean().optional()
+    allowChanges: z.boolean().optional(),
+    /** A script schedule's: the saved script, its arguments, when to tell you (default: only when it fails). */
+    script: z.string().trim().max(64).optional(),
+    args: z.array(z.string().max(1000)).max(20).optional(),
+    notifyOn: ScheduleNotifyOnSchema.optional()
 });
 export type ScheduleSet = z.infer<typeof ScheduleSetSchema>;
 
 /** A change (`schedule__change`): any of `set`'s fields but the kind, on or off, and a timer's pause, resume and more time. */
-export const ScheduleChangeSchema = ScheduleSetSchema.omit({ kind: true })
+export const ScheduleChangeSchema = ScheduleSetSchema.omit({ kind: true, script: true })
     .partial()
     .extend({
         enabled: z.boolean().optional(),

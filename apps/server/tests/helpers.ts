@@ -44,6 +44,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     await server.model.engine.start();
     await server.model.voice.start();
     await server.model.dictation.start();
+    await server.model.script.start();
     const listener = http.createServer(server.express);
     listener.on('upgrade', server.routes.upgrade);
     await new Promise<void>((resolve) => listener.listen(0, resolve));
@@ -58,6 +59,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         password: fs.readFileSync(path.join(dir, '.admin-password'), 'utf8').split('\n')[1]!,
         close: async () => {
             await server.model.dictation.stop();
+            await server.model.script.stop();
             await new Promise((resolve) => listener.close(resolve));
             server.model.auth.stop();
             server.model.vault.stop();

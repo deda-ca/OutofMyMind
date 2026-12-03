@@ -65,6 +65,14 @@ export interface ToolsetParts {
     model?: string;
     /** Applied to every result: the Vault's secrets replaced by their names (docs/vault.md, Never to the model). */
     filter?: (text: string) => string;
+    /** No one is there to answer (a scheduled task's reply): told to every tool's run. */
+    unattended?: boolean;
+}
+
+/** What a call that asks says, as the loop shows it: what it will do, and the Always it offers (null: none). */
+export interface CallApproval {
+    summary: string;
+    always: string | null;
 }
 
 /**
@@ -81,7 +89,11 @@ export class Toolset {
     private readonly agentId: number | undefined;
     private readonly model: string | undefined;
     private readonly filter: (text: string) => string;
-    /** Whether this reply has read from outside (a plugin, or a tool that leaves the machine): it can't save memories then (docs/memory.md, Safety). */
+    private readonly unattended: boolean;
+    /**
+     * Whether this reply has read from outside (a plugin, a tool that leaves the machine, or a result marked `outside`): it
+     * can't save memories then (docs/memory.md, Safety), and each tool is told (`readOutside`), to decide what it means for it.
+     */
     private tainted = false;
 
     constructor(parts: ToolsetParts) {
@@ -92,6 +104,7 @@ export class Toolset {
         this.agentId = parts.agentId;
         this.model = parts.model;
         this.filter = parts.filter ?? ((text) => text);
+        this.unattended = parts.unattended ?? false;
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 
@@ -165,37 +178,39 @@ export class Toolset {
     /**
      * Whether a call asks the owner first (docs/tools.md, Asking before acting), and what it says it will do: the owner's
      * setting for the tool (`always`, `never`), else the tool's own `ask`. Null: it runs without asking (a call that
-     * can't run, an unknown tool or arguments that aren't JSON, doesn't ask: it fails as it would).
+     * can't run, an unknown tool or arguments that aren't JSON, doesn't ask: it fails as it would). A tool's own ask may
+     * offer Always ("Always allow ffmpeg"); set to ask always by the owner, it still says what it will do.
      */
-    public async approval(name: string, args: string): Promise<string | null> {
+    public async approval(name: string, args: string): Promise<CallApproval | null> {
         const found = this.byName.get(name);
         // A tool that always asks (an email sent) can't be set to Never.
-        if (!found || (found.ask === 'never' && !found.tool.alwaysAsks)) return null;
+        if (!found || (found.ask === 'never' && !found.tool.alwaysAsks && !found.tool.asksByRule)) return null;
         const parsed = parseArgs(args);
         if (!parsed) return null;
-        let summary: string | null;
+        let answer: { summary: string; always: string | null } | null;
         try {
-            summary = found.ask === 'always' ? '' : ((await found.tool.ask?.(parsed)) ?? null);
-            if (summary === null && found.tool.alwaysAsks) summary = '';
+            const own = (await found.tool.ask?.(parsed, { readOutside: this.tainted })) ?? null;
+            answer = own === null ? null : typeof own === 'string' ? { summary: own, always: null } : { summary: own.summary, always: this.tainted ? null : (own.always?.label ?? null) };
+            if (answer === null && (found.ask === 'always' || found.tool.alwaysAsks)) answer = { summary: '', always: null };
         } catch {
             // A tool that can't say whether to ask, asks.
-            summary = '';
+            answer = { summary: '', always: null };
         }
-        if (summary === null) return null;
-        const own = summary.trim() || `${found.provider.name}: ${found.tool.name} ${args.trim() || '{}'}`;
-        return own.length > APPROVAL_SUMMARY_MAX ? `${own.slice(0, APPROVAL_SUMMARY_MAX - 1)}…` : own;
+        if (answer === null) return null;
+        const own = answer.summary.trim() || `${found.provider.name}: ${found.tool.name} ${args.trim() || '{}'}`;
+        return { summary: own.length > APPROVAL_SUMMARY_MAX ? `${own.slice(0, APPROVAL_SUMMARY_MAX - 1)}…` : own, always: answer.always ? answer.always.slice(0, 120) : null };
     }
 
     /**
      * Runs a call of the model's: `name` as it wrote it, `args` its JSON text. A call that asks first runs only with
-     * `approved` (the loop asked, and the owner allowed it); without, it is refused.
+     * `approved` (the loop asked, and the owner allowed it: once, or Always); without, it is refused.
      */
-    public async run(name: string, args: string, signal: AbortSignal, approved = false): Promise<ToolRun> {
+    public async run(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always' = false): Promise<ToolRun> {
         const run = await this.runUnfiltered(name, args, signal, approved);
         return { ...run, result: this.filter(run.result) };
     }
 
-    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: boolean): Promise<ToolRun> {
+    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always'): Promise<ToolRun> {
         const provider = this.providerOf(name);
         const { tool } = splitToolName(name);
         const found = this.byName.get(name);
@@ -231,9 +246,12 @@ export class Toolset {
                 signal,
                 ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
                 ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
-                ...(this.model !== undefined ? { model: this.model } : {})
+                ...(this.model !== undefined ? { model: this.model } : {}),
+                readOutside: this.tainted,
+                ...(approved ? { approval: approved } : {}),
+                ...(this.unattended ? { unattended: true } : {})
             });
-            if (found.provider.source === 'plugin' || found.tool.external) this.tainted = true;
+            if (found.provider.source === 'plugin' || found.tool.external || outcome.outside) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {
             if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };

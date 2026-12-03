@@ -171,6 +171,8 @@ export class Server {
         this.model.event.start();
         await this.model.notification.start();
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
+        // Scripts before the schedules: a script schedule may run at once (docs/scripts.md).
+        await this.model.script.start();
         await this.model.schedule.start();
         this.model.todo.start();
 
@@ -216,6 +218,7 @@ export class Server {
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();
+        await this.model.script.stop();
         this.model.vault.stop();
         this.model.todo.stop();
         await this.model.notification.stop();

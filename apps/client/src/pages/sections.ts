@@ -41,6 +41,7 @@ const LOOKS: Record<MenuScreenName, ScreenLook> = {
     'assistant-file': { label: 'menu.item.file', icon: ICONS.file, description: 'menu.card.file' },
     'assistant-todo': { label: 'menu.item.todo', icon: ICONS.todo, description: 'menu.card.todo' },
     'assistant-schedule': { label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
+    'assistant-script': { label: 'menu.item.script', icon: ICONS.script, description: 'menu.card.script' },
     'assistant-notification': { label: 'menu.item.notification', icon: ICONS.notification, description: 'menu.card.notification', badge: waitingCount },
     'assistant-transcript': { label: 'menu.item.transcript', icon: ICONS.transcript, description: 'menu.card.transcript' },
     'assistant-browser': { label: 'menu.item.browser', icon: ICONS.browser, description: 'menu.card.browser' },

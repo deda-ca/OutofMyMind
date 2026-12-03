@@ -345,6 +345,30 @@ const ScheduleSettingsSchema = z
     .strict()
     .refine((settings) => settings.snooze >= 60_000 && settings.snooze <= 86_400_000, { message: 'snooze must be from 1min to 1d', path: ['snooze'] });
 
+/** Scripts and commands (docs/scripts.md): their limits, how long a conversation waits, and what is kept. Defaults for everything. */
+const ScriptSettingsSchema = z
+    .object({
+        timeout: duration('60s').meta({ description: 'How long a run may take when it doesn’t say (a script’s @timeout, a command’s timeout).' }),
+        timeoutMax: duration('1h').meta({ description: 'The longest a run may take, whatever it says.' }),
+        memory: int(32, 4096).default(512).meta({ description: 'A run’s memory in megabytes when it doesn’t say (a script’s @memory).' }),
+        concurrent: int(1, 16).default(4).meta({ description: 'How many runs at once; more wait their turn (up to 20).' }),
+        wait: duration('30s').meta({ description: 'How long a conversation waits for a run before it goes on in the background and notifies when it ends (at most 2min).' }),
+        keepRuns: z
+            .object({
+                script: int(1, 1000).default(20).meta({ description: 'The runs kept of each script.' }),
+                oneoff: int(1, 1000).default(50).meta({ description: 'The one-offs kept.' }),
+                command: int(1, 1000).default(100).meta({ description: 'The commands kept.' })
+            })
+            .strict()
+            .prefault({})
+            .meta({ description: 'The runs kept; older ones are deleted with their output and undo.' }),
+        undoKeep: int(0, 1000).default(20).meta({ description: 'Undo is kept for at least this many of the latest runs that wrote…' }),
+        undoDays: int(0, 365).default(7).meta({ description: '…and for at least this many days, whichever keeps more.' })
+    })
+    .strict()
+    .refine((settings) => settings.timeout <= settings.timeoutMax, { message: 'timeout must be at most timeoutMax', path: ['timeout'] })
+    .refine((settings) => settings.wait >= 1000 && settings.wait <= 120_000, { message: 'wait must be from 1s to 2min', path: ['wait'] });
+
 /** The host names that only this machine can reach. */
 export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
 
@@ -569,6 +593,9 @@ export const ConfigFileSchema = z
         schedule: ScheduleSettingsSchema.prefault({}).meta({
             description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
         }),
+        script: ScriptSettingsSchema.prefault({}).meta({
+            description: 'Scripts and commands: their limits, how long a conversation waits for a run, and the runs and undo kept (docs/scripts.md). Applies at the next start.'
+        }),
         memory: MemorySettingsSchema.prefault({}).meta({ description: 'What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.' }),
         listen: ListenSettingsSchema.prefault({}).meta({
             description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.'
@@ -713,8 +740,13 @@ const DATA_PATHS = {
     /** The plugins: an MCP server per folder (docs/tools.md, The plugins folder). */
     plugins: 'plugins',
     /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
-    engineFiles: 'engines'
+    engineFiles: 'engines',
+    /** Scripts and commands (docs/scripts.md): the runs' output, the scripts' state and versions, and the undo snapshots. */
+    script: 'script'
 } as const;
+
+/** What the backups leave out of the scripts' folder: the runs' output and the undo snapshots (docs/scripts.md, Undo and history). */
+const SCRIPT_BACKUP_EXCLUDE = ['script/runs', 'script/undo'];
 
 /** The minimum length of the key encryption secret. */
 const MIN_SECRET_LENGTH = 32;
@@ -933,9 +965,11 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             dir: backupDir,
             configDir: e.backup.configDir ? fromBase(e.backup.configDir) : path.join(backupDir, 'config'),
             keep: Object.freeze({ ...e.backup.keep }),
-            exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude()].map((item) => path.resolve(dataDir, item)))
+            exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude(), ...SCRIPT_BACKUP_EXCLUDE].map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
+        /** Scripts and commands (docs/scripts.md): their folder in the data folder, and the settings (durations in milliseconds). */
+        script: Object.freeze({ ...e.script, keepRuns: Object.freeze({ ...e.script.keepRuns }), dir: path.join(dataDir, DATA_PATHS.script) }),
         /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */
         schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
         /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */

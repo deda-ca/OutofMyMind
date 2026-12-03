@@ -22,6 +22,8 @@ export const StatusCode = {
     NotFound: 404,
     /** Duplicate or protected record. */
     Conflict: 409,
+    /** Was there, and is gone for good (a run's undo, let go). */
+    Gone: 410,
     /** The resource is locked (the Vault, until its passphrase is given). */
     Locked: 423,
     /** Request body too large. */

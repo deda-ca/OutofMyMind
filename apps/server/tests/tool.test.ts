@@ -94,6 +94,7 @@ describe('/assistant/tool', () => {
             ['people', 'builtin', null, 'ready'],
             ['transcript', 'builtin', null, 'ready'],
             ['screen', 'builtin', null, 'ready'],
+            ['scripts', 'builtin', null, 'ready'],
             ['web', 'module', null, 'ready'],
             ['weather', 'module', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
@@ -194,6 +195,7 @@ describe('/assistant/tool', () => {
             ['people', 'People', null, 'ready'],
             ['transcript', 'Transcripts', null, 'ready'],
             ['screen', 'Screen', null, 'ready'],
+            ['scripts', 'Scripts', null, 'ready'],
             ['web', 'Web', null, 'ready'],
             ['weather', 'Weather', null, 'ready'],
             ['bare', 'bare', 'plugins/bare', 'ready'],

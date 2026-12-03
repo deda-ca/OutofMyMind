@@ -6,6 +6,7 @@ import {
     buildTree,
     createFileStore,
     fileScreen,
+    fileType,
     folderPaths,
     isImage,
     isMarkdown,
@@ -113,6 +114,10 @@ describe('the viewer', () => {
         expect(screen.view).toContain('Open file: recipes/soup.md');
         expect(screen.view).toContain('Leek.');
         expect(fileScreen(null, '', false).view).toBe('No file is open.');
+        const video = fileScreen({ path: 'sandbox/talk.mp4', text: '', bytes: 2048, updatedAt: at }, '', false, true);
+        expect(video.view).toContain('Open file: sandbox/talk.mp4');
+        expect(video.view).toContain('It isn’t text (MP4, 2048 bytes).');
+        expect(fileType('notes')).toBe('');
     });
 });
 
@@ -267,6 +272,26 @@ describe('the store', () => {
         expect(api.save).not.toHaveBeenCalled();
         await store.open('a.md');
         expect(store.state.image).toBe(false);
+    });
+
+    it('shows a file that isn’t text by its name, type and size, and never edits it', async () => {
+        const { api } = fakeApi();
+        api.list.mockResolvedValue([file('a.md', 4), file('sandbox/talk.mp4', 4096)]);
+        api.read.mockImplementation(async (path: string) => {
+            if (path === 'sandbox/talk.mp4') throw new ApiError(422, 'api.file.notText');
+            return { path, text: 'One.', bytes: 4, updatedAt: at };
+        });
+        const store = createFileStore(api);
+        await store.loadList();
+        await store.open('sandbox/talk.mp4');
+        expect(store.state.other).toBe(true);
+        expect(store.state.error).toBe('');
+        expect(store.state.file).toMatchObject({ path: 'sandbox/talk.mp4', bytes: 4096 });
+        store.edit('x');
+        await store.flush();
+        expect(api.save).not.toHaveBeenCalled();
+        await store.open('a.md');
+        expect(store.state.other).toBe(false);
     });
 
     it('says when a file is missing', async () => {

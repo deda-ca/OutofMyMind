@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { JsonDB } from '../../src/db/index.ts';
-import { ScheduleModel, type ScheduleNotifier, type TaskRunner } from '../../src/models/schedule.ts';
-import { ScheduleError, type Notification, type NotificationSend, type NotificationSource, type ScheduleSet } from '../../src/types/index.ts';
+import { ScheduleModel, type ScheduleNotifier, type ScriptRunner, type TaskRunner } from '../../src/models/schedule.ts';
+import { ScheduleError, type Notification, type NotificationSend, type NotificationSource, type ScheduleSet, type ScriptRun } from '../../src/types/index.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
 
 // Timers, alarms, reminders and tasks (docs/schedules.md) with a fake notifier, a fake task runner and a fake clock: what
@@ -253,5 +253,115 @@ describe('ScheduleModel', () => {
         const list = (await model.list()).schedules;
         expect(list.map((item) => item._id)).toEqual([soon._id, later._id, paused._id]);
         expect(list[1]!.repeatText).toBe('every day at 23:00');
+    });
+});
+
+/** A script runner whose runs end as `outcome` says; records what it ran. */
+class FakeScripts implements ScriptRunner {
+    ran: { name: string; args: string[]; scheduleId: number }[] = [];
+    outcome: Partial<ScriptRun> | null = { status: 'done', output: '' };
+    refuse: string | null = null;
+    since: Date | null = null;
+    async runScheduled(name: string, args: string[], scheduleId: number): Promise<ScriptRun | null> {
+        this.ran.push({ name, args, scheduleId });
+        if (this.outcome === null) return null;
+        return { _id: 500 + this.ran.length, kind: 'script', script: name, durationMs: 400, exitCode: 0, output: '', errors: '', note: '', ...this.outcome } as ScriptRun;
+    }
+    async schedulable(): Promise<string | null> {
+        return this.refuse;
+    }
+    async runningSince(): Promise<Date | null> {
+        return this.since;
+    }
+}
+
+describe('script schedules (docs/scripts.md, On a schedule)', () => {
+    let scripts: FakeScripts;
+    let scripted: ScheduleModel;
+    const setScript = (input: Partial<ScheduleSet>) => scripted.create({ kind: 'script', ...input } as ScheduleSet, { kind: 'conversation', id: 7 });
+    async function tick(count: number): Promise<void> {
+        for (let index = 0; index < count; index++) {
+            await vi.advanceTimersByTimeAsync(60_000);
+            await scripted.settled();
+        }
+    }
+
+    beforeEach(async () => {
+        await model.stop();
+        scripts = new FakeScripts();
+        scripted = new ScheduleModel({ logger: createLogger({ console: false }), db, notifier, tasks, settings, scripts: () => scripts });
+        await scripted.start();
+        model = scripted;
+    });
+
+    it('runs the script every so often, telling nothing while it works; the title is the script’s', async () => {
+        const schedule = await setScript({ script: 'site-check', every: '15m' });
+        expect(schedule).toMatchObject({ title: 'site-check', script: 'site-check', args: [], notifyOn: 'failure', repeat: { every: 'minute', interval: 15 } });
+        expect(scripted.describe(schedule)).toContain('(runs site-check; tells on failure)');
+        await tick(15);
+        expect(scripts.ran).toEqual([{ name: 'site-check', args: [], scheduleId: schedule._id }]);
+        expect(notifier.sent).toEqual([]);
+        expect((await scripted.get(schedule._id)).last).toMatchObject({ result: 'quiet', runId: 501 });
+    });
+
+    it('is refused when the script can’t be scheduled (no rules, problems, missing)', async () => {
+        scripts.refuse = 'site-check needs the network, which you haven’t allowed: run it once and press Always.';
+        await expect(setScript({ script: 'site-check', every: '15m' })).rejects.toThrow(/run it once and press Always/);
+        await expect(setScript({ every: '15m' })).rejects.toThrow(/needs its script/);
+    });
+
+    it('a failure is told once; output as notifyOn says', async () => {
+        scripts.outcome = { status: 'failed', errors: 'TypeError: fetch failed (ECONNREFUSED)', exitCode: 1 };
+        const schedule = await setScript({ script: 'site-check', every: '1m' });
+        await tick(1);
+        expect(notifier.sent.at(-1)).toMatchObject({
+            input: { title: '📜 site-check', text: 'failed in 0.4 s: TypeError: fetch failed (ECONNREFUSED)' },
+            source: { kind: 'schedule', id: schedule._id }
+        });
+        expect((await scripted.get(schedule._id)).last).toMatchObject({ result: 'failed', runId: 501 });
+        scripts.outcome = { status: 'done', output: 'Up: 200 in 120 ms\n' };
+        await scripted.change(schedule._id, { notifyOn: 'output' });
+        await tick(1);
+        expect(notifier.sent.at(-1)?.input.text).toBe('Up: 200 in 120 ms');
+        await scripted.change(schedule._id, { notifyOn: 'always' });
+        scripts.outcome = { status: 'done', output: '' };
+        await tick(1);
+        expect(notifier.sent.at(-1)?.input.text).toBe('finished in 0.4 s, nothing printed.');
+        await scripted.change(schedule._id, { notifyOn: 'never' });
+        scripts.outcome = { status: 'failed', errors: 'boom' };
+        const before = notifier.sent.length;
+        await tick(1);
+        expect(notifier.sent).toHaveLength(before);
+    });
+
+    it('a run refused (a rule taken back) is notified with why', async () => {
+        scripts.outcome = { status: 'refused', note: 'site-check needs the network, which isn’t allowed now: run it once and press Always.' };
+        await setScript({ script: 'site-check', every: '1m' });
+        await tick(1);
+        expect(notifier.sent.at(-1)?.input.text).toBe('was refused: site-check needs the network, which isn’t allowed now: run it once and press Always.');
+    });
+
+    it('five failures in a row pause it, and say so', async () => {
+        scripts.outcome = { status: 'failed', errors: 'boom' };
+        const schedule = await setScript({ script: 'site-check', every: '1m' });
+        await tick(5);
+        const paused = await scripted.get(schedule._id);
+        expect(paused).toMatchObject({ enabled: false, failures: 5 });
+        expect(notifier.sent.at(-1)?.input.text).toMatch(/^site-check failed 5 times in a row: paused\. Ask me to resume it\./);
+        await tick(3);
+        expect(scripts.ran).toHaveLength(5);
+        await scripted.change(schedule._id, { enabled: true });
+        expect((await scripted.get(schedule._id)).failures).toBe(0);
+    });
+
+    it('still running from last time: skipped; the provider off: skipped', async () => {
+        const schedule = await setScript({ script: 'site-check', every: '1m' });
+        scripts.since = new Date(2026, 10, 30, 20, 0);
+        await tick(1);
+        expect((await scripted.get(schedule._id)).last).toMatchObject({ result: 'skipped', note: 'Still running from 20:00.' });
+        scripts.since = null;
+        scripts.outcome = null;
+        await tick(1);
+        expect((await scripted.get(schedule._id)).last).toMatchObject({ result: 'skipped', note: 'Scripts are off.' });
     });
 });

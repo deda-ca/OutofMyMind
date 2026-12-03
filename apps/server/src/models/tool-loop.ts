@@ -15,7 +15,7 @@ export type LoopPiece = { text: string } | { thinking: string } | { toolCall: To
  * Asks the owner about a call that asks first (docs/tools.md, Asking before acting) and resolves with their answer.
  * Absent: there is no one to ask (a scheduled task), and such a call isn't done.
  */
-export type AskOwner = (call: { id: string; summary: string }, signal: AbortSignal) => Promise<'allowed' | 'denied' | 'expired'>;
+export type AskOwner = (call: { id: string; summary: string; always: string | null }, signal: AbortSignal) => Promise<'allowed' | 'always' | 'denied' | 'expired'>;
 
 /** What the model is told when a call that asked isn't done. */
 const NOT_ALLOWED: Record<Exclude<ToolApprovalDecision, 'allowed'>, string> = {
@@ -132,12 +132,15 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                 providerIcon: provider?.icon ?? ''
             };
             // A call that asks the owner first waits for their answer (shown as `waiting`), then runs or isn't done.
-            const summary = signal.aborted || broken.has(call.id) ? null : await toolset.approval(name, call.function.arguments);
+            const asked = signal.aborted || broken.has(call.id) ? null : await toolset.approval(name, call.function.arguments);
             let approval: ToolCallView['approval'];
-            if (summary !== null) {
-                yield { toolCall: { ...base, status: 'waiting', approval: { summary } } };
-                const decision: ToolApprovalDecision = askOwner ? await Promise.race([askOwner({ id: call.id, summary }, signal), whenAborted(signal)]) : 'unattended';
-                approval = { summary, decision: signal.aborted ? 'stopped' : decision, at: new Date() };
+            if (asked !== null) {
+                const offer = asked.always ? { alwaysLabel: asked.always } : {};
+                yield { toolCall: { ...base, status: 'waiting', approval: { summary: asked.summary, ...offer } } };
+                const answer = askOwner ? await Promise.race([askOwner({ id: call.id, summary: asked.summary, always: asked.always }, signal), whenAborted(signal)]) : 'unattended';
+                // Always is an allow: the tool saves its own rule.
+                const decision: ToolApprovalDecision = answer === 'always' ? 'allowed' : answer;
+                approval = { summary: asked.summary, ...offer, decision: signal.aborted ? 'stopped' : decision, ...(answer === 'always' && !signal.aborted ? { always: true } : {}), at: new Date() };
             }
             if (approval) base.approval = approval;
             if (approval && approval.decision !== 'allowed') {
@@ -159,7 +162,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                             : `The arguments were not valid JSON, so nothing was done: ${call.function.arguments.slice(0, 200)}. Send the call again with valid JSON.`,
                         isError: true
                     }
-                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed');
+                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed' ? (approval.always ? 'always' : 'once') : false);
             const done: ToolCallView = { ...base, result: outcome.result, isError: outcome.isError, durationMs: Math.round(performance.now() - started), status: 'done' };
             yield { toolCall: done };
             transcript.push({ role: 'tool', tool_call_id: call.id, content: outcome.isError ? `Error: ${outcome.result}` : outcome.result });

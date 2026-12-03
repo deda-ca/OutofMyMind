@@ -263,7 +263,7 @@ function statsTitle(message: ShownMessage): string {
                     :key="`approval-${call.id}`"
                     :call="call"
                     :answered="state.answered.includes(call.id)"
-                    @answer="(allow) => store.approve(call, allow)"
+                    @answer="(allow, always) => store.approve(call, allow, always)"
                 />
                 <div v-if="state.streaming" class="mb-3">
                     <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>

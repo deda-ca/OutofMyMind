@@ -45,7 +45,7 @@ export class ScheduleProvider extends BuiltInProvider {
     readonly icon = '⏰';
     readonly description = 'Timers, alarms, reminders and scheduled tasks, sent to your phone; timers and alarms ring until stopped.';
     readonly instructions =
-        'For "set a timer" use kind timer (with in and a name); "wake me", "alarm": alarm (it rings until stopped); "remind me": reminder; something to look up or decide at the time: task (instructions for yourself, run then; your answer is sent to {{user}}). Never work out a date: pass what {{user}} said (in, time, date, repeat), and confirm with the time the tool answers. Stopping or snoozing what rings is notify__acknowledge and notify__snooze.';
+        'For "set a timer" use kind timer (with in and a name); "wake me", "alarm": alarm (it rings until stopped); "remind me": reminder; something to look up or decide at the time: task (instructions for yourself, run then; your answer is sent to {{user}}); a saved script run at a time or every so often, with no model needed: script (script, args, notifyOn; it must have run once with Always, so nothing needs asking). Never work out a date: pass what {{user}} said (in, time, date, repeat), and confirm with the time the tool answers. Stopping or snoozing what rings is notify__acknowledge and notify__snooze.';
     private readonly backend: () => ScheduleBackend;
 
     /** `backend` is a getter: the schedule model is made after the tools. */
@@ -59,10 +59,18 @@ export class ScheduleProvider extends BuiltInProvider {
             defineTool({
                 name: 'set',
                 effect: 'write',
-                description: 'Sets a timer, an alarm, a reminder or a task. Answers with when it goes off: tell the user that.',
+                description: 'Sets a timer, an alarm, a reminder, a task or a script schedule. Answers with when it goes off: tell the user that.',
                 args: z.object({
-                    kind: ScheduleKindSchema.describe('timer: a countdown that rings; alarm: rings at a time; reminder: a message at a time; task: instructions you run at the time.'),
-                    title: z.string().max(80).describe('Its name: "Turn off the oven", "Wake up", "Pills", "Weather".'),
+                    kind: ScheduleKindSchema.describe(
+                        'timer: a countdown that rings; alarm: rings at a time; reminder: a message at a time; task: instructions you run at the time; script: runs a saved script (scripts__list) at the time.'
+                    ),
+                    title: z.string().max(80).optional().describe('Its name: "Turn off the oven", "Wake up", "Pills", "Weather". A script schedule’s defaults to the script’s name.'),
+                    script: z.string().max(64).optional().describe('A script schedule’s saved script, by name.'),
+                    args: z.array(z.string().max(1000)).max(20).optional().describe('A script schedule’s arguments for the script.'),
+                    notifyOn: z
+                        .enum(['failure', 'output', 'always', 'never'])
+                        .optional()
+                        .describe('A script schedule: when to tell the user. failure (default): only when it fails; output: when it prints something; always; never.'),
                     instructions: z.string().max(2000).optional().describe('A task’s: what to do then, e.g. "Check the weather; tell the user if they need an umbrella."'),
                     allowChanges: z.boolean().optional().describe('A task may change or delete things when it runs (only if the user asked).'),
                     ...when,
@@ -96,6 +104,8 @@ export class ScheduleProvider extends BuiltInProvider {
                     schedule: z.string().max(80).describe('Its id or name ("oven").'),
                     title: z.string().max(80).optional().describe('A new name.'),
                     instructions: z.string().max(2000).optional(),
+                    args: z.array(z.string().max(1000)).max(20).optional().describe('A script schedule’s new arguments.'),
+                    notifyOn: z.enum(['failure', 'output', 'always', 'never']).optional().describe('A script schedule: when to tell the user.'),
                     enabled: z.boolean().optional().describe('false pauses it, true resumes it.'),
                     pause: z.boolean().optional().describe('A timer: pause it.'),
                     resume: z.boolean().optional().describe('A timer: go on.'),
@@ -147,6 +157,14 @@ function failure(error: unknown): never {
     throw error;
 }
 
+/** What a script schedule sends, in words for the model. */
+const NOTIFY_ON: Record<Schedule['notifyOn'], string> = {
+    failure: 'the user is told only when it fails.',
+    output: 'the user is told what it prints, and when it fails.',
+    always: 'the user is told every time.',
+    never: 'the user isn’t told, even when it fails (the Scripts screen shows it).'
+};
+
 /** What the model is told after `set`, to say back. */
 function confirmation(schedule: Schedule): string {
     const now = new Date();
@@ -159,8 +177,10 @@ function confirmation(schedule: Schedule): string {
     const how =
         schedule.kind === 'timer' || schedule.kind === 'alarm'
             ? ' It rings on Telegram until the user presses Stop (or Snooze).'
-            : schedule.notify.untilAcknowledged
-              ? ' It is sent on Telegram until the user presses Got it.'
-              : ' It is sent on Telegram.';
+            : schedule.kind === 'script'
+              ? ` It runs ${schedule.script}${schedule.args.length ? ` with ${schedule.args.join(' ')}` : ''}; ${NOTIFY_ON[schedule.notifyOn]}`
+              : schedule.notify.untilAcknowledged
+                ? ' It is sent on Telegram until the user presses Got it.'
+                : ' It is sent on Telegram.';
     return `Set: ${schedule.kind} "${schedule.title}" ${when}${repeat}.${how} Id ${schedule._id}. Confirm it to the user with that time, briefly.`;
 }

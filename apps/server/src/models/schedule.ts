@@ -17,8 +17,10 @@ import {
     type ScheduleListView,
     type ScheduleSet,
     type ScheduleUpdate,
-    type ScheduleView
+    type ScheduleView,
+    type ScriptRun
 } from '../types/index.ts';
+import { endText } from './script.ts';
 
 /** A repeat missed by more than this (Jarvis was off) waits for its next time. */
 const GRACE_MS = 30 * 60_000;
@@ -46,12 +48,27 @@ export interface TaskRunner {
     ): Promise<{ conversationId: Id; message?: { text: string }; error?: AppError }>;
 }
 
+/** What a script schedule needs from the scripts (docs/scripts.md, On a schedule): `ScriptModel`. */
+export interface ScriptRunner {
+    /** Runs a saved script and resolves when it has ended; null: the Scripts provider is off (skipped). */
+    runScheduled(name: string, args: string[], scheduleId: Id): Promise<ScriptRun | null>;
+    /** Null when a schedule may run it; else why not, in words. */
+    schedulable(name: string): Promise<string | null>;
+    /** When its run going now started, if one is. */
+    runningSince(name: string): Promise<Date | null>;
+}
+
+/** Failures in a row that pause a script schedule. */
+const SCRIPT_FAILURES_MAX = 5;
+
 /** What the schedule model receives. `now` is for tests. */
 export interface ScheduleContext {
     logger: Logger;
     db: JsonDB;
     notifier: ScheduleNotifier;
     tasks: TaskRunner | null;
+    /** The scripts, for a script schedule: a getter, as they may be made after. */
+    scripts?: () => ScriptRunner;
     /** How timers and alarms ring, and the default Snooze (ms). */
     settings: { ring: { every: number; times: number }; snooze: number };
     /** Called when the schedules change (set, changed, gone off, deleted): the open screens are told. */
@@ -70,6 +87,9 @@ export class ScheduleModel {
     private readonly db: JsonDB;
     private readonly notifier: ScheduleNotifier;
     private readonly tasks: TaskRunner | null;
+    private readonly scripts: (() => ScriptRunner) | null;
+    /** The script schedules' runs going now (they don't hold up the clock). */
+    private readonly scriptRuns = new Set<Promise<void>>();
     private readonly settings: ScheduleContext['settings'];
     private readonly now: () => Date;
     private readonly onChange: () => void;
@@ -88,6 +108,7 @@ export class ScheduleModel {
         this.db = ctx.db;
         this.notifier = ctx.notifier;
         this.tasks = ctx.tasks;
+        this.scripts = ctx.scripts ?? null;
         this.settings = ctx.settings;
         this.now = ctx.now ?? (() => new Date());
         this.onChange = ctx.onChange ?? (() => undefined);
@@ -112,6 +133,7 @@ export class ScheduleModel {
     public async settled(): Promise<void> {
         await this.ticking;
         await this.taskQueue;
+        await Promise.all([...this.scriptRuns]);
     }
 
     /** Every schedule, soonest first; paused and done last. */
@@ -134,13 +156,19 @@ export class ScheduleModel {
         if (all.filter((item) => item.next !== null || item.pausedLeft !== null).length >= MAX_SCHEDULES) throw new ScheduleError(`There are already ${MAX_SCHEDULES} schedules: cancel some first.`);
         const now = this.now();
         if (input.kind === 'task' && !input.instructions) throw new ScheduleError('A task needs its instructions: what to do when it goes off.');
+        if (input.kind === 'script') {
+            if (!input.script) throw new ScheduleError('A script schedule needs its script: the saved script’s name (scripts__list).');
+            if (!this.scripts) throw new ScheduleError('Scripts aren’t available.');
+            const why = await this.scripts().schedulable(input.script);
+            if (why) throw new ScheduleError(why);
+        } else if (!input.title) throw new ScheduleError('It needs a name: title.');
         const when = this.when(input.kind, input, now);
         const schedule: Schedule = {
             _id: generateId(),
             createdAt: now,
             updatedAt: now,
             kind: input.kind,
-            title: input.title,
+            title: input.title || (input.script ?? ''),
             message: input.message ?? '',
             instructions: input.kind === 'task' ? (input.instructions ?? '') : '',
             ...when,
@@ -151,6 +179,10 @@ export class ScheduleModel {
             agent: null,
             allowChanges: input.kind === 'task' && input.allowChanges === true,
             conversationId: null,
+            script: input.kind === 'script' ? input.script! : '',
+            args: input.kind === 'script' ? (input.args ?? []) : [],
+            notifyOn: input.kind === 'script' ? (input.notifyOn ?? 'failure') : 'failure',
+            failures: 0,
             source,
             last: null
         };
@@ -169,6 +201,10 @@ export class ScheduleModel {
         if (input.message !== undefined) next.message = input.message;
         if (input.instructions !== undefined && schedule.kind === 'task') next.instructions = input.instructions;
         if (input.allowChanges !== undefined && schedule.kind === 'task') next.allowChanges = input.allowChanges;
+        if (input.args !== undefined && schedule.kind === 'script') next.args = input.args;
+        if (input.notifyOn !== undefined && schedule.kind === 'script') next.notifyOn = input.notifyOn;
+        // Resumed: its failures in a row start again.
+        if (input.enabled === true && schedule.kind === 'script') next.failures = 0;
         if (input.snooze !== undefined) next.snooze = this.duration(input.snooze, 'snooze', SNOOZE_MAX);
         if (input.untilAcknowledged !== undefined || input.notifyEvery !== undefined || input.notifyTimes !== undefined)
             next.notify = this.notifyOf({ ...schedule.notify, ...input, untilAcknowledged: input.untilAcknowledged ?? schedule.notify.untilAcknowledged });
@@ -244,7 +280,8 @@ export class ScheduleModel {
         else if (schedule.kind === 'timer') when = `${clock(schedule.next.getTime() - now.getTime())} left, ends ${describeTime(schedule.next, now)}`;
         else when = `${describeTime(schedule.next, now)} (${describeIn(schedule.next.getTime() - now.getTime())})`;
         const repeat = schedule.repeat ? `, ${describeRepeat(toRepeat(schedule.repeat), schedule.start)}` : '';
-        return `${schedule.kind} "${schedule.title}" [id ${schedule._id}]: ${when}${repeat}`;
+        const script = schedule.kind === 'script' ? ` (runs ${schedule.script}${schedule.args.length ? ` ${schedule.args.join(' ')}` : ''}; tells on ${schedule.notifyOn})` : '';
+        return `${schedule.kind} "${schedule.title}" [id ${schedule._id}]: ${when}${repeat}${script}`;
     }
 
     // ------------------------------------------------------------------ the clock
@@ -303,11 +340,18 @@ export class ScheduleModel {
                 this.firing.delete(schedule._id);
             }
         };
+        if (schedule.kind === 'script') {
+            // A script's run doesn't hold up the clock, nor wait in the task queue.
+            const going = run().finally(() => this.scriptRuns.delete(going));
+            this.scriptRuns.add(going);
+            return;
+        }
         if (schedule.kind !== 'task') return run();
         this.taskQueue = this.taskQueue.then(run);
     }
 
     private async deliver(schedule: Schedule, due: Date, late: boolean): Promise<void> {
+        if (schedule.kind === 'script') return this.runScript(schedule);
         const now = this.now();
         await this.stopRinging(schedule);
         const lateNote = late ? `\n(Late: it was due ${describeTime(due, now)}, while Jarvis was off.)` : '';
@@ -338,6 +382,65 @@ export class ScheduleModel {
         if (current) await this.db.assistant.schedule.replaceOne({ ...current, last, conversationId });
         this.onChange();
         this.logger.info({ scheduleId: schedule._id, kind: schedule.kind, result: last.result }, 'Schedule went off.');
+    }
+
+    /**
+     * A script schedule goes off (docs/scripts.md, On a schedule): its script runs, unattended (refused at once if a rule
+     * it needs is gone); what is sent is as `notifyOn` says; five failures in a row pause it. Still running from last
+     * time: this time is skipped.
+     */
+    private async runScript(schedule: Schedule): Promise<void> {
+        const now = this.now();
+        const source: NotificationSource = { kind: 'schedule', id: schedule._id };
+        let last: NonNullable<Schedule['last']>;
+        let failures = schedule.failures;
+        let pause = false;
+        const since = this.scripts ? await this.scripts().runningSince(schedule.script) : null;
+        const run =
+            !this.scripts || since
+                ? null
+                : await this.scripts()
+                      .runScheduled(schedule.script, schedule.args, schedule._id)
+                      .catch((error: unknown) => {
+                          this.logger.warn({ err: error, scheduleId: schedule._id }, 'A script schedule couldn’t run.');
+                          return error instanceof Error ? error : new Error(String(error));
+                      });
+        if (!this.scripts) last = { at: now, result: 'skipped', note: 'Scripts aren’t available.' };
+        else if (since) last = { at: now, result: 'skipped', note: `Still running from ${clockTime(since)}.` };
+        else if (run === null) last = { at: now, result: 'skipped', note: 'Scripts are off.' };
+        else if (run instanceof Error) {
+            failures++;
+            last = { at: now, result: 'failed', note: run.message.slice(0, 500) };
+        } else {
+            const failed = run.status !== 'done' && run.status !== 'stopped';
+            failures = failed ? failures + 1 : 0;
+            pause = failed && failures >= SCRIPT_FAILURES_MAX;
+            const output = run.output.trim();
+            const tell = schedule.notifyOn === 'always' || (schedule.notifyOn === 'output' && (failed || output !== '')) || (schedule.notifyOn === 'failure' && failed);
+            const text = pause
+                ? `${schedule.script} failed ${failures} times in a row: paused. Ask me to resume it.\n${scriptEnd(run)}`
+                : run.status === 'done' && output && schedule.notifyOn !== 'failure'
+                  ? output
+                  : scriptEnd(run);
+            let notificationId: Id | undefined;
+            let sendFailed = false;
+            if (tell || (pause && schedule.notifyOn !== 'never')) {
+                try {
+                    const sent = await this.notifier.send({ title: `📜 ${schedule.title}`, text: text.slice(0, 4000), ...this.notifyInput(schedule) }, source);
+                    notificationId = sent._id;
+                    sendFailed = !sent.sends.some((send) => send.ok);
+                } catch (error) {
+                    sendFailed = true;
+                    this.logger.warn({ err: error, scheduleId: schedule._id }, 'A script schedule’s notification couldn’t be sent.');
+                }
+            }
+            const result = failed || sendFailed ? 'failed' : notificationId ? 'sent' : 'quiet';
+            last = { at: now, result, note: scriptEnd(run).slice(0, 500), runId: run._id, ...(notificationId ? { notificationId } : {}) };
+        }
+        const current = await this.db.assistant.schedule.findOne(schedule._id);
+        if (current) await this.db.assistant.schedule.replaceOne({ ...current, last, failures, ...(pause ? { enabled: false } : {}) });
+        this.onChange();
+        this.logger.info({ scheduleId: schedule._id, kind: schedule.kind, result: last.result, failures, paused: pause }, 'Schedule went off.');
     }
 
     /** A task's answer: its text, null for nothing to tell, or the reason it couldn't run (sent as the notification). */
@@ -487,6 +590,11 @@ function clock(ms: number): string {
 /** "06:45". */
 function clockTime(date: Date): string {
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** How a script's run ended, in a line: "finished in 2.1 s: …", "failed: …" (docs/scripts.md, On a schedule). */
+function scriptEnd(run: ScriptRun): string {
+    return endText(run);
 }
 
 /** Why a task's reply failed, in a few words. */

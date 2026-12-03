@@ -1,4 +1,4 @@
-import type { Schedule, ScheduleKind } from '@jarvis/api';
+import type { Schedule, ScheduleKind, ScheduleNotifyOn } from '@jarvis/api';
 import type { TranslationKey } from '../../../i18n/index.ts';
 
 // What the Schedules screen shows (docs/schedules.md): timers counting down, then alarms, then reminders and tasks. No
@@ -9,7 +9,8 @@ export const KIND_ICON: Record<ScheduleKind, string> = {
     timer: 'fa-solid fa-stopwatch',
     alarm: 'fa-solid fa-clock',
     reminder: 'fa-solid fa-bell',
-    task: 'fa-solid fa-robot'
+    task: 'fa-solid fa-robot',
+    script: 'fa-solid fa-file-code'
 };
 
 /** Each kind's name. */
@@ -17,7 +18,16 @@ export const KIND_LABEL: Record<ScheduleKind, TranslationKey> = {
     timer: 'assistant.schedule.kindTimer',
     alarm: 'assistant.schedule.kindAlarm',
     reminder: 'assistant.schedule.kindReminder',
-    task: 'assistant.schedule.kindTask'
+    task: 'assistant.schedule.kindTask',
+    script: 'assistant.schedule.kindScript'
+};
+
+/** When a script schedule tells you, in words. */
+export const NOTIFY_ON_LABEL: Record<ScheduleNotifyOn, TranslationKey> = {
+    failure: 'assistant.schedule.notifyFailure',
+    output: 'assistant.schedule.notifyOutput',
+    always: 'assistant.schedule.notifyAlways',
+    never: 'assistant.schedule.notifyNever'
 };
 
 /** The screen's three groups, in order, each as the list gives them (soonest first). */
@@ -25,7 +35,7 @@ export function groups(schedules: Schedule[]): { key: 'timers' | 'alarms' | 'oth
     return [
         { key: 'timers' as const, title: 'assistant.schedule.timers' as const, items: schedules.filter((item) => item.kind === 'timer') },
         { key: 'alarms' as const, title: 'assistant.schedule.alarms' as const, items: schedules.filter((item) => item.kind === 'alarm') },
-        { key: 'others' as const, title: 'assistant.schedule.others' as const, items: schedules.filter((item) => item.kind === 'reminder' || item.kind === 'task') }
+        { key: 'others' as const, title: 'assistant.schedule.others' as const, items: schedules.filter((item) => item.kind === 'reminder' || item.kind === 'task' || item.kind === 'script') }
     ].filter((group) => group.items.length > 0);
 }
 

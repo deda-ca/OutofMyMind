@@ -50,6 +50,9 @@ describe('/assistant/file', () => {
             ['recipes', true],
             ['recipes/old', true],
             ['recipes/soup.md', false],
+            // Made at start (docs/scripts.md): the folder for dropping things in for scripts, and the scripts.
+            ['sandbox', true],
+            ['scripts', true],
             ['shopping.md', false]
         ]);
         expect(list.find((entry) => entry.path === 'shopping.md')!.bytes).toBe(18);

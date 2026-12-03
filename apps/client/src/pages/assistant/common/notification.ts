@@ -20,6 +20,7 @@ export const STATUS_LABEL: Record<NotificationStatus, TranslationKey> = {
 export const SOURCE_LABEL: Record<NotificationSource['kind'], TranslationKey> = {
     conversation: 'assistant.notification.fromConversation',
     schedule: 'assistant.notification.fromSchedule',
+    script: 'assistant.notification.fromScript',
     test: 'assistant.notification.fromTest',
     system: 'assistant.notification.fromSystem'
 };

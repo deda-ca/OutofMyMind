@@ -14,6 +14,7 @@ export const ICONS = {
     transcript: 'fa-solid fa-file-lines',
     notification: 'fa-solid fa-bell',
     schedule: 'fa-solid fa-clock',
+    script: 'fa-solid fa-file-code',
     todo: 'fa-solid fa-list-check',
     overview: 'fa-solid fa-gauge',
     log: 'fa-solid fa-scroll',

@@ -10,6 +10,24 @@ import type { ProviderAction, ProviderSource, ProviderStatus, ToolEffect, ToolNo
 export interface ToolOutcome {
     text: string;
     isError?: boolean;
+    /**
+     * This result carries text from outside (a run with the network, though the tool isn't `external` itself): the
+     * reply is tainted from here on, as after a plugin (docs/scripts.md, Untrusted input).
+     */
+    outside?: boolean;
+}
+
+/** What a call that asks says (docs/tools.md, Asking before acting): what it will do, and an Always it may offer. */
+export interface ToolAskAnswer {
+    summary: string;
+    /** "Always allow ffmpeg": a third answer, which makes the tool save its own rule. Never offered after reading from outside. */
+    always?: { label: string };
+}
+
+/** What `ask` is told about the reply. */
+export interface ToolAskContext {
+    /** Whether the reply has read from outside so far (a plugin, a tool that leaves the machine, a result marked `outside`). */
+    readOutside: boolean;
 }
 
 /** What a tool's run gets besides its arguments. */
@@ -22,6 +40,12 @@ export interface ToolContext {
     agentId?: number;
     /** The model replying (`<engine>/<model>`), when there is one: `web__fetch` reads a page with it for a question. */
     model?: string;
+    /** Whether the reply has read from outside so far: a tool decides what that means for it (docs/scripts.md, Untrusted input). */
+    readOutside?: boolean;
+    /** How the owner allowed a call that asked: once, or Always (the tool saves its own rule). Absent: it didn't ask. */
+    approval?: 'once' | 'always';
+    /** No one is there to answer (a scheduled task's reply). */
+    unattended?: boolean;
 }
 
 /** One tool, as the model is offered it. */
@@ -48,9 +72,14 @@ export interface Tool {
      * acting): null runs it; a string asks, saying what it will do ("Click Place order on amazon.ca"); '' asks with the
      * call itself as the summary. Without it, a call doesn't ask unless the owner set the tool to.
      */
-    ask?(args: Record<string, unknown>): Promise<string | null>;
+    ask?(args: Record<string, unknown>, context?: ToolAskContext): Promise<string | ToolAskAnswer | null>;
     /** Every call asks, and the owner can't set it to Never: what it does can't be undone (an email sent). */
     alwaysAsks?: boolean;
+    /**
+     * Whether a call asks is the tool's own rule, which the owner can't set to Never: a blanket Never would skip the asks
+     * that must stay (a destructive command, a run after reading from outside: docs/scripts.md, Permissions).
+     */
+    asksByRule?: boolean;
 }
 
 /** A group of tools: an id, how it is shown, what it tells the model, and its tools. */
@@ -101,9 +130,11 @@ export function defineTool<Schema extends z.ZodObject>(tool: {
      * Whether a call asks the owner first (docs/tools.md, Asking before acting): `true` for every call, or a function of
      * its arguments giving what it will do, or null when this call needn't ask. Arguments that are refused don't ask.
      */
-    ask?: true | ((args: z.infer<Schema>) => string | null | Promise<string | null>);
+    ask?: true | ((args: z.infer<Schema>, context: ToolAskContext) => string | ToolAskAnswer | null | Promise<string | ToolAskAnswer | null>);
     /** Every call asks, whatever the owner set on the Tools screen (they can't choose Never): with `ask` for its summary. */
     alwaysAsks?: boolean;
+    /** Whether a call asks is `ask`'s rule, and the owner can't set it to Never (`Tool.asksByRule`). */
+    asksByRule?: boolean;
 }): Tool {
     const { $schema: _schema, ...parameters } = z.toJSONSchema(tool.args, { io: 'input' }) as Record<string, unknown>;
     return {
@@ -114,13 +145,14 @@ export function defineTool<Schema extends z.ZodObject>(tool: {
         external: tool.external ?? false,
         ...(tool.describe ? { describe: tool.describe } : {}),
         ...(tool.alwaysAsks ? { alwaysAsks: true } : {}),
+        ...(tool.asksByRule ? { asksByRule: true } : {}),
         ...(tool.ask || tool.alwaysAsks
             ? {
-                  ask: async (args: Record<string, unknown>) => {
+                  ask: async (args: Record<string, unknown>, context: ToolAskContext = { readOutside: false }) => {
                       const parsed = tool.args.safeParse(args);
                       if (!parsed.success) return null;
                       if (!tool.ask || tool.ask === true) return '';
-                      const summary = await tool.ask(parsed.data);
+                      const summary = await tool.ask(parsed.data, context);
                       return summary === null && tool.alwaysAsks ? '' : summary;
                   }
               }

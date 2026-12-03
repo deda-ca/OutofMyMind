@@ -319,7 +319,11 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                             {{ t('assistant.tool.askDefault', { default: t(tool.asksByDefault ? 'assistant.tool.askDefaultYes' : 'assistant.tool.askDefaultNo') }) }}
                                         </option>
                                         <option value="always">{{ t('assistant.tool.askAlways') }}</option>
-                                        <option value="never" :disabled="tool.alwaysAsks" :title="tool.alwaysAsks ? t('assistant.tool.askNeverRefused') : undefined">
+                                        <option
+                                            value="never"
+                                            :disabled="tool.neverRefused"
+                                            :title="tool.neverRefused ? t(tool.alwaysAsks ? 'assistant.tool.askNeverRefused' : 'assistant.tool.askNeverByRule') : undefined"
+                                        >
                                             {{ t('assistant.tool.askNever') }}
                                         </option>
                                     </select>

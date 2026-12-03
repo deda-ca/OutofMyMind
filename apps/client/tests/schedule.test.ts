@@ -27,6 +27,10 @@ function schedule(change: Partial<Schedule> = {}): Schedule {
         agent: null,
         allowChanges: false,
         conversationId: null,
+        script: '',
+        args: [],
+        notifyOn: 'failure',
+        failures: 0,
         source: { kind: 'conversation', id: 5 },
         last: null,
         repeatText: null,
@@ -37,10 +41,10 @@ function schedule(change: Partial<Schedule> = {}): Schedule {
 
 describe('schedule helpers', () => {
     it('groups timers, then alarms, then reminders and tasks, leaving out empty groups', () => {
-        const list = [schedule({ _id: 1, kind: 'reminder' }), schedule({ _id: 2 }), schedule({ _id: 3, kind: 'task' })];
+        const list = [schedule({ _id: 1, kind: 'reminder' }), schedule({ _id: 2 }), schedule({ _id: 3, kind: 'task' }), schedule({ _id: 4, kind: 'script', script: 'site-check' })];
         expect(groups(list).map((group) => [group.key, group.items.map((item) => item._id)])).toEqual([
             ['timers', [2]],
-            ['others', [1, 3]]
+            ['others', [1, 3, 4]]
         ]);
     });
 

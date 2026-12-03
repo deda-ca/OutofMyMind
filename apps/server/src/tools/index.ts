@@ -9,6 +9,7 @@ import { ScheduleProvider, type ScheduleBackend } from './schedule.ts';
 import { TodoProvider, type TodoBackend } from './todo.ts';
 import { TranscriptProvider, type TranscriptBackend } from './transcript.ts';
 import { ScreenProvider, type ScreenBackend } from './screen.ts';
+import { ScriptsProvider, type ScriptBackend } from './scripts.ts';
 import type { ToolProvider } from './tool.ts';
 
 export * from './tool.ts';
@@ -23,6 +24,7 @@ export * from './memory.ts';
 export * from './people.ts';
 export * from './transcript.ts';
 export * from './screen.ts';
+export * from './scripts.ts';
 export * from './mcp.ts';
 export * from './plugins.ts';
 export * from './toolset.ts';
@@ -51,6 +53,9 @@ export interface BuiltInProviderContext {
     transcript?: () => TranscriptBackend;
     /** The to-do lists, the conversations and the modules on, for the Screen tool: a getter too; without it there is none (tests). */
     screen?: () => ScreenBackend;
+    /** Scripts and commands, for the Scripts tools: a getter too; without it there are none (tests). How long a conversation waits for a run. */
+    script?: () => ScriptBackend;
+    scriptWait?: number;
 }
 
 /**
@@ -69,6 +74,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : []),
         ...(ctx.people ? [new PeopleProvider(ctx.people)] : []),
         ...(ctx.transcript ? [new TranscriptProvider(ctx.transcript)] : []),
-        ...(ctx.screen ? [new ScreenProvider(ctx.filesDir, ctx.screen)] : [])
+        ...(ctx.screen ? [new ScreenProvider(ctx.filesDir, ctx.screen)] : []),
+        ...(ctx.script ? [new ScriptsProvider(ctx.script, ctx.scriptWait)] : [])
     ];
 }

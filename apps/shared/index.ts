@@ -45,6 +45,7 @@ export const LOG_MODULES = [
     'Notification',
     'Telegram',
     'Schedule',
+    'Script',
     'Event',
     'Todo',
     'Memory',

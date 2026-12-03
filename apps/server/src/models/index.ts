@@ -27,6 +27,7 @@ import { MemoryModel } from './memory.ts';
 import { ToolModel } from './tool.ts';
 import { NotificationModel } from './notification.ts';
 import { ScheduleModel } from './schedule.ts';
+import { ScriptModel } from './script.ts';
 import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
 import { TodoModel } from './todo.ts';
@@ -66,6 +67,7 @@ export * from './tool.ts';
 export * from './tool-loop.ts';
 export * from './notification.ts';
 export * from './schedule.ts';
+export * from './script.ts';
 export * from './event.ts';
 export * from './todo.ts';
 export * from './transcript.ts';
@@ -122,6 +124,8 @@ export interface Model {
     notification: NotificationModel;
     /** Timers, alarms, reminders and tasks (docs/schedules.md). */
     schedule: ScheduleModel;
+    /** Scripts and commands, run in the sandbox that sees only files/sandbox/ (docs/scripts.md). */
+    script: ScriptModel;
     /** The open Jarvis screens and what they are told (the app-wide event stream). */
     event: EventModel;
     /** To-do lists and the master to-do (docs/todos.md). */
@@ -290,6 +294,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             },
             modules: () => modules.ids()
         }),
+        // The Scripts tools (docs/scripts.md): the script model, made below.
+        script: () => script,
+        scriptWait: config.script.wait,
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -366,7 +373,36 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
     // Every change is told to the open screens, which reload.
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
-    const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
+    const schedule = new ScheduleModel({
+        logger: log('Schedule'),
+        db,
+        notifier: notification,
+        tasks: conversation,
+        // A script schedule runs a saved script (docs/scripts.md, On a schedule): the script model, made below.
+        scripts: () => script,
+        settings: config.schedule,
+        onChange: () => event.publish({ type: 'schedule' })
+    });
+    // Scripts and commands (docs/scripts.md): in the sandbox; the switches as the Tools screen has them; a run handed to the
+    // background notifies; a run's changes are told to the screens as the Files tools' are; a deleted script's schedules go.
+    const script: ScriptModel = new ScriptModel({
+        logger: log('Script'),
+        db,
+        filesDir: config.filesDir,
+        settings: config.script,
+        notifier: notification,
+        filter: (text: string) => filter?.apply(text) ?? text,
+        switches: async () => {
+            const effects = await db.assistant.toolEffects.get();
+            const off = await db.assistant.toolProvider.findOff();
+            return { external: effects.external, destructive: effects.destructive, provider: !off.includes('scripts') };
+        },
+        cancelSchedule: async (id) => {
+            await schedule.delete(id);
+        },
+        onChange: () => event.publish({ type: 'script' }),
+        onFileChange: (path) => event.publish({ type: 'file', path })
+    });
     const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'vault' }) });
     // A save applies the engines and the plugins at once; the rest of the file at the next start.
     const configModel: ConfigModel = new ConfigModel({
@@ -409,6 +445,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         memory,
         notification,
         schedule,
+        script,
         event,
         todo,
         transcript,
