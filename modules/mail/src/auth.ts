@@ -1,9 +1,10 @@
-import { AccountFailure, ToolFailure, type ModuleAccounts } from '@jarvis/module';
+import { ToolFailure, VaultFailure, type VaultSecrets } from '@jarvis/module';
 
 import type { MailAccount } from './types.ts';
 
-// Signing in to an account's servers: with its password, or a connected account's token (XOAUTH2, docs/accounts.md), and
-// the failures in words for the model.
+// Signing in to an account's servers: an account of the Vault, with its password (given by the Vault only for its own
+// servers) or a Google token (XOAUTH2); an account still in the config file, with its password from .env. And the
+// failures in words for the model.
 
 /** Why mail couldn't be had, in words the model can pass on. */
 export class MailFailure extends ToolFailure {
@@ -21,31 +22,38 @@ export class MailFailure extends ToolFailure {
 export type Credentials = { user: string; pass: string } | { user: string; accessToken: string };
 
 /**
- * The account's credentials: its password, or an access token from the connected account it names (`fresh`: fetched
- * again, after the server refused the last one). Throws the host's `AccountFailure` when the account can't lend one.
+ * The account's credentials for one of its servers: its password, or an access token (`fresh`: fetched again, after the
+ * server refused the last one). Throws the Vault's `VaultFailure` when it can't give them (locked, the wrong server).
  */
-export async function credentials(account: MailAccount, accounts: ModuleAccounts, fresh = false): Promise<Credentials> {
-    if ('password' in account.auth) return { user: account.user ?? account.address, pass: account.auth.password };
-    const id = account.auth.account;
-    const accessToken = await accounts.token(id, 'mail', fresh ? { fresh: true } : undefined);
-    // XOAUTH2 signs in as the Google account itself, whatever address the mail is sent from.
-    const user = account.user ?? (await accounts.get(id))?.email ?? account.address;
-    return { user, accessToken };
+export async function credentials(account: MailAccount, vault: VaultSecrets, server: 'imap' | 'smtp', fresh = false): Promise<Credentials> {
+    const user = account.user ?? account.address;
+    const auth = account.auth;
+    if ('password' in auth) return { user, pass: auth.password };
+    if ('account' in auth) return { user, accessToken: await vault.token(auth.account, 'mail', fresh ? { fresh: true } : undefined) };
+    if (auth.vault === 'google') return { user, accessToken: await vault.token(account.id, 'mail', fresh ? { fresh: true } : undefined) };
+    return { user, pass: await vault.password(account.id, account[server].host) };
 }
 
-/** Whether the account signs in with a connected account's token, which may be fetched again once when it is refused. */
+/** Whether the account signs in with a token, which may be fetched again once when it is refused. */
 export function usesToken(account: MailAccount): boolean {
-    return 'account' in account.auth;
+    return 'account' in account.auth || ('vault' in account.auth && account.auth.vault === 'google');
 }
 
-/** Whether a failure is the connected account's (it needs connecting again, or isn't allowed mail). */
-export function isAccountFailure(error: unknown): error is AccountFailure {
-    return error instanceof AccountFailure;
+/** Whether a failure is the Vault's (locked, or a Google sign-in to do again). */
+export function isVaultFailure(error: unknown): error is VaultFailure {
+    return error instanceof VaultFailure;
 }
 
 /** The words for a sign-in refused. */
 export function signInRefused(account: MailAccount, server: string, detail?: string): MailFailure {
-    const how = usesToken(account) ? 'Check that the connected account is allowed Mail (System → Accounts: connect it again with Mail on)' : 'Check its password in .env (Gmail needs an app password)';
+    const how =
+        'vault' in account.auth
+            ? account.auth.vault === 'google'
+                ? 'Sign in with Google again on System → Vault, with Mail ticked'
+                : 'Check its password on System → Vault (Gmail, iCloud and Fastmail need an app password)'
+            : 'account' in account.auth
+              ? 'Check that the account is allowed Mail on System → Vault'
+              : 'Check its password in .env (Gmail needs an app password), or import it into System → Vault';
     return new MailFailure(`Signing in to ${account.id}’s ${server} server was refused${detail ? ` (${detail})` : ''}. ${how}.`, true);
 }
 

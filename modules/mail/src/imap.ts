@@ -1,6 +1,6 @@
 import { ImapFlow, type FetchMessageObject, type ImapFlowOptions, type ListResponse, type SearchObject } from 'imapflow';
 
-import type { ModuleAccounts, ModuleLogger } from '@jarvis/module';
+import type { ModuleLogger, VaultSecrets } from '@jarvis/module';
 
 import { MailFailure, credentials, signInRefused, unreachable, usesToken } from './auth.ts';
 import type { MailAccount } from './types.ts';
@@ -36,7 +36,7 @@ const ROLE_FLAGS: Record<Role, string[]> = {
 const NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'ETIMEOUT', 'NoConnection']);
 
 export interface ImapDeps {
-    accounts: ModuleAccounts;
+    vault: VaultSecrets;
     logger: ModuleLogger;
 }
 
@@ -60,12 +60,12 @@ function optionsFor(account: MailAccount, auth: Awaited<ReturnType<typeof creden
 }
 
 /**
- * Connects and signs in. A connected account's token that is refused is fetched again once (docs/accounts.md, What a
- * module sees). Throws a `MailFailure` (or the host's `AccountFailure`), or the abort when `signal` was aborted.
+ * Connects and signs in. A Google token that is refused is fetched again once. Throws a `MailFailure` (or the Vault's
+ * `VaultFailure`), or the abort when `signal` was aborted.
  */
 export async function connectImap(account: MailAccount, deps: ImapDeps, extra: Partial<ImapFlowOptions> = {}, signal?: AbortSignal): Promise<ImapFlow> {
     for (let attempt = 0; ; attempt++) {
-        const auth = await credentials(account, deps.accounts, attempt > 0);
+        const auth = await credentials(account, deps.vault, 'imap', attempt > 0);
         signal?.throwIfAborted();
         const client = new ImapFlow(optionsFor(account, auth, extra));
         // An 'error' event without a listener would end the process.
@@ -88,7 +88,7 @@ export async function connectImap(account: MailAccount, deps: ImapDeps, extra: P
 
 /** An IMAP error in words for the model. A failure already in words is kept. */
 export function imapFailure(account: MailAccount, error: unknown): Error {
-    if (error instanceof MailFailure || (error as Error)?.name === 'AccountFailure') return error as Error;
+    if (error instanceof MailFailure || (error as Error)?.name === 'VaultFailure') return error as Error;
     const failure = error as { authenticationFailed?: boolean; responseText?: string; code?: string; message?: string };
     if (failure.authenticationFailed) return signInRefused(account, 'IMAP', failure.responseText);
     if ((failure.code && NETWORK_CODES.has(failure.code)) || /timeout|timed out|closed/i.test(failure.message ?? ''))

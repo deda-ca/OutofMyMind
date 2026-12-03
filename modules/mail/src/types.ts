@@ -51,7 +51,7 @@ export const MailSettingsSchema = z
             .meta({
                 kind: 'json',
                 description:
-                    'Your email accounts: { id, preset?, imap?, smtp?, address, name?, user?, auth, watch? } each. preset (gmail, icloud, fastmail, outlook) fills in the servers; otherwise imap and smtp are { host, port, security? } (security tls, starttls, or none for a server on this machine; by default tls on 993 and 465, else starttls). auth is { "password": "${NAME}" } from .env (a Gmail app password works), or { "account": "<id>" }, a connected account (System → Accounts). user is the login when it isn’t the address. watch (default true): tell you about new mail that needs you. The first account is the one written from when none is said.',
+                    'Accounts are added on System → Vault now: these entries are used until their address is in the Vault (Import from the config file there), then ignored, and can be deleted with their .env lines. Each: { id, preset?, imap?, smtp?, address, name?, user?, auth, watch? }. preset (gmail, icloud, fastmail, outlook) fills in the servers; otherwise imap and smtp are { host, port, security? } (security tls, starttls, or none for a server on this machine; by default tls on 993 and 465, else starttls). auth is { "password": "${NAME}" } from .env (a Gmail app password works), or { "account": "<id>" }, an account of the Vault. user is the login when it isn’t the address. watch (default true): tell you about new mail that needs you. The first account is the one written from when none is said.',
                 example: [
                     { id: 'personal', preset: 'gmail', address: 'you@gmail.com', name: 'Your Name', auth: { password: '${JARVIS_MAIL_PERSONAL_PASSWORD}' } },
                     {
@@ -74,19 +74,27 @@ export const MailSettingsSchema = z
 
 export type MailSettings = z.infer<typeof MailSettingsSchema>;
 
-/** An account as the module uses it: its servers filled in from its preset. */
+/**
+ * An account as the module uses it: one of the Vault's (`auth.vault`, how it signs in there), or one of the config file's,
+ * its servers filled in from its preset.
+ */
 export interface MailAccount {
     id: string;
     address: string;
     name?: string;
-    /** The login: `user`, else the address (a connected account's own address for XOAUTH2). */
+    /** The login: `user`, else the address. */
     user?: string;
     preset?: PresetId;
     imap: ServerAddress;
     smtp: ServerAddress;
-    auth: { password: string } | { account: string };
+    auth: { password: string } | { account: string } | { vault: 'password' | 'google' };
     watch: boolean;
 }
+
+/** What Mail keeps for each of the Vault's accounts (`choices` in its store, by the account's id): whether its inbox is watched. */
+export const MailChoicesSchema = z.record(z.string(), z.object({ watch: z.boolean() }));
+
+export type MailChoices = z.infer<typeof MailChoicesSchema>;
 
 /** The account with its servers: the preset's, with what is given over them. */
 export function resolveAccount(entry: MailAccountEntry): MailAccount {

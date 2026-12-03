@@ -31,8 +31,9 @@ import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
-import { AccountModel } from './account.ts';
-import { Accounts } from '../accounts/index.ts';
+import { VaultModel } from './vault.ts';
+import { Vault } from '../vault/index.ts';
+import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
@@ -68,7 +69,7 @@ export * from './schedule.ts';
 export * from './event.ts';
 export * from './todo.ts';
 export * from './transcript.ts';
-export * from './account.ts';
+export * from './vault.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -127,12 +128,12 @@ export interface Model {
     todo: TodoModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
-    /** System → Accounts: the Google accounts connected for Mail and Calendar, and signing in to connect one (docs/accounts.md). */
-    account: AccountModel;
+    /** System → Vault: the accounts Mail and Calendar use, their passwords encrypted, the lock and Sign in with Google (docs/vault.md). */
+    vault: VaultModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
-export function createModels(config: Config, rootLogger: Logger, db: JsonDB, version: string): Model {
+export function createModels(config: Config, rootLogger: Logger, db: JsonDB, version: string, filter?: SecretFilter): Model {
     // Each model logs with its module name (see LOG_MODULES), so the log can be filtered on it.
     const log = (module: LogModule) => rootLogger.child({ module });
     const system = new SystemModel({ logger: log('System'), config, version });
@@ -151,21 +152,26 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const telegram = config.notification.telegram;
     if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
     const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
-    // The connected accounts (docs/accounts.md): their refresh tokens encrypted, lent to the modules as access tokens.
-    // Google refusing a token is a notification; any change is told to the open screens.
-    const accounts: Accounts = new Accounts({
-        logger: log('Account'),
+    // The Vault (docs/vault.md): the accounts and their secrets, encrypted with the vault key, lent to the modules only for
+    // their own servers; its secrets kept out of tool results and the log by the filter. Google refusing a token, or
+    // something needing it while it is locked, is a notification; any change is told to the open screens.
+    const vault: Vault = new Vault({
+        logger: log('Vault'),
         db,
         secret: config.auth.keyEncryptionSecret,
+        ...(filter ? { filter } : {}),
         google: config.accounts.google,
+        lockAfterMs: config.vault.lockAfter,
+        maxTries: config.auth.password.maxTries,
+        lockTimeoutMs: config.auth.password.lockTimeout,
         notify: async (text, title) => {
             await notification.send({ text, title }, { kind: 'system' });
         },
-        onChange: () => event.publish({ type: 'account' })
+        onChange: () => event.publish({ type: 'vault' })
     });
     // The modules (docs/modules.md), started with the tools: each with its own log, its data in the database, and the
     // model to ask (web__fetch reads a page for a question with the model replying, once and without tools).
-    const modules = new Modules({
+    const modules: Modules = new Modules({
         logger: (module) => log(module.name as LogModule),
         store: (id) => ({ get: (key) => db.modules.get(id, key), set: (key, value) => db.modules.set(id, key, value) }),
         ask: async (model, system, user, signal) => {
@@ -192,13 +198,16 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         },
         changed: () => event.publish({ type: 'tool' }),
         publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
-        accounts: (module) => accounts.forModule({ id: module.id, name: module.name, icon: module.icon })
+        vault: vault.forModule(),
+        events: (name, listener) => vault.on(name, listener)
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
-    const tool = new ToolModel({
+    const tool: ToolModel = new ToolModel({
         logger: log('Tool'),
         db,
         filesDir: config.filesDir,
+        // The Vault's secrets never reach the model (docs/vault.md, Never to the model).
+        filter: (text: string) => filter?.apply(text) ?? text,
         // A file given in a conversation, saved into the files folder by files__save_attachment.
         attachments: () => attachment,
         // Jarvis changed a file: the Files screen showing it shows it again (docs/files.md, A change made meanwhile).
@@ -327,7 +336,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Every change is told to the open screens, which reload.
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
     const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
-    const account: AccountModel = new AccountModel({ logger: log('Account'), accounts, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'account' }) });
+    const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'vault' }) });
     return {
         system,
         modules,
@@ -348,7 +357,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 void tool.reload();
                 memory.reload();
                 listen.reload();
-                account.reload();
+                vaultModel.reload();
             }
         }),
         conversation,
@@ -371,6 +380,6 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         event,
         todo,
         transcript,
-        account
+        vault: vaultModel
     };
 }

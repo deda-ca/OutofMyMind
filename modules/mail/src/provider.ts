@@ -1,8 +1,9 @@
 import z from 'zod';
 
-import { ModuleProvider, ToolFailure, defineTool, wrapUntrusted, type ModuleAccounts, type ModuleLogger, type ModuleStore, type ProviderAction, type Tool, type ToolNotice } from '@jarvis/module';
+import { ModuleProvider, ToolFailure, defineTool, wrapUntrusted, type ModuleLogger, type ModuleStore, type ModuleVault, type ProviderAction, type Tool, type ToolNotice } from '@jarvis/module';
 
-import { MailFailure, isAccountFailure } from './auth.ts';
+import { MailAccounts } from './accounts.ts';
+import { MailFailure, isVaultFailure } from './auth.ts';
 import { SOURCE_BYTES, withImap, type ImapDeps, type ImapSession } from './imap.ts';
 import {
     addresses,
@@ -22,14 +23,15 @@ import {
 } from './message.ts';
 import { sendMail } from './smtp.ts';
 import { InboxWatcher, Triage, type NewMail } from './watch.ts';
-import { accountLabel, formatId, parseId, resolveAccount, type MailAccount, type MailId, type MailSettings } from './types.ts';
+import { accountLabel, formatId, parseId, type MailAccount, type MailId, type MailSettings } from './types.ts';
 
 /** What the Mail tools need. */
 export interface MailBackend {
     logger: ModuleLogger;
     /** `modules.mail` as the config file says now. */
     settings: () => MailSettings;
-    accounts: ModuleAccounts;
+    /** The Vault: the accounts for mail, and their secrets for their own servers. */
+    vault: ModuleVault;
     store: ModuleStore;
     ask: (model: string, system: string, user: string, signal: AbortSignal) => Promise<string>;
     /** The model for triage: a scheduled task's. */
@@ -98,13 +100,20 @@ export class MailProvider extends ModuleProvider {
     private readonly backend: MailBackend;
     private readonly deps: ImapDeps;
     private readonly watchers = new Map<string, { key: string; watcher: InboxWatcher }>();
+    /** One `watch` or `stopWatching` at a time: two at once (the Vault's events, a saved config) could start one account twice. */
+    private watching: Promise<void> = Promise.resolve();
+    /** Stopped (Jarvis stopping, or the module turned off): a Vault event after it starts nothing. */
+    private stopped = false;
     private readonly checked = new Map<string, Checked>();
     readonly triage: Triage;
+    /** The Vault's accounts and the config file's, as Mail uses them. */
+    readonly mailAccounts: MailAccounts;
 
     constructor(backend: MailBackend) {
         super();
         this.backend = backend;
-        this.deps = { accounts: backend.accounts, logger: backend.logger };
+        this.deps = { vault: backend.vault, logger: backend.logger };
+        this.mailAccounts = new MailAccounts({ settings: backend.settings, vault: backend.vault, store: backend.store });
         this.triage = new Triage({
             logger: backend.logger,
             model: backend.model,
@@ -116,10 +125,10 @@ export class MailProvider extends ModuleProvider {
         });
     }
 
-    /** For the model, with the accounts as the config file says now. */
+    /** For the model, with the accounts as they are now. */
     get instructions(): string {
         const accounts = this.accounts();
-        if (accounts.length === 0) return 'mail__* read and send {{user}}’s email, but no account is set up: say it is added in the config file (modules.mail.accounts).';
+        if (accounts.length === 0) return 'mail__* read and send {{user}}’s email, but no account is set up: say it is added on System → Vault (Add account).';
         return (
             `mail__* read and send {{user}}’s email. Their accounts: ${accounts.map(accountLabel).join(', ')}. ` +
             'Leave out `account` to look in all of them; reply from the account the email came to (replyTo does). Read with mail__read before answering about an email. ' +
@@ -128,17 +137,24 @@ export class MailProvider extends ModuleProvider {
         );
     }
 
-    /** The accounts as the config file says now. */
+    /** The accounts now: the Vault's for mail, and the config file's not in it yet. */
     private accounts(): MailAccount[] {
-        return this.backend.settings().accounts.map(resolveAccount);
+        return this.mailAccounts.list();
+    }
+
+    /** Reads the Vault's accounts again (an account added, changed or deleted), then watches as they say. */
+    public async refresh(): Promise<void> {
+        await this.mailAccounts.refresh();
+        await this.watch();
     }
 
     /** One account by id, or all of them. Throws when there is none. */
     private pick(id?: string): MailAccount[] {
         const accounts = this.accounts();
-        if (accounts.length === 0) throw new ToolFailure('No mail account is set up: they are added in the config file (modules.mail.accounts).');
+        if (accounts.length === 0) throw new ToolFailure('No mail account is set up: they are added on System → Vault.');
         if (!id) return accounts;
-        const found = accounts.find((account) => account.id === id.trim().toLowerCase());
+        const wanted = this.mailAccounts.aliasOf(id.trim().toLowerCase());
+        const found = accounts.find((account) => account.id === wanted);
         if (!found) throw new ToolFailure(`There is no mail account "${id}". The accounts: ${accounts.map(accountLabel).join(', ')}.`);
         return [found];
     }
@@ -157,7 +173,7 @@ export class MailProvider extends ModuleProvider {
             this.record(account, null);
             return result;
         } catch (error) {
-            if ((error instanceof MailFailure && error.connection) || isAccountFailure(error)) this.record(account, error as Error);
+            if ((error instanceof MailFailure && error.connection) || isVaultFailure(error)) this.record(account, error as Error);
             else if (error instanceof MailFailure) this.record(account, null);
             throw error;
         }
@@ -167,17 +183,26 @@ export class MailProvider extends ModuleProvider {
         const before = this.checked.get(account.id);
         const message = error?.message ?? null;
         if (before && before.error === message) return;
-        this.checked.set(account.id, { error: message, reconnect: isAccountFailure(error) && error.reason === 'reconnect', at: new Date().toISOString() });
+        this.checked.set(account.id, { error: message, reconnect: isVaultFailure(error) && error.reason === 'reconnect', at: new Date().toISOString() });
         this.backend.changed();
     }
 
     // Watching (docs/mail.md, New mail).
 
-    /** Watches the accounts with `watch` on, as the config file says now: an account added is watched, one removed stops. */
-    public async watch(): Promise<void> {
+    /**
+     * Watches the accounts with `watch` on: an account added is watched, one removed stops. The Vault's wait while it is
+     * locked (`vault.unlocked` calls this again).
+     */
+    public watch(): Promise<void> {
+        return this.serial(() => this.watchNow());
+    }
+
+    private async watchNow(): Promise<void> {
+        if (this.stopped) return;
+        const locked = this.backend.vault.locked();
         const wanted = new Map(
             this.accounts()
-                .filter((account) => account.watch)
+                .filter((account) => account.watch && !(locked && this.mailAccounts.isVault(account)))
                 .map((account) => [account.id, account])
         );
         for (const [id, entry] of this.watchers) {
@@ -190,7 +215,7 @@ export class MailProvider extends ModuleProvider {
             if (this.watchers.has(id)) continue;
             const watcher = new InboxWatcher(account, {
                 logger: this.backend.logger,
-                accounts: this.backend.accounts,
+                vault: this.backend.vault,
                 store: this.backend.store,
                 arrived: (mail: NewMail[]) => this.triage.add(mail),
                 changed: this.backend.changed,
@@ -203,11 +228,20 @@ export class MailProvider extends ModuleProvider {
     }
 
     /** Stops watching. */
-    public async stopWatching(): Promise<void> {
-        this.triage.stop();
-        const watchers = [...this.watchers.values()];
-        this.watchers.clear();
-        await Promise.all(watchers.map((entry) => entry.watcher.stop()));
+    public stopWatching(): Promise<void> {
+        this.stopped = true;
+        return this.serial(async () => {
+            this.triage.stop();
+            const watchers = [...this.watchers.values()];
+            this.watchers.clear();
+            await Promise.all(watchers.map((entry) => entry.watcher.stop()));
+        });
+    }
+
+    private serial(work: () => Promise<void>): Promise<void> {
+        const next = this.watching.then(work, work);
+        this.watching = next.catch(() => undefined);
+        return next;
     }
 
     // The Tools screen.
@@ -215,9 +249,12 @@ export class MailProvider extends ModuleProvider {
     public notices(): ToolNotice[] {
         const notice = (key: string, level: ToolNotice['level'], params: ToolNotice['params'] = {}, since: string | null = null): ToolNotice => ({ key: `module.mail.${key}`, params, level, since });
         const accounts = this.accounts();
-        if (accounts.length === 0) return [notice('noAccounts', 'info')];
+        const ignored = this.mailAccounts.ignored().map((entry) => notice('configIgnored', 'warning', { account: entry.id, address: entry.address, by: entry.by }));
+        if (accounts.length === 0) return [notice('noAccounts', 'info'), ...ignored];
+        const locked = this.backend.vault.locked();
         const notices = accounts.map((account) => {
             const params = { account: account.id, address: account.address };
+            if (locked && this.mailAccounts.isVault(account)) return notice('locked', 'warning', params);
             const watched = this.watchers.get(account.id)?.watcher.state;
             const checked = this.checked.get(account.id);
             const error = watched ? (watched.phase === 'failed' ? watched.error : null) : (checked?.error ?? null);
@@ -228,7 +265,7 @@ export class MailProvider extends ModuleProvider {
             return notice(checked ? 'connected' : 'notChecked', 'info', params);
         });
         if (this.triage.error) notices.push(notice('triageFailed', 'warning', { error: this.triage.error }));
-        return notices;
+        return [...notices, ...ignored];
     }
 
     public actions(): ProviderAction[] {
@@ -460,7 +497,7 @@ export class MailProvider extends ModuleProvider {
         const prepared = await this.prepare(args, signal);
         const { account, outgoing } = prepared;
         const options = mailOptions(outgoing, newMessageId(account.address), new Date());
-        const { rejected } = await sendMail(account, this.backend.accounts, options, signal);
+        const { rejected } = await sendMail(account, this.backend.vault, options, signal);
         this.backend.logger.info({ account: account.id, to: outgoing.to.length + outgoing.cc.length + outgoing.bcc.length, rejected: rejected.length }, 'Email sent.');
         const notes: string[] = [];
         if (rejected.length > 0) notes.push(`The server refused ${rejected.join(', ')}: it didn’t go to ${rejected.length === 1 ? 'that address' : 'those addresses'}.`);

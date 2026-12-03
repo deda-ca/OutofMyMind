@@ -10,29 +10,44 @@ export default defineModule({
     name: 'Mail',
     icon: '📧',
     description:
-        'Your email accounts through IMAP and SMTP, each with a password from .env or a connected account: search, read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into notifications (docs/mail.md).',
+        'Your email accounts through IMAP and SMTP, added on System → Vault (an app password, your server’s password, or Sign in with Google): search, read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into notifications (docs/mail.md).',
     enabledByDefault: false,
     settings: MailSettingsSchema,
-    // A Google account connected on System → Accounts is asked for mail (IMAP and SMTP with XOAUTH2).
-    need: ['mail'],
     async create(host) {
         const { MailProvider } = await import('./src/provider.ts');
+        const { tryMail, mailAccountOf } = await import('./src/try.ts');
         const provider = new MailProvider({
             logger: host.logger,
             settings: host.settings,
-            accounts: host.accounts,
+            vault: host.vault,
             store: host.store,
             ask: host.ask,
             model: () => host.model(),
             notify: host.notify,
             changed: host.changed
         });
-        await provider.watch();
+        await provider.refresh();
+        // The Vault's accounts read again when one is added, changed or deleted; watching waits while it is locked.
+        const again = (what: string) => () =>
+            void provider.refresh().catch((error: unknown) => host.logger.warn({ error, after: what }, `Mail couldn’t take the Vault’s change: ${(error as Error).message}`));
+        host.events.on('vault.changed', again('vault.changed'));
+        host.events.on('vault.unlocked', again('vault.unlocked'));
+        host.events.on('vault.locked', again('vault.locked'));
         return {
             provider,
-            // An account added is watched, one removed stops being.
+            // The config file's accounts: one added is watched, one removed stops being.
             reload: () => provider.watch(),
-            stop: () => provider.stopWatching()
+            stop: () => provider.stopWatching(),
+            accounts: {
+                try: (account, secrets, signal) => tryMail(account, secrets, host.logger, signal),
+                choices: async (account) => (mailAccountOf(account) ? [{ key: 'watch', label: 'module.mail.choiceWatch', kind: 'bool', value: provider.mailAccounts.watchOf(account.id) }] : []),
+                choose: async (account, values) => {
+                    if (typeof values.watch !== 'boolean') return;
+                    await provider.mailAccounts.setWatch(account.id, values.watch);
+                    await provider.watch();
+                    host.changed();
+                }
+            }
         };
     }
 });

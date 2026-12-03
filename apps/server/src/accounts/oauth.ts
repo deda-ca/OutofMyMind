@@ -3,7 +3,7 @@ import http from 'node:http';
 
 import { AppError, StatusCode } from '../utility/index.ts';
 
-// One OAuth sign-in (docs/accounts.md, The flow): PKCE, a state, and a listener of its own on 127.0.0.1 for Google's
+// One OAuth sign-in (docs/accounts.md, The flow; now Sign in with Google in the Vault, docs/vault.md): PKCE, a state, and a listener of its own on 127.0.0.1 for Google's
 // loopback redirect, made for this sign-in and closed after it (or after 10 minutes). The address Google's page went to
 // may also be pasted, from another device: the same code and state, read from it.
 
@@ -18,7 +18,7 @@ export interface OAuthSignInOptions {
     consentUrl(params: { redirectUri: string; state: string; challenge: string }): string;
     /**
      * Swaps the code for the tokens and keeps them: what the sign-in is for. Throws an `AppError` when it fails
-     * (`api.account.exchangeFailed`); the sign-in ends either way, since a code is good once.
+     * (`api.vault.googleExchangeFailed`); the sign-in ends either way, since a code is good once.
      */
     exchange(code: string, verifier: string, redirectUri: string): Promise<void>;
     /** Called once, when it ends (connected, refused, failed, cancelled or expired). */
@@ -87,13 +87,13 @@ export class OAuthSignIn {
 
     /**
      * Finishes with the address Google's page went to, pasted from another device (`http://127.0.0.1:<port>/?state=…&code=…`).
-     * Throws `api.account.badAddress` (no code in it), `.stateMismatch` (another sign-in's), `.refused` (Cancel was
-     * pressed), `.signInExpired` (this one ended), or the exchange's error.
+     * Throws `api.vault.googleBadAddress` (no code in it), `.googleStateMismatch` (another sign-in's), `.googleRefused` (Cancel was
+     * pressed), `.googleSignInExpired` (this one ended), or the exchange's error.
      */
     public async finish(address: string): Promise<void> {
         const answer = readAddress(address);
-        if (!answer || (!answer.code && !answer.error)) throw new AppError(StatusCode.BadRequest, 'api.account.badAddress');
-        if (answer.state !== this.state) throw new AppError(StatusCode.BadRequest, 'api.account.stateMismatch');
+        if (!answer || (!answer.code && !answer.error)) throw new AppError(StatusCode.BadRequest, 'api.vault.googleBadAddress');
+        if (answer.state !== this.state) throw new AppError(StatusCode.BadRequest, 'api.vault.googleStateMismatch');
         await this.complete(answer);
     }
 
@@ -122,22 +122,22 @@ export class OAuthSignIn {
         const url = new URL(request.url ?? '/', this.redirect);
         if (request.method !== 'GET' || url.pathname !== '/') return page(response, 404, 'Not found.');
         const answer = fromParams(url.searchParams);
-        if (answer.state !== this.state) return page(response, 400, 'This isn’t the sign-in Jarvis is waiting for. Start it again on System → Accounts.');
+        if (answer.state !== this.state) return page(response, 400, 'This isn’t the sign-in Jarvis is waiting for. Start it again on System → Vault.');
         try {
             await this.complete(answer);
             page(response, 200, 'Connected. You can close this window.');
         } catch (error) {
             const key = error instanceof AppError ? error.key : '';
-            page(response, 400, key === 'api.account.refused' ? 'Not connected: you pressed Cancel.' : 'Not connected: Jarvis couldn’t finish the sign-in. Try again on System → Accounts.');
+            page(response, 400, key === 'api.vault.googleRefused' ? 'Not connected: you pressed Cancel.' : 'Not connected: Jarvis couldn’t finish the sign-in. Try again on System → Vault.');
         }
     }
 
     /** Takes the answer once: a code is swapped, an error ends it. */
     private async complete(answer: Answer): Promise<void> {
-        if (this.phase !== 'waiting') throw new AppError(StatusCode.Conflict, 'api.account.signInExpired');
+        if (this.phase !== 'waiting') throw new AppError(StatusCode.Conflict, 'api.vault.googleSignInExpired');
         if (answer.error || !answer.code) {
             this.close(answer.error === 'access_denied' ? 'refused' : 'failed');
-            throw new AppError(StatusCode.BadRequest, answer.error === 'access_denied' ? 'api.account.refused' : 'api.account.exchangeFailed');
+            throw new AppError(StatusCode.BadRequest, answer.error === 'access_denied' ? 'api.vault.googleRefused' : 'api.vault.googleExchangeFailed');
         }
         this.phase = 'exchanging';
         try {

@@ -1,16 +1,27 @@
 import crypto from 'node:crypto';
 
-// Secrets kept in db.json, encrypted (docs/accounts.md): AES-256-GCM, with a key derived from the key encryption secret
-// (docs/auth.md) for one purpose, so each use has its own key and the secret itself is never used as one. The connected
-// accounts' refresh tokens are the first; the Vault (docs/vault.md) is next.
+// Secrets kept in db.json, encrypted: AES-256-GCM, with a key derived from the key encryption secret (docs/auth.md) for
+// one purpose, so each use has its own key and the secret itself is never used as one. The Vault (docs/vault.md) wraps
+// its vault key with the one for `vault`, and encrypts its entries' secrets with the vault key itself.
 
-/** Encrypts and decrypts for one purpose (`accounts`). */
+/** Encrypts and decrypts for one purpose (`vault`), or with a key of its own (the vault key). */
 export class SecretBox {
     private readonly key: Buffer;
 
-    /** `secret`: the key encryption secret; `purpose`: the HKDF info, which keeps this key apart from the others. */
-    constructor(secret: string, purpose: string) {
-        this.key = Buffer.from(crypto.hkdfSync('sha256', secret, '', `jarvis-secrets:${purpose}`, 32));
+    /**
+     * `secret`: the key encryption secret, and `purpose`, the HKDF info, which keeps this key apart from the others. Or
+     * `secret` a 32-byte key, used as it is (the vault key).
+     */
+    constructor(secret: string | Buffer, purpose = '') {
+        if (Buffer.isBuffer(secret)) {
+            if (secret.length !== 32) throw new Error('A key is 32 bytes.');
+            this.key = Buffer.from(secret);
+        } else this.key = Buffer.from(crypto.hkdfSync('sha256', secret, '', `jarvis-secrets:${purpose}`, 32));
+    }
+
+    /** Forgets the key (the Vault locked): zeroed, so a copy of the memory has it no longer. */
+    public wipe(): void {
+        this.key.fill(0);
     }
 
     /** `v1.<iv>.<tag>.<data>`, base64url. `context` (an id) is bound to it: decrypting needs the same one. */

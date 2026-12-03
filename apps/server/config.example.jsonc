@@ -529,31 +529,35 @@
             // Turn Weather on or off.
             "enabled": true
         },
-        // Your email accounts through IMAP and SMTP, each with a password from .env or a connected account: search,
-        // read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into
-        // notifications (docs/mail.md).
+        // Your email accounts through IMAP and SMTP, added on System → Vault (an app password, your server’s password,
+        // or Sign in with Google): search, read (it stays unread), mark, draft, and send on your yes every time; new
+        // mail watched and triaged into notifications (docs/mail.md).
         "mail": {
-            // Your email accounts: { id, preset?, imap?, smtp?, address, name?, user?, auth, watch? } each. preset
-            // (gmail, icloud, fastmail, outlook) fills in the servers; otherwise imap and smtp are { host, port,
-            // security? } (security tls, starttls, or none for a server on this machine; by default tls on 993 and 465,
-            // else starttls). auth is { "password": "${NAME}" } from .env (a Gmail app password works), or { "account":
-            // "<id>" }, a connected account (System → Accounts). user is the login when it isn’t the address. watch
-            // (default true): tell you about new mail that needs you. The first account is the one written from when
-            // none is said.
+            // Accounts are added on System → Vault now: these entries are used until their address is in the Vault
+            // (Import from the config file there), then ignored, and can be deleted with their .env lines. Each: { id,
+            // preset?, imap?, smtp?, address, name?, user?, auth, watch? }. preset (gmail, icloud, fastmail, outlook)
+            // fills in the servers; otherwise imap and smtp are { host, port, security? } (security tls, starttls, or
+            // none for a server on this machine; by default tls on 993 and 465, else starttls). auth is { "password":
+            // "${NAME}" } from .env (a Gmail app password works), or { "account": "<id>" }, an account of the Vault.
+            // user is the login when it isn’t the address. watch (default true): tell you about new mail that needs
+            // you. The first account is the one written from when none is said.
             "accounts": [],
             // Your own rules for which new mail needs you, added to the triage prompt.
             "triage": "",
             // Turn Mail on or off.
             "enabled": false
         },
-        // Your calendars over CalDAV (Google through a connected account, iCloud, Fastmail, any server): what’s on,
-        // finding an event, free time, adding, moving and deleting events (deleting asks), and reminders before events
-        // (docs/calendar.md).
+        // Your calendars over CalDAV, from the accounts on System → Vault (Google, iCloud, Fastmail, any server):
+        // what’s on, finding an event, free time, adding, moving and deleting events (deleting asks), and reminders
+        // before events (docs/calendar.md).
         "calendar": {
-            // Your calendar accounts. Each: "id" (a slug: calendars are named <id>/<calendar>), "preset" (google,
-            // icloud, fastmail) or "url" (any CalDAV server), "auth": { "account": "<connected account>" } (System →
-            // Accounts, with Calendar on) or { "password": "${NAME}" } from .env with "user", "calendars" (which to
-            // use, by name or id; empty: all) and "remind" (which give reminders; empty: none, "*": all).
+            // Accounts are added on System → Vault now (their calendars and reminders chosen on the account’s page):
+            // these entries are used until their address is in the Vault (Import from the config file there), then
+            // ignored, and can be deleted with their .env lines. Each: "id" (a slug: calendars are named
+            // <id>/<calendar>), "preset" (google, icloud, fastmail) or "url" (any CalDAV server), "auth": { "account":
+            // "<an account of the Vault signing in with Google>" } or { "password": "${NAME}" } from .env with "user",
+            // "calendars" (which to use, by name or id; empty: all) and "remind" (which give reminders; empty: none,
+            // "*": all).
             "accounts": [],
             // Where new events go unless another calendar is named: <account>/<calendar>. Empty: the first calendar
             // that can be written.
@@ -566,12 +570,20 @@
         }
     },
 
-    // Connected accounts: the OAuth clients Google accounts are connected with, for Mail and Calendar
-    // (docs/accounts.md). Applied on save.
+    // The Vault: your mail and calendar accounts and their passwords, kept encrypted and added on System → Vault
+    // (docs/vault.md). Applied on save.
+    "vault": {
+        // With a passphrase set on System → Vault: lock the Vault by itself after this long without use ("8h", "1d").
+        // Leave it out: it stays unlocked until Jarvis restarts or Lock now.
+        // "lockAfter": "8h"
+    },
+
+    // Sign in with Google for the Vault’s accounts: the OAuth client (docs/accounts.md). Applied on save.
     "accounts": {
-        // Google: your own OAuth client, for connecting Google accounts (Gmail, Google Calendar) on System → Accounts,
-        // which shows how to make one: { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret":
-        // "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in .env. Leave it out for none.
+        // Google: your own OAuth client, for Sign in with Google when adding an account on System → Vault (only needed
+        // when Google refuses app passwords, as for some Google Workspace accounts; docs/accounts.md shows how to make
+        // one): { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in
+        // .env. Leave it out for none.
         // "google": {
         //     "clientId": "${JARVIS_GOOGLE_CLIENT_ID}",
         //     "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}"

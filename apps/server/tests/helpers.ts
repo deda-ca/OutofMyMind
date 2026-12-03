@@ -38,6 +38,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
     server.model.system.start();
     await server.model.auth.start();
     await server.model.agent.start();
+    await server.model.vault.start();
     server.model.tool.start();
     await server.model.tool.ready();
     await server.model.engine.start();
@@ -59,6 +60,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
             await server.model.dictation.stop();
             await new Promise((resolve) => listener.close(resolve));
             server.model.auth.stop();
+            server.model.vault.stop();
             // The test env stops the engines (ai.stopOnExit is on outside development).
             await server.model.engine.stop();
             await server.model.tool.stop();

@@ -3,8 +3,12 @@ import z from 'zod';
 
 import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
-    AccountSchema,
-    type Account,
+    LegacyAccountSchema,
+    VaultAccountSchema,
+    VaultKeySchema,
+    type LegacyAccount,
+    type VaultAccountRecord,
+    type VaultKeyRecord,
     AgentSchema,
     AudioPresetSchema,
     ConversationSchema,
@@ -143,8 +147,10 @@ const DbDataSchema = z.object({
         }),
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
     modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
-    /** The connected accounts (docs/accounts.md), their refresh tokens encrypted. */
-    accounts: z.object({ accounts: z.array(AccountSchema) }).default({ accounts: [] })
+    /** The Vault (docs/vault.md): the vault key, wrapped, and the accounts, their secrets encrypted with it. */
+    vault: z.object({ key: VaultKeySchema.nullable(), accounts: z.array(VaultAccountSchema) }).default({ key: null, accounts: [] }),
+    /** The connected accounts from before the Vault (docs/accounts.md): moved into the Vault on the first start, then gone. */
+    accounts: z.object({ accounts: z.array(LegacyAccountSchema) }).optional()
 });
 
 /**
@@ -182,7 +188,7 @@ function emptyDb(): DbData {
             scribe: { offUntil: null }
         },
         modules: {},
-        accounts: { accounts: [] }
+        vault: { key: null, accounts: [] }
     };
 }
 
@@ -909,53 +915,58 @@ export class JsonDB {
         }
     };
 
-    /** The connected accounts (docs/accounts.md): by id, their refresh tokens as stored (encrypted). */
-    readonly accounts = {
+    /** The Vault (docs/vault.md): its key, wrapped, and its accounts, their secrets as stored (encrypted). */
+    readonly vault = {
+        key: {
+            /** The vault key as kept (wrapped), or null before it is made. */
+            get: async (): Promise<VaultKeyRecord | null> => copy(this.current.vault.key),
+
+            /** Keeps the vault key (made, or wrapped again with another passphrase). */
+            set: async (key: VaultKeyRecord): Promise<void> => {
+                await this.update((data) => void (data.vault.key = copy(key)));
+            }
+        },
         account: {
-            /** Every account, oldest first. */
-            findAll: async (): Promise<Account[]> => copy(this.current.accounts.accounts),
+            /** Every account, deleted ones too, oldest first. */
+            findAll: async (): Promise<VaultAccountRecord[]> => copy(this.current.vault.accounts),
 
-            findOne: async (id: string): Promise<Account | null> => copy(this.current.accounts.accounts.find((account) => account.id === id) ?? null),
+            findOne: async (id: string): Promise<VaultAccountRecord | null> => copy(this.current.vault.accounts.find((account) => account.id === id) ?? null),
 
-            /** Adds the account, or replaces the one with its id (connected again). */
-            upsertOne: async (account: Account): Promise<void> => {
-                await this.update((data) => {
-                    const at = data.accounts.accounts.findIndex((item) => item.id === account.id);
-                    if (at < 0) data.accounts.accounts.push(copy(account));
-                    else data.accounts.accounts[at] = copy(account);
-                });
+            insertOne: async (account: VaultAccountRecord): Promise<void> => {
+                if (this.current.vault.accounts.some((item) => item.id === account.id)) throw new Error(`There is already a Vault account "${account.id}".`);
+                await this.update((data) => void data.vault.accounts.push(copy(account)));
+            },
+
+            /** Replaces the account with its id; `false` when there is none. */
+            replaceOne: async (account: VaultAccountRecord): Promise<boolean> => {
+                const at = this.current.vault.accounts.findIndex((item) => item.id === account.id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.vault.accounts[at] = copy(account)));
+                return true;
             },
 
             /** Sets `usedAt`; `false` when there is no such account. */
             updateUsedAt: async (id: string, usedAt: Date): Promise<boolean> => {
-                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
+                const at = this.current.vault.accounts.findIndex((account) => account.id === id);
                 if (at < 0) return false;
-                await this.update((data) => void (data.accounts.accounts[at]!.usedAt = new Date(usedAt)));
+                await this.update((data) => void (data.vault.accounts[at]!.usedAt = new Date(usedAt)));
                 return true;
-            },
+            }
+        },
+        /** Reset (a forgotten passphrase): every account and its history gone for good, and a new key. Returns how many accounts went. */
+        reset: async (key: VaultKeyRecord): Promise<number> => {
+            const count = this.current.vault.accounts.length;
+            await this.update((data) => void (data.vault = { key: copy(key), accounts: [] }));
+            return count;
+        },
+        /** The connected accounts from before the Vault (`accounts.accounts`), moved into it once. */
+        legacy: {
+            findAll: async (): Promise<LegacyAccount[]> => copy(this.current.accounts?.accounts ?? []),
 
-            /** Sets `error` (null clears it); writes nothing when it is the same. `false` when there is no such account. */
-            updateError: async (id: string, error: Account['error']): Promise<boolean> => {
-                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
-                if (at < 0) return false;
-                if (this.current.accounts.accounts[at]!.error === error) return true;
-                await this.update((data) => void (data.accounts.accounts[at]!.error = error));
-                return true;
-            },
-
-            /** Sets the refresh token (Google sent a new one); `false` when there is no such account. */
-            updateRefreshToken: async (id: string, refreshToken: string): Promise<boolean> => {
-                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
-                if (at < 0) return false;
-                await this.update((data) => void (data.accounts.accounts[at]!.refreshToken = refreshToken));
-                return true;
-            },
-
-            /** `false` when there is no such account. */
-            deleteOne: async (id: string): Promise<boolean> => {
-                if (!this.current.accounts.accounts.some((account) => account.id === id)) return false;
-                await this.update((data) => void (data.accounts.accounts = data.accounts.accounts.filter((account) => account.id !== id)));
-                return true;
+            /** Removes them all (moved): the `accounts` area goes from the file. */
+            deleteAll: async (): Promise<void> => {
+                if (this.current.accounts === undefined) return;
+                await this.update((data) => void delete data.accounts);
             }
         }
     };

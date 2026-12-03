@@ -11,6 +11,7 @@ import { type Logger, createLogger, processErrorHandler, expressErrorHandler, In
 import { Routes } from './router.ts';
 import { type Model, createModels } from './models/index.ts';
 import { JsonDB } from './db/index.ts';
+import { SecretFilter } from './secrets/filter.ts';
 import { ATTACHMENT_MAX_BYTES } from './types/index.ts';
 
 /** How long `destroy()` waits for requests in progress before cutting their connections. */
@@ -40,6 +41,8 @@ export class Server {
     routes: Routes;
     /** The models. */
     model: Model;
+    /** The Vault's secrets, replaced in tool results and the log (docs/vault.md, Never to the model). */
+    filter: SecretFilter;
 
     /** Keeps a second server off the same data folder (see InstanceLock). Taken in `start()`, released in `destroy()`. */
     lock: InstanceLock;
@@ -56,8 +59,10 @@ export class Server {
     constructor(options: { config?: Config } = {}) {
         // Load the configuration.
         this.config = options.config ?? loadConfig(process.env);
-        // Create the logger.
-        this.logger = createLogger({ ...this.config.log });
+        // Create the logger. The Vault's secrets are replaced in every record by the filter, told them while it is unlocked (docs/vault.md).
+        this.filter = new SecretFilter();
+        const filter = this.filter;
+        this.logger = createLogger({ ...this.config.log, filter: (text) => filter.apply(text) });
         this.log = this.logger.child({ module: 'Server' satisfies LogModule });
         // Log errors that escape everything else (unhandled rejections, uncaught exceptions). Replace the listeners of
         // an earlier server so they're never registered twice.
@@ -70,7 +75,7 @@ export class Server {
             transcriptDir: this.config.transcriptDir
         });
         // Create the models; they start with the server.
-        this.model = createModels(this.config, this.logger, this.db, version);
+        this.model = createModels(this.config, this.logger, this.db, version, this.filter);
         // Create the routes.
         this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model });
 
@@ -144,6 +149,9 @@ export class Server {
         this.model.config.start();
         // Seeds the built-in agent (Jarvis) and the shared instructions in a new database.
         await this.model.agent.start();
+        // The Vault: its key made or read, opened when there is no passphrase, the connected accounts moved in. Before the
+        // modules, which read their accounts from it.
+        await this.model.vault.start();
         // Finds the plugins and starts them, without waiting for them.
         this.model.tool.start();
         this.model.conversation.start();
@@ -165,7 +173,6 @@ export class Server {
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
         await this.model.schedule.start();
         this.model.todo.start();
-        this.model.account.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -209,7 +216,7 @@ export class Server {
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();
-        this.model.account.stop();
+        this.model.vault.stop();
         this.model.todo.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.

@@ -3,13 +3,13 @@ import path from 'node:path';
 import z from 'zod';
 
 import {
-    ACCOUNT_SCOPES,
-    type AccountScope,
-    type ModuleAccounts,
+    type HostEventName,
+    type ModuleAccountHooks,
     type ModuleDefinition,
     type ModuleHost,
     type ModuleInstance,
     type ModuleSocket,
+    type ModuleVault,
     type SignInWindow,
     type ToolProvider
 } from '@jarvis/module';
@@ -61,8 +61,10 @@ export interface ModulesContext {
     changed: () => void;
     /** Tells the open screens something from a module. */
     publish: (module: string, name: string, data: Record<string, unknown>) => void;
-    /** The connected accounts, lent to a module (docs/accounts.md): which module asks is kept, for the Accounts screen. */
-    accounts: (module: ModuleDefinition) => ModuleAccounts;
+    /** The Vault, lent to the modules (docs/vault.md): their accounts, and their secrets only for their own servers. */
+    vault: ModuleVault;
+    /** Listens to one of the host's events (the Vault's); returns what stops it. */
+    events: (name: HostEventName, listener: () => void) => () => void;
     /** The `modules` section as the config file said at start. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -72,6 +74,8 @@ export interface ModulesContext {
 interface Running {
     definition: ModuleDefinition;
     instance: ModuleInstance;
+    /** Its subscriptions to the host's events, ended when it stops. */
+    unsubscribe: (() => void)[];
 }
 
 /** The modules that are on, running, and their settings as the config file says now. */
@@ -109,10 +113,16 @@ export class Modules {
         return this.running.map((item) => item.definition.id);
     }
 
-    /** The account scopes the running modules ask for (`need`), in order: what Connect asks Google for (docs/accounts.md). */
-    public accountScopes(): AccountScope[] {
-        const needed = new Set(this.running.flatMap((item) => item.definition.need ?? []));
-        return ACCOUNT_SCOPES.filter((scope) => needed.has(scope));
+    /** The running modules' hooks for the Vault's accounts (trying one, their choices for it): Mail's, Calendar's. */
+    public accountHooks(): { module: { id: string; name: string; icon: string }; hooks: ModuleAccountHooks }[] {
+        return this.running.flatMap((item) =>
+            item.instance.accounts ? [{ module: { id: item.definition.id, name: item.definition.name, icon: item.definition.icon }, hooks: item.instance.accounts }] : []
+        );
+    }
+
+    /** A module's section as the config file says now (its settings with `enabled`), or undefined: the config file's accounts, for the Vault's Import. */
+    public section(id: string): unknown {
+        return this.settings[id];
     }
 
     /** What opens a sign-in page for the owner: the first running module offering it (the Browser), or null. */
@@ -171,6 +181,7 @@ export class Modules {
     private async startOne(definition: ModuleDefinition): Promise<Running | null> {
         const logger = this.ctx.logger(definition);
         const dataDir = path.join(this.ctx.dataDir, definition.id);
+        const unsubscribe: (() => void)[] = [];
         const host: ModuleHost<unknown> = {
             logger,
             // Read on every use, so a saved config file reaches a running module.
@@ -182,21 +193,30 @@ export class Modules {
             notify: this.ctx.notify,
             changed: this.ctx.changed,
             publish: (name, data = {}) => this.ctx.publish(definition.id, name, data),
-            accounts: this.ctx.accounts(definition)
+            vault: this.ctx.vault,
+            events: {
+                on: (name, listener) => {
+                    const stop = this.ctx.events(name, listener);
+                    unsubscribe.push(stop);
+                    return stop;
+                }
+            }
         };
         try {
             await fs.mkdir(dataDir, { recursive: true });
             const instance = await definition.create(host as ModuleHost<never>);
             if (instance.provider.id !== definition.id) throw new Error(`its provider's id is "${instance.provider.id}", not "${definition.id}"`);
             logger.info(`${definition.name} started.`);
-            return { definition, instance };
+            return { definition, instance, unsubscribe };
         } catch (error) {
+            for (const stop of unsubscribe) stop();
             logger.error({ error }, `${definition.name} couldn’t start: ${(error as Error).message}`);
             return null;
         }
     }
 
     private async stopOne(item: Running): Promise<void> {
+        for (const stop of item.unsubscribe) stop();
         try {
             await item.instance.stop?.();
         } catch (error) {

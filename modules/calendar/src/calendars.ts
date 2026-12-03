@@ -1,11 +1,12 @@
-import { ToolFailure, type ModuleAccounts, type ModuleLogger, type ToolNotice } from '@jarvis/module';
+import { ToolFailure, type ModuleLogger, type ModuleVault, type ToolNotice } from '@jarvis/module';
 
 import { CalDav, type CalendarBackend, type FoundCalendar } from './caldav.ts';
 import { occurrences, uidOf } from './events.ts';
 import { PRESETS, type CalendarAccount, type CalendarEvent, type CalendarInfo, type CalendarObject, type CalendarSettings } from './types.ts';
 
-// The accounts of `modules.calendar.accounts` and their calendars (docs/calendar.md): each account's server, the
-// calendars found on it (all, or those listed), named `<account>/<calendar>`, and events read from several together.
+// The accounts (the Vault's for calendars, and those still in `modules.calendar.accounts`) and their calendars
+// (docs/calendar.md): each account's server, the calendars found on it (all, or those chosen), named
+// `<account>/<calendar>`, and events read from several together.
 // Nothing is kept on disk: each question asks the servers for the time it covers.
 
 /** How long the calendars found on an account are used before they are looked up again. */
@@ -16,13 +17,15 @@ const RETRY_AFTER_MS = 60_000;
 const KNOWN_MAX = 2000;
 const DAY = 86_400_000;
 
-/** One account, as the settings say now, and what was found on it. */
+/** One account, as it is now, and what was found on it. */
 interface AccountState {
-    /** The settings entry, as JSON: a different one is a different account. */
+    /** The account, as JSON: a different one is a different account. */
     key: string;
     entry: CalendarAccount;
     backend: CalendarBackend;
     calendars: CalendarInfo[] | null;
+    /** Every calendar found on it, chosen or not (the Vault's account page offers them). */
+    all: FoundCalendar[] | null;
     /** Entries of `calendars` not found on it. */
     missing: string[];
     error: string | null;
@@ -30,9 +33,20 @@ interface AccountState {
     finding: Promise<void> | null;
 }
 
+/** The accounts, as `CalendarAccounts` gives them. */
+export interface AccountSource {
+    list(): CalendarAccount[];
+    /** The Vault's account an id names: its own, or that of a config entry it took over. */
+    aliasOf(id: string): string;
+    /** The config file's entries ignored now. */
+    ignored(): { id: string; by: string }[];
+}
+
 export interface CalendarsOptions {
     settings: () => CalendarSettings;
-    accounts: ModuleAccounts;
+    accounts: AccountSource;
+    /** The Vault: its secrets, and whether it is locked (its accounts wait then). */
+    vault: ModuleVault;
     logger: ModuleLogger;
     /** An account's server (tests: a fake one). */
     backend?: (account: CalendarAccount, url: string) => CalendarBackend;
@@ -66,9 +80,9 @@ export class Calendars {
         this.now = options.now ?? (() => new Date());
     }
 
-    /** The accounts as the settings say now: a changed entry starts afresh, a removed one goes. */
+    /** The accounts as they are now: a changed one starts afresh, a removed one goes. */
     private reconcile(): AccountState[] {
-        const entries = this.options.settings().accounts;
+        const entries = this.options.accounts.list();
         const ids = new Set(entries.map((entry) => entry.id));
         for (const id of this.states.keys()) if (!ids.has(id)) this.states.delete(id);
         return entries.map((entry) => {
@@ -76,8 +90,8 @@ export class Calendars {
             const state = this.states.get(entry.id);
             if (state && state.key === key) return state;
             const url = entry.url ?? PRESETS[entry.preset!];
-            const backend = this.options.backend?.(entry, url) ?? new CalDav({ id: entry.id, url, user: entry.user, auth: entry.auth, accounts: this.options.accounts, logger: this.options.logger });
-            const fresh: AccountState = { key, entry, backend, calendars: null, missing: [], error: null, checkedAt: 0, finding: null };
+            const backend = this.options.backend?.(entry, url) ?? new CalDav({ id: entry.id, url, user: entry.user, auth: entry.auth, vault: this.options.vault, logger: this.options.logger });
+            const fresh: AccountState = { key, entry, backend, calendars: null, all: null, missing: [], error: null, checkedAt: 0, finding: null };
             this.states.set(entry.id, fresh);
             return fresh;
         });
@@ -88,9 +102,26 @@ export class Calendars {
         await Promise.all(this.reconcile().map((state) => this.find(state, signal, true)));
     }
 
-    /** The account ids in the settings. */
+    /** The accounts' ids. */
     public accountIds(): string[] {
-        return this.options.settings().accounts.map((entry) => entry.id);
+        return this.options.accounts.list().map((entry) => entry.id);
+    }
+
+    /** A name (`google/Family`) or an event id with its account part as the Vault's account says it (a config entry it took over: its id). */
+    private unalias(name: string): string {
+        const at = name.indexOf('/');
+        if (at <= 0) return name;
+        const account = name.slice(0, at);
+        const alias = this.options.accounts.aliasOf(account.toLowerCase());
+        return alias === account.toLowerCase() ? name : `${alias}${name.slice(at)}`;
+    }
+
+    /** Every calendar found on an account, chosen or not, by name (looked up when not yet); null when it couldn't be. */
+    public async available(id: string, signal: AbortSignal): Promise<string[] | null> {
+        const state = this.reconcile().find((item) => item.entry.id === id);
+        if (!state) return null;
+        await this.find(state, signal, false);
+        return state.all?.map((calendar) => calendar.displayName) ?? null;
     }
 
     /** The calendars found so far (the instructions, the notices), without asking any server. */
@@ -114,7 +145,7 @@ export class Calendars {
     /** A calendar by its name (`google/Family`), or by its name alone when only one account has it. */
     public async resolve(name: string, signal: AbortSignal): Promise<CalendarInfo> {
         const { calendars, failures } = await this.all(signal);
-        const wanted = name.trim().toLowerCase();
+        const wanted = this.unalias(name.trim()).toLowerCase();
         const exact = calendars.find((calendar) => calendar.name.toLowerCase() === wanted);
         if (exact) return exact;
         const byPart = calendars.filter(
@@ -124,7 +155,7 @@ export class Calendars {
         if (byPart.length > 1) throw new ToolFailure(`"${name}" is in more than one account: say which (${byPart.map((calendar) => calendar.name).join(', ')}).`);
         const account = wanted.split('/')[0]!;
         if (wanted.includes('/') && !this.accountIds().includes(account))
-            throw new ToolFailure(`No calendar account "${account}": the accounts are ${this.accountIds().join(', ') || 'none (modules.calendar.accounts)'}.`);
+            throw new ToolFailure(`No calendar account "${account}": the accounts are ${this.accountIds().join(', ') || 'none (they are added on System → Vault)'}.`);
         throw new ToolFailure(`No calendar "${name}". The calendars are ${calendars.map((calendar) => calendar.name).join(', ') || 'none found'}${failures.length ? `; ${failures.join(' ')}` : ''}.`);
     }
 
@@ -136,9 +167,7 @@ export class Calendars {
         const first = calendars.find((calendar) => !calendar.readOnly);
         if (first) return first;
         if (failures.length) throw new ToolFailure(failures.join(' '));
-        throw new ToolFailure(
-            this.accountIds().length ? 'No calendar that can be written was found on the accounts.' : 'No calendar account is set up (modules.calendar.accounts in the config file).'
-        );
+        throw new ToolFailure(this.accountIds().length ? 'No calendar that can be written was found on the accounts.' : 'No calendar account is set up: they are added on System → Vault.');
     }
 
     /** The server a calendar is on. */
@@ -149,7 +178,8 @@ export class Calendars {
     }
 
     /** An id the tools gave (`google/Family/<uid>`, `…@<when>` for one occurrence) taken apart. */
-    public async parseId(id: string, signal: AbortSignal): Promise<EventId> {
+    public async parseId(given: string, signal: AbortSignal): Promise<EventId> {
+        const id = this.unalias(given.trim());
         const account = id.split('/')[0] ?? '';
         if (!this.accountIds().includes(account))
             throw new ToolFailure(`"${id}" isn't an event id from calendar__agenda or calendar__find (they start with the account: ${this.accountIds().join(', ')}).`);
@@ -239,11 +269,14 @@ export class Calendars {
     public notices(): ToolNotice[] {
         const notice = (key: string, level: ToolNotice['level'], params: ToolNotice['params'] = {}): ToolNotice => ({ key: `module.calendar.${key}`, params, level, since: null });
         const states = this.reconcile();
-        if (!states.length) return [notice('noAccounts', 'info')];
+        const ignored = this.options.accounts.ignored().map((entry) => notice('configIgnored', 'warning', { account: entry.id, by: entry.by }));
+        if (!states.length) return [notice('noAccounts', 'info'), ...ignored];
         const out: ToolNotice[] = [];
+        const locked = this.options.vault.locked();
         for (const state of states) {
             const account = state.entry.id;
-            if (state.error) out.push(notice('accountFailed', 'warning', { account, error: state.error }));
+            if (locked && 'vault' in state.entry.auth) out.push(notice('locked', 'warning', { account }));
+            else if (state.error) out.push(notice('accountFailed', 'warning', { account, error: state.error }));
             else if (!state.calendars) out.push(notice('accountFinding', 'info', { account }));
             else
                 out.push(
@@ -256,9 +289,9 @@ export class Calendars {
         }
         const name = this.options.settings().default;
         const found = this.found();
-        if (name && states.every((state) => state.calendars) && !found.some((calendar) => calendar.name.toLowerCase() === name.toLowerCase()))
-            out.push(notice('defaultMissing', 'warning', { calendar: name }));
-        return out;
+        const wanted = this.unalias(name).toLowerCase();
+        if (name && states.every((state) => state.calendars) && !found.some((calendar) => calendar.name.toLowerCase() === wanted)) out.push(notice('defaultMissing', 'warning', { calendar: name }));
+        return [...out, ...ignored];
     }
 
     /** Looks up an account's calendars, unless they were found lately (or failed a moment ago). One lookup at a time. */
@@ -270,6 +303,7 @@ export class Calendars {
                 const found = await state.backend.calendars(signal);
                 const { calendars, missing } = choose(state.entry, found);
                 if (this.states.get(state.entry.id) !== state) return;
+                state.all = found;
                 state.calendars = calendars;
                 state.missing = missing;
                 state.error = null;
@@ -288,7 +322,7 @@ export class Calendars {
     }
 }
 
-/** The calendars of an account in use (all, or those listed), named, with which remind; and those listed but not found. */
+/** The calendars of an account in use (all, or those chosen), named, with which remind; and those chosen but not found. */
 export function choose(entry: CalendarAccount, found: FoundCalendar[]): { calendars: CalendarInfo[]; missing: string[] } {
     const matches = (calendar: FoundCalendar, wanted: string) => {
         const w = wanted.toLowerCase();

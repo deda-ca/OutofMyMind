@@ -149,6 +149,8 @@ export interface LoggerOptions {
     bufferSize?: number;
     /** Field names written as `"***"` at any depth, everywhere (console, file, buffer, streams). */
     redact?: string[];
+    /** Applied to every record as written, everywhere: the Vault's passwords replaced by their names (docs/vault.md, Never to the model). */
+    filter?: (text: string) => string;
 }
 
 /** Parse a human-readable size string like `'10m'`, `'500k'`, or `'1g'` into bytes. */
@@ -403,6 +405,7 @@ class SimpleLogger implements Logger {
     private readonly subscribers = new Set<LogStream>();
     private live = new Map<string, number>();
     private redact?: ReadonlySet<string>;
+    private filter: (text: string) => string = (text) => text;
     /** This logger's module (from its bindings), or `-`: which streams' levels apply to its records. */
     private readonly moduleKey: string;
     private readonly createdAt = new Date();
@@ -417,6 +420,7 @@ class SimpleLogger implements Logger {
         this.bufferSize = Math.max(0, Math.floor(options.bufferSize ?? 5000)) || 0;
         this.moduleKey = moduleKeyOf(this.base);
         if (options.redact && options.redact.length > 0) this.redact = new Set(options.redact);
+        if (options.filter) this.filter = options.filter;
 
         if (options.file) {
             this.filePath = options.file;
@@ -636,10 +640,10 @@ class SimpleLogger implements Logger {
         // Ensure the message is always present in the record.
         record.msg = message;
 
-        const jsonLine = safeStringify(record, redact) + '\n';
-        // The buffer's and the streams' copy: a record too long is cut (see truncateRecord).
-        const line = jsonLine.length - 1 > MAX_BUFFERED_LINE ? truncateRecord(record, redact) : jsonLine.slice(0, -1);
         const root = this.root;
+        const jsonLine = root.filter(safeStringify(record, redact)) + '\n';
+        // The buffer's and the streams' copy: a record too long is cut (see truncateRecord).
+        const line = jsonLine.length - 1 > MAX_BUFFERED_LINE ? root.filter(truncateRecord(record, redact)) : jsonLine.slice(0, -1);
 
         if (!written) {
             root.publish(line, null, this.moduleKey, LOG_LEVELS[level]);
@@ -653,7 +657,7 @@ class SimpleLogger implements Logger {
         }
         root.publish(line, seq, this.moduleKey, LOG_LEVELS[level]);
 
-        const output = this.formatConsole(level, now, message, record);
+        const output = root.filter(this.formatConsole(level, now, message, record));
         if (this.consoleEnabled) {
             // Errors and above go to stderr, everything else to stdout.
             const target = LOG_LEVELS[level] >= LOG_LEVELS.error ? process.stderr : process.stdout;

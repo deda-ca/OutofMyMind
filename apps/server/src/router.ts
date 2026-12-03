@@ -76,10 +76,20 @@ import {
     RecordUpdateSchema,
     TranscriptListQuerySchema,
     TranscriptUpdateSchema,
-    AccountConnectSchema,
-    AccountFinishSchema,
-    AccountIdSchema,
-    SignInIdSchema
+    SignInIdSchema,
+    VaultAccountInputSchema,
+    VaultChoicesSchema,
+    VaultDiscoverSchema,
+    VaultGoogleFinishSchema,
+    VaultGoogleStartSchema,
+    VaultIdParamSchema,
+    VaultImportSchema,
+    VaultPassphraseRemoveSchema,
+    VaultPassphraseSchema,
+    VaultResetSchema,
+    VaultRestoreSchema,
+    VaultTrySchema,
+    VaultUnlockSchema
 } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
@@ -172,12 +182,26 @@ export class Routes {
         authed.get('/system/config', this.config.get);
         authed.post('/system/config/validate', this.config.validate);
         authed.put('/system/config', this.config.save);
-        // Connected accounts (docs/accounts.md): the Google accounts Mail and Calendar sign in with, and connecting one.
-        authed.get('/system/account', this.account.list);
-        authed.post('/system/account/connect', this.account.connect);
-        authed.post('/system/account/connect/:signIn', this.account.finish);
-        authed.delete('/system/account/connect/:signIn', this.account.cancel);
-        authed.delete('/system/account/:id', this.account.disconnect);
+        // The Vault (docs/vault.md): the accounts Mail and Calendar use, their secrets, the lock and Sign in with Google.
+        // No answer holds a secret.
+        authed.get('/system/vault', this.vault.view);
+        authed.post('/system/vault/unlock', this.vault.unlock);
+        authed.post('/system/vault/lock', this.vault.lock);
+        authed.put('/system/vault/passphrase', this.vault.setPassphrase);
+        authed.delete('/system/vault/passphrase', this.vault.removePassphrase);
+        authed.post('/system/vault/reset', this.vault.reset);
+        authed.post('/system/vault/discover', this.vault.discover);
+        authed.post('/system/vault/account/try', this.vault.try);
+        authed.post('/system/vault/account/import', this.vault.import);
+        authed.post('/system/vault/account/google', this.vault.startGoogle);
+        authed.post('/system/vault/account/google/:signIn', this.vault.finishGoogle);
+        authed.delete('/system/vault/account/google/:signIn', this.vault.cancelGoogle);
+        authed.post('/system/vault/account', this.vault.add);
+        authed.put('/system/vault/account/:id', this.vault.change);
+        authed.put('/system/vault/account/:id/choices', this.vault.choose);
+        authed.get('/system/vault/:id', this.vault.page);
+        authed.delete('/system/vault/:id', this.vault.delete);
+        authed.post('/system/vault/:id/restore', this.vault.restore);
         // Conversations (docs/conversations.md).
         authed.get('/assistant/conversation', this.conversation.list);
         authed.post('/assistant/conversation', this.conversation.create);
@@ -1238,34 +1262,107 @@ export class Routes {
         }
     };
 
-    /** The connected accounts' handlers (docs/accounts.md). No token is ever in an answer. */
-    private readonly account = {
-        /** GET /system/account: the accounts, whether Google is set up, what Connect asks for, and the sign-in waiting. */
-        list: async (_request: Request, response: Response): Promise<void> => {
-            response.json(await this.model.account.list());
+    /** The Vault's handlers (docs/vault.md). The bodies may hold a password or a passphrase: never logged; no answer holds a secret. */
+    private readonly vault = {
+        /** GET /system/vault: the lock, the accounts (no secret), what the config file has to import, the Google sign-in waiting. */
+        view: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.view());
         },
 
-        /** POST /system/account/connect: starts a sign-in; `{ signIn, url, opened }` (`opened`: in Jarvis's browser). */
-        connect: async (request: Request, response: Response): Promise<void> => {
-            response.json(await this.model.account.connect(AccountConnectSchema.parse(request.body)));
-        },
-
-        /** POST /system/account/connect/:signIn: finishes it with the address pasted from another device. */
-        finish: async (request: Request, response: Response): Promise<void> => {
-            await this.model.account.finish(SignInIdSchema.parse(request.params.signIn), AccountFinishSchema.parse(request.body).address);
+        /** POST /system/vault/unlock: `{ passphrase }`. `403 api.vault.wrongPassphrase`, `429 .tooManyTries`. */
+        unlock: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.unlock(VaultUnlockSchema.parse(request.body).passphrase);
             response.json({ success: true });
         },
 
-        /** DELETE /system/account/connect/:signIn: cancels it. */
-        cancel: (request: Request, response: Response): void => {
-            this.model.account.cancel(SignInIdSchema.parse(request.params.signIn));
+        /** POST /system/vault/lock: lock now. `409 api.vault.noPassphrase` without one. */
+        lock: (_request: Request, response: Response): void => {
+            this.model.vault.lock();
             response.json({ success: true });
         },
 
-        /** DELETE /system/account/:id: revokes at Google and deletes; `revoked` false when Google couldn't be reached. */
-        disconnect: async (request: Request, response: Response): Promise<void> => {
-            const { revoked } = await this.model.account.disconnect(AccountIdSchema.parse(request.params.id));
-            response.json({ success: true, revoked });
+        /** PUT /system/vault/passphrase: `{ current?, passphrase }`, set or changed. */
+        setPassphrase: async (request: Request, response: Response): Promise<void> => {
+            const { current, passphrase } = VaultPassphraseSchema.parse(request.body);
+            await this.model.vault.setPassphrase(passphrase, current);
+            response.json({ success: true });
+        },
+
+        /** DELETE /system/vault/passphrase: `{ current }`: the Vault opens by itself again. */
+        removePassphrase: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.removePassphrase(VaultPassphraseRemoveSchema.parse(request.body).current);
+            response.json({ success: true });
+        },
+
+        /** POST /system/vault/reset: `{ confirm: 'reset' }`: every account deleted for good. */
+        reset: async (request: Request, response: Response): Promise<void> => {
+            VaultResetSchema.parse(request.body);
+            response.json({ success: true, deleted: await this.model.vault.reset() });
+        },
+
+        /** POST /system/vault/discover: `{ email, ispdb? }`: the servers found for it. */
+        discover: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.discover(VaultDiscoverSchema.parse(request.body)));
+        },
+
+        /** POST /system/vault/account/try: an account as typed, signed in to; nothing saved. */
+        try: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.try(VaultTrySchema.parse(request.body)));
+        },
+
+        /** POST /system/vault/account/import: the config file's accounts, brought in. */
+        import: async (request: Request, response: Response): Promise<void> => {
+            response.json({ imported: await this.model.vault.import(VaultImportSchema.parse(request.body ?? {})) });
+        },
+
+        /** POST /system/vault/account/google: starts Sign in with Google; `{ signIn, url, opened }`. */
+        startGoogle: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.startGoogle(VaultGoogleStartSchema.parse(request.body)));
+        },
+
+        /** POST /system/vault/account/google/:signIn: finishes it with the address pasted from another device. */
+        finishGoogle: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.finishGoogle(SignInIdSchema.parse(request.params.signIn), VaultGoogleFinishSchema.parse(request.body).address);
+            response.json({ success: true });
+        },
+
+        /** DELETE /system/vault/account/google/:signIn: cancels it. */
+        cancelGoogle: (request: Request, response: Response): void => {
+            this.model.vault.cancelGoogle(SignInIdSchema.parse(request.params.signIn));
+            response.json({ success: true });
+        },
+
+        /** POST /system/vault/account: adds one, tried first unless `force`; `{ id: null, tried }` when the try failed. */
+        add: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.add(VaultAccountInputSchema.parse(request.body)));
+        },
+
+        /** PUT /system/vault/account/:id: changes one, tried first unless `force`. */
+        change: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.change(VaultIdParamSchema.parse(request.params.id), VaultAccountInputSchema.parse(request.body)));
+        },
+
+        /** PUT /system/vault/account/:id/choices: `{ module, values }`, a module's choices for it. */
+        choose: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.choose(VaultIdParamSchema.parse(request.params.id), VaultChoicesSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** GET /system/vault/:id: an account for its page, with the modules' choices; never its secret. */
+        page: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.vault.page(VaultIdParamSchema.parse(request.params.id)));
+        },
+
+        /** DELETE /system/vault/:id: marks it deleted. */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.delete(VaultIdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /** POST /system/vault/:id/restore: back from deleted, or `{ version }` for an earlier one. */
+        restore: async (request: Request, response: Response): Promise<void> => {
+            await this.model.vault.restore(VaultIdParamSchema.parse(request.params.id), VaultRestoreSchema.parse(request.body ?? {}).version);
+            response.json({ success: true });
         }
     };
 

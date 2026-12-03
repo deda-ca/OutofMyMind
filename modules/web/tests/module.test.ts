@@ -24,7 +24,8 @@ describe('the Web module', () => {
             notify: async () => undefined,
             changed: () => undefined,
             publish: () => undefined,
-            accounts: { get: async () => null, token: async () => '' }
+            vault: { accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' },
+            events: { on: () => () => undefined }
         });
         expect(instance.provider.id).toBe('web');
         expect(instance.provider.source).toBe('module');

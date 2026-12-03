@@ -1,0 +1,133 @@
+import { ToolFailure } from './tool.ts';
+
+// What a module sees of the Vault (docs/vault.md, What the Browser and the modules get): the accounts it may use, without
+// their secrets, and a secret only for one of the account's own servers. The host holds the secrets and checks the server
+// each time, so a module can't send a password anywhere else. A module keeps no secret of its own.
+
+/** What an account may be used for: Mail (IMAP and SMTP), Calendar (CalDAV). Also the scopes of a Google sign-in. */
+export type VaultUse = 'mail' | 'calendar';
+
+/** Every use there is, in order. */
+export const VAULT_USES: readonly VaultUse[] = ['mail', 'calendar'];
+
+/** How a connection is made safe: TLS from the start, STARTTLS after connecting, or none (a server on this machine only). */
+export type ServerSecurity = 'tls' | 'starttls' | 'none';
+
+/** A mail server: IMAP or SMTP. */
+export interface MailServer {
+    host: string;
+    port: number;
+    security: ServerSecurity;
+}
+
+/** An account's servers, each optional: an account may be mail only, or calendar only. */
+export interface VaultServers {
+    imap: MailServer | null;
+    smtp: MailServer | null;
+    /** The CalDAV address (a principal, a calendar home, or a server's root). */
+    caldav: string | null;
+}
+
+/** Who the account is with, as found: only for what the screen says and which sign-ins it offers. */
+export type VaultProvider = 'gmail' | 'icloud' | 'fastmail' | 'outlook' | 'other';
+
+/** An account, as a module sees it: never its secret. */
+export interface VaultAccount {
+    /** A slug: what the module's tools and the model call it (`gmail`). */
+    id: string;
+    name: string;
+    email: string;
+    /** The name mail is sent with. */
+    fromName: string | null;
+    /** The sign-in name, when it isn't the address. */
+    user: string | null;
+    provider: VaultProvider;
+    servers: VaultServers;
+    uses: VaultUse[];
+    /** How it signs in: a password (an app password, or the server's), or Sign in with Google (a token). */
+    signIn: 'password' | 'google';
+    /** Google refused its sign-in: it needs signing in again on System → Vault. */
+    needsReconnect: boolean;
+}
+
+/** Why the Vault can't give a secret. */
+export type VaultFailureReason = 'locked' | 'notFound' | 'badHost' | 'scope' | 'reconnect' | 'notSetUp' | 'unreachable';
+
+/**
+ * The Vault can't give a secret, in words the model can pass on ("The Vault is locked: ask … to unlock it"). A
+ * `ToolFailure`, so a tool that lets it through fails with them.
+ */
+export class VaultFailure extends ToolFailure {
+    readonly reason: VaultFailureReason;
+
+    constructor(reason: VaultFailureReason, message: string) {
+        super(message);
+        this.name = 'VaultFailure';
+        this.reason = reason;
+    }
+}
+
+/** How an account's sign-in is had: a password for one of its servers, or an access token. */
+export interface VaultSecrets {
+    /** The account's password, only for one of its servers' hosts. Throws a `VaultFailure`. */
+    password(account: string, host: string): Promise<string>;
+    /**
+     * An access token, for an account that signs in with Google (about an hour long; ask each time). `fresh`: fetched
+     * again now, once, after a `401`. Throws a `VaultFailure`.
+     */
+    token(account: string, scope: VaultUse, options?: { fresh?: boolean }): Promise<string>;
+}
+
+/** `host.vault`: the accounts a module may use, and their secrets for their own servers. */
+export interface ModuleVault extends VaultSecrets {
+    /** The accounts a module may use for `use`, deleted ones left out. Known while the Vault is locked too (not secret). */
+    accounts(use: VaultUse): Promise<VaultAccount[]>;
+    /** Whether the Vault is locked now: secrets fail until it is unlocked (a `vault.unlocked` event). */
+    locked(): boolean;
+}
+
+/** A page a module opened for the owner (the Browser's Sign in window): closed once the sign-in is done. */
+export interface SignInWindow {
+    close(): Promise<void>;
+}
+
+/** One check of an account being tried (docs/vault.md, Adding an account): a server signed in to, and what it found. */
+export interface AccountCheck {
+    /** Which server: `imap`, `smtp`, `caldav`. */
+    server: string;
+    ok: boolean;
+    /** Its text, in the module's i18n (`module.mail.tryInbox`), with `params`. */
+    key: string;
+    params: Record<string, string | number>;
+}
+
+/** A choice a module keeps for one account (docs/vault.md, Two kinds of entry): Mail's watch, Calendar's calendars. */
+export type AccountChoice =
+    | { key: string; label: string; kind: 'bool'; value: boolean }
+    /** Some of `options` (none: as `noneMeans` says). */
+    | { key: string; label: string; kind: 'set'; value: string[]; options: string[]; noneMeans: string };
+
+/** What a module offers for the Vault's accounts: trying one before it is saved, and its choices on the account's page. */
+export interface ModuleAccountHooks {
+    /** Signs in to the account's servers for this module with `secrets` (the account as typed, not yet saved), changing nothing. */
+    try?(account: VaultAccount, secrets: VaultSecrets, signal: AbortSignal): Promise<AccountCheck[]>;
+    /** Its choices for an account, with their labels (i18n keys). */
+    choices?(account: VaultAccount): Promise<AccountChoice[]>;
+    /** Sets them: by key, as `choices` gives them. Unknown keys are ignored. */
+    choose?(account: VaultAccount, values: Record<string, boolean | string[]>): Promise<void>;
+}
+
+/**
+ * The Vault's account that takes the place of an account written in the config file (docs/vault.md, The accounts in
+ * `config.jsonc` today): the one with its address (or its sign-in name, when that is an address), or the one its
+ * `{ "account": "<id>" }` names. Null: the config entry is still used. Jarvis never rewrites the config file; the entry is
+ * only ignored, and a notice says to delete it.
+ */
+export function supersededBy(entry: { addresses: readonly (string | null | undefined)[]; account?: string | null }, accounts: readonly VaultAccount[]): VaultAccount | null {
+    if (entry.account) {
+        const named = accounts.find((account) => account.id === entry.account);
+        if (named) return named;
+    }
+    const addresses = entry.addresses.filter((address): address is string => Boolean(address && address.includes('@'))).map((address) => address.trim().toLowerCase());
+    return accounts.find((account) => addresses.includes(account.email.toLowerCase())) ?? null;
+}

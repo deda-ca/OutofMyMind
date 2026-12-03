@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import type Mail from 'nodemailer/lib/mailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 
-import type { ModuleAccounts } from '@jarvis/module';
+import type { VaultSecrets } from '@jarvis/module';
 
 import { MailFailure, credentials, signInRefused, unreachable, usesToken } from './auth.ts';
 import { TIMEOUT_MS } from './imap.ts';
@@ -28,12 +28,12 @@ function transportFor(account: MailAccount, auth: Awaited<ReturnType<typeof cred
 }
 
 /**
- * Sends the email; the addresses the server refused while it took the others. A connected account's token that is refused is fetched again once. Throws a `MailFailure` with the
+ * Sends the email; the addresses the server refused while it took the others. A Google token that is refused is fetched again once. Throws a `MailFailure` with the
  * server's answer (an address refused), or the abort when `signal` was aborted (whether it went is then unknown).
  */
-export async function sendMail(account: MailAccount, accounts: ModuleAccounts, mail: Mail.Options, signal: AbortSignal): Promise<{ rejected: string[] }> {
+export async function sendMail(account: MailAccount, vault: VaultSecrets, mail: Mail.Options, signal: AbortSignal): Promise<{ rejected: string[] }> {
     for (let attempt = 0; ; attempt++) {
-        const auth = await credentials(account, accounts, attempt > 0);
+        const auth = await credentials(account, vault, 'smtp', attempt > 0);
         signal.throwIfAborted();
         const transport = nodemailer.createTransport(transportFor(account, auth));
         const abort = () => transport.close();
@@ -58,5 +58,28 @@ export async function sendMail(account: MailAccount, accounts: ModuleAccounts, m
             signal.removeEventListener('abort', abort);
             transport.close();
         }
+    }
+}
+
+/**
+ * Signs in to the account's SMTP server and out again, sending nothing (an account being tried, docs/vault.md). Throws
+ * a `MailFailure` in words, or the Vault's failure.
+ */
+export async function verifySmtp(account: MailAccount, vault: VaultSecrets, signal: AbortSignal): Promise<void> {
+    const auth = await credentials(account, vault, 'smtp');
+    signal.throwIfAborted();
+    const transport = nodemailer.createTransport(transportFor(account, auth));
+    const abort = () => transport.close();
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+        await transport.verify();
+    } catch (error) {
+        signal.throwIfAborted();
+        const failure = error as { code?: string; response?: string; message?: string };
+        if (failure.code === 'EAUTH') throw signInRefused(account, 'SMTP', failure.response);
+        throw unreachable(account, 'SMTP', account.smtp.host, failure.message ?? failure.code ?? 'no answer');
+    } finally {
+        signal.removeEventListener('abort', abort);
+        transport.close();
     }
 }

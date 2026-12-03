@@ -2,7 +2,7 @@ import type z from 'zod';
 
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
-import type { AccountScope, ModuleAccounts, SignInWindow } from './account.ts';
+import type { ModuleAccountHooks, ModuleVault, SignInWindow } from './vault.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
 // everything it needs comes through `ModuleHost`. The host is built only from what modules use; add to it when one needs
@@ -40,6 +40,17 @@ export interface ModuleSocket {
     readonly buffered: number;
 }
 
+/**
+ * What the host tells the modules (docs/modules.md, Events). The Vault's for now: unlocked, locked, and an account added,
+ * changed or deleted. Named `<area>.<what>`, so more can join it as Jarvis's event bus.
+ */
+export type HostEventName = 'vault.unlocked' | 'vault.locked' | 'vault.changed';
+
+/** A module's subscriptions to the host's events: ended by what `on` returns, or when the module stops. */
+export interface ModuleEvents {
+    on(name: HostEventName, listener: () => void): () => void;
+}
+
 /** What Jarvis gives a module when it starts it. */
 export interface ModuleHost<Settings> {
     logger: ModuleLogger;
@@ -65,8 +76,10 @@ export interface ModuleHost<Settings> {
     changed(): void;
     /** Tells the open Jarvis screens something (`handoff`: the browser panel opens), as a `module` event. */
     publish(name: string, data?: Record<string, unknown>): void;
-    /** The connected accounts (docs/accounts.md): one by id, and an access token for a scope. */
-    accounts: ModuleAccounts;
+    /** The Vault (docs/vault.md): the accounts it may use, and their secrets only for their own servers. */
+    vault: ModuleVault;
+    /** The host's events: `vault.unlocked`, `vault.locked`, `vault.changed`. */
+    events: ModuleEvents;
 }
 
 /** A module running: its tools (a provider), and how to stop it. */
@@ -80,10 +93,12 @@ export interface ModuleInstance {
     /** Takes a screen's socket (the browser's panel). Without it, the module has none: a socket to it is refused. */
     socket?(socket: ModuleSocket): void;
     /**
-     * Opens a page for the owner to sign in on (the Browser's Sign in window, docs/accounts.md): Google's consent page,
-     * when an account is connected. Null when it can't (no screen); the host then gives the address to the screen.
+     * Opens a page for the owner to sign in on (the Browser's Sign in window): Google's consent page, when an account
+     * signs in with Google (docs/vault.md). Null when it can't (no screen); the host then gives the address to the screen.
      */
     signInPage?(url: string): Promise<SignInWindow | null>;
+    /** For the Vault's accounts (docs/vault.md): trying one for this module, and its choices for each. */
+    accounts?: ModuleAccountHooks;
 }
 
 /** A module, as Jarvis knows it before starting it. Keep this light: `create` imports the rest when the module is on. */
@@ -100,8 +115,6 @@ export interface ModuleDefinition<Schema extends z.ZodObject = z.ZodObject> {
     settings: Schema;
     /** What in its data folder is left out of the backups (relative paths; a folder leaves out what is in it). */
     backupExclude?: readonly string[];
-    /** The account scopes it asks for (`['mail']`): Connect on System → Accounts asks for those of the modules that are on. */
-    need?: readonly AccountScope[];
     create(host: ModuleHost<z.infer<Schema>>): Promise<ModuleInstance> | ModuleInstance;
 }
 

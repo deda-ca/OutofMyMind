@@ -8,7 +8,8 @@ import { MailProvider, type MailBackend } from '../src/provider.ts';
 import { MailSettingsSchema, parseId, resolveAccount, type MailAccountEntry } from '../src/types.ts';
 import { FakeImap, type FakeImapOptions } from './fake-imap.ts';
 import { FakeSmtp } from './fake-smtp.ts';
-import { fakeAccounts, memoryStore, quietLogger } from './helpers.ts';
+import { fakeVault, memoryStore, quietLogger, vaultAccount } from './helpers.ts';
+import { tryMail } from '../src/try.ts';
 
 const ME = 'me@example.com';
 const PASSWORD = 'secret';
@@ -106,7 +107,7 @@ function provider(accounts: MailAccountEntry[], extra: Partial<MailBackend> & { 
     const backend: MailBackend = {
         logger: quietLogger(),
         settings: () => settings,
-        accounts: fakeAccounts(),
+        vault: fakeVault(),
         store: memoryStore(),
         ask: async () => 'nothing',
         model: async () => 'llama/test',
@@ -166,8 +167,8 @@ describe('settings', () => {
         expect(parseId('nonsense')).toBeNull();
     });
 
-    it('is a module that asks for the mail scope and is off by default', () => {
-        expect(mailModule).toMatchObject({ id: 'mail', need: ['mail'], enabledByDefault: false });
+    it('is a module that is off by default', () => {
+        expect(mailModule).toMatchObject({ id: 'mail', enabledByDefault: false });
     });
 });
 
@@ -372,14 +373,14 @@ describe('mail__send', () => {
 
     it('keeps no copy on Gmail, which keeps its own, and signs in with XOAUTH2 from a connected account', async () => {
         const at = await server({ gmail: true, tokens: ['good-token'], password: undefined });
-        const accounts = fakeAccounts({ stale: true });
-        const { call } = provider([entry('personal', at, { auth: { account: 'me-google' } })], { accounts });
+        const vault = fakeVault({ stale: true });
+        const { call } = provider([entry('personal', at, { auth: { account: 'me-google' } })], { vault });
         const result = await call('send', { to: 'maria@example.org', subject: 'Hi', text: 'Hello' });
         expect(result.isError).toBeFalsy();
         expect(at.smtp.sent).toHaveLength(1);
         expect(at.imap.folders.get('[Gmail]/Sent Mail')!.messages).toHaveLength(0);
         // The stale token was refused once, then a fresh one asked for.
-        expect(accounts.asked).toContainEqual({ scope: 'mail', fresh: true });
+        expect(vault.asked).toContainEqual({ scope: 'mail', fresh: true });
         expect(at.smtp.refused).toBe(1);
     });
 
@@ -412,15 +413,17 @@ describe('signing in', () => {
         const at = await server();
         const { call, mail } = provider([entry('personal', at, { auth: { password: 'wrong' } })]);
         const result = await call('list', {});
-        expect(result.text).toContain('Signing in to personal’s IMAP server was refused (Invalid credentials (Failure)). Check its password in .env (Gmail needs an app password).');
+        expect(result.text).toContain(
+            'Signing in to personal’s IMAP server was refused (Invalid credentials (Failure)). Check its password in .env (Gmail needs an app password), or import it into System → Vault.'
+        );
         expect(mail.notices()).toEqual([expect.objectContaining({ key: 'module.mail.failed', level: 'warning' })]);
     });
 
     it('passes on a connected account that needs connecting again', async () => {
         const at = await server({ tokens: ['good-token'] });
-        const { call, mail } = provider([entry('personal', at, { auth: { account: 'me-google' } })], { accounts: fakeAccounts({ reconnect: true }) });
+        const { call, mail } = provider([entry('personal', at, { auth: { account: 'me-google' } })], { vault: fakeVault({ reconnect: true }) });
         const result = await call('list', {});
-        expect(result).toMatchObject({ isError: true, text: 'The Google account me@example.com needs connecting again (System → Accounts).' });
+        expect(result).toMatchObject({ isError: true, text: 'Google no longer accepts Jarvis’s access to me@example.com: sign in with Google again on System → Vault.' });
         expect(mail.notices()).toEqual([expect.objectContaining({ key: 'module.mail.reconnect', level: 'warning' })]);
     });
 
@@ -441,6 +444,66 @@ describe('signing in', () => {
         const controller = new AbortController();
         controller.abort(new Error('stopped'));
         await expect(mail.tools()[0]!.run({}, { signal: controller.signal })).rejects.toThrow('stopped');
+    });
+});
+
+describe('the Vault’s accounts', () => {
+    it('uses the Vault’s accounts, its password only for their own servers, and ignores the config entry it took over', async () => {
+        const at = await server();
+        at.imap.deliver('INBOX', email({ subject: 'From the Vault' }));
+        const vault = fakeVault({ accounts: [vaultAccount('work', ME, at.imap.port, at.smtp.port)], passwords: { work: PASSWORD } });
+        const { mail, call } = provider([entry('personal', at, { auth: { password: 'old' } })], { vault });
+        await mail.refresh();
+        expect(mail.instructions).toContain('Their accounts: work (me@example.com).');
+        expect((await call('list', { account: 'personal' })).text).toContain('From the Vault');
+        expect(vault.hosts.every((host) => host === '127.0.0.1')).toBe(true);
+        expect(mail.mailAccounts.aliasOf('personal')).toBe('work');
+        expect(mail.notices()).toContainEqual(expect.objectContaining({ key: 'module.mail.configIgnored', params: { account: 'personal', address: ME, by: 'work' } }));
+    });
+
+    it('waits while the Vault is locked, saying so in words', async () => {
+        const at = await server();
+        const vault = fakeVault({ accounts: [vaultAccount('work', ME, at.imap.port, at.smtp.port)], passwords: { work: PASSWORD }, locked: true });
+        const { mail, call } = provider([], { vault });
+        await mail.refresh();
+        await mail.watch();
+        expect(mail.notices()).toEqual([expect.objectContaining({ key: 'module.mail.locked', level: 'warning' })]);
+        expect(await call('list', {})).toMatchObject({ isError: true, text: expect.stringContaining('The Vault is locked') });
+        // Unlocked: it goes on.
+        vault.state.locked = false;
+        await mail.refresh();
+        expect((await call('list', {})).isError).toBeFalsy();
+    });
+
+    it('keeps its watch choice by the Vault’s id, defaulting to the config entry’s', async () => {
+        const at = await server();
+        const store = memoryStore();
+        const vault = fakeVault({ accounts: [vaultAccount('work', ME, at.imap.port, at.smtp.port)] });
+        const { mail } = provider([entry('personal', at, { watch: false })], { vault, store });
+        await mail.refresh();
+        expect(mail.mailAccounts.watchOf('work')).toBe(false);
+        await mail.mailAccounts.setWatch('work', true);
+        expect(mail.mailAccounts.watchOf('work')).toBe(true);
+        expect(store.values.get('choices')).toEqual({ work: { watch: true } });
+    });
+
+    it('tries an account before it is saved: the inbox counted, SMTP signed in to, nothing sent', async () => {
+        const at = await server();
+        at.imap.deliver('INBOX', email({}));
+        at.imap.deliver('INBOX', email({}));
+        const account = vaultAccount('new', ME, at.imap.port, at.smtp.port);
+        const good = fakeVault({ accounts: [account], passwords: { new: PASSWORD } });
+        const checks = await tryMail(account, good, quietLogger(), new AbortController().signal);
+        expect(checks).toEqual([
+            { server: 'imap', ok: true, key: 'module.mail.tryInbox', params: { count: 2, host: '127.0.0.1' } },
+            { server: 'smtp', ok: true, key: 'module.mail.trySmtp', params: { host: '127.0.0.1' } }
+        ]);
+        expect(at.smtp.sent).toEqual([]);
+        const bad = await tryMail(account, fakeVault({ accounts: [account], passwords: { new: 'wrong' } }), quietLogger(), new AbortController().signal);
+        expect(bad.map((check) => [check.server, check.ok, check.key])).toEqual([
+            ['imap', false, 'module.mail.tryFailed'],
+            ['smtp', false, 'module.mail.tryFailed']
+        ]);
     });
 });
 

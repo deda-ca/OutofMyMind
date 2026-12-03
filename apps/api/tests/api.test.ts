@@ -295,21 +295,48 @@ describe('maintenance', () => {
     });
 });
 
-describe('account', () => {
-    it('lists, connects, finishes, cancels and disconnects', async () => {
+describe('vault', () => {
+    it('reaches each of the Vault’s routes', async () => {
         const seen = install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : json({ success: true })));
         const api = client();
-        await api.account.list();
-        await api.account.connect({ provider: 'google', account: 'ada-example-com' });
-        await api.account.finish('abcdefgh12', 'http://127.0.0.1:5555/?state=s&code=c');
-        await api.account.cancel('abcdefgh12');
-        await api.account.disconnect('ada-example-com');
-        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
-            ['GET', `${BASE}/system/account`, undefined],
-            ['POST', `${BASE}/system/account/connect`, JSON.stringify({ provider: 'google', account: 'ada-example-com' })],
-            ['POST', `${BASE}/system/account/connect/abcdefgh12`, JSON.stringify({ address: 'http://127.0.0.1:5555/?state=s&code=c' })],
-            ['DELETE', `${BASE}/system/account/connect/abcdefgh12`, undefined],
-            ['DELETE', `${BASE}/system/account/ada-example-com`, undefined]
+        const account = { name: 'Gmail', email: 'ada@gmail.com', servers: { imap: null, smtp: null, caldav: 'https://example.com/dav/' }, uses: ['calendar' as const], password: 'pw' };
+        await api.vault.get();
+        await api.vault.unlock('a passphrase');
+        await api.vault.lock();
+        await api.vault.setPassphrase('new passphrase', 'old passphrase');
+        await api.vault.removePassphrase('new passphrase');
+        await api.vault.reset();
+        await api.vault.discover('ada@gmail.com');
+        await api.vault.try(account);
+        await api.vault.add(account);
+        await api.vault.change('gmail', account);
+        await api.vault.import();
+        await api.vault.account('gmail');
+        await api.vault.choose('gmail', 'mail', { watch: false });
+        await api.vault.delete('gmail');
+        await api.vault.restore('gmail', 0);
+        await api.vault.startGoogle({ uses: ['mail'] });
+        await api.vault.finishGoogle('abcdefgh12', 'http://127.0.0.1:5555/?state=s&code=c');
+        await api.vault.cancelGoogle('abcdefgh12');
+        expect(seen.slice(1).map((call) => [call.method, call.url.slice(BASE.length), call.body])).toEqual([
+            ['GET', '/system/vault', undefined],
+            ['POST', '/system/vault/unlock', JSON.stringify({ passphrase: 'a passphrase' })],
+            ['POST', '/system/vault/lock', undefined],
+            ['PUT', '/system/vault/passphrase', JSON.stringify({ current: 'old passphrase', passphrase: 'new passphrase' })],
+            ['DELETE', '/system/vault/passphrase', JSON.stringify({ current: 'new passphrase' })],
+            ['POST', '/system/vault/reset', JSON.stringify({ confirm: 'reset' })],
+            ['POST', '/system/vault/discover', JSON.stringify({ email: 'ada@gmail.com', ispdb: false })],
+            ['POST', '/system/vault/account/try', JSON.stringify(account)],
+            ['POST', '/system/vault/account', JSON.stringify(account)],
+            ['PUT', '/system/vault/account/gmail', JSON.stringify(account)],
+            ['POST', '/system/vault/account/import', JSON.stringify({})],
+            ['GET', '/system/vault/gmail', undefined],
+            ['PUT', '/system/vault/account/gmail/choices', JSON.stringify({ module: 'mail', values: { watch: false } })],
+            ['DELETE', '/system/vault/gmail', undefined],
+            ['POST', '/system/vault/gmail/restore', JSON.stringify({ version: 0 })],
+            ['POST', '/system/vault/account/google', JSON.stringify({ uses: ['mail'] })],
+            ['POST', '/system/vault/account/google/abcdefgh12', JSON.stringify({ address: 'http://127.0.0.1:5555/?state=s&code=c' })],
+            ['DELETE', '/system/vault/account/google/abcdefgh12', undefined]
         ]);
     });
 });

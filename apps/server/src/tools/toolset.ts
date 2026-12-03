@@ -61,6 +61,8 @@ export interface ToolsetParts {
     agentId?: number;
     /** The model replying, given to every tool's run. */
     model?: string;
+    /** Applied to every result: the Vault's secrets replaced by their names (docs/vault.md, Never to the model). */
+    filter?: (text: string) => string;
 }
 
 /**
@@ -76,6 +78,7 @@ export class Toolset {
     private readonly conversationId: number | undefined;
     private readonly agentId: number | undefined;
     private readonly model: string | undefined;
+    private readonly filter: (text: string) => string;
     /** Whether this reply has read from outside (a plugin, or a tool that leaves the machine): it can't save memories then (docs/memory.md, Safety). */
     private tainted = false;
 
@@ -86,6 +89,7 @@ export class Toolset {
         this.conversationId = parts.conversationId;
         this.agentId = parts.agentId;
         this.model = parts.model;
+        this.filter = parts.filter ?? ((text) => text);
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 
@@ -182,6 +186,11 @@ export class Toolset {
      * `approved` (the loop asked, and the owner allowed it); without, it is refused.
      */
     public async run(name: string, args: string, signal: AbortSignal, approved = false): Promise<ToolRun> {
+        const run = await this.runUnfiltered(name, args, signal, approved);
+        return { ...run, result: this.filter(run.result) };
+    }
+
+    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: boolean): Promise<ToolRun> {
         const provider = this.providerOf(name);
         const { tool } = splitToolName(name);
         const found = this.byName.get(name);

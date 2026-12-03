@@ -400,8 +400,8 @@ export interface ScreenEventHandlers {
     person?(): void;
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
-    /** The connected accounts changed, or a sign-in started or ended (docs/accounts.md): System → Accounts loads again. */
-    account?(): void;
+    /** The Vault changed: locked or unlocked, an account added, changed or deleted, a Google sign-in started or ended (docs/vault.md). */
+    vault?(): void;
     /** A module told the screens something (docs/modules.md): the browser's `handoff` opens its panel. */
     module?(module: string, name: string, data: Record<string, unknown>): void;
     /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
@@ -746,74 +746,190 @@ export interface ToolProviderView {
     tools: ToolView[];
 }
 
-/** GET /module: the modules running (docs/modules.md). */
-/** What a connected account may be allowed (docs/accounts.md): Gmail (IMAP and SMTP), Google Calendar (CalDAV). */
-export type AccountScope = 'mail' | 'calendar';
+/** What a Vault account may be used for (docs/vault.md): Mail (IMAP and SMTP), Calendar (CalDAV). */
+export type VaultUse = 'mail' | 'calendar';
 
-/** Who an account is with. Google only, for now. */
-export type AccountProvider = 'google';
+/** Who an account is with, as found. */
+export type VaultProvider = 'gmail' | 'icloud' | 'fastmail' | 'outlook' | 'other';
 
-/** A module using an account (it asked for it since Jarvis started). */
-export interface AccountModuleView {
+/** An IMAP or SMTP server. `none` only for a server on this machine. */
+export interface MailServer {
+    host: string;
+    port: number;
+    security: 'tls' | 'starttls' | 'none';
+}
+
+/** An account's servers, each optional. */
+export interface VaultServers {
+    imap: MailServer | null;
+    smtp: MailServer | null;
+    caldav: string | null;
+}
+
+/** A module, as the Vault's screen names it. */
+export interface VaultModuleView {
     id: string;
     name: string;
     icon: string;
 }
 
-/** A connected account (`GET /system/account`): never its token. */
-export interface AccountView {
-    /** A slug made from the address (`charbel-gmail-com`): the modules' settings name it. */
-    id: string;
-    provider: AccountProvider;
-    email: string;
-    scopes: AccountScope[];
-    connectedAt: string;
-    usedAt: string | null;
-    /** `invalidGrant`: Google refused its refresh token; it needs connecting again. */
-    error: 'invalidGrant' | null;
-    modules: AccountModuleView[];
+/** An earlier version of an account (never its content). */
+export interface VaultHistoryView {
+    version: number;
+    at: string;
+    why: 'changed' | 'deleted' | 'restored' | 'signedIn';
 }
 
-/** A sign-in waiting for Google's answer. */
-export interface SignInView {
+/** An account of the Vault: never its secret. */
+export interface VaultAccountView {
     id: string;
-    provider: AccountProvider;
-    /** Google's page, to open (again) here or on another device. */
+    name: string;
+    email: string;
+    fromName: string | null;
+    user: string | null;
+    provider: VaultProvider;
+    servers: VaultServers;
+    uses: VaultUse[];
+    signIn: 'password' | 'google';
+    /** Google refused its sign-in: Sign in with Google again. */
+    needsReconnect: boolean;
+    createdAt: string;
+    updatedAt: string;
+    usedAt: string | null;
+    deletedAt: string | null;
+    history: VaultHistoryView[];
+}
+
+/** An account of the config file that Import would bring in. */
+export interface VaultImportCandidate {
+    email: string;
+    name: string;
+    uses: VaultUse[];
+    /** The config entries it comes from: `mail.gmail`, `calendar.google`. */
+    from: string[];
+    signIn: 'password' | 'google';
+}
+
+/** A Sign in with Google waiting for Google's answer. */
+export interface VaultSignInView {
+    id: string;
     url: string;
-    /** The account being connected again, if it is one. */
     account: string | null;
     expiresAt: string;
 }
 
-/** `GET /system/account`. */
-export interface AccountListView {
-    accounts: AccountView[];
-    /** Which providers are set up in the config file (`accounts.google`). */
-    providers: Record<AccountProvider, boolean>;
-    /** What Connect asks for: the scopes of the modules that are on. */
-    scopes: AccountScope[];
-    signIn: SignInView | null;
+/** The lock. */
+export interface VaultStateView {
+    locked: boolean;
+    passphrase: boolean;
+    /** `vault.lockAfter` in milliseconds, or null. */
+    lockAfter: number | null;
+    /** Unlocking waits until then, after too many wrong passphrases. */
+    lockedOutUntil: string | null;
 }
 
-/** `POST /system/account/connect`: `account`, to connect that one again. */
-export interface AccountConnect {
-    provider: AccountProvider;
+/** `GET /system/vault`. */
+export interface VaultView {
+    state: VaultStateView;
+    accounts: VaultAccountView[];
+    deleted: VaultAccountView[];
+    importable: VaultImportCandidate[];
+    /** The config file's accounts ignored now that their address is in the Vault. */
+    ignored: string[];
+    /** Whether Sign in with Google is offered (`accounts.google` is set up). */
+    google: boolean;
+    signIn: VaultSignInView | null;
+}
+
+/** A choice a module keeps for an account: Mail's watch, Calendar's calendars. */
+export type AccountChoice = { key: string; label: string; kind: 'bool'; value: boolean } | { key: string; label: string; kind: 'set'; value: string[]; options: string[]; noneMeans: string };
+
+/** A module's choices for an account. */
+export interface VaultModuleChoices {
+    module: VaultModuleView;
+    choices: AccountChoice[];
+}
+
+/** `GET /system/vault/:id`. */
+export interface VaultAccountPage {
+    account: VaultAccountView;
+    choices: VaultModuleChoices[];
+}
+
+/** `POST /system/vault/discover`'s answer. */
+export interface VaultDiscovery {
+    email: string;
+    source: 'list' | 'autoconfig' | 'ispdb' | 'dns' | 'none';
+    provider: VaultProvider;
+    /** The domain's mail is Google's or Microsoft's (Workspace, Microsoft 365). */
+    hostedBy: 'google' | 'microsoft' | null;
+    servers: VaultServers;
+    uses: VaultUse[];
+    user: string | null;
+    signIns: ('appPassword' | 'password' | 'google')[];
+    appPasswordUrl: string | null;
+    /** Nothing found without Thunderbird's list: ask whether it may be asked (only the domain is sent). */
+    askIspdb: boolean;
+}
+
+/** An account as typed. `password` left out: the account's own is kept (a change). `force`: saved without trying. */
+export interface VaultAccountInput {
+    name: string;
+    email: string;
+    fromName?: string | null;
+    user?: string | null;
+    provider?: VaultProvider;
+    servers: VaultServers;
+    uses: VaultUse[];
+    password?: string;
+    force?: boolean;
+}
+
+/** `POST /system/vault/account/try`: `id`, a saved account being changed. */
+export type VaultTry = Omit<VaultAccountInput, 'force'> & { id?: string };
+
+/** One check of a try. `key` is an i18n key with `params`. */
+export interface VaultCheck {
+    module: VaultModuleView | null;
+    server: string;
+    ok: boolean;
+    key: string;
+    params: Record<string, string | number>;
+}
+
+export interface VaultTryResult {
+    ok: boolean;
+    checks: VaultCheck[];
+}
+
+/** An account saved (`id`), or not because its try failed (`id` null). */
+export interface VaultSaved {
+    id: string | null;
+    tried: VaultTryResult | null;
+}
+
+/** One account of an import. `error`: an i18n key. */
+export interface VaultImported {
+    email: string;
+    id: string | null;
+    tried: VaultTryResult | null;
+    error: string | null;
+}
+
+/** `POST /system/vault/account/google`: for `account`, or a new one, asking for `uses`. */
+export interface VaultGoogleStart {
     account?: string;
+    uses: VaultUse[];
 }
 
-/** A sign-in started: `opened`, in Jarvis's browser; else open `url` here. */
-export interface SignInStarted {
+/** A Google sign-in started: `opened`, in Jarvis's browser; else open `url` here. */
+export interface VaultSignInStarted {
     signIn: string;
     url: string;
     opened: boolean;
 }
 
-/** An account disconnected: `revoked` false when Google couldn't be reached to revoke its token. */
-export interface AccountDisconnected {
-    success: true;
-    revoked: boolean;
-}
-
+/** GET /module: the modules running (docs/modules.md). */
 export interface ModuleList {
     modules: string[];
 }

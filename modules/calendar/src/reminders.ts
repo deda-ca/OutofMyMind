@@ -57,16 +57,20 @@ export class Reminders {
 
     /** Fetches now and every 5 minutes; gives what is due every minute. */
     public start(): void {
-        const run = () =>
-            void this.fetch(this.stopping.signal)
-                .then(() => this.check())
-                .catch((error: unknown) => this.options.logger.warn({ reason: (error as Error).message }, 'Reminders failed.'));
-        run();
+        this.run();
         this.timers.push(
-            setInterval(run, FETCH_EVERY_MS),
+            setInterval(() => this.run(), FETCH_EVERY_MS),
             setInterval(() => void this.check().catch(() => undefined), CHECK_EVERY_MS)
         );
         for (const timer of this.timers) timer.unref();
+    }
+
+    /** Fetches now, then gives what is due (the Vault unlocked: its accounts' calendars can be read again). */
+    public run(): void {
+        if (this.stopping.signal.aborted) return;
+        void this.fetch(this.stopping.signal)
+            .then(() => this.check())
+            .catch((error: unknown) => this.options.logger.warn({ reason: (error as Error).message }, 'Reminders failed.'));
     }
 
     public stop(): void {

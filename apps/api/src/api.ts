@@ -5,10 +5,16 @@ import {
     type AgentListView,
     type AgentUpdate,
     type ModuleList,
-    type AccountConnect,
-    type AccountDisconnected,
-    type AccountListView,
-    type SignInStarted,
+    type VaultAccountInput,
+    type VaultAccountPage,
+    type VaultDiscovery,
+    type VaultGoogleStart,
+    type VaultImported,
+    type VaultSaved,
+    type VaultSignInStarted,
+    type VaultTry,
+    type VaultTryResult,
+    type VaultView,
     type AccessToken,
     type AuthEvents,
     type BackupRun,
@@ -326,7 +332,7 @@ export default class ApiClient {
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
                 else if (name === 'tool') handlers.tool?.();
-                else if (name === 'account') handlers.account?.();
+                else if (name === 'vault') handlers.vault?.();
                 else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
                 else if (name === 'file') handlers.file?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
@@ -335,18 +341,45 @@ export default class ApiClient {
         }
     };
 
-    /** System → Accounts (docs/accounts.md): the connected accounts, connecting one, and disconnecting. */
-    account = {
-        /** The accounts, whether Google is set up, what Connect asks for, and the sign-in waiting. */
-        list: (): Promise<AccountListView> => this.fetch<AccountListView>('GET', '/system/account'),
-        /** Starts a sign-in (cancelling one waiting). `409 api.account.notSetUp` without `accounts.google`. */
-        connect: (input: AccountConnect): Promise<SignInStarted> => this.fetch<SignInStarted>('POST', '/system/account/connect', input),
-        /** Finishes the sign-in with the address Google's page went to, pasted from another device. */
-        finish: (signIn: string, address: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/system/account/connect/${encodeURIComponent(signIn)}`, { address }),
-        /** Cancels the sign-in. */
-        cancel: (signIn: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/system/account/connect/${encodeURIComponent(signIn)}`),
-        /** Revokes the account's access at Google and deletes it. */
-        disconnect: (id: string): Promise<AccountDisconnected> => this.fetch<AccountDisconnected>('DELETE', `/system/account/${encodeURIComponent(id)}`)
+    /** System → Vault (docs/vault.md): the lock, the accounts and their servers, trying, importing, Sign in with Google. */
+    vault = {
+        /** The lock, the accounts (no secret), what the config file has to import, the Google sign-in waiting. */
+        get: (): Promise<VaultView> => this.fetch<VaultView>('GET', '/system/vault'),
+        /** `403 api.vault.wrongPassphrase`, `429 .tooManyTries`. */
+        unlock: (passphrase: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/system/vault/unlock', { passphrase }),
+        lock: (): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', '/system/vault/lock'),
+        /** Sets the passphrase, or changes it (`current`). */
+        setPassphrase: (passphrase: string, current?: string): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('PUT', '/system/vault/passphrase', current ? { current, passphrase } : { passphrase }),
+        removePassphrase: (current: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', '/system/vault/passphrase', { current }),
+        /** Every account deleted for good. */
+        reset: (): Promise<SuccessResponse & { deleted: number }> => this.fetch<SuccessResponse & { deleted: number }>('POST', '/system/vault/reset', { confirm: 'reset' }),
+        /** The servers found for an address; `ispdb`: Thunderbird's list may be asked (only the domain is sent). */
+        discover: (email: string, ispdb = false): Promise<VaultDiscovery> => this.fetch<VaultDiscovery>('POST', '/system/vault/discover', { email, ispdb }),
+        /** Signs in to each server of the account as typed; nothing saved. */
+        try: (input: VaultTry): Promise<VaultTryResult> => this.fetch<VaultTryResult>('POST', '/system/vault/account/try', input),
+        /** Adds an account, tried first unless `force`. */
+        add: (input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('POST', '/system/vault/account', input),
+        /** Changes an account, tried first unless `force`. */
+        change: (id: string, input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('PUT', `/system/vault/account/${encodeURIComponent(id)}`, input),
+        /** Brings in the config file's accounts (those named, else all). */
+        import: (options: { emails?: string[]; force?: boolean } = {}): Promise<{ imported: VaultImported[] }> =>
+            this.fetch<{ imported: VaultImported[] }>('POST', '/system/vault/account/import', options),
+        /** An account for its page, with the modules' choices. */
+        account: (id: string): Promise<VaultAccountPage> => this.fetch<VaultAccountPage>('GET', `/system/vault/${encodeURIComponent(id)}`),
+        /** A module's choices for an account. */
+        choose: (id: string, module: string, values: Record<string, boolean | string[]>): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('PUT', `/system/vault/account/${encodeURIComponent(id)}/choices`, { module, values }),
+        /** Marks an account deleted. */
+        delete: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/system/vault/${encodeURIComponent(id)}`),
+        /** Back from deleted, or `version` for an earlier one. */
+        restore: (id: string, version?: number): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/system/vault/${encodeURIComponent(id)}/restore`, version === undefined ? {} : { version }),
+        /** Starts Sign in with Google (`409 api.vault.googleNotSetUp` without `accounts.google`). */
+        startGoogle: (input: VaultGoogleStart): Promise<VaultSignInStarted> => this.fetch<VaultSignInStarted>('POST', '/system/vault/account/google', input),
+        /** Finishes it with the address Google's page went to, pasted from another device. */
+        finishGoogle: (signIn: string, address: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/system/vault/account/google/${encodeURIComponent(signIn)}`, { address }),
+        cancelGoogle: (signIn: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/system/vault/account/google/${encodeURIComponent(signIn)}`)
     };
 
     /** The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now". */

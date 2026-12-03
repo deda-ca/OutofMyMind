@@ -73,7 +73,7 @@ describe('the file', () => {
                 scribe: { offUntil: null }
             },
             modules: {},
-            accounts: { accounts: [] }
+            vault: { key: null, accounts: [] }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -284,43 +284,63 @@ describe('modules', () => {
     });
 });
 
-describe('accounts.account', () => {
+describe('vault', () => {
     const account = () => ({
-        id: 'ada-example-com',
-        provider: 'google' as const,
+        id: 'gmail',
+        name: 'Gmail',
         email: 'ada@example.com',
-        scopes: ['mail' as const],
-        refreshToken: 'v1.a.b.c',
-        connectedAt: new Date('2026-12-03T10:00:00Z'),
+        fromName: null,
+        user: null,
+        provider: 'gmail' as const,
+        servers: { imap: { host: 'imap.gmail.com', port: 993, security: 'tls' as const }, smtp: { host: 'smtp.gmail.com', port: 465, security: 'tls' as const }, caldav: null },
+        uses: ['mail' as const],
+        signIn: { type: 'password' as const, password: 'v1.a.b.c' },
+        createdAt: new Date('2026-12-03T10:00:00Z'),
+        updatedAt: new Date('2026-12-03T10:00:00Z'),
         usedAt: null,
-        error: null
+        deletedAt: null,
+        history: []
     });
 
-    it('adds, replaces, sets fields and deletes; hands out copies; survives a reopen', async () => {
-        await db.accounts.account.upsertOne(account());
-        await db.accounts.account.upsertOne({ ...account(), scopes: ['mail', 'calendar'] });
-        const found = (await db.accounts.account.findAll())[0]!;
+    it('keeps the key and the accounts; adds, replaces, sets usedAt; hands out copies; survives a reopen', async () => {
+        expect(await db.vault.key.get()).toBeNull();
+        await db.vault.key.set({ wrapped: 'v1.k.e.y', passphrase: null, createdAt: new Date('2026-12-03T10:00:00Z') });
+        await db.vault.account.insertOne(account());
+        await expect(db.vault.account.insertOne(account())).rejects.toThrow(/already/);
+        expect(await db.vault.account.replaceOne({ ...account(), uses: ['mail', 'calendar'] })).toBe(true);
+        const found = (await db.vault.account.findAll())[0]!;
         found.email = 'changed';
-        expect(await db.accounts.account.updateUsedAt('ada-example-com', new Date('2026-12-03T11:00:00Z'))).toBe(true);
-        expect(await db.accounts.account.updateError('ada-example-com', 'invalidGrant')).toBe(true);
-        expect(await db.accounts.account.updateRefreshToken('ada-example-com', 'v1.d.e.f')).toBe(true);
+        expect(await db.vault.account.updateUsedAt('gmail', new Date('2026-12-03T11:00:00Z'))).toBe(true);
+        expect(await db.vault.account.updateUsedAt('nobody', new Date())).toBe(false);
         await db.disconnect();
         db = await open();
-        expect(await db.accounts.account.findAll()).toEqual([
-            { ...account(), scopes: ['mail', 'calendar'], usedAt: new Date('2026-12-03T11:00:00Z'), error: 'invalidGrant', refreshToken: 'v1.d.e.f' }
-        ]);
-        expect(await db.accounts.account.updateError('nobody', null)).toBe(false);
-        expect(await db.accounts.account.deleteOne('ada-example-com')).toBe(true);
-        expect(await db.accounts.account.deleteOne('ada-example-com')).toBe(false);
-        expect(await db.accounts.account.findOne('ada-example-com')).toBeNull();
+        expect(await db.vault.account.findAll()).toEqual([{ ...account(), uses: ['mail', 'calendar'], usedAt: new Date('2026-12-03T11:00:00Z') }]);
+        expect(await db.vault.key.get()).toEqual({ wrapped: 'v1.k.e.y', passphrase: null, createdAt: new Date('2026-12-03T10:00:00Z') });
+        expect(await db.vault.reset({ wrapped: 'v1.n.e.w', passphrase: null, createdAt: new Date('2026-12-03T12:00:00Z') })).toBe(1);
+        expect(await db.vault.account.findOne('gmail')).toBeNull();
     });
 
-    it('is not written when the error doesn’t change', async () => {
-        await db.accounts.account.upsertOne(account());
-        const written = fs.statSync(file).mtimeMs;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        await db.accounts.account.updateError('ada-example-com', null);
-        expect(fs.statSync(file).mtimeMs).toBe(written);
+    it('reads the connected accounts from before it, and removes them once moved', async () => {
+        const legacy = {
+            id: 'ada-example-com',
+            provider: 'google',
+            email: 'ada@example.com',
+            scopes: ['mail'],
+            refreshToken: 'v1.a.b.c',
+            connectedAt: '2026-12-03T10:00:00.000Z',
+            usedAt: null,
+            error: null
+        };
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        await db.disconnect();
+        fs.writeFileSync(file, JSON.stringify({ ...raw, accounts: { accounts: [legacy] } }));
+        db = await open();
+        expect(await db.vault.legacy.findAll()).toEqual([{ ...legacy, connectedAt: new Date(legacy.connectedAt) }]);
+        await db.vault.legacy.deleteAll();
+        await db.disconnect();
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).accounts).toBeUndefined();
+        db = await open();
+        expect(await db.vault.legacy.findAll()).toEqual([]);
     });
 });
 

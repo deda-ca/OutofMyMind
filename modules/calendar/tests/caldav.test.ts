@@ -2,7 +2,7 @@ process.env.TZ = 'America/Toronto';
 
 import { describe, expect, it } from 'vitest';
 
-import { AccountFailure, type ModuleAccounts } from '@jarvis/module';
+import { VaultFailure, type VaultSecrets } from '@jarvis/module';
 
 import { CalDav, CalendarError } from '../src/caldav.ts';
 import { changeEvent, newEvent } from '../src/events.ts';
@@ -14,7 +14,7 @@ import { quietLogger } from './helpers.ts';
 // connected account's token, asked for again once after a 401.
 
 const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
-const noAccounts: ModuleAccounts = { get: async () => null, token: async () => '' };
+const noVault: VaultSecrets = { password: async () => '', token: async () => '' };
 const signal = () => new AbortController().signal;
 
 function passwordServer() {
@@ -26,7 +26,7 @@ function passwordServer() {
         ],
         accept: (header) => header === basic('me@icloud.com', 'pw')
     });
-    const dav = (password = 'pw') => new CalDav({ id: 'icloud', url: fake.url, user: 'me@icloud.com', auth: { password }, accounts: noAccounts, logger: quietLogger(), fetch: fake.fetch });
+    const dav = (password = 'pw') => new CalDav({ id: 'icloud', url: fake.url, user: 'me@icloud.com', auth: { password }, vault: noVault, logger: quietLogger(), fetch: fake.fetch });
     return { fake, dav };
 }
 
@@ -42,7 +42,7 @@ describe('CalDAV', () => {
 
     it('follows a principal that doesn’t say it is one to its calendar home (Google’s …/user/ address)', async () => {
         const fake = fakeCalDav({ calendars: [{ path: 'events', name: 'me@gmail.com' }], accept: (header) => header === basic('me@gmail.com', 'pw'), googleLike: true });
-        const dav = new CalDav({ id: 'google', url: fake.principalUrl, user: 'me@gmail.com', auth: { password: 'pw' }, accounts: noAccounts, logger: quietLogger(), fetch: fake.fetch });
+        const dav = new CalDav({ id: 'google', url: fake.principalUrl, user: 'me@gmail.com', auth: { password: 'pw' }, vault: noVault, logger: quietLogger(), fetch: fake.fetch });
         expect((await dav.calendars(signal())).map((calendar) => calendar.url)).toEqual(['https://dav.example.com/calendars/me/events/']);
         // Asked for its calendar home, not listed as if it were one (which failed: "Calendar discovery failed: 404 Not Found").
         expect(fake.requests.some((request) => request.path === '/principals/me/' && request.body.includes('calendar-home-set'))).toBe(true);
@@ -92,11 +92,11 @@ describe('CalDAV', () => {
         await expect(dav().calendars(signal())).rejects.toThrow(/icloud: the calendar server can't be reached \(connect ECONNREFUSED\)/);
     });
 
-    it('signs in with a connected account’s token, fetched again once after a 401', async () => {
+    it('signs in with a Google token, fetched again once after a 401', async () => {
         let current = 'old';
         const asked: { fresh: boolean }[] = [];
-        const accounts: ModuleAccounts = {
-            get: async () => null,
+        const vault: VaultSecrets = {
+            password: async () => '',
             token: async (_id, scope, options) => {
                 expect(scope).toBe('calendar');
                 asked.push({ fresh: options?.fresh === true });
@@ -105,29 +105,29 @@ describe('CalDAV', () => {
             }
         };
         const fake = fakeCalDav({ calendars: [{ path: 'me', name: 'Me' }], accept: (header) => header === 'Bearer new' });
-        const dav = new CalDav({ id: 'google', url: fake.url, auth: { account: 'me-gmail-com' }, accounts, logger: quietLogger(), fetch: fake.fetch });
+        const dav = new CalDav({ id: 'google', url: fake.url, auth: { account: 'me-gmail-com' }, vault, logger: quietLogger(), fetch: fake.fetch });
         expect((await dav.calendars(signal())).map((calendar) => calendar.displayName)).toEqual(['Me']);
         expect(asked).toEqual([{ fresh: false }, { fresh: true }]);
-        // Refused again with the fresh one: it needs connecting again.
+        // Refused again with the fresh one: it needs signing in again.
         current = 'revoked';
         const refusing = new CalDav({
             id: 'google',
             url: fake.url,
             auth: { account: 'me-gmail-com' },
-            accounts: { ...accounts, token: async () => 'revoked' },
+            vault: { ...vault, token: async () => 'revoked' },
             logger: quietLogger(),
             fetch: fake.fetch
         });
-        await expect(refusing.calendars(signal())).rejects.toThrow(/google: Google refused the connected account's access. Connect it again on System → Accounts/);
+        await expect(refusing.calendars(signal())).rejects.toThrow(/google: Google refused Jarvis's access. Sign in with Google again on System → Vault/);
         // The host's own failure (no such account) passes through in its words.
         const missing = new CalDav({
             id: 'google',
             url: fake.url,
             auth: { account: 'nobody' },
-            accounts: {
-                ...accounts,
+            vault: {
+                ...vault,
                 token: async () => {
-                    throw new AccountFailure('notFound', 'No connected account "nobody".');
+                    throw new VaultFailure('notFound', 'No connected account "nobody".');
                 }
             },
             logger: quietLogger(),

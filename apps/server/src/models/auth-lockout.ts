@@ -28,6 +28,11 @@ export class AuthLockout {
         return entry?.lockedUntil != null && entry.lockedUntil > now;
     }
 
+    /** When the lock ends (ms), or null when it isn't locked now. */
+    public lockedUntil(email: string, now: number = Date.now()): number | null {
+        return this.isLocked(email, now) ? this.failures.get(email)!.lockedUntil : null;
+    }
+
     /** Counts a wrong password. Returns true when it locks the email. */
     public fail(email: string, now: number = Date.now()): boolean {
         let entry = this.failures.get(email);

@@ -2,14 +2,16 @@ process.env.TZ = 'America/Toronto';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ModuleAccounts } from '@jarvis/module';
+import { VaultFailure, type ModuleVault, type VaultAccount } from '@jarvis/module';
 
 import calendarModule from '../index.ts';
 import { CalDav } from '../src/caldav.ts';
+import { CalendarAccounts } from '../src/accounts.ts';
 import { Calendars } from '../src/calendars.ts';
 import { newEvent, occurrences } from '../src/events.ts';
 import { CalendarProvider, EVENT_LABEL } from '../src/provider.ts';
 import { Reminders } from '../src/reminders.ts';
+import { tryCalendar } from '../src/try.ts';
 import { CalendarStore } from '../src/store.ts';
 import { CalendarSettingsSchema, type CalendarSettings } from '../src/types.ts';
 import { fakeCalDav } from './fake-caldav.ts';
@@ -58,8 +60,10 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
     const icloud = fakeCalDav({ calendars: [{ path: 'home', name: 'Home' }], accept: (header) => header === basic('me@icloud.com', 'pw'), origin: 'https://icloud.example' });
     let token = 'expired';
     const tokens: boolean[] = [];
-    const accounts: ModuleAccounts = {
-        get: async () => null,
+    const vault: ModuleVault = {
+        accounts: async () => [],
+        locked: () => false,
+        password: async () => '',
         token: async (_id, _scope, opts) => {
             tokens.push(opts?.fresh === true);
             if (opts?.fresh) token = 'good';
@@ -78,7 +82,8 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
     const clock = () => now;
     const calendars = new Calendars({
         settings: () => settings,
-        accounts,
+        accounts: new CalendarAccounts({ settings: () => settings, vault, store: memoryStore() }),
+        vault,
         logger: quietLogger(),
         now: clock,
         backend: (entry) =>
@@ -87,7 +92,7 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
                 url: entry.id === 'google' ? google.url : icloud.url,
                 ...(entry.user ? { user: entry.user } : {}),
                 auth: entry.auth,
-                accounts,
+                vault,
                 logger: quietLogger(),
                 fetch: entry.id === 'google' ? google.fetch : icloud.fetch
             })
@@ -332,10 +337,9 @@ describe('reminders', () => {
 });
 
 describe('the Calendar module', () => {
-    it('is off by default, asks for the calendar scope, and its settings are valid when the section is empty', () => {
+    it('is off by default, and its settings are valid when the section is empty', () => {
         expect(calendarModule.id).toBe('calendar');
         expect(calendarModule.enabledByDefault).toBe(false);
-        expect(calendarModule.need).toEqual(['calendar']);
         expect(calendarModule.settings.parse({})).toEqual({ accounts: [], default: '', reminderMinutes: 15 });
         expect(() => calendarModule.settings.parse({ accounts: [{ id: 'x', auth: { password: 'p' }, user: 'u' }] })).toThrow(/preset/);
         expect(() => calendarModule.settings.parse({ accounts: [{ id: 'x', preset: 'icloud', auth: { password: 'p' } }] })).toThrow(/user/);
@@ -353,7 +357,8 @@ describe('the Calendar module', () => {
             notify: async () => undefined,
             changed: () => undefined,
             publish: () => undefined,
-            accounts: { get: async () => null, token: async () => '' }
+            vault: { accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' },
+            events: { on: () => () => undefined }
         });
         const tools = instance.provider.tools();
         expect(tools.map((tool) => [tool.name, tool.effect, tool.external, Boolean(tool.ask)])).toEqual([
@@ -367,5 +372,88 @@ describe('the Calendar module', () => {
         expect(instance.provider.instructions).toMatch(/No calendar account is set up/);
         expect(await instance.provider.notices!()).toEqual([{ key: 'module.calendar.noAccounts', params: {}, level: 'info', since: null }]);
         await instance.stop!();
+    });
+});
+
+describe('the Vault’s accounts', () => {
+    const vaultAccount = (id: string, email: string, caldav: string): VaultAccount => ({
+        id,
+        name: id,
+        email,
+        fromName: null,
+        user: null,
+        provider: 'other',
+        servers: { imap: null, smtp: null, caldav },
+        uses: ['calendar'],
+        signIn: 'password',
+        needsReconnect: false
+    });
+
+    function vaultOf(accounts: VaultAccount[], passwords: Record<string, string>, state = { locked: false }) {
+        const hosts: string[] = [];
+        const vault: ModuleVault = {
+            accounts: async () => accounts,
+            locked: () => state.locked,
+            password: async (id, host) => {
+                hosts.push(host);
+                if (state.locked) throw new VaultFailure('locked', 'The Vault is locked.');
+                return passwords[id] ?? '';
+            },
+            token: async () => ''
+        };
+        return { vault, hosts, state };
+    }
+
+    it('uses them, keeping the choices of the config entry they took over, whose id still names them', async () => {
+        const settings = CalendarSettingsSchema.parse({
+            accounts: [{ id: 'google', preset: 'google', user: 'me@gmail.com', auth: { password: 'old' }, calendars: ['Me'], remind: ['*'] }],
+            default: 'google/Me'
+        });
+        const store = memoryStore();
+        const { vault } = vaultOf([vaultAccount('gmail', 'me@gmail.com', 'https://dav.example.com/')], {});
+        const accounts = new CalendarAccounts({ settings: () => settings, vault, store });
+        await accounts.refresh();
+        expect(accounts.list()).toEqual([{ id: 'gmail', url: 'https://dav.example.com/', user: 'me@gmail.com', auth: { vault: 'password' }, calendars: ['Me'], remind: ['*'] }]);
+        expect(accounts.aliasOf('google')).toBe('gmail');
+        expect(accounts.ignored()).toEqual([{ id: 'google', by: 'gmail' }]);
+        await accounts.choose('gmail', { remind: ['Me'] });
+        expect(accounts.choicesOf('gmail')).toEqual({ calendars: ['Me'], remind: ['Me'] });
+        expect(await store.get('choices')).toEqual({ gmail: { calendars: ['Me'], remind: ['Me'] } });
+    });
+
+    it('finds the calendars with the Vault’s password, only for its own host, and waits while it is locked', async () => {
+        const fake = fakeCalDav({ calendars: [{ path: 'home', name: 'Home' }], accept: (header) => header === basic('me@example.com', 'pw') });
+        const settings = CalendarSettingsSchema.parse({});
+        const { vault, hosts, state } = vaultOf([vaultAccount('work', 'me@example.com', fake.url)], { work: 'pw' });
+        const accounts = new CalendarAccounts({ settings: () => settings, vault, store: memoryStore() });
+        await accounts.refresh();
+        const calendars = new Calendars({
+            settings: () => settings,
+            accounts,
+            vault,
+            logger: quietLogger(),
+            backend: (entry, url) => new CalDav({ id: entry.id, url, ...(entry.user ? { user: entry.user } : {}), auth: entry.auth, vault, logger: quietLogger(), fetch: fake.fetch })
+        });
+        expect(await calendars.available('work', new AbortController().signal)).toEqual(['Home']);
+        expect([...new Set(hosts)]).toEqual(['dav.example.com']);
+
+        state.locked = true;
+        expect(calendars.notices()).toContainEqual(expect.objectContaining({ key: 'module.calendar.locked', params: { account: 'work' } }));
+    });
+
+    it('tries an account before it is saved: its calendars named, or what failed', async () => {
+        const fake = fakeCalDav({
+            calendars: [
+                { path: 'home', name: 'Home' },
+                { path: 'family', name: 'Family' }
+            ],
+            accept: (header) => header === basic('me@example.com', 'pw')
+        });
+        const account = vaultAccount('new', 'me@example.com', fake.url);
+        const good = await tryCalendar(account, vaultOf([account], { new: 'pw' }).vault, quietLogger(), new AbortController().signal, fake.fetch);
+        expect(good).toEqual([{ server: 'caldav', ok: true, key: 'module.calendar.tryCalendars', params: { count: 2, calendars: 'Home, Family' } }]);
+        const bad = await tryCalendar(account, vaultOf([account], { new: 'wrong' }).vault, quietLogger(), new AbortController().signal, fake.fetch);
+        expect(bad).toEqual([{ server: 'caldav', ok: false, key: 'module.calendar.tryFailed', params: { error: expect.stringContaining('System → Vault') } }]);
+        expect(fake.requests.filter((request) => ['PUT', 'DELETE', 'POST', 'PROPPATCH', 'MKCALENDAR'].includes(request.method))).toEqual([]);
     });
 });

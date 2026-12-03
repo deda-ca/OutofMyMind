@@ -14,10 +14,11 @@ export type Preset = keyof typeof PRESETS;
 
 export const PRESET_IDS = Object.keys(PRESETS) as Preset[];
 
-/** How an account signs in: a password (from .env), or a connected account (docs/accounts.md). */
+/** How a config file account signs in: a password (from .env), or an account of the Vault signing in with Google. */
 export const CalendarAuthSchema = z.union([z.object({ password: z.string().min(1).max(500) }).strict(), z.object({ account: z.string().trim().min(1).max(100) }).strict()]);
 
-export type CalendarAuth = z.infer<typeof CalendarAuthSchema>;
+/** How an account signs in: as the config file says, or as the Vault's account does (docs/vault.md). */
+export type CalendarAuth = z.infer<typeof CalendarAuthSchema> | { vault: 'password' | 'google' };
 
 /** One account in `modules.calendar.accounts`. */
 export const CalendarAccountSchema = z
@@ -37,7 +38,16 @@ export const CalendarAccountSchema = z
     .refine((account) => Boolean(account.preset || account.url), 'Give a preset (google, icloud, fastmail) or a url')
     .refine((account) => !('password' in account.auth) || Boolean(account.user), 'A password needs its user');
 
-export type CalendarAccount = z.infer<typeof CalendarAccountSchema>;
+/** An account in the config file. */
+export type CalendarAccountEntry = z.infer<typeof CalendarAccountSchema>;
+
+/** An account as the module uses it: one of the Vault's (with Calendar's choices for it), or one of the config file's. */
+export type CalendarAccount = Omit<CalendarAccountEntry, 'auth'> & { auth: CalendarAuth };
+
+/** What Calendar keeps for each of the Vault's accounts (`choices` in its store, by the account's id): its calendars to use and which remind. */
+export const CalendarChoicesSchema = z.record(z.string(), z.object({ calendars: z.array(z.string().max(300)).max(50), remind: z.array(z.string().max(300)).max(50) }));
+
+export type CalendarChoices = z.infer<typeof CalendarChoicesSchema>;
 
 /** `modules.calendar` in the config file. Read on each use: a saved file applies to the next question. */
 export const CalendarSettingsSchema = z
@@ -50,8 +60,8 @@ export const CalendarSettingsSchema = z
             .meta({
                 kind: 'json',
                 description:
-                    'Your calendar accounts. Each: "id" (a slug: calendars are named <id>/<calendar>), "preset" (google, icloud, fastmail) or "url" (any CalDAV server), ' +
-                    '"auth": { "account": "<connected account>" } (System → Accounts, with Calendar on) or { "password": "${NAME}" } from .env with "user", ' +
+                    'Accounts are added on System → Vault now (their calendars and reminders chosen on the account’s page): these entries are used until their address is in the Vault (Import from the config file there), then ignored, and can be deleted with their .env lines. Each: "id" (a slug: calendars are named <id>/<calendar>), "preset" (google, icloud, fastmail) or "url" (any CalDAV server), ' +
+                    '"auth": { "account": "<an account of the Vault signing in with Google>" } or { "password": "${NAME}" } from .env with "user", ' +
                     '"calendars" (which to use, by name or id; empty: all) and "remind" (which give reminders; empty: none, "*": all).',
                 example: [
                     { id: 'google', preset: 'google', auth: { account: 'me-gmail-com' }, calendars: [], remind: ['*'] },

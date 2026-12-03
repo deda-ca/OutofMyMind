@@ -1,8 +1,8 @@
 import type { ImapFlow } from 'imapflow';
 
-import { wrapUntrusted, type ModuleAccounts, type ModuleLogger, type ModuleStore } from '@jarvis/module';
+import { wrapUntrusted, type ModuleLogger, type ModuleStore, type VaultSecrets } from '@jarvis/module';
 
-import { isAccountFailure } from './auth.ts';
+import { isVaultFailure } from './auth.ts';
 import { HEAD_BYTES, connectImap, imapFailure } from './imap.ts';
 import { bodyText, parse } from './message.ts';
 import { SeenSchema, accountLabel, type MailAccount, type Seen } from './types.ts';
@@ -35,14 +35,14 @@ export interface WatchState {
     /** `watching`: connected and idling; `connecting`: not yet, or again after a drop; `failed`: the last try failed. */
     phase: 'connecting' | 'watching' | 'failed';
     error: string | null;
-    /** The connected account needs connecting again (docs/accounts.md). */
+    /** The account's Google sign-in needs doing again (System → Vault). */
     reconnect: boolean;
     since: string;
 }
 
 export interface WatcherDeps {
     logger: ModuleLogger;
-    accounts: ModuleAccounts;
+    vault: VaultSecrets;
     store: ModuleStore;
     /** New mail that the owner hasn't seen yet. */
     arrived: (mail: NewMail[]) => void;
@@ -125,7 +125,7 @@ export class InboxWatcher {
             } catch (error) {
                 if (this.stopped) break;
                 const failure = imapFailure(this.account, error);
-                this.setState('failed', failure.message, isAccountFailure(failure) && failure.reason === 'reconnect');
+                this.setState('failed', failure.message, isVaultFailure(failure) && failure.reason === 'reconnect');
                 logger.warn({ account: this.account.id, reason: failure.message, retryInMs: this.backoff }, 'Couldn’t watch the inbox.');
             } finally {
                 if (this.timer) clearInterval(this.timer);

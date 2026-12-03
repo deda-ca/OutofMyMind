@@ -86,7 +86,7 @@ export class CalendarProvider extends ModuleProvider {
     get instructions(): string {
         const calendars = this.backend.calendars.found();
         const accounts = this.backend.calendars.accountIds();
-        if (!accounts.length) return 'No calendar account is set up yet (modules.calendar.accounts in the config file): say so when asked about the calendar.';
+        if (!accounts.length) return 'No calendar account is set up yet: say so when asked about the calendar, and that one is added on System → Vault.';
         const names = calendars.length
             ? calendars.map((calendar) => `${calendar.name}${calendar.readOnly ? ' (read-only)' : ''}`).join(', ')
             : `those of the accounts ${accounts.join(', ')} (looked up at the first use)`;
@@ -491,7 +491,7 @@ export class CalendarProvider extends ModuleProvider {
             return { ...read, calendarsNote: ` on ${calendar.name}` };
         }
         const { calendars, failures } = await this.backend.calendars.all(signal);
-        if (!calendars.length) throw new ToolFailure(failures.length ? failures.join(' ') : 'No calendar account is set up (modules.calendar.accounts in the config file).');
+        if (!calendars.length) throw new ToolFailure(failures.length ? failures.join(' ') : 'No calendar account is set up: they are added on System → Vault.');
         const read = await this.backend.calendars.read(calendars, from, to, signal);
         if (read.failures.length === calendars.length && !failures.length) throw new ToolFailure(read.failures.join(' '));
         return { ...read, failures: [...failures, ...read.failures], calendarsNote: '' };

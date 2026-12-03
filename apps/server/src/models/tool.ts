@@ -44,6 +44,8 @@ export interface ToolContext {
     db: JsonDB;
     /** The Files tools' folder. */
     filesDir: string;
+    /** Applied to every tool result: the Vault's secrets replaced by their names (docs/vault.md). */
+    filter?: (text: string) => string;
     /** The files given in conversations, for `files__save_attachment`: a getter, as they are made after the tools. */
     attachments?: () => AttachmentBackend;
     /** A file in the files folder was changed by the Files tools, by its path there (docs/files.md). */
@@ -98,6 +100,7 @@ export class ToolModel {
     private readonly file: string | null;
     private readonly env: NodeJS.ProcessEnv;
     private readonly filesDir: string;
+    private readonly filter: ((text: string) => string) | undefined;
     private readonly notesDir: string | null;
     private readonly pluginsDir: string;
     private readonly skills: () => Promise<Skill[]>;
@@ -117,6 +120,7 @@ export class ToolModel {
         this.file = ctx.file;
         this.env = ctx.env ?? process.env;
         this.filesDir = ctx.filesDir;
+        this.filter = ctx.filter;
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
@@ -274,7 +278,16 @@ export class ToolModel {
             );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
-        return new Toolset({ tools, skills, providers, fill, conversationId, ...(agent._id !== undefined ? { agentId: agent._id } : {}), ...(options.model ? { model: options.model } : {}) });
+        return new Toolset({
+            tools,
+            skills,
+            providers,
+            fill,
+            conversationId,
+            ...(agent._id !== undefined ? { agentId: agent._id } : {}),
+            ...(options.model ? { model: options.model } : {}),
+            ...(this.filter ? { filter: this.filter } : {})
+        });
     }
 
     private all(): ToolProvider[] {

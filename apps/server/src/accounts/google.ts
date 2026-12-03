@@ -1,6 +1,6 @@
-import type { AccountScope } from '../types/index.ts';
+import type { VaultUse } from '../types/index.ts';
 
-// Google's side of a connected account (docs/accounts.md): the consent page's address, and the code, refresh and revoke
+// Google's side of Sign in with Google (docs/accounts.md, docs/vault.md): the consent page's address, and the code, refresh and revoke
 // exchanges with its token endpoint. Nothing here logs, keeps or returns a token to anyone but its caller.
 
 /** Google's OAuth addresses. Tests give their own (a fake token endpoint). */
@@ -17,7 +17,7 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
 };
 
 /** Google's scope for each of Jarvis's: full Gmail (IMAP and SMTP need it), and Google Calendar (CalDAV). */
-export const GOOGLE_SCOPES: Record<AccountScope, string> = {
+export const GOOGLE_SCOPES: Record<VaultUse, string> = {
     mail: 'https://mail.google.com/',
     calendar: 'https://www.googleapis.com/auth/calendar'
 };
@@ -54,7 +54,7 @@ export interface GoogleGrant {
     /** Seconds. */
     expiresIn: number;
     email: string;
-    scopes: AccountScope[];
+    scopes: VaultUse[];
 }
 
 /** What a refresh gives: a new access token, and a new refresh token when Google sends one (it seldom does). */
@@ -78,7 +78,7 @@ export class Google {
      * The consent page's address: offline (a refresh token), consent every time (so one always comes back), PKCE, the
      * state, and the address hinted when an account is connected again.
      */
-    public consentUrl(params: { redirectUri: string; state: string; challenge: string; scopes: readonly AccountScope[]; loginHint?: string | null }): string {
+    public consentUrl(params: { redirectUri: string; state: string; challenge: string; scopes: readonly VaultUse[]; loginHint?: string | null }): string {
         const url = new URL(this.endpoints.auth);
         url.search = new URLSearchParams({
             client_id: this.client.clientId,
@@ -176,9 +176,9 @@ export function emailFromIdToken(idToken: string): string | null {
 }
 
 /** Jarvis's scopes among those Google granted (the owner may untick some on the consent page). */
-export function grantedScopes(scope: string): AccountScope[] {
+export function grantedScopes(scope: string): VaultUse[] {
     const granted = new Set(scope.split(/\s+/));
-    return (Object.keys(GOOGLE_SCOPES) as AccountScope[]).filter((name) => granted.has(GOOGLE_SCOPES[name]));
+    return (Object.keys(GOOGLE_SCOPES) as VaultUse[]).filter((name) => granted.has(GOOGLE_SCOPES[name]));
 }
 
 function text(value: unknown): string {

@@ -250,7 +250,25 @@ const TelegramSchema = z
     })
     .strict();
 
-/** Connected accounts (docs/accounts.md): the OAuth clients they sign in with. */
+/** The Vault (docs/vault.md): how long it stays unlocked unused, with a passphrase. */
+export const VaultSettingsSchema = z
+    .object({
+        lockAfter: z
+            .string()
+            .trim()
+            .refine((value) => isPositiveDuration(value), 'Expected a duration above zero, e.g. "8h" or "1d"')
+            .transform((value) => parseDuration(value))
+            .optional()
+            .meta({
+                kind: 'duration',
+                description:
+                    'With a passphrase set on System → Vault: lock the Vault by itself after this long without use ("8h", "1d"). Leave it out: it stays unlocked until Jarvis restarts or Lock now.',
+                example: '8h'
+            })
+    })
+    .strict();
+
+/** Sign in with Google (docs/accounts.md, docs/vault.md): the OAuth client an account in the Vault signs in with, when Google refuses app passwords. */
 export const AccountsSchema = z
     .object({
         google: z
@@ -269,7 +287,7 @@ export const AccountsSchema = z
             .meta({
                 kind: 'json',
                 description:
-                    'Google: your own OAuth client, for connecting Google accounts (Gmail, Google Calendar) on System → Accounts, which shows how to make one: { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in .env. Leave it out for none.',
+                    'Google: your own OAuth client, for Sign in with Google when adding an account on System → Vault (only needed when Google refuses app passwords, as for some Google Workspace accounts; docs/accounts.md shows how to make one): { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in .env. Leave it out for none.',
                 example: { clientId: '${JARVIS_GOOGLE_CLIENT_ID}', clientSecret: '${JARVIS_GOOGLE_CLIENT_SECRET}' }
             })
     })
@@ -540,8 +558,11 @@ export const ConfigFileSchema = z
         modules: ModulesSchema.prefault({}).meta({
             description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
         }),
+        vault: VaultSettingsSchema.prefault({}).meta({
+            description: 'The Vault: your mail and calendar accounts and their passwords, kept encrypted and added on System → Vault (docs/vault.md). Applied on save.'
+        }),
         accounts: AccountsSchema.prefault({}).meta({
-            description: 'Connected accounts: the OAuth clients Google accounts are connected with, for Mail and Calendar (docs/accounts.md). Applied on save.'
+            description: 'Sign in with Google for the Vault’s accounts: the OAuth client (docs/accounts.md). Applied on save.'
         })
     })
     .strict();
@@ -906,8 +927,10 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         tools: Object.freeze({ mcp: e.tools.mcp }),
         /** The modules' sections (docs/modules.md), as the file says at start: read again when the config file is saved. */
         modules: e.modules as ModulesSettings,
-        /** Connected accounts (docs/accounts.md): the OAuth clients, as the file says at start; read again when the config file is saved. */
+        /** Sign in with Google (docs/accounts.md): the OAuth client, as the file says at start; read again when the config file is saved. */
         accounts: Object.freeze({ google: e.accounts.google ? Object.freeze({ ...e.accounts.google }) : null }),
+        /** The Vault (docs/vault.md): `lockAfter` in milliseconds, or null; read again when the config file is saved. */
+        vault: Object.freeze({ lockAfter: e.vault.lockAfter ?? null }),
         /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */

@@ -13,8 +13,8 @@ export type ScreenEvent =
     | { type: 'person' }
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     | { type: 'tool' }
-    /** The connected accounts changed (one connected, disconnected or refused by Google), or a sign-in started or ended (docs/accounts.md). */
-    | { type: 'account' }
+    /** The Vault changed: locked or unlocked, an account added, changed or deleted, or a Google sign-in started or ended (docs/vault.md). */
+    | { type: 'vault' }
     /** A module told the screens something (docs/modules.md): the browser's `handoff`. */
     | { type: 'module'; module: string; name: string; data: Record<string, unknown> }
     /** Jarvis changed a file in the files folder (wrote, added to, deleted it), by its path there. */
