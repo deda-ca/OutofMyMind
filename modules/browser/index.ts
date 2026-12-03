@@ -37,7 +37,10 @@ export default defineModule({
                 await panel.stop();
                 await browser.stop();
             },
-            beforeBackup: () => browser.saveSignIns()
+            beforeBackup: () => browser.saveSignIns(),
+            // Connecting an account (docs/accounts.md): Google's page in the Sign in window, with Jarvis's own profile.
+            // Not without a screen, nor while Chromium downloads: the Accounts screen opens it then.
+            signInPage: async (url) => (browser.canShow() && browser.status().phase !== 'downloading' ? browser.signIn({ url }) : null)
         };
     }
 });

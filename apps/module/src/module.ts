@@ -2,6 +2,7 @@ import type z from 'zod';
 
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
+import type { AccountScope, ModuleAccounts, SignInWindow } from './account.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
 // everything it needs comes through `ModuleHost`. The host is built only from what modules use; add to it when one needs
@@ -58,6 +59,8 @@ export interface ModuleHost<Settings> {
     changed(): void;
     /** Tells the open Jarvis screens something (`handoff`: the browser panel opens), as a `module` event. */
     publish(name: string, data?: Record<string, unknown>): void;
+    /** The connected accounts (docs/accounts.md): one by id, and an access token for a scope. */
+    accounts: ModuleAccounts;
 }
 
 /** A module running: its tools (a provider), and how to stop it. */
@@ -68,6 +71,11 @@ export interface ModuleInstance {
     beforeBackup?(): Promise<void>;
     /** Takes a screen's socket (the browser's panel). Without it, the module has none: a socket to it is refused. */
     socket?(socket: ModuleSocket): void;
+    /**
+     * Opens a page for the owner to sign in on (the Browser's Sign in window, docs/accounts.md): Google's consent page,
+     * when an account is connected. Null when it can't (no screen); the host then gives the address to the screen.
+     */
+    signInPage?(url: string): Promise<SignInWindow | null>;
 }
 
 /** A module, as Jarvis knows it before starting it. Keep this light: `create` imports the rest when the module is on. */
@@ -84,6 +92,8 @@ export interface ModuleDefinition<Schema extends z.ZodObject = z.ZodObject> {
     settings: Schema;
     /** What in its data folder is left out of the backups (relative paths; a folder leaves out what is in it). */
     backupExclude?: readonly string[];
+    /** The account scopes it asks for (`['mail']`): Connect on System → Accounts asks for those of the modules that are on. */
+    need?: readonly AccountScope[];
     create(host: ModuleHost<z.infer<Schema>>): Promise<ModuleInstance> | ModuleInstance;
 }
 

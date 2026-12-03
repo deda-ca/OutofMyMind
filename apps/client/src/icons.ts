@@ -20,6 +20,7 @@ export const ICONS = {
     debug: 'fa-solid fa-bug',
     config: 'fa-solid fa-sliders',
     maintenance: 'fa-solid fa-screwdriver-wrench',
+    account: 'fa-solid fa-key',
     server: 'fa-solid fa-server',
     backups: 'fa-solid fa-box-archive',
     storage: 'fa-solid fa-hard-drive',

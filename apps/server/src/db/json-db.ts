@@ -3,6 +3,8 @@ import z from 'zod';
 
 import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
+    AccountSchema,
+    type Account,
     AgentSchema,
     AudioPresetSchema,
     ConversationSchema,
@@ -140,7 +142,9 @@ const DbDataSchema = z.object({
             scribe: { offUntil: null }
         }),
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
-    modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({})
+    modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+    /** The connected accounts (docs/accounts.md), their refresh tokens encrypted. */
+    accounts: z.object({ accounts: z.array(AccountSchema) }).default({ accounts: [] })
 });
 
 /**
@@ -177,7 +181,8 @@ function emptyDb(): DbData {
             memories: [],
             scribe: { offUntil: null }
         },
-        modules: {}
+        modules: {},
+        accounts: { accounts: [] }
     };
 }
 
@@ -901,6 +906,57 @@ export class JsonDB {
                 else values[key] = copy(value);
                 data.modules[module] = values;
             });
+        }
+    };
+
+    /** The connected accounts (docs/accounts.md): by id, their refresh tokens as stored (encrypted). */
+    readonly accounts = {
+        account: {
+            /** Every account, oldest first. */
+            findAll: async (): Promise<Account[]> => copy(this.current.accounts.accounts),
+
+            findOne: async (id: string): Promise<Account | null> => copy(this.current.accounts.accounts.find((account) => account.id === id) ?? null),
+
+            /** Adds the account, or replaces the one with its id (connected again). */
+            upsertOne: async (account: Account): Promise<void> => {
+                await this.update((data) => {
+                    const at = data.accounts.accounts.findIndex((item) => item.id === account.id);
+                    if (at < 0) data.accounts.accounts.push(copy(account));
+                    else data.accounts.accounts[at] = copy(account);
+                });
+            },
+
+            /** Sets `usedAt`; `false` when there is no such account. */
+            updateUsedAt: async (id: string, usedAt: Date): Promise<boolean> => {
+                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.accounts.accounts[at]!.usedAt = new Date(usedAt)));
+                return true;
+            },
+
+            /** Sets `error` (null clears it); writes nothing when it is the same. `false` when there is no such account. */
+            updateError: async (id: string, error: Account['error']): Promise<boolean> => {
+                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
+                if (at < 0) return false;
+                if (this.current.accounts.accounts[at]!.error === error) return true;
+                await this.update((data) => void (data.accounts.accounts[at]!.error = error));
+                return true;
+            },
+
+            /** Sets the refresh token (Google sent a new one); `false` when there is no such account. */
+            updateRefreshToken: async (id: string, refreshToken: string): Promise<boolean> => {
+                const at = this.current.accounts.accounts.findIndex((account) => account.id === id);
+                if (at < 0) return false;
+                await this.update((data) => void (data.accounts.accounts[at]!.refreshToken = refreshToken));
+                return true;
+            },
+
+            /** `false` when there is no such account. */
+            deleteOne: async (id: string): Promise<boolean> => {
+                if (!this.current.accounts.accounts.some((account) => account.id === id)) return false;
+                await this.update((data) => void (data.accounts.accounts = data.accounts.accounts.filter((account) => account.id !== id)));
+                return true;
+            }
         }
     };
 

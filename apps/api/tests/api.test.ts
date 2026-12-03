@@ -295,6 +295,25 @@ describe('maintenance', () => {
     });
 });
 
+describe('account', () => {
+    it('lists, connects, finishes, cancels and disconnects', async () => {
+        const seen = install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : json({ success: true })));
+        const api = client();
+        await api.account.list();
+        await api.account.connect({ provider: 'google', account: 'ada-example-com' });
+        await api.account.finish('abcdefgh12', 'http://127.0.0.1:5555/?state=s&code=c');
+        await api.account.cancel('abcdefgh12');
+        await api.account.disconnect('ada-example-com');
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/system/account`, undefined],
+            ['POST', `${BASE}/system/account/connect`, JSON.stringify({ provider: 'google', account: 'ada-example-com' })],
+            ['POST', `${BASE}/system/account/connect/abcdefgh12`, JSON.stringify({ address: 'http://127.0.0.1:5555/?state=s&code=c' })],
+            ['DELETE', `${BASE}/system/account/connect/abcdefgh12`, undefined],
+            ['DELETE', `${BASE}/system/account/ada-example-com`, undefined]
+        ]);
+    });
+});
+
 describe('monitor', () => {
     it('reads the machine', async () => {
         const view = { system: {}, gpus: [] };

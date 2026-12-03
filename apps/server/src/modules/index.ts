@@ -2,7 +2,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import z from 'zod';
 
-import type { ModuleDefinition, ModuleHost, ModuleInstance, ModuleSocket, ToolProvider } from '@jarvis/module';
+import {
+    ACCOUNT_SCOPES,
+    type AccountScope,
+    type ModuleAccounts,
+    type ModuleDefinition,
+    type ModuleHost,
+    type ModuleInstance,
+    type ModuleSocket,
+    type SignInWindow,
+    type ToolProvider
+} from '@jarvis/module';
 import type { Logger } from '../utility/logger.ts';
 import { MODULES } from './registry.ts';
 
@@ -49,6 +59,8 @@ export interface ModulesContext {
     changed: () => void;
     /** Tells the open screens something from a module. */
     publish: (module: string, name: string, data: Record<string, unknown>) => void;
+    /** The connected accounts, lent to a module (docs/accounts.md): which module asks is kept, for the Accounts screen. */
+    accounts: (module: ModuleDefinition) => ModuleAccounts;
     /** The `modules` section as the config file said at start. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -93,6 +105,18 @@ export class Modules {
     /** The running modules' ids: the client shows their screens (the Browser). */
     public ids(): string[] {
         return this.running.map((item) => item.definition.id);
+    }
+
+    /** The account scopes the running modules ask for (`need`), in order: what Connect asks Google for (docs/accounts.md). */
+    public accountScopes(): AccountScope[] {
+        const needed = new Set(this.running.flatMap((item) => item.definition.need ?? []));
+        return ACCOUNT_SCOPES.filter((scope) => needed.has(scope));
+    }
+
+    /** What opens a sign-in page for the owner: the first running module offering it (the Browser), or null. */
+    public signInPage(): ((url: string) => Promise<SignInWindow | null>) | null {
+        const instance = this.running.find((item) => item.instance.signInPage)?.instance;
+        return instance ? (url) => instance.signInPage!(url) : null;
     }
 
     /** The running modules' providers, in the registry's order. */
@@ -143,7 +167,8 @@ export class Modules {
             dataDir,
             notify: this.ctx.notify,
             changed: this.ctx.changed,
-            publish: (name, data = {}) => this.ctx.publish(definition.id, name, data)
+            publish: (name, data = {}) => this.ctx.publish(definition.id, name, data),
+            accounts: this.ctx.accounts(definition)
         };
         try {
             await fs.mkdir(dataDir, { recursive: true });

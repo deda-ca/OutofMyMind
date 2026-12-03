@@ -128,16 +128,26 @@ export class Chromium {
      * its own, with the profile, no pipe and no port. A browser Jarvis drives says so to sites (`navigator.webdriver`),
      * and some (Google) refuse to sign in there. Jarvis's own is closed first; its tools wait until this window is
      * closed, then use the profile, signed in.
+     *
+     * `url`: the page it opens on (Google's consent page, connecting an account: docs/accounts.md), in Jarvis's own
+     * profile, so where it is signed in to Google there is nothing to type. Already open, the page opens in it.
+     * Returns how to close the window this opened (nothing, when it was open already).
      */
-    public async signIn(): Promise<void> {
-        if (this.signInWindow) return;
+    public async signIn(options: { url?: string } = {}): Promise<{ close(): Promise<void> }> {
+        const pages = options.url ? [options.url] : [];
+        const start = this.options.spawnWindow ?? ((executable, list) => spawn(executable, list, { stdio: 'ignore' }));
+        const profile = `--user-data-dir=${this.folders.profile}`;
+        if (this.signInWindow) {
+            // Chromium started again with the same profile hands the page to the one running, and exits.
+            if (pages.length) start(chromium.executablePath(), [profile, ...ARGS, ...pages]).on('error', () => undefined);
+            return { close: async () => undefined };
+        }
         await this.install();
         if (this.context) await this.close('to open it for you to sign in');
-        const args = [`--user-data-dir=${this.folders.profile}`, ...ARGS];
-        const child = (this.options.spawnWindow ?? ((executable, list) => spawn(executable, list, { stdio: 'ignore' })))(chromium.executablePath(), args);
+        const child = start(chromium.executablePath(), [profile, ...ARGS, ...pages]);
         this.signInWindow = child;
         this.set({ phase: 'signingIn', error: null, missingLibraries: false });
-        this.logger.info({ pid: child.pid }, 'Browser opened for you to sign in, without Jarvis driving it.');
+        this.logger.info({ pid: child.pid, page: options.url ? new URL(options.url).origin : null }, 'Browser opened for you to sign in, without Jarvis driving it.');
         child.on('error', (error) => {
             if (this.signInWindow !== child) return;
             this.signInWindow = null;
@@ -150,6 +160,8 @@ export class Chromium {
             this.logger.info('The browser you signed in with was closed; Jarvis uses the profile from now on.');
             this.set({ phase: 'closed' });
         });
+        // Only this window: if it was closed and another opened since, that one stays.
+        return { close: async () => (this.signInWindow === child ? this.closeSignIn('the sign-in it was opened for is done') : undefined) };
     }
 
     /** Downloads Chromium unless it is there. One download at a time; a failure is in the state, and thrown. */

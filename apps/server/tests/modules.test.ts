@@ -46,6 +46,7 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         notify: async () => undefined,
         changed: () => undefined,
         publish: () => undefined,
+        accounts: () => ({ get: async () => null, token: async () => '' }),
         settings,
         modules: definitions
     });

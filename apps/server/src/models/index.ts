@@ -31,6 +31,8 @@ import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
+import { AccountModel } from './account.ts';
+import { Accounts } from '../accounts/index.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
@@ -66,6 +68,7 @@ export * from './schedule.ts';
 export * from './event.ts';
 export * from './todo.ts';
 export * from './transcript.ts';
+export * from './account.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -124,6 +127,8 @@ export interface Model {
     todo: TodoModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
+    /** System → Accounts: the Google accounts connected for Mail and Calendar, and signing in to connect one (docs/accounts.md). */
+    account: AccountModel;
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
@@ -146,6 +151,18 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const telegram = config.notification.telegram;
     if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
     const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
+    // The connected accounts (docs/accounts.md): their refresh tokens encrypted, lent to the modules as access tokens.
+    // Google refusing a token is a notification; any change is told to the open screens.
+    const accounts: Accounts = new Accounts({
+        logger: log('Account'),
+        db,
+        secret: config.auth.keyEncryptionSecret,
+        google: config.accounts.google,
+        notify: async (text, title) => {
+            await notification.send({ text, title }, { kind: 'system' });
+        },
+        onChange: () => event.publish({ type: 'account' })
+    });
     // The modules (docs/modules.md), started with the tools: each with its own log, its data in the database, and the
     // model to ask (web__fetch reads a page for a question with the model replying, once and without tools).
     const modules = new Modules({
@@ -172,7 +189,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
         },
         changed: () => event.publish({ type: 'tool' }),
-        publish: (module, name, data) => event.publish({ type: 'module', module, name, data })
+        publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
+        accounts: (module) => accounts.forModule({ id: module.id, name: module.name, icon: module.icon })
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool = new ToolModel({
@@ -307,6 +325,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Every change is told to the open screens, which reload.
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
     const schedule = new ScheduleModel({ logger: log('Schedule'), db, notifier: notification, tasks: conversation, settings: config.schedule, onChange: () => event.publish({ type: 'schedule' }) });
+    const account: AccountModel = new AccountModel({ logger: log('Account'), accounts, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'account' }) });
     return {
         system,
         modules,
@@ -327,6 +346,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
                 void tool.reload();
                 memory.reload();
                 listen.reload();
+                account.reload();
             }
         }),
         conversation,
@@ -348,6 +368,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         schedule,
         event,
         todo,
-        transcript
+        transcript,
+        account
     };
 }

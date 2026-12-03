@@ -4,3 +4,4 @@ export * from './src/tool.ts';
 export * from './src/module.ts';
 export * from './src/untrusted.ts';
 export * from './src/address.ts';
+export * from './src/account.ts';

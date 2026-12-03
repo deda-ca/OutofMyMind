@@ -21,6 +21,7 @@ apps/module/              @jarvis/module: the contract, what a module sees of Ja
   src/module.ts             defineModule, ModuleDefinition, ModuleHost, ModuleStore, ModuleLogger
   src/untrusted.ts          wrapWeb, WEB_LABEL (docs/web.md, Untrusted text)
   src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
+  src/account.ts            ModuleAccounts, AccountFailure, AccountScope: the connected accounts a module is lent (docs/accounts.md)
 modules/web/              @jarvis/module-web: the first module
 modules/browser/          @jarvis/module-browser: Jarvis's own Chromium (docs/browser.md)
 modules/weather/          @jarvis/module-weather: the weather, from Open-Meteo (docs/weather.md)
@@ -56,22 +57,25 @@ export default defineModule({
 - **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (`modules.web` in `db.json`). No plugin can take it.
 - **`index.ts` stays light**: the definition and its settings schema. `create` imports the rest, so a module that is off loads nothing of its code or its packages.
 - **`create`** returns `{ provider, stop?, beforeBackup? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`), what to do at shutdown, and what to write before each backup (the browser's sign-ins). A module that throws in `create` is logged and left out; the others start.
+- **`need`**: the account scopes it asks for (`['mail']`), on the definition: Connect on System → Accounts asks Google for those of the modules that are on ([Connected accounts](accounts.md)).
+- **`signInPage(url)`**, returned from `create` beside the provider: opens a page for the owner to sign in on (the Browser's Sign in window, with Jarvis's own profile), or null when it can't (no screen). The host uses the first module offering it to open Google's consent page.
 - **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`), on the definition so the `npm run backup` command knows it too.
 
 ## The host
 
 What Jarvis gives a module, and all it gets. Built only from what the modules use: add to it when a module needs more.
 
-| `host.`                            | What                                                                                                                                                                                                           |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `logger`                           | A child of Jarvis's log, with the module's name as its `module` (that name is in `LOG_MODULES`, `apps/shared`, for the log viewer).                                                                            |
-| `settings()`                       | Its config section, checked by its schema, without `enabled`. Read on each use: a saved config file reaches a running module.                                                                                  |
-| `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema. |
-| `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                             |
-| `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                   |
-| `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                           |
-| `publish(name, data?)`             | Tells the open Jarvis screens something: a `module` event (`{ module, name, data }`). The browser's `handoff`, which opens its panel.                                                                          |
-| `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                |
+| `host.`                            | What                                                                                                                                                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `logger`                           | A child of Jarvis's log, with the module's name as its `module` (that name is in `LOG_MODULES`, `apps/shared`, for the log viewer).                                                                                     |
+| `settings()`                       | Its config section, checked by its schema, without `enabled`. Read on each use: a saved config file reaches a running module.                                                                                           |
+| `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema.          |
+| `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                                      |
+| `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                            |
+| `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                                    |
+| `publish(name, data?)`             | Tells the open Jarvis screens something: a `module` event (`{ module, name, data }`). The browser's `handoff`, which opens its panel.                                                                                   |
+| `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                         |
+| `accounts`                         | The connected accounts ([Connected accounts](accounts.md#what-a-module-sees)): `get(id)`, and `token(id, scope, { fresh? })`, an access token, or an `AccountFailure` (a `ToolFailure`) in words the model can pass on. |
 
 Its provider may also offer **actions**, buttons on its card on the Tools screen: `actions()` lists them now (an id and an i18n key), `act(id)` does one (`POST /assistant/tool/provider/:id/action/:action`). The browser's Open and Close.
 

@@ -75,7 +75,11 @@ import {
     MeetingStartSchema,
     RecordUpdateSchema,
     TranscriptListQuerySchema,
-    TranscriptUpdateSchema
+    TranscriptUpdateSchema,
+    AccountConnectSchema,
+    AccountFinishSchema,
+    AccountIdSchema,
+    SignInIdSchema
 } from './types/index.ts';
 
 /** The path the session cookie is sent on: only the auth routes need it. */
@@ -168,6 +172,12 @@ export class Routes {
         authed.get('/system/config', this.config.get);
         authed.post('/system/config/validate', this.config.validate);
         authed.put('/system/config', this.config.save);
+        // Connected accounts (docs/accounts.md): the Google accounts Mail and Calendar sign in with, and connecting one.
+        authed.get('/system/account', this.account.list);
+        authed.post('/system/account/connect', this.account.connect);
+        authed.post('/system/account/connect/:signIn', this.account.finish);
+        authed.delete('/system/account/connect/:signIn', this.account.cancel);
+        authed.delete('/system/account/:id', this.account.disconnect);
         // Conversations (docs/conversations.md).
         authed.get('/assistant/conversation', this.conversation.list);
         authed.post('/assistant/conversation', this.conversation.create);
@@ -1225,6 +1235,37 @@ export class Routes {
         /** POST /system/maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
         restart: (_request: Request, response: Response): void => {
             response.json(this.model.maintenance.restart());
+        }
+    };
+
+    /** The connected accounts' handlers (docs/accounts.md). No token is ever in an answer. */
+    private readonly account = {
+        /** GET /system/account: the accounts, whether Google is set up, what Connect asks for, and the sign-in waiting. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.account.list());
+        },
+
+        /** POST /system/account/connect: starts a sign-in; `{ signIn, url, opened }` (`opened`: in Jarvis's browser). */
+        connect: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.account.connect(AccountConnectSchema.parse(request.body)));
+        },
+
+        /** POST /system/account/connect/:signIn: finishes it with the address pasted from another device. */
+        finish: async (request: Request, response: Response): Promise<void> => {
+            await this.model.account.finish(SignInIdSchema.parse(request.params.signIn), AccountFinishSchema.parse(request.body).address);
+            response.json({ success: true });
+        },
+
+        /** DELETE /system/account/connect/:signIn: cancels it. */
+        cancel: (request: Request, response: Response): void => {
+            this.model.account.cancel(SignInIdSchema.parse(request.params.signIn));
+            response.json({ success: true });
+        },
+
+        /** DELETE /system/account/:id: revokes at Google and deletes; `revoked` false when Google couldn't be reached. */
+        disconnect: async (request: Request, response: Response): Promise<void> => {
+            const { revoked } = await this.model.account.disconnect(AccountIdSchema.parse(request.params.id));
+            response.json({ success: true, revoked });
         }
     };
 

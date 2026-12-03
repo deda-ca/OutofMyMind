@@ -14,6 +14,15 @@ export {
     TOOL_EFFECTS
 } from './src/types.ts';
 export type {
+    AccountConnect,
+    AccountDisconnected,
+    AccountListView,
+    AccountModuleView,
+    AccountProvider,
+    AccountScope,
+    AccountView,
+    SignInStarted,
+    SignInView,
     Effort,
     ContextBreakdown,
     ContextPart,

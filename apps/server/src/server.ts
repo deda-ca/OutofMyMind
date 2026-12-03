@@ -165,6 +165,7 @@ export class Server {
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
         await this.model.schedule.start();
         this.model.todo.start();
+        this.model.account.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);
@@ -208,6 +209,7 @@ export class Server {
         await this.closeHttpServer();
         await this.model.gateway.stop();
         await this.model.schedule.stop();
+        this.model.account.stop();
         this.model.todo.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.

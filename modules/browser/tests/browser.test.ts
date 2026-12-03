@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
@@ -345,5 +345,33 @@ describe.skipIf(!available)('the browser, in a real headless Chromium', { timeou
         const context = await second.browser.open();
         expect((await context.cookies(base)).map((cookie) => `${cookie.name}=${cookie.value}`)).toEqual(['session=abc123']);
         await second.browser.close('test');
+    });
+});
+
+describe('the Sign in window on a page (docs/accounts.md)', () => {
+    it('opens on the page with Jarvis’s own profile; open already, hands it the page; closes only the window it opened', async () => {
+        const started: string[][] = [];
+        const children: ChildProcess[] = [];
+        const spawnWindow = (_executable: string, args: string[]) => {
+            started.push(args);
+            const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+            children.push(child);
+            return child;
+        };
+        const { browser, dataDir } = setup({ window: 'auto' }, undefined, { hasScreen: () => true, spawnWindow });
+        const page = 'https://accounts.google.com/o/oauth2/v2/auth?state=x';
+        const opened = await browser.signIn({ url: page });
+        const profile = `--user-data-dir=${path.join(dataDir, 'profile')}`;
+        // The profile (not a private window), nothing driving it, and the page last.
+        expect(started).toEqual([[profile, '--no-first-run', '--no-default-browser-check', page]]);
+        expect(browser.status().phase).toBe('signingIn');
+        // Open already: Chromium started again with the profile hands the page to it; closing that closes nothing.
+        const again = await browser.signIn({ url: `${page}2` });
+        expect(started[1]).toEqual([profile, '--no-first-run', '--no-default-browser-check', `${page}2`]);
+        await again.close();
+        expect(browser.status().phase).toBe('signingIn');
+        await opened.close();
+        expect(browser.status().phase).toBe('closed');
+        for (const child of children) child.kill();
     });
 });

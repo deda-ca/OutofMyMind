@@ -72,7 +72,8 @@ describe('the file', () => {
                 memories: [],
                 scribe: { offUntil: null }
             },
-            modules: {}
+            modules: {},
+            accounts: { accounts: [] }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
@@ -279,6 +280,46 @@ describe('modules', () => {
         const written = fs.statSync(file).mtimeMs;
         await new Promise((resolve) => setTimeout(resolve, 20));
         await db.modules.set('web', 'usage', [1, 2]);
+        expect(fs.statSync(file).mtimeMs).toBe(written);
+    });
+});
+
+describe('accounts.account', () => {
+    const account = () => ({
+        id: 'ada-example-com',
+        provider: 'google' as const,
+        email: 'ada@example.com',
+        scopes: ['mail' as const],
+        refreshToken: 'v1.a.b.c',
+        connectedAt: new Date('2026-12-03T10:00:00Z'),
+        usedAt: null,
+        error: null
+    });
+
+    it('adds, replaces, sets fields and deletes; hands out copies; survives a reopen', async () => {
+        await db.accounts.account.upsertOne(account());
+        await db.accounts.account.upsertOne({ ...account(), scopes: ['mail', 'calendar'] });
+        const found = (await db.accounts.account.findAll())[0]!;
+        found.email = 'changed';
+        expect(await db.accounts.account.updateUsedAt('ada-example-com', new Date('2026-12-03T11:00:00Z'))).toBe(true);
+        expect(await db.accounts.account.updateError('ada-example-com', 'invalidGrant')).toBe(true);
+        expect(await db.accounts.account.updateRefreshToken('ada-example-com', 'v1.d.e.f')).toBe(true);
+        await db.disconnect();
+        db = await open();
+        expect(await db.accounts.account.findAll()).toEqual([
+            { ...account(), scopes: ['mail', 'calendar'], usedAt: new Date('2026-12-03T11:00:00Z'), error: 'invalidGrant', refreshToken: 'v1.d.e.f' }
+        ]);
+        expect(await db.accounts.account.updateError('nobody', null)).toBe(false);
+        expect(await db.accounts.account.deleteOne('ada-example-com')).toBe(true);
+        expect(await db.accounts.account.deleteOne('ada-example-com')).toBe(false);
+        expect(await db.accounts.account.findOne('ada-example-com')).toBeNull();
+    });
+
+    it('is not written when the error doesn’t change', async () => {
+        await db.accounts.account.upsertOne(account());
+        const written = fs.statSync(file).mtimeMs;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await db.accounts.account.updateError('ada-example-com', null);
         expect(fs.statSync(file).mtimeMs).toBe(written);
     });
 });

@@ -529,5 +529,17 @@
             // Turn Weather on or off.
             "enabled": true
         }
+    },
+
+    // Connected accounts: the OAuth clients Google accounts are connected with, for Mail and Calendar
+    // (docs/accounts.md). Applied on save.
+    "accounts": {
+        // Google: your own OAuth client, for connecting Google accounts (Gmail, Google Calendar) on System → Accounts,
+        // which shows how to make one: { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret":
+        // "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in .env. Leave it out for none.
+        // "google": {
+        //     "clientId": "${JARVIS_GOOGLE_CLIENT_ID}",
+        //     "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}"
+        // }
     }
 }

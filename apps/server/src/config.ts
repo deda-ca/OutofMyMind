@@ -250,6 +250,33 @@ const TelegramSchema = z
     })
     .strict();
 
+/** Connected accounts (docs/accounts.md): the OAuth clients they sign in with. */
+export const AccountsSchema = z
+    .object({
+        google: z
+            .object({
+                clientId: Text.meta({
+                    description: 'The OAuth client’s ID (Google Cloud → Credentials → OAuth client ID → Desktop app): write it as ${JARVIS_GOOGLE_CLIENT_ID} and put it in .env.',
+                    example: '${JARVIS_GOOGLE_CLIENT_ID}'
+                }),
+                clientSecret: Text.meta({
+                    description: 'The OAuth client’s secret: write it as ${JARVIS_GOOGLE_CLIENT_SECRET} and put it in .env.',
+                    example: '${JARVIS_GOOGLE_CLIENT_SECRET}'
+                })
+            })
+            .strict()
+            .optional()
+            .meta({
+                kind: 'json',
+                description:
+                    'Google: your own OAuth client, for connecting Google accounts (Gmail, Google Calendar) on System → Accounts, which shows how to make one: { "clientId": "${JARVIS_GOOGLE_CLIENT_ID}", "clientSecret": "${JARVIS_GOOGLE_CLIENT_SECRET}" }, both in .env. Leave it out for none.',
+                example: { clientId: '${JARVIS_GOOGLE_CLIENT_ID}', clientSecret: '${JARVIS_GOOGLE_CLIENT_SECRET}' }
+            })
+    })
+    .strict();
+
+export type AccountsSettings = z.infer<typeof AccountsSchema>;
+
 /** Notifications (docs/notifications.md): the channels they go out on, and the default repeat until acknowledged. */
 const NotificationSettingsSchema = z
     .object({
@@ -512,6 +539,9 @@ export const ConfigFileSchema = z
         }),
         modules: ModulesSchema.prefault({}).meta({
             description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
+        }),
+        accounts: AccountsSchema.prefault({}).meta({
+            description: 'Connected accounts: the OAuth clients Google accounts are connected with, for Mail and Calendar (docs/accounts.md). Applied on save.'
         })
     })
     .strict();
@@ -876,6 +906,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         tools: Object.freeze({ mcp: e.tools.mcp }),
         /** The modules' sections (docs/modules.md), as the file says at start: read again when the config file is saved. */
         modules: e.modules as ModulesSettings,
+        /** Connected accounts (docs/accounts.md): the OAuth clients, as the file says at start; read again when the config file is saved. */
+        accounts: Object.freeze({ google: e.accounts.google ? Object.freeze({ ...e.accounts.google }) : null }),
         /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */

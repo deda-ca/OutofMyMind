@@ -400,6 +400,8 @@ export interface ScreenEventHandlers {
     person?(): void;
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
+    /** The connected accounts changed, or a sign-in started or ended (docs/accounts.md): System → Accounts loads again. */
+    account?(): void;
     /** A module told the screens something (docs/modules.md): the browser's `handoff` opens its panel. */
     module?(module: string, name: string, data: Record<string, unknown>): void;
     /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
@@ -743,6 +745,73 @@ export interface ToolProviderView {
 }
 
 /** GET /module: the modules running (docs/modules.md). */
+/** What a connected account may be allowed (docs/accounts.md): Gmail (IMAP and SMTP), Google Calendar (CalDAV). */
+export type AccountScope = 'mail' | 'calendar';
+
+/** Who an account is with. Google only, for now. */
+export type AccountProvider = 'google';
+
+/** A module using an account (it asked for it since Jarvis started). */
+export interface AccountModuleView {
+    id: string;
+    name: string;
+    icon: string;
+}
+
+/** A connected account (`GET /system/account`): never its token. */
+export interface AccountView {
+    /** A slug made from the address (`charbel-gmail-com`): the modules' settings name it. */
+    id: string;
+    provider: AccountProvider;
+    email: string;
+    scopes: AccountScope[];
+    connectedAt: string;
+    usedAt: string | null;
+    /** `invalidGrant`: Google refused its refresh token; it needs connecting again. */
+    error: 'invalidGrant' | null;
+    modules: AccountModuleView[];
+}
+
+/** A sign-in waiting for Google's answer. */
+export interface SignInView {
+    id: string;
+    provider: AccountProvider;
+    /** Google's page, to open (again) here or on another device. */
+    url: string;
+    /** The account being connected again, if it is one. */
+    account: string | null;
+    expiresAt: string;
+}
+
+/** `GET /system/account`. */
+export interface AccountListView {
+    accounts: AccountView[];
+    /** Which providers are set up in the config file (`accounts.google`). */
+    providers: Record<AccountProvider, boolean>;
+    /** What Connect asks for: the scopes of the modules that are on. */
+    scopes: AccountScope[];
+    signIn: SignInView | null;
+}
+
+/** `POST /system/account/connect`: `account`, to connect that one again. */
+export interface AccountConnect {
+    provider: AccountProvider;
+    account?: string;
+}
+
+/** A sign-in started: `opened`, in Jarvis's browser; else open `url` here. */
+export interface SignInStarted {
+    signIn: string;
+    url: string;
+    opened: boolean;
+}
+
+/** An account disconnected: `revoked` false when Google couldn't be reached to revoke its token. */
+export interface AccountDisconnected {
+    success: true;
+    revoked: boolean;
+}
+
 export interface ModuleList {
     modules: string[];
 }

@@ -73,7 +73,8 @@ describe('the Weather module', () => {
             dataDir: '/nowhere',
             notify: async () => undefined,
             changed: () => undefined,
-            publish: () => undefined
+            publish: () => undefined,
+            accounts: { get: async () => null, token: async () => '' }
         });
         expect(instance.provider.id).toBe('weather');
         expect(instance.provider.source).toBe('module');

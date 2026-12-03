@@ -5,6 +5,10 @@ import {
     type AgentListView,
     type AgentUpdate,
     type ModuleList,
+    type AccountConnect,
+    type AccountDisconnected,
+    type AccountListView,
+    type SignInStarted,
     type AccessToken,
     type AuthEvents,
     type BackupRun,
@@ -322,12 +326,27 @@ export default class ApiClient {
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
                 else if (name === 'tool') handlers.tool?.();
+                else if (name === 'account') handlers.account?.();
                 else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
                 else if (name === 'file') handlers.file?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
         }
+    };
+
+    /** System → Accounts (docs/accounts.md): the connected accounts, connecting one, and disconnecting. */
+    account = {
+        /** The accounts, whether Google is set up, what Connect asks for, and the sign-in waiting. */
+        list: (): Promise<AccountListView> => this.fetch<AccountListView>('GET', '/system/account'),
+        /** Starts a sign-in (cancelling one waiting). `409 api.account.notSetUp` without `accounts.google`. */
+        connect: (input: AccountConnect): Promise<SignInStarted> => this.fetch<SignInStarted>('POST', '/system/account/connect', input),
+        /** Finishes the sign-in with the address Google's page went to, pasted from another device. */
+        finish: (signIn: string, address: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/system/account/connect/${encodeURIComponent(signIn)}`, { address }),
+        /** Cancels the sign-in. */
+        cancel: (signIn: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/system/account/connect/${encodeURIComponent(signIn)}`),
+        /** Revokes the account's access at Google and deletes it. */
+        disconnect: (id: string): Promise<AccountDisconnected> => this.fetch<AccountDisconnected>('DELETE', `/system/account/${encodeURIComponent(id)}`)
     };
 
     /** The Maintenance page (docs/backup.md): the backups, the server and the storage; and "Back up now". */

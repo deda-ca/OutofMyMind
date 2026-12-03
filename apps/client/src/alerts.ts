@@ -41,7 +41,8 @@ const listeners = {
     skill: new Set<Listener>(),
     memory: new Set<Listener>(),
     person: new Set<Listener>(),
-    tool: new Set<Listener>()
+    tool: new Set<Listener>(),
+    account: new Set<Listener>()
 };
 
 type FileListener = (path: string) => void;
@@ -75,7 +76,7 @@ export function onModuleEvent(listener: ModuleListener): () => void {
 }
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
-export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person' | 'tool', listener: Listener): () => void {
+export function onScreenEvent(type: 'notification' | 'schedule' | 'todo' | 'skill' | 'memory' | 'person' | 'tool' | 'account', listener: Listener): () => void {
     listeners[type].add(listener);
     return () => listeners[type].delete(listener);
 }
@@ -342,6 +343,9 @@ export function startAlerts(): void {
                         },
                         tool: () => {
                             for (const listener of listeners.tool) listener();
+                        },
+                        account: () => {
+                            for (const listener of listeners.account) listener();
                         },
                         module: (module, name, data) => {
                             for (const listener of moduleListeners) listener(module, name, data);

@@ -41,6 +41,7 @@ export const LOG_MODULES = [
     'Gateway',
     'Tool',
     'Skill',
+    'Account',
     'Notification',
     'Telegram',
     'Schedule',

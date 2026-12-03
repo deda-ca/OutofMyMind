@@ -25,3 +25,4 @@ export * from './listen.ts';
 export * from './person.ts';
 export * from './transcript.ts';
 export * from './file.ts';
+export * from './account.ts';

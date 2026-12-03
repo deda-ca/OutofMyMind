@@ -34,7 +34,8 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'system-log': () => import('./pages/system/LogPage.vue'),
     'system-debug': () => import('./pages/system/DebugPage.vue'),
     'system-config': () => import('./pages/system/ConfigPage.vue'),
-    'system-maintenance': () => import('./pages/system/MaintenancePage.vue')
+    'system-maintenance': () => import('./pages/system/MaintenancePage.vue'),
+    'system-account': () => import('./pages/system/AccountsPage.vue')
 };
 
 /** Params after a screen's path, by route name: a conversation's or a text's id (none: a new one). */
