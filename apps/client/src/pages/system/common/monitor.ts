@@ -23,12 +23,14 @@ export function formatPcie(gen: number | null, width: number | null): string | n
 /** The temperature (°C) above which a card's reading is shown as a warning. */
 export const HOT_C = 80;
 
-/** How much of the monitor shows: everything, a shorter list, or one small gauge per card and the CPU. */
-export type MonitorMode = 'full' | 'mini' | 'gauges';
+/** How much of the monitor shows: everything, a shorter list, one small gauge per card and the CPU, or all of them as rings of one gauge. */
+export type MonitorMode = 'full' | 'mini' | 'gauges' | 'rings';
 
-/** The state a double click goes to: full, then mini, then gauges, then full again. */
+const MODES: MonitorMode[] = ['full', 'mini', 'gauges', 'rings'];
+
+/** The state a double click goes to: full, mini, gauges, rings, then full again. */
 export function nextMonitorMode(mode: MonitorMode): MonitorMode {
-    return mode === 'full' ? 'mini' : mode === 'mini' ? 'gauges' : 'full';
+    return MODES[(MODES.indexOf(mode) + 1) % MODES.length];
 }
 
 const MODE_KEY = 'jarvis.monitor.mode';
@@ -38,7 +40,7 @@ export function readMonitorMode(): MonitorMode {
     try {
         const saved = localStorage.getItem(MODE_KEY);
         if (saved === 'docked') return 'gauges';
-        return saved === 'mini' || saved === 'gauges' ? saved : 'full';
+        return MODES.find((mode) => mode === saved) ?? 'full';
     } catch {
         return 'full';
     }

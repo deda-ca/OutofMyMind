@@ -28,10 +28,11 @@ test('formatPcie', () => {
     expect(formatPcie(null, null)).toBeNull();
 });
 
-test('nextMonitorMode cycles full, mini, gauges', () => {
+test('nextMonitorMode cycles full, mini, gauges, rings', () => {
     expect(nextMonitorMode('full')).toBe('mini');
     expect(nextMonitorMode('mini')).toBe('gauges');
-    expect(nextMonitorMode('gauges')).toBe('full');
+    expect(nextMonitorMode('gauges')).toBe('rings');
+    expect(nextMonitorMode('rings')).toBe('full');
 });
 
 test('readMonitorMode takes the old docked icon as the gauges', () => {
