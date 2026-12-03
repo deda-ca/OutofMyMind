@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import type { HeardLine, Id, MessageSpeaker, MessageVoice } from '@jarvis/api';
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
+import type { HeardLine, Id, MessageSpeaker, MessageVoice, ToolCallView } from '@jarvis/api';
 import { api } from '../api/index.ts';
 import { errorMessage } from '../api/errors.ts';
 import MarkdownText from '../components/MarkdownText.vue';
@@ -14,6 +14,7 @@ import { LIVE, ensureConversation, openConversation, setSpeak, useConversations 
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
 import { currentScreen, screenLine } from '../screen.ts';
+import { openedPlace, placeRoute } from '../screen-place.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
 import HandsFreeButton from './HandsFreeButton.vue';
@@ -323,6 +324,20 @@ function sendDraft(): void {
     void send(text, spoken);
 }
 
+// Opening places (docs/bubble.md, Step 3): when Jarvis's screen__open ends without an error, this tab goes there. Only
+// this tab: the call comes on this reply's stream, not on the event stream every open tab hears.
+/** A conversation other than the bubble's that Jarvis opened: opened once the reply is over, as opening it now would take the screen off this reply (and stop it being said). */
+let openAfter: RouteLocationRaw | null = null;
+
+/** A tool call of the reply: one that opened a place moves this tab there. */
+function openPlace(call: ToolCallView): void {
+    const place = openedPlace(call);
+    if (!place) return;
+    const to = placeRoute(place, state.conversation?._id ?? null);
+    if (place.place === 'conversation' && place.id !== state.conversation?._id) openAfter = to;
+    else void router.push(to);
+}
+
 /** Sends to the conversation open last, with the screen; what couldn't be sent goes back in the panel's box. */
 async function send(text: string, spoken: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard?: HeardLine[] } = {}): Promise<void> {
     inFlight = true;
@@ -339,9 +354,11 @@ async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpe
     if (speaking.value) reader.stop();
     const feed = state.speak && canSpeak.value ? reader.follow(source()) : null;
     const screen = currentScreen();
+    openAfter = null;
     const result = await store.send(text, {
         dictations: spoken,
         ...(screen ? { screen } : {}),
+        onTool: openPlace,
         // Hands-free: who said it (someone let in) and what others said nearby (docs/hands-free.md).
         ...(about.speaker ? { speaker: about.speaker } : {}),
         ...(about.voice ? { voice: about.voice } : {}),
@@ -352,6 +369,11 @@ async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpe
         }
     });
     feed?.end();
+    if (openAfter) {
+        const to = openAfter;
+        openAfter = null;
+        void router.push(to);
+    }
     if (!result.sent) {
         relisten = false;
         if (!draft.value) draft.value = text;

@@ -30,6 +30,11 @@ export interface Tool {
     name: string;
     /** For the model: what it does and when to use it. */
     description: string;
+    /**
+     * Its description as it is now, for one that changes with the data (`screen__open` lists the to-do lists): asked each
+     * time a reply's tools are made, `description` standing in if it fails. The Tools screen shows `description`.
+     */
+    describe?(): Promise<string>;
     /** Its arguments' JSON schema (an object). */
     parameters: Record<string, unknown>;
     /** What it does to data, as it declares it (docs/tools.md, Effects). */
@@ -85,6 +90,8 @@ export class ToolFailure extends Error {}
 export function defineTool<Schema extends z.ZodObject>(tool: {
     name: string;
     description: string;
+    /** Its description as it is now, when it changes with the data (`Tool.describe`). */
+    describe?: () => Promise<string>;
     effect: ToolEffect;
     /** Whether it leaves this machine. Default: no. */
     external?: boolean;
@@ -105,6 +112,7 @@ export function defineTool<Schema extends z.ZodObject>(tool: {
         parameters,
         effect: tool.effect,
         external: tool.external ?? false,
+        ...(tool.describe ? { describe: tool.describe } : {}),
         ...(tool.alwaysAsks ? { alwaysAsks: true } : {}),
         ...(tool.ask || tool.alwaysAsks
             ? {

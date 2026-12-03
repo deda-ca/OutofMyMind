@@ -250,7 +250,24 @@ describe('EngineResponder', () => {
             { role: 'system', content: 'system for Jarvis' },
             { role: 'user', content: 'three' }
         ]);
-        expect(asked).toEqual([{ readOnly: true, recall: false, model: expect.any(String) }]);
+        // A scheduled task's message has no screen: screen__open isn't offered.
+        expect(asked).toEqual([{ readOnly: true, recall: false, model: expect.any(String), screen: false }]);
+    });
+
+    it('asks for the Screen tool when the latest message was sent from a screen (docs/bubble.md, Step 3)', async () => {
+        const asked: { screen?: boolean }[] = [];
+        const tools = {
+            toolset: async (_agent: unknown, _fill?: unknown, _id?: number, options?: { screen?: boolean }) => {
+                asked.push(options ?? {});
+                return new Toolset({ tools: [] });
+            }
+        };
+        const withScreen = [...messages.slice(0, -1), { ...messages.at(-1)!, screen: { app: 'todo', title: 'To-do › Home' } }];
+        for await (const _piece of new EngineResponder(engines('llama/default'), agents(), undefined, tools).reply(conversationOf(withScreen), signal())) void _piece;
+        // An earlier message's screen doesn't count: only the latest one's tab can be moved.
+        const earlier = [{ ...messages[0]!, screen: { app: 'todo', title: 'To-do › Home' } }, ...messages.slice(1)];
+        for await (const _piece of new EngineResponder(engines('llama/default'), agents(), undefined, tools).reply(conversationOf(earlier), signal())) void _piece;
+        expect(asked.map((options) => options.screen)).toEqual([true, false]);
     });
 
     it('goes on from a stopped reply: its thinking, tool calls and text as notes after the user’s last message', async () => {

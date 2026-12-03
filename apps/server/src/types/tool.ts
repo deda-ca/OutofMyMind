@@ -2,6 +2,7 @@ import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
 import { IsoDate } from './common.ts';
 import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+import { SCREEN_PROVIDER_ID } from '@jarvis/shared';
 
 import { MODULE_IDS } from '../modules/registry.ts';
 
@@ -16,13 +17,15 @@ export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript'];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
 /** The People tools (docs/hands-free.md): every agent has them too, as it has the Memory tools. */
 export const PEOPLE_PROVIDER_ID = 'people';
 /** The Transcript tools (docs/scribe.md): every agent's too, read-only. */
 export const TRANSCRIPT_PROVIDER_ID = 'transcript';
+/** The Screen tool (docs/bubble.md, Step 3): every agent's, offered only when the message was sent from a screen (the bubble). */
+export { SCREEN_PROVIDER_ID };
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no plugin can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids a plugin can't take: the built-in providers', the modules' (docs/modules.md), and `skill`. */

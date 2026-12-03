@@ -93,6 +93,7 @@ describe('/assistant/tool', () => {
             ['memory', 'builtin', null, 'ready'],
             ['people', 'builtin', null, 'ready'],
             ['transcript', 'builtin', null, 'ready'],
+            ['screen', 'builtin', null, 'ready'],
             ['web', 'module', null, 'ready'],
             ['weather', 'module', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
@@ -192,6 +193,7 @@ describe('/assistant/tool', () => {
             ['memory', 'Memory', null, 'ready'],
             ['people', 'People', null, 'ready'],
             ['transcript', 'Transcripts', null, 'ready'],
+            ['screen', 'Screen', null, 'ready'],
             ['web', 'Web', null, 'ready'],
             ['weather', 'Weather', null, 'ready'],
             ['bare', 'bare', 'plugins/bare', 'ready'],
@@ -338,5 +340,22 @@ describe('a conversation with tools', () => {
         expect(await lastCall()).toMatchObject({ isError: true });
         await api('/assistant/tool/effects', 'PUT', { read: true, external: false });
         expect(await lastCall()).toMatchObject({ isError: false, result: '1+1 = 2' });
+    });
+
+    it('offers screen__open to every agent, only for a message sent from a screen (the bubble)', async () => {
+        const url = await startEngine(['--tool-call', 'screen__open', '{"place":"assistant-schedule"}', '--reply', 'Opening.']);
+        await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
+        const call = async (body: Record<string, unknown>) => {
+            const reply = await events(await api('/assistant/conversation', 'POST', { text: 'Open my schedules', ...body }));
+            return reply.filter((item) => item.event === 'tool').at(-1)?.data.call as ToolCallView | undefined;
+        };
+        const screen = { app: 'todo', title: 'To-do › Home' };
+
+        expect(await call({ screen })).toMatchObject({ provider: 'screen', tool: 'open', isError: false, result: 'Opened: the assistant-schedule screen.', providerIcon: '🧭' });
+        // From Conversations (no screen), it isn't offered.
+        expect(await call({})).toMatchObject({ isError: true, result: "screen__open can't be used in this conversation." });
+        // An agent that lists no tools has it too.
+        const plain = ((await (await api('/assistant/agent', 'POST', { name: 'Plain' })).json()) as { _id: number })._id;
+        expect(await call({ screen, agent: plain })).toMatchObject({ isError: false });
     });
 });

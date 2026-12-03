@@ -259,6 +259,15 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             lastMeeting: () => transcript.lastMeeting(),
             setMinutes: (id, text, by) => transcript.setMinutes(id, text, by)
         }),
+        // The Screen tool (docs/bubble.md, Step 3): the places it opens, checked: the to-do lists, a conversation, the modules on.
+        screen: () => ({
+            lists: () => db.assistant.todoList.findAll(),
+            conversation: async (id) => {
+                const found = await db.assistant.conversation.findOne(id);
+                return found ? { title: found.title } : null;
+            },
+            modules: () => modules.ids()
+        }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),

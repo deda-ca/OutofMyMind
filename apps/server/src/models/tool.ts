@@ -13,6 +13,7 @@ import {
     type PeopleBackend,
     type TranscriptBackend,
     type AttachmentBackend,
+    type ScreenBackend,
     builtInProviders,
     findPlugins,
     moveNotesFolder,
@@ -29,6 +30,7 @@ import {
     MEMORY_PROVIDER_ID,
     PEOPLE_PROVIDER_ID,
     TRANSCRIPT_PROVIDER_ID,
+    SCREEN_PROVIDER_ID,
     type ToolEffects,
     type ToolIssue,
     type ToolListView,
@@ -76,6 +78,8 @@ export interface ToolContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
     transcript?: () => TranscriptBackend;
+    /** The to-do lists, the conversations and the modules on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
+    screen?: () => ScreenBackend;
     /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
     modules?: Modules;
     /** Providers of its own instead of the built-in ones (tests). */
@@ -137,7 +141,8 @@ export class ToolModel {
                 ...(ctx.skill ? { skill: ctx.skill } : {}),
                 ...(ctx.memory ? { memory: ctx.memory } : {}),
                 ...(ctx.people ? { people: ctx.people } : {}),
-                ...(ctx.transcript ? { transcript: ctx.transcript } : {})
+                ...(ctx.transcript ? { transcript: ctx.transcript } : {}),
+                ...(ctx.screen ? { screen: ctx.screen } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -248,15 +253,22 @@ export class ToolModel {
     /**
      * The tools a reply as this agent may call (docs/tools.md): the ones it lists that are on, with their effect on; and
      * its skills (docs/skills.md). `fill` fills placeholders in a skill's text. The Memory tools are every agent's, listed
-     * or not (docs/memory.md); `memory__recall` only when `options.recall` says something is left out of the prompt.
+     * or not (docs/memory.md); `memory__recall` only when `options.recall` says something is left out of the prompt. The
+     * Screen tool is every agent's too, but only when the message was sent from a screen (`options.screen`, docs/bubble.md).
+     * A tool whose description changes with the data (`describe`) is described as it is now.
      */
-    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id, options: { readOnly?: boolean; recall?: boolean; model?: string } = {}): Promise<Toolset> {
+    public async toolset(
+        agent: ToolsetAgent,
+        fill?: (text: string) => string,
+        conversationId?: Id,
+        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean } = {}
+    ): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
         const effects = await this.db.assistant.toolEffects.get();
         const off = new Set(await this.db.assistant.toolProvider.findOff());
         const providers = this.all();
-        const tools = providers
+        const offered = providers
             .filter((provider) => !off.has(provider.id))
             .flatMap((provider) =>
                 provider
@@ -267,8 +279,10 @@ export class ToolModel {
                         if (options.readOnly && this.nature(provider, tool, state).effect !== 'read') return false;
                         const memory = provider.id === MEMORY_PROVIDER_ID;
                         if (memory && tool.name === 'recall' && !options.recall) return false;
-                        // The Memory, People and Transcript tools are every agent's, listed or not.
-                        const everyAgent = memory || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
+                        const screen = provider.id === SCREEN_PROVIDER_ID;
+                        if (screen && !options.screen) return false;
+                        // The Memory, People, Transcript and Screen tools are every agent's, listed or not.
+                        const everyAgent = memory || screen || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => {
@@ -276,6 +290,7 @@ export class ToolModel {
                         return { provider, tool, ...(ask ? { ask } : {}) };
                     })
             );
+        const tools = await Promise.all(offered.map(async (item) => (item.tool.describe ? { ...item, description: await this.describe(item.provider, item.tool) } : item)));
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
         return new Toolset({
@@ -288,6 +303,16 @@ export class ToolModel {
             ...(options.model ? { model: options.model } : {}),
             ...(this.filter ? { filter: this.filter } : {})
         });
+    }
+
+    /** A tool's description as it is now (`Tool.describe`); its own when that fails. */
+    private async describe(provider: ToolProvider, tool: Tool): Promise<string> {
+        try {
+            return await tool.describe!();
+        } catch (error) {
+            this.logger.warn({ error, tool: toolName(provider.id, tool.name) }, 'A tool couldn’t describe itself; its own description is used.');
+            return tool.description;
+        }
     }
 
     private all(): ToolProvider[] {

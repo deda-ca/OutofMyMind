@@ -27,6 +27,8 @@ export interface OfferedTool {
     provider: ToolProvider;
     tool: Tool;
     ask?: ToolAsk;
+    /** Its description for this reply, when it changes with the data (`Tool.describe`); absent: the tool's own. */
+    description?: string;
 }
 
 /** `skill__load`'s provider, as the transcript shows its calls. */
@@ -105,7 +107,10 @@ export class Toolset {
 
     /** The tools, as the model is offered them: the agent's, then `skill__load` when it has skills to load. */
     public chatTools(): ChatTool[] {
-        const tools: ChatTool[] = [...this.byName.entries()].map(([name, { tool }]) => ({ type: 'function', function: { name, description: tool.description, parameters: tool.parameters } }));
+        const tools: ChatTool[] = [...this.byName.entries()].map(([name, { tool, description }]) => ({
+            type: 'function',
+            function: { name, description: description ?? tool.description, parameters: tool.parameters }
+        }));
         if (this.loadsSkills)
             tools.push({
                 type: 'function',
