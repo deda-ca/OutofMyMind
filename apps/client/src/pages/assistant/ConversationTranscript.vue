@@ -11,7 +11,7 @@ import type { ImageCache } from './common/attachment-images.ts';
 import ReadAloudText from '../../components/ReadAloudText.vue';
 import type { ReadAloud, ReadKey } from '../../components/read-aloud.ts';
 import { t } from '../../i18n/index.ts';
-import { screenLine } from '../../screen.ts';
+import { screenLine, screenShown } from '../../screen.ts';
 import { dividerLabel, modelName, shortCount, shortDuration, timeDividers } from './common/conversation-format.ts';
 import { messageKey, type ConversationStore, type ShownMessage } from './common/conversation.ts';
 import { effortKey, formatTemperature } from './common/tuning.ts';
@@ -183,8 +183,8 @@ function statsTitle(message: ShownMessage): string {
                         </details>
                         <MarkdownText v-if="message.text" :text="message.text" />
                         <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
-                        <div v-if="message.voice || message.screen || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
-                            <span v-if="message.screen" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
+                        <div v-if="message.voice || screenShown(message.screen) || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
+                            <span v-if="screenShown(message.screen)" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
                                 <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
                                 >{{ screenLine(message.screen) }}
                             </span>

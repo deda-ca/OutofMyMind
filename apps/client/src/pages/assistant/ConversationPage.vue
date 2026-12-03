@@ -1,10 +1,12 @@
 <script lang="ts">
-import type { Id } from '@jarvis/api';
+import type { Id, ToolCallView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import type { ReadKey } from '../../components/read-aloud.ts';
 import { useSpeech } from '../../speech.ts';
 import { LIVE, lastConversation, openConversation as openInStore, setSpeak, useConversations } from '../../conversations.ts';
 import { messageKey } from './common/conversation.ts';
+import { routeScreen } from '../../screen.ts';
+import { openedPlace, placeRoute } from '../../screen-place.ts';
 
 // Spoken replies play sentence by sentence as they arrive, with the sentence and word being said highlighted
 // (docs/read-aloud.md), by the app's reader (`speech.ts`). Jarvis talks back wherever you are: the store is one for the
@@ -473,16 +475,30 @@ async function send(): Promise<void> {
     draftDictations = [];
     // Send is a click or a key: the moment the browser allows sound to start. A reply still being said stops.
     const feed = startReply();
+    // The screen is this page, so Jarvis can open places from here too (screen__open, docs/bubble.md, Step 3): the page
+    // moves when it does; another conversation opens once the reply is done, so the reply isn't cut off.
+    const screen = routeScreen(route.name, route.meta.title ? t(route.meta.title) : '');
+    let openAfter: ReturnType<typeof placeRoute> | null = null;
+    const onTool = (call: ToolCallView): void => {
+        const place = openedPlace(call);
+        if (!place) return;
+        const to = placeRoute(place, state.conversation?._id ?? null);
+        if (place.place === 'conversation' && place.id !== state.conversation?._id) openAfter = to;
+        else void router.push(to);
+    };
     // A new conversation is in the URL as soon as it is saved, while its reply is written.
     // Not when another page is open by then: the reply goes on there.
     const result = await store.send(text, {
         attachments,
         dictations,
+        ...(screen ? { screen } : {}),
+        onTool,
         onCreated: (id) => {
             if (route.name === 'assistant-conversation') void router.replace({ name: 'assistant-conversation', params: { id } });
         }
     });
     feed?.end();
+    if (openAfter) void router.push(openAfter);
     // Not saved: the text and the files go back on the box, so nothing is lost.
     if (!result.sent) {
         if (!draft.value) draft.value = text;

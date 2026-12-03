@@ -18,10 +18,20 @@ export function useScreen(describe: DescribeScreen): void {
     });
 }
 
-/** The screen as it is now, within the server's limits; undefined when the page says nothing (or none does). */
-export function currentScreen(): ScreenContext | undefined {
-    const screen = current.value?.();
+/**
+ * The screen as it is now, within the server's limits. A page that says nothing (or none) gives `fallback`: which screen
+ * it is, from the route, so a message from any page carries one and Jarvis can still open places from it (screen__open).
+ */
+export function currentScreen(fallback?: ScreenContext): ScreenContext | undefined {
+    const screen = current.value?.() ?? fallback;
     return screen ? fitScreen(screen) : undefined;
+}
+
+/** A screen from the route alone, for a page that doesn't describe itself: `assistant-conversation` → app `conversation`, its title. */
+export function routeScreen(name: unknown, title: string): ScreenContext | undefined {
+    if (typeof name !== 'string' || !name) return undefined;
+    const app = name.slice(name.indexOf('-') + 1).slice(0, 40) || name.slice(0, 40);
+    return { app, title: title || app };
 }
 
 /** A screen cut to what the server takes: the view and the selection. */
@@ -33,6 +43,11 @@ export function fitScreen(screen: ScreenContext): ScreenContext {
         ...(screen.selected?.length ? { selected: screen.selected.slice(0, SCREEN_SELECTED_MAX).map((item) => ({ ...item, label: item.label.slice(0, 300) })) } : {}),
         ...(view ? { view } : {})
     };
+}
+
+/** Whether a message's 📍 line is worth showing: not for one sent from Conversations itself, which says only that. */
+export function screenShown(screen: ScreenContext | undefined): screen is ScreenContext {
+    return !!screen && !(screen.app === 'conversation' && !screen.selected?.length && !screen.view);
 }
 
 /** "To-do › Home · Buy milk": the screen in one line, as a message shows it (📍). */

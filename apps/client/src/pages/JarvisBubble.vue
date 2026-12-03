@@ -13,7 +13,7 @@ import { messageKey } from './assistant/common/conversation.ts';
 import { LIVE, ensureConversation, openConversation, setSpeak, useConversations } from '../conversations.ts';
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
-import { currentScreen, screenLine } from '../screen.ts';
+import { currentScreen, routeScreen, screenLine } from '../screen.ts';
 import { openedPlace, placeRoute } from '../screen-place.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
@@ -349,11 +349,16 @@ async function send(text: string, spoken: Id[], about: { speaker?: MessageSpeake
     maybeRelisten();
 }
 
+/** What the page shows, or, when it says nothing, which screen it is (from the route), so Jarvis can open places from any page. */
+function screenOfPage() {
+    return currentScreen(routeScreen(route.name, route.meta.title ? t(route.meta.title) : ''));
+}
+
 async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard?: HeardLine[] } = {}): Promise<void> {
     await ensureConversation();
     if (speaking.value) reader.stop();
     const feed = state.speak && canSpeak.value ? reader.follow(source()) : null;
-    const screen = currentScreen();
+    const screen = screenOfPage();
     openAfter = null;
     const result = await store.send(text, {
         dictations: spoken,
@@ -389,7 +394,7 @@ const draft = ref('');
 const box = useTemplateRef<HTMLTextAreaElement>('box');
 /** The last few messages, as the panel shows them. */
 const recent = computed(() => state.messages.slice(-4));
-const screenNow = computed(() => currentScreen());
+const screenNow = computed(() => screenOfPage());
 
 const title = computed(() => {
     const conversation = state.conversation;
