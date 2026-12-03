@@ -6,7 +6,7 @@ import { PRIORITY_ICON, PRIORITY_LABEL, dueText } from './common/todo.ts';
 
 /**
  * One to-do on the To-do screen (docs/todos.md): its box, its title (a click selects it, for the bubble: docs/bubble.md,
- * Selecting), and what it carries: where it is (in the master), its due day, priority and notes, and its steps listed under it. The pencil opens
+ * Selecting), and what it carries: where it is (in the master), its due day and priority, a notes mark after the title, and its steps listed under it. The pencil opens
  * it (as a double click does); the pencil and the pin show on hover or when selected, and the pin always when pinned.
  */
 const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean; selected?: boolean }>();
@@ -30,16 +30,16 @@ const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today
             <button type="button" class="todo-open text-start w-100" :aria-pressed="selected ?? false" @click="emit('select')" @dblclick="emit('open')">
                 <span class="todo-title">
                     <i v-if="PRIORITY_ICON[todo.priority] && !todo.done" :class="PRIORITY_ICON[todo.priority]" class="me-1" :title="t(PRIORITY_LABEL[todo.priority])" aria-hidden="true"></i
-                    ><span class="visually-hidden">{{ t(PRIORITY_LABEL[todo.priority]) }}: </span>{{ todo.title }}
+                    ><span class="visually-hidden">{{ t(PRIORITY_LABEL[todo.priority]) }}: </span>{{ todo.title
+                    }}<span v-if="todo.notes" class="d-inline-block fg-2 text-xs ms-2" :title="t('assistant.todo.notesTitle')"
+                        ><i class="fa-regular fa-note-sticky" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.todo.notesTitle') }}</span></span
+                    >
                 </span>
-                <span v-if="where || due || todo.notes || todo.master !== 'auto'" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
+                <span v-if="where || due || todo.master !== 'auto'" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
                     <span v-if="where" class="todo-where">{{ where }}</span>
                     <span v-if="due && !todo.done" class="badge" :class="due.overdue ? 'theme-danger' : due.soon ? 'theme-warning' : 'theme-secondary'">
                         <i class="fa-regular fa-calendar me-1" aria-hidden="true"></i>{{ due.text }}
                     </span>
-                    <span v-if="todo.notes" :title="t('assistant.todo.notesTitle')"
-                        ><i class="fa-regular fa-note-sticky" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.todo.notesTitle') }}</span></span
-                    >
                     <span v-if="todo.master === 'hide'"><i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>{{ t('assistant.todo.offMaster') }}</span>
                     <span v-else-if="todo.master === 'show'"><i class="fa-solid fa-star me-1" aria-hidden="true"></i>{{ t('assistant.todo.onMaster') }}</span>
                 </span>

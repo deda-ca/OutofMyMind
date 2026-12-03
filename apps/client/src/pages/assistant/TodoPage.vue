@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Id, Todo, TodoList, TodoListDetail, TodoMasterView, TodoUpdate } from '@jarvis/api';
+import type { Id, Todo, TodoList, TodoListDetail, TodoMasterItem, TodoMasterView, TodoUpdate } from '@jarvis/api';
 import { TODO_SORTS, localDay, type TodoMasterPart, type TodoSort } from '@jarvis/shared';
 import { api } from '../../api/index.ts';
 import { onScreenEvent } from '../../alerts.ts';
@@ -19,7 +19,7 @@ import { useScreen } from '../../screen.ts';
 
 /**
  * Assistant → To-do (docs/todos.md, The To-do screen): the chosen list in the middle, by heading, or the master to-do
- * when none is chosen; the lists in the right-hand panel, the master first. Ticking, pinning and adding are here; the
+ * when none is chosen; the lists in the right-hand panel, the master first. Ticking, pinning and adding (behind a +) are here; the
  * rest of a to-do is in its dialog, and the list's settings in theirs. Anything changed elsewhere (by Jarvis, on another
  * screen) comes on the event stream, and the page reloads.
  */
@@ -41,12 +41,63 @@ const newList = ref('');
 const newHeading = ref('');
 /** What is typed into each heading's add box, by heading (`top`: no heading). */
 const adding = ref<Record<string, string>>({});
+/** The add box open, if any: a heading's (its id), `top` (no heading, from the header's +) or `heading` (a new heading). Hidden until a + is clicked. */
+const addOpen = ref<string | null>(null);
+/** Focuses a box as it is shown. */
+const vFocus = { mounted: (el: HTMLElement) => el.focus() };
+
+function openAdd(key: string, headingId?: Id | null): void {
+    if (headingId !== undefined && folded.value.has(sectionKey(headingId))) toggleFold(sectionKey(headingId));
+    addOpen.value = key;
+}
+
+/** Esc, or leaving the box empty, closes it. */
+function closeAdd(key: string, text: string | undefined): void {
+    if (addOpen.value === key && !text?.trim()) addOpen.value = null;
+}
 
 /** The list in the route; null: the master. */
 const listId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
 const list = computed(() => (listId.value !== null ? (detail.value?.list ?? lists.value?.find((item) => item._id === listId.value) ?? null) : null));
 const title = computed(() => (listId.value === null ? t('assistant.todo.master') : list.value ? `${list.value.icon ? `${list.value.icon} ` : ''}${list.value.name}` : t('menu.item.todo')));
 const masterOpen = computed(() => master.value?.parts.reduce((sum, part) => sum + part.todos.length, 0) ?? 0);
+
+// ------------------------------------------------------------------ ticked here: kept in place until the screen changes
+
+/**
+ * The to-dos ticked on this screen, each as it was before the tick (and, in the master, its part and place there). They
+ * stay where they were, struck through, so a wrong tick is one click to undo; opening another list (or the master), or
+ * leaving To-do, lets them go to Done.
+ */
+const kept = ref(new Map<Id, { before: Todo; part: TodoMasterPart | null; index: number }>());
+const keptBefore = computed(() => new Map([...kept.value].map(([id, item]) => [id, item.before])));
+
+function keep(todo: Todo): void {
+    const part = listId.value === null ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id)) : undefined;
+    const index = part ? part.todos.findIndex((one) => one._id === todo._id) : 0;
+    kept.value = new Map(kept.value).set(todo._id, { before: { ...todo }, part: part ? (part.part as TodoMasterPart) : null, index });
+}
+
+function unkeep(id: Id): void {
+    if (!kept.value.has(id)) return;
+    const next = new Map(kept.value);
+    next.delete(id);
+    kept.value = next;
+}
+
+/** The master's parts as shown: the server's, with the to-dos ticked here put back where they were (the master has no done ones). */
+const masterParts = computed(() => {
+    const parts = master.value?.parts ?? [];
+    const there = new Set(parts.flatMap((part) => part.todos.map((todo) => todo._id)));
+    return parts.map((part) => {
+        const todos = [...part.todos];
+        const back = [...kept.value.values()].filter((item) => item.part === part.part && !there.has(item.before._id)).sort((a, b) => a.index - b.index);
+        for (const item of back) todos.splice(Math.min(item.index, todos.length), 0, { ...(item.before as TodoMasterItem), done: true, pinned: false });
+        return { ...part, todos };
+    });
+});
+
+const openCount = (todos: Todo[]) => todos.filter((todo) => !todo.done).length;
 
 // ------------------------------------------------------------------ folded headings and parts, remembered here
 
@@ -84,7 +135,7 @@ const sectionKey = (headingId: Id | null) => `${listId.value}:${headingId ?? 'to
 
 /** What can be folded on the screen now: the master's parts with to-dos, or the list's headings. */
 const foldKeys = computed<string[]>(() => {
-    if (listId.value === null) return master.value?.parts.filter((part) => part.todos.length).map((part) => `master:${part.part}`) ?? [];
+    if (listId.value === null) return masterParts.value.filter((part) => part.todos.length).map((part) => `master:${part.part}`);
     if (!detail.value) return [];
     return sections(detail.value.list, detail.value.todos)
         .filter((section) => section.name)
@@ -199,6 +250,8 @@ async function load(): Promise<void> {
 
 watch(listId, (id) => {
     saveLast(id);
+    addOpen.value = null;
+    kept.value = new Map();
     detail.value = null;
     void load();
 });
@@ -240,6 +293,8 @@ async function act(run: () => Promise<unknown>): Promise<void> {
 
 /** Ticks or pins at once on the screen, then saves. */
 function change(todo: Todo, input: TodoUpdate): void {
+    if (input.done === true) keep(todo);
+    else if (input.done === false) unkeep(todo._id);
     Object.assign(todo, input, input.done !== undefined ? { doneAt: input.done ? new Date().toISOString() : null } : {});
     void act(() => api.todo.update(todo._id, input));
 }
@@ -250,6 +305,7 @@ function add(headingId: Id | null): void {
     if (!text || listId.value === null) return;
     const id = listId.value;
     adding.value = { ...adding.value, [key]: '' };
+    addOpen.value = null;
     void act(() => api.todo.create({ listId: id, headingId, title: text }));
 }
 
@@ -258,6 +314,7 @@ function addHeading(): void {
     const current = list.value;
     if (!name || !current) return;
     newHeading.value = '';
+    addOpen.value = null;
     void act(() => api.todo.updateList(current._id, { headings: [...current.headings.map((heading) => ({ _id: heading._id, name: heading.name })), { name }] }));
 }
 
@@ -322,6 +379,16 @@ function onDeleted(): void {
                 </button>
             </template>
             <template v-if="list">
+                <button
+                    type="button"
+                    class="btn-text btn-icon btn-sm"
+                    :title="t('assistant.todo.add')"
+                    :aria-label="t('assistant.todo.add')"
+                    :aria-expanded="addOpen === 'top'"
+                    @click="openAdd('top')"
+                >
+                    <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                </button>
                 <label class="visually-hidden" for="todo-sort">{{ t('assistant.todo.sortLabel') }}</label>
                 <select id="todo-sort" class="form-control form-control-sm sort-select" :value="list.sort" :disabled="busy" @change="setSort(($event.target as HTMLSelectElement).value as TodoSort)">
                     <option v-for="sort in TODO_SORTS" :key="sort" :value="sort">{{ t(SORT_LABEL[sort]) }}</option>
@@ -355,8 +422,8 @@ function onDeleted(): void {
                 </button>
             </div>
             <p v-if="!master.lists.length" class="fg-2">{{ t('assistant.todo.noLists') }}</p>
-            <p v-else-if="masterOpen === 0" class="fg-2">{{ t('assistant.todo.masterEmpty') }}</p>
-            <template v-for="part in master.parts" :key="part.part">
+            <p v-else-if="masterOpen === 0 && !kept.size" class="fg-2">{{ t('assistant.todo.masterEmpty') }}</p>
+            <template v-for="part in masterParts" :key="part.part">
                 <section v-if="part.todos.length" class="mb-3">
                     <button
                         type="button"
@@ -366,7 +433,7 @@ function onDeleted(): void {
                         @click="toggleFold(`master:${part.part}`)"
                     >
                         <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(`master:${part.part}`) }" aria-hidden="true"></i>
-                        {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ part.todos.length }}</span>
+                        {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ openCount(part.todos) }}</span>
                     </button>
                     <ul v-if="!folded.has(`master:${part.part}`)" class="list-group list-group-flush">
                         <TodoRow
@@ -390,18 +457,42 @@ function onDeleted(): void {
         <!-- A list: by heading. -->
         <template v-else-if="detail">
             <p v-if="!detail.todos.length" class="fg-2 text-sm">{{ t('assistant.todo.emptyList', { name: detail.list.name }) }}</p>
-            <section v-for="section in sections(detail.list, detail.todos)" :key="section.headingId ?? 'top'" class="mb-3">
-                <button
-                    v-if="section.name"
-                    type="button"
-                    class="section-toggle"
-                    :aria-expanded="!folded.has(sectionKey(section.headingId))"
-                    :title="folded.has(sectionKey(section.headingId)) ? t('assistant.todo.unfold', { name: section.name }) : t('assistant.todo.fold', { name: section.name })"
-                    @click="toggleFold(sectionKey(section.headingId))"
-                >
-                    <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(sectionKey(section.headingId)) }" aria-hidden="true"></i>
-                    {{ section.name }} <span class="fg-2 fw-normal">{{ section.open.length }}</span>
-                </button>
+            <input
+                v-if="addOpen === 'top'"
+                v-model="adding.top"
+                v-focus
+                class="form-control form-control-sm add-input mb-3"
+                maxlength="200"
+                :placeholder="t('assistant.todo.addPlaceholder')"
+                :aria-label="t('assistant.todo.addPlaceholder')"
+                :disabled="busy"
+                @keydown.enter.prevent="add(null)"
+                @keydown.esc.stop="addOpen = null"
+                @blur="closeAdd('top', adding.top)"
+            />
+            <section v-for="section in sections(detail.list, detail.todos, keptBefore)" :key="section.headingId ?? 'top'" class="mb-3">
+                <div v-if="section.name" class="section-head">
+                    <button
+                        type="button"
+                        class="section-toggle"
+                        :aria-expanded="!folded.has(sectionKey(section.headingId))"
+                        :title="folded.has(sectionKey(section.headingId)) ? t('assistant.todo.unfold', { name: section.name }) : t('assistant.todo.fold', { name: section.name })"
+                        @click="toggleFold(sectionKey(section.headingId))"
+                    >
+                        <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(sectionKey(section.headingId)) }" aria-hidden="true"></i>
+                        {{ section.name }} <span class="fg-2 fw-normal">{{ openCount(section.open) }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-text btn-icon btn-sm section-add"
+                        :title="t('assistant.todo.addToButton', { name: section.name })"
+                        :aria-label="t('assistant.todo.addToButton', { name: section.name })"
+                        :aria-expanded="addOpen === String(section.headingId)"
+                        @click="openAdd(String(section.headingId), section.headingId)"
+                    >
+                        <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                    </button>
+                </div>
                 <template v-if="!folded.has(sectionKey(section.headingId))">
                     <ul v-if="section.open.length" class="list-group list-group-flush mb-1">
                         <TodoRow
@@ -418,13 +509,17 @@ function onDeleted(): void {
                         />
                     </ul>
                     <input
-                        v-model="adding[String(section.headingId ?? 'top')]"
+                        v-if="section.name && addOpen === String(section.headingId)"
+                        v-model="adding[String(section.headingId)]"
+                        v-focus
                         class="form-control form-control-sm add-input"
                         maxlength="200"
-                        :placeholder="section.name ? t('assistant.todo.addTo', { name: section.name }) : t('assistant.todo.addPlaceholder')"
-                        :aria-label="section.name ? t('assistant.todo.addTo', { name: section.name }) : t('assistant.todo.addPlaceholder')"
+                        :placeholder="t('assistant.todo.addTo', { name: section.name })"
+                        :aria-label="t('assistant.todo.addTo', { name: section.name })"
                         :disabled="busy"
                         @keydown.enter.prevent="add(section.headingId)"
+                        @keydown.esc.stop="addOpen = null"
+                        @blur="closeAdd(String(section.headingId), adding[String(section.headingId)])"
                     />
                     <template v-if="section.done.length">
                         <button type="button" class="btn-text btn-sm mt-1 fg-2" :aria-expanded="showDone.has(sectionKey(section.headingId))" @click="toggleDone(sectionKey(section.headingId))">
@@ -448,14 +543,21 @@ function onDeleted(): void {
                 </template>
             </section>
             <input
+                v-if="addOpen === 'heading'"
                 v-model="newHeading"
+                v-focus
                 class="form-control form-control-sm add-input heading-input"
                 maxlength="80"
                 :placeholder="t('assistant.todo.addHeading')"
                 :aria-label="t('assistant.todo.addHeadingLabel')"
                 :disabled="busy"
                 @keydown.enter.prevent="addHeading"
+                @keydown.esc.stop="addOpen = null"
+                @blur="closeAdd('heading', newHeading)"
             />
+            <button v-else type="button" class="btn-text btn-sm fg-2 heading-input" @click="openAdd('heading')">
+                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('assistant.todo.newHeading') }}
+            </button>
         </template>
 
         <SidePanel :title="t('assistant.todo.listsTitle')">
@@ -527,6 +629,34 @@ function onDeleted(): void {
 
 .fold-icon.is-folded {
     transform: rotate(-90deg);
+}
+
+.section-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.25rem;
+}
+
+.section-head .section-toggle {
+    margin-bottom: 0;
+}
+
+/* A heading's + shows on hover or focus (always on touch screens, which have no hover). */
+.section-add {
+    opacity: 0;
+}
+
+.section-head:hover .section-add,
+.section-head:focus-within .section-add,
+.section-add[aria-expanded='true'] {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .section-add {
+        opacity: 1;
+    }
 }
 
 .add-input {

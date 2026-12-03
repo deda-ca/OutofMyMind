@@ -112,15 +112,21 @@ export interface TodoSection {
     done: Todo[];
 }
 
-/** A list by heading: what is under no heading first (shown when there is any, or when the list has no headings), then each heading in order. */
-export function sections(list: TodoList, todos: Todo[]): TodoSection[] {
+/**
+ * A list by heading: what is under no heading first (shown when there is any, or when the list has no headings), then each
+ * heading in order. `kept`: to-dos ticked on the screen just now, each as it was before the tick; they stay with the open
+ * ones, struck through, in the place they had (ticking unpins), so a wrong tick is easy to undo.
+ */
+export function sections(list: TodoList, todos: Todo[], kept: ReadonlyMap<Id, Todo> = new Map()): TodoSection[] {
+    const order = (todo: Todo): Todo => kept.get(todo._id) ?? todo;
     const of = (headingId: Id | null, name: string | null): TodoSection => {
         const under = todos.filter((todo) => todo.listId === list._id && todo.headingId === headingId);
+        const shown = (todo: Todo) => !todo.done || kept.has(todo._id);
         return {
             headingId,
             name,
-            open: under.filter((todo) => !todo.done).sort((a, b) => compareTodos(a, b, list.sort)),
-            done: under.filter((todo) => todo.done).sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? '') || b._id - a._id)
+            open: under.filter(shown).sort((a, b) => compareTodos(order(a), order(b), list.sort)),
+            done: under.filter((todo) => !shown(todo)).sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? '') || b._id - a._id)
         };
     };
     const top = of(null, null);

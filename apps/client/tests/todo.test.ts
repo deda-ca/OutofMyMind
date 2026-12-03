@@ -84,6 +84,18 @@ describe('sections', () => {
         expect(sections({ ...LIST, sort: 'priority' }, [later, todo({ _id: 5, headingId: 10, title: 'High', priority: 'high' })])[0]!.open.map((item) => item.title)).toEqual(['High', 'Later']);
     });
 
+    it('keeps a to-do ticked just now with the open ones, in the place it had before the tick', () => {
+        const pinned = todo({ _id: 2, headingId: 10, title: 'Pinned', pinned: true });
+        const other = todo({ _id: 3, headingId: 10, title: 'Other', due: { day: '2026-12-03', within: 'day' } });
+        const ticked = { ...pinned, done: true, pinned: false, doneAt: '2026-12-03T12:00:00.000Z' };
+        const [section] = sections(LIST, [ticked, other], new Map([[pinned._id, pinned]]));
+        expect(section!.open.map((item) => [item.title, item.done])).toEqual([
+            ['Pinned', true],
+            ['Other', false]
+        ]);
+        expect(section!.done).toEqual([]);
+    });
+
     it('shows what is under no heading first, and that part alone for a list with no headings', () => {
         expect(sections(LIST, [todo()]).map((section) => section.name)).toEqual([null, 'Repairs', 'Errands']);
         expect(sections({ ...LIST, headings: [] }, []).map((section) => section.name)).toEqual([null]);
