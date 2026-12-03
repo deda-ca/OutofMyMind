@@ -22,7 +22,7 @@ It is built for Jarvis first, and only what Jarvis uses. Kept in two layers, it 
 
 1. **A change writes only what changed**, not the file, and not a whole conversation.
 2. **Every change is a version.** Any record can go back to an earlier version; a change can be undone and redone, whoever made it. Old versions are let go by a rule per collection, and [compaction](#compaction) takes their space back.
-3. **One file for all of Jarvis's records**, `db.vault`. The data folder holds three things: the settings, the database, and the workspace ([What lives where](#what-lives-where)).
+3. **One file for all of Jarvis's records**, `db.vault`. The data folder holds four things: the settings, the database, the workspace and the cache ([What lives where](#what-lives-where)).
 4. **Nothing is lost to a crash.** A crash at any moment leaves each change done whole or not at all.
 5. **The rules of today hold**: a record is checked by its schema before it is written; a query returns a copy; a damaged record is never overwritten; the queries are async and grouped `db.<area>.<entity>`.
 6. **Readable where it counts.** Each record is plain JSON in the file (search's vectors aside); only the small header in front of it is binary. A command prints the whole file as plain JSON, and loads plain JSON back.
@@ -31,13 +31,26 @@ It is built for Jarvis first, and only what Jarvis uses. Kept in two layers, it 
 
 ## What lives where
 
-| Part                                                                | What                                                                                                                                                                                                                                 | Changed by                                   |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
-| **Settings**: `config.jsonc`, `.env`, `.key-encryption.key`, `tls/` | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.     |
-| **Database**: `db.vault`                                            | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned. |
-| **Workspace**: `workspace/` (`files/` today, renamed)               | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Files.                                                                                                           | You and Jarvis, as files.                    |
+| Part                                                                | What                                                                                                                                                                                                                                 | Changed by                                    |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| **Settings**: `config.jsonc`, `.env`, `.key-encryption.key`, `tls/` | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.      |
+| **Database**: `db.vault`                                            | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
+| **Workspace**: `workspace/` (`files/` today, renamed)               | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Files.                                                                                                           | You and Jarvis, as files.                     |
+| **Cache**: `cache/`                                                 | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. A folder for each module (`cache/web/`). Files, not records.                                                | Jarvis. **Safe to delete**, whole or in part. |
 
-The rule: **a record goes in the database; a document goes in the workspace.** A contact, a to-do or an oil change is a record (fields you look up, sort and filter). A note or a meal plan is a document (text you read and edit whole).
+The rule: **a record goes in the database; a document goes in the workspace; what can be fetched or made again goes in the cache.** A contact, a to-do or an oil change is a record (fields you look up, sort and filter). A note or a meal plan is a document (text you read and edit whole). A web page Jarvis read for a question is cache: kept for reference, and nothing breaks without it.
+
+The workspace and the cache are the two kinds of folder you see:
+
+|           | Workspace                                                    | Cache                                                                                               |
+| --------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Holds     | Your documents, mostly Markdown                              | Copies of what is elsewhere, and what can be made again                                             |
+| Deleted   | Only by you, or Jarvis when asked                            | By anyone, any time: Jarvis cleans it by age and size                                               |
+| History   | Git ([The workspace's history](#the-workspaces-history-git)) | None                                                                                                |
+| Backed up | Yes                                                          | No (left out of the zips)                                                                           |
+| Searched  | Yes ([Search](search.md))                                    | To decide: useful for "that article you read me last week", but it mustn't crowd out your own files |
+
+A record may point into the cache (a research report's sources), but must still make sense when the file is gone.
 
 Two kinds of folder stay beside these, because they hold bytes, not records:
 

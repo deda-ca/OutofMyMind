@@ -8,7 +8,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Adding a module](adding-a-module.md): the step-by-step guide. Types, data, model, routes, error keys, the API client, then the client screen. **Read this before adding a feature.**
 - [Authentication](auth.md): the single user, the sessions, tokens and signing key.
 - [Database](database.md): `JsonDB`, the one class that keeps `db.json`.
-- [Vault DB](vault-db.md) (design): one file for all of Jarvis's records, written a record at a time, in place of `db.json` and the conversation, reading and transcript files: every change a version, undo and redo by change, history kept by a rule per collection, collections Jarvis keeps through a Records tool, and what lives where in the data folder (settings, database, workspace).
+- [Vault DB](vault-db.md) (design): one file for all of Jarvis's records, written a record at a time, in place of `db.json` and the conversation, reading and transcript files: every change a version, undo and redo by change, history kept by a rule per collection, collections Jarvis keeps through a Records tool, and what lives where in the data folder (settings, database, workspace, cache).
 - [Search](search.md) (design): finding things by words and by meaning across records, messages, transcripts and the workspace's files: the word index, embeddings, and one `db.search`, built on Vault DB's change events.
 - [Server](server.md): the server's files, start-up and shutdown order, and the entry points.
 - [Configuration](config.md): the JSONC config file, `.env`, validation, and how to add a setting.
@@ -20,6 +20,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Memory](memory.md): AI → Memory: what you tell Jarvis to remember, as short structured memories of six kinds. Instructions and preferences are always in the system prompt, facts and projects are injected within a budget (or looked up with `memory__recall`, one setting switches); the model saves them itself ("remember…", also from the bubble), duplicates are merged, nothing is ever deleted and every change is kept in a history with Restore, and a reply that has read from outside can't save.
 - [Agents](agents.md): AI → Agents: named instructions a conversation replies with (Jarvis built in), the shared system prompt, and the tools and skills each has, and a voice later.
 - [Tools and tool calling](tools.md): AI → Tools: what Jarvis can do while it replies. Built-in tools (Files, Calculator, Clock) and plugins (MCP servers, dropped into the plugins folder); each tool's effect (read, write, destructive, external) and the global switches; the tool loop in Conversations, with each call saved on its reply.
+- [Web](web.md): searching and reading the web: 🌐 Web's `search` (search APIs taking turns within their free searches, DuckDuckGo's page as the fallback) and `fetch` (reader view and PDFs, public addresses only, an optional question), web text marked as untrusted; research that runs on its own, pages kept in the cache, and Jarvis's own downloaded Chromium, designed for later.
 - [Skills](skills.md): AI → Skills: how to do a task: instructions (templates in them) and the tools it needs, loaded by the model when it needs one. An agent has the tools and skills it lists.
 - [Effort and sampling](effort-and-sampling.md): how hard a model thinks (Off, Low, Medium, High, Max) and its temperature: a model's default, an agent's, a conversation's override, recorded on each reply. Effort is sent as `reasoning_effort`, or for models like Qwen3 as thinking on or off with a token budget set in `ai.thinkingBudgets`.
 - [Engines and models](engines.md): starting local AI engines (Basalt, llama.cpp, audio.cpp) from a JSON file, picking one of their models to reply word by word in a conversation, voice both ways through audio.cpp, and the gateway that routes `/<engine>/…` to them.
@@ -37,6 +38,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Error handling](error-handler.md): `AppError`, status codes, the response format, and the error handlers.
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Debug](debug.md): System → Debug: each request to a model and its answer, exactly as sent and received, live while the page is open with Capture on; nothing kept.
+- [v3: Jarvis as modules you add](v3-plugins.md) (notes): each feature a plugin to add or leave out; what the host gives a module, learned from the Web, and how to build v2 features so they lift out.
 - [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.
 - [API client](api-client.md): `@jarvis/api`, the typed client the web client uses.
 - [Deployment](deployment.md): `scripts/release.sh` (version, changelog, tag) and `scripts/deploy.sh` (uat and prod targets over SSH).
