@@ -868,7 +868,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             repeat: Object.freeze({ ...e.notification.repeat })
         }),
         /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
-        tools: Object.freeze({ mcp: e.tools.mcp }),
+        tools: Object.freeze({ mcp: e.tools.mcp, web: Object.freeze({ ...e.tools.web }) }),
         /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */

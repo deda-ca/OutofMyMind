@@ -58,6 +58,8 @@ export interface ToolsetParts {
     conversationId?: number;
     /** The agent replying, given to every tool's run. */
     agentId?: number;
+    /** The model replying, given to every tool's run. */
+    model?: string;
 }
 
 /**
@@ -72,6 +74,7 @@ export class Toolset {
     private readonly fill: (text: string) => string;
     private readonly conversationId: number | undefined;
     private readonly agentId: number | undefined;
+    private readonly model: string | undefined;
     /** Whether this reply has read from outside (a plugin, or a tool that leaves the machine): it can't save memories then (docs/memory.md, Safety). */
     private tainted = false;
 
@@ -81,6 +84,7 @@ export class Toolset {
         this.fill = parts.fill ?? ((text) => text);
         this.conversationId = parts.conversationId;
         this.agentId = parts.agentId;
+        this.model = parts.model;
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 
@@ -182,7 +186,8 @@ export class Toolset {
             const outcome = await found.tool.run(parsed as Record<string, unknown>, {
                 signal,
                 ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
-                ...(this.agentId !== undefined ? { agentId: this.agentId } : {})
+                ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
+                ...(this.model !== undefined ? { model: this.model } : {})
             });
             if (found.provider.source !== 'builtin' || found.tool.external) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };

@@ -8,6 +8,7 @@ import { SkillsProvider, type SkillBackend } from './skills.ts';
 import { ScheduleProvider, type ScheduleBackend } from './schedule.ts';
 import { TodoProvider, type TodoBackend } from './todo.ts';
 import { TranscriptProvider, type TranscriptBackend } from './transcript.ts';
+import { WebProvider, type WebBackend } from './web.ts';
 import type { ToolProvider } from './tool.ts';
 
 export * from './tool.ts';
@@ -21,6 +22,7 @@ export * from './skills.ts';
 export * from './memory.ts';
 export * from './people.ts';
 export * from './transcript.ts';
+export * from './web.ts';
 export * from './mcp.ts';
 export * from './plugins.ts';
 export * from './toolset.ts';
@@ -47,6 +49,8 @@ export interface BuiltInProviderContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools: a getter too; without it there are none (tests). */
     transcript?: () => TranscriptBackend;
+    /** The web (docs/web.md): its settings, a logger, and a model to read pages with; without it there are no Web tools (tests). */
+    web?: WebBackend;
 }
 
 /**
@@ -64,6 +68,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.skill ? [new SkillsProvider(ctx.skill)] : []),
         ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : []),
         ...(ctx.people ? [new PeopleProvider(ctx.people)] : []),
-        ...(ctx.transcript ? [new TranscriptProvider(ctx.transcript)] : [])
+        ...(ctx.transcript ? [new TranscriptProvider(ctx.transcript)] : []),
+        ...(ctx.web ? [new WebProvider(ctx.web)] : [])
     ];
 }

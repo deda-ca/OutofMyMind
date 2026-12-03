@@ -50,6 +50,7 @@ export const LOG_MODULES = [
     'Listen',
     'Person',
     'Transcript',
+    'Web',
     'Debug'
 ] as const;
 

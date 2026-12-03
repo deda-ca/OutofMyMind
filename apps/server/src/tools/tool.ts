@@ -1,6 +1,6 @@
 import z from 'zod';
 
-import type { ProviderSource, ProviderStatus, ToolEffect } from '../types/index.ts';
+import type { ProviderSource, ProviderStatus, ToolEffect, ToolNotice } from '../types/index.ts';
 
 // What a tool is (docs/tools.md, Concepts): one function the model may call, with what it does to data. Tools come in
 // groups, a provider each: built-in providers implement `ToolProvider` here; a plugin (an MCP server) is wrapped in one
@@ -20,6 +20,8 @@ export interface ToolContext {
     conversationId?: number;
     /** The agent replying, when there is one: memory tools look up what applies to it. */
     agentId?: number;
+    /** The model replying (`<engine>/<model>`), when there is one: `web__fetch` reads a page with it for a question. */
+    model?: string;
 }
 
 /** One tool, as the model is offered it. */
@@ -53,6 +55,8 @@ export interface ToolProvider {
     status(): { status: ProviderStatus; error: string | null };
     /** Its tools now (a plugin's are known once it has started). */
     tools(): Tool[];
+    /** What isn't working as it should while it still is (a search engine refusing), for the Tools screen. */
+    notices?(): ToolNotice[] | Promise<ToolNotice[]>;
     /** Called when the server starts and stops (a plugin's process). */
     start?(): Promise<void>;
     stop?(): Promise<void>;

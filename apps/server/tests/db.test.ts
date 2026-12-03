@@ -70,7 +70,8 @@ describe('the file', () => {
                 todoLists: [],
                 todos: [],
                 memories: [],
-                scribe: { offUntil: null }
+                scribe: { offUntil: null },
+                webSearchUsage: []
             }
         });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
@@ -255,6 +256,39 @@ describe('ai.voiceChoice', () => {
         const reopened = await open();
         expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
         await reopened.disconnect();
+    });
+});
+
+describe('assistant.webSearchUsage', () => {
+    it('adds up a provider’s searches by month, marks it used up, keeps a year, and survives a reopen', async () => {
+        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
+        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
+        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
+        await db.assistant.webSearchUsage.record('tavily', '2026-01', { searches: 9 });
+        await db.assistant.webSearchUsage.record('tavily', '2025-12', { searches: 9 });
+        expect(await db.assistant.webSearchUsage.findMonth('2026-12')).toEqual([
+            { provider: 'tavily', month: '2026-12', searches: 2, exhausted: false },
+            { provider: 'exa', month: '2026-12', searches: 0, exhausted: true }
+        ]);
+        // Writing a month lets go of those more than 11 months before it: the last 12 are kept.
+        await db.assistant.webSearchUsage.record('tavily', '2026-12', { searches: 1 });
+        await db.disconnect();
+        db = await open();
+        expect(await db.assistant.webSearchUsage.findMonth('2026-12')).toContainEqual({ provider: 'tavily', month: '2026-12', searches: 3, exhausted: false });
+        expect(await db.assistant.webSearchUsage.findMonth('2026-01')).toHaveLength(1);
+        expect(await db.assistant.webSearchUsage.findMonth('2025-12')).toEqual([]);
+    });
+
+    it('is not written when nothing changes, and hands out copies', async () => {
+        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
+        const written = fs.statSync(file).mtimeMs;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await db.assistant.webSearchUsage.record('exa', '2026-12', { exhausted: true });
+        await db.assistant.webSearchUsage.record('exa', '2026-12', {});
+        expect(fs.statSync(file).mtimeMs).toBe(written);
+        const found = await db.assistant.webSearchUsage.findMonth('2026-12');
+        found[0]!.searches = 99;
+        expect((await db.assistant.webSearchUsage.findMonth('2026-12'))[0]!.searches).toBe(0);
     });
 });
 

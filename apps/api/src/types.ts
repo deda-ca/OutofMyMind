@@ -712,7 +712,20 @@ export interface ToolProviderView {
     error: string | null;
     /** On as a whole: off, none of its tools is offered, whatever their own switches say. */
     enabled: boolean;
+    /** What it says about itself on its card: what isn't working (a search API refusing), and how it is going. */
+    notices: ToolNotice[];
     tools: ToolView[];
+}
+
+/** Something a provider reports about itself (a search API used up, or how much it was used): an i18n key and its values. */
+export interface ToolNotice {
+    /** An i18n key: `assistant.tool.searchRefused`. */
+    key: string;
+    params: Record<string, string | number>;
+    /** `warning`: something isn't working; `info`: how it is going. */
+    level: 'info' | 'warning';
+    /** Since when (ISO), when it says. */
+    since: string | null;
 }
 
 /** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */

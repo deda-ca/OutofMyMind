@@ -83,7 +83,7 @@ export interface ReplyAgents {
 
 /** What the engine responder needs from the tools: the tools and skills a reply as an agent has (docs/tools.md, docs/skills.md). */
 export interface ReplyTools {
-    toolset(agent: Pick<Agent, '_id' | 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id, options?: { readOnly?: boolean; recall?: boolean }): Promise<Toolset>;
+    toolset(agent: Pick<Agent, '_id' | 'tools' | 'skills'>, fill?: (text: string) => string, conversationId?: Id, options?: { readOnly?: boolean; recall?: boolean; model?: string }): Promise<Toolset>;
 }
 
 /** What the engine responder needs from the memory: the block of memories a reply as an agent reads (docs/memory.md). */
@@ -134,7 +134,9 @@ export class EngineResponder implements ConversationResponder {
             ? await this.tools.toolset(agent, (text) => this.agents.fill(agent, text, now), conversation._id, {
                   // A request from someone the owner let in may only read (docs/hands-free.md, Grants).
                   readOnly: (options.readOnly ?? false) || byGuest(conversation.messages),
-                  recall: memory?.recall ?? false
+                  recall: memory?.recall ?? false,
+                  // web__fetch reads a page for a question with the model replying (docs/web.md).
+                  model: ref
               })
             : null;
         const system = await this.agents.systemPrompt(agent, now, [memory?.text ?? '', toolset?.prompt() ?? ''].filter(Boolean).join('\n\n'));

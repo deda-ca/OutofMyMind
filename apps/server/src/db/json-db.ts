@@ -18,6 +18,8 @@ import {
     SessionSchema,
     SkillSchema,
     ToolEffectsSchema,
+    WebSearchUsageSchema,
+    type WebSearchUsage,
     ToolStateSchema,
     DEFAULT_TOOL_EFFECTS,
     UserSchema,
@@ -123,7 +125,9 @@ const DbDataSchema = z.object({
             /** What Jarvis is told to remember, with each one's history; none is ever deleted (docs/memory.md). */
             memories: z.array(MemorySchema).default([]),
             /** Whether Jarvis is writing the transcripts (docs/scribe.md): off the record until a time, or on. Their list is a file of its own. */
-            scribe: ScribeStateSchema.default({ offUntil: null })
+            scribe: ScribeStateSchema.default({ offUntil: null }),
+            /** How much each search API was used, a record per month (docs/web.md, Taking turns). */
+            webSearchUsage: z.array(WebSearchUsageSchema).default([])
         })
         .default({
             agents: [],
@@ -137,7 +141,8 @@ const DbDataSchema = z.object({
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null }
+            scribe: { offUntil: null },
+            webSearchUsage: []
         })
 });
 
@@ -152,6 +157,13 @@ const TRANSCRIPT_INDEX_DELAY_MS = 10_000;
 
 /** The data in memory: dates are `Date`s. */
 type DbData = z.infer<typeof DbDataSchema>;
+
+/** The month `count` months before `month` (`YYYY-MM`). */
+function previousMonths(month: string, count: number): string {
+    const [year, number] = month.split('-').map(Number) as [number, number];
+    const date = new Date(Date.UTC(year, number - 1 - count, 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 
 /** What a new `db.json` holds. */
 function emptyDb(): DbData {
@@ -173,7 +185,8 @@ function emptyDb(): DbData {
             todoLists: [],
             todos: [],
             memories: [],
-            scribe: { offUntil: null }
+            scribe: { offUntil: null },
+            webSearchUsage: []
         }
     };
 }
@@ -656,6 +669,21 @@ export class JsonDB {
                 const now = this.current.assistant.toolEffects;
                 if (now.read === effects.read && now.write === effects.write && now.destructive === effects.destructive && now.external === effects.external) return;
                 await this.update((data) => void (data.assistant.toolEffects = { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external }));
+            }
+        },
+
+        /** How much each search API was used, by month (docs/web.md, Taking turns). The last 12 months are kept. */
+        webSearchUsage: {
+            findMonth: async (month: string): Promise<WebSearchUsage[]> => copy(this.current.assistant.webSearchUsage.filter((item) => item.month === month)),
+            /** Adds `searches` to a provider's month, and marks it used up when `exhausted`. */
+            record: async (provider: string, month: string, change: { searches?: number; exhausted?: boolean }): Promise<void> => {
+                const before = this.current.assistant.webSearchUsage.find((item) => item.provider === provider && item.month === month);
+                if (!change.searches && (!change.exhausted || before?.exhausted)) return;
+                await this.update((data) => {
+                    const kept = data.assistant.webSearchUsage.filter((item) => item.month >= previousMonths(month, 11) && !(item.provider === provider && item.month === month));
+                    const searches = (before?.searches ?? 0) + (change.searches ?? 0);
+                    data.assistant.webSearchUsage = [...kept, { provider, month, searches, exhausted: (before?.exhausted ?? false) || (change.exhausted ?? false) }];
+                });
             }
         },
 

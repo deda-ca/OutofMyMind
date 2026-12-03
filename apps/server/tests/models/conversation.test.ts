@@ -250,7 +250,7 @@ describe('EngineResponder', () => {
             { role: 'system', content: 'system for Jarvis' },
             { role: 'user', content: 'three' }
         ]);
-        expect(asked).toEqual([{ readOnly: true, recall: false }]);
+        expect(asked).toEqual([{ readOnly: true, recall: false, model: expect.any(String) }]);
     });
 
     it('goes on from a stopped reply: its thinking, tool calls and text as notes after the user’s last message', async () => {

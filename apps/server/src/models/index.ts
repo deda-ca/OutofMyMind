@@ -156,6 +156,27 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,
         file: config.file,
+        // The Web tools (docs/web.md): web__fetch reads a page for a question with the model replying, once and without tools.
+        web: {
+            settings: config.tools.web,
+            logger: log('Web'),
+            // Each search API's searches this month, so each stops at its free allowance (docs/web.md, Taking turns).
+            usage: { findMonth: (month) => db.assistant.webSearchUsage.findMonth(month), record: (provider, month, change) => db.assistant.webSearchUsage.record(provider, month, change) },
+            ask: async (model, system, user, signal) => {
+                let text = '';
+                for await (const piece of engine.chat(
+                    model,
+                    [
+                        { role: 'system', content: system },
+                        { role: 'user', content: user }
+                    ],
+                    signal,
+                    { effort: 'off' }
+                ))
+                    if ('text' in piece) text += piece.text;
+                return text;
+            }
+        },
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.

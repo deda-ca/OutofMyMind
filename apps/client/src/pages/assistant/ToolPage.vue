@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { TOOL_EFFECTS, type Agent, type Skill, type ToolEffect, type ToolEffects, type ToolListView, type ToolProviderView, type ToolView } from '@jarvis/api';
+import { TOOL_EFFECTS, type Agent, type Skill, type ToolEffect, type ToolEffects, type ToolListView, type ToolNotice, type ToolProviderView, type ToolView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
-import { t } from '../../i18n/index.ts';
+import { has, t } from '../../i18n/index.ts';
+import { whenText } from './common/notification.ts';
 import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common/tools.ts';
 
 /**
@@ -27,6 +28,16 @@ const state = reactive({
 });
 
 const SWITCHES: (keyof ToolEffects)[] = [...TOOL_EFFECTS, 'external'];
+
+/** A provider's notice (a search API refusing, or its searches this month), in words, with since when in this browser's time. */
+function noticeText(notice: ToolNotice): string {
+    const values = { ...notice.params, ...(notice.since ? { since: whenText(notice.since) } : {}) };
+    return has(notice.key) ? t(notice.key, values) : notice.key;
+}
+
+/** What isn't working, shown as warnings; and how it is going, as a line under them. */
+const warnings = (provider: ToolProviderView) => provider.notices.filter((notice) => notice.level === 'warning');
+const infos = (provider: ToolProviderView) => provider.notices.filter((notice) => notice.level === 'info');
 
 const STORAGE = 'jarvis.assistant.tool.collapsed';
 
@@ -242,6 +253,8 @@ function skillsNeeding(tool: ToolView): Skill[] {
                         </template>
                     </div>
                     <div v-if="provider.error" class="alert theme-danger text-sm font-monospace text-break mb-2" role="alert">{{ provider.error }}</div>
+                    <div v-for="notice in warnings(provider)" :key="noticeText(notice)" class="alert theme-warning text-sm text-break mb-2" role="status">{{ noticeText(notice) }}</div>
+                    <p v-if="infos(provider).length" class="text-sm fg-2 mb-2">{{ infos(provider).map(noticeText).join(' ') }}</p>
                     <p v-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
                     <ul v-else class="list-group list-group-flush">
                         <li v-for="tool in provider.tools" :key="tool.name" class="list-group-item d-flex align-items-start gap-3 px-0" :class="{ 'tool-off': !tool.enabled }">

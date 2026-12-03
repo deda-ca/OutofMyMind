@@ -1,5 +1,6 @@
 import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
+import { WebSettingsSchema } from './web.ts';
 
 // Tools and tool calling (docs/tools.md): what Jarvis can do while it replies. Built-in tools are classes in
 // `src/tools/`; plugins are MCP servers, from the plugins folder or the config file (`tools.mcp`). What you changed about
@@ -9,7 +10,7 @@ import { parseDuration } from '../utility/duration.ts';
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "weather"');
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript'];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', 'web'];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
 /** The People tools (docs/hands-free.md): every agent has them too, as it has the Memory tools. */
@@ -119,7 +120,8 @@ export const ToolsSchema = z
             .array(McpEntrySchema)
             .max(50)
             .default([])
-            .meta({ description: 'MCP servers (stdio) whose tools Jarvis may use, a plugin each, besides the plugins folder. v1’s plugins work as they are.' })
+            .meta({ description: 'MCP servers (stdio) whose tools Jarvis may use, a plugin each, besides the plugins folder. v1’s plugins work as they are.' }),
+        web: WebSettingsSchema.prefault({}).meta({ description: 'Searching the web: the search APIs web__search takes turns with, and DuckDuckGo as the fallback (docs/web.md).' })
     })
     .strict()
     .superRefine((tools, context) => {
@@ -192,7 +194,20 @@ export interface ToolProviderView {
     error: string | null;
     /** Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. */
     enabled: boolean;
+    /** What a provider says about itself on its card: what isn't working (a search API refusing), and how it is going. */
+    notices: ToolNotice[];
     tools: ToolView[];
+}
+
+/** Something a provider reports about itself (a search API used up, or how much it was used): an i18n key and its values. */
+export interface ToolNotice {
+    /** An i18n key: `assistant.tool.searchRefused`. */
+    key: string;
+    params: Record<string, string | number>;
+    /** `warning`: something isn't working; `info`: how it is going. */
+    level: 'info' | 'warning';
+    /** Since when (ISO), when it says. */
+    since: string | null;
 }
 
 /** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */

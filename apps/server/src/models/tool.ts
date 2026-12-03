@@ -11,6 +11,7 @@ import {
     type MemoryBackend,
     type PeopleBackend,
     type TranscriptBackend,
+    type WebBackend,
     type AttachmentBackend,
     builtInProviders,
     findPlugins,
@@ -34,7 +35,9 @@ import {
     type ToolNature,
     type ToolProviderView,
     type ToolState,
-    type ToolUpdate
+    type ToolUpdate,
+    type ToolsSettings,
+    type WebSettings
 } from '../types/index.ts';
 
 /** What the tool model receives. */
@@ -73,6 +76,8 @@ export interface ToolContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
     transcript?: () => TranscriptBackend;
+    /** The Web tools (docs/web.md): `tools.web` as the config file said at start (read again on save), a logger, and a model to read pages with. */
+    web?: { settings: WebSettings; logger: Logger; usage: WebBackend['usage']; ask?: WebBackend['ask'] };
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -101,6 +106,8 @@ export class ToolModel {
     private readonly builtIn: ToolProvider[];
     /** The config file's plugins as it says now. */
     private mcpEntries: readonly McpEntry[];
+    /** `tools.web` as the config file says now. */
+    private webSettings: WebSettings | null;
     private plugins: McpProvider[] = [];
     private configIssues: ToolIssue[] = [];
     private folderIssues: ToolIssue[] = [];
@@ -116,6 +123,8 @@ export class ToolModel {
         this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
+        this.webSettings = ctx.web?.settings ?? null;
+        const web = ctx.web;
         this.builtIn =
             ctx.builtIn ??
             builtInProviders({
@@ -128,7 +137,8 @@ export class ToolModel {
                 ...(ctx.skill ? { skill: ctx.skill } : {}),
                 ...(ctx.memory ? { memory: ctx.memory } : {}),
                 ...(ctx.people ? { people: ctx.people } : {}),
-                ...(ctx.transcript ? { transcript: ctx.transcript } : {})
+                ...(ctx.transcript ? { transcript: ctx.transcript } : {}),
+                ...(web ? { web: { logger: web.logger, usage: web.usage, settings: () => this.webSettings ?? web.settings, ...(web.ask ? { ask: web.ask } : {}) } } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -156,7 +166,7 @@ export class ToolModel {
         const states = await this.states();
         const off = new Set(await this.db.assistant.toolProvider.findOff());
         return {
-            providers: this.all().map((provider) => this.view(provider, states, !off.has(provider.id))),
+            providers: await Promise.all(this.all().map((provider) => this.view(provider, states, !off.has(provider.id)))),
             effects: await this.db.assistant.toolEffects.get(),
             issues: this.issues()
         };
@@ -204,7 +214,10 @@ export class ToolModel {
         let entries = this.mcpEntries;
         if (this.file) {
             const read = this.readConfig(this.file);
-            if (read) entries = read;
+            if (read) {
+                entries = read.mcp;
+                if (this.webSettings) this.webSettings = read.web;
+            }
         }
         this.launching = this.apply(entries);
         await this.launching;
@@ -222,7 +235,7 @@ export class ToolModel {
      * its skills (docs/skills.md). `fill` fills placeholders in a skill's text. The Memory tools are every agent's, listed
      * or not (docs/memory.md); `memory__recall` only when `options.recall` says something is left out of the prompt.
      */
-    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id, options: { readOnly?: boolean; recall?: boolean } = {}): Promise<Toolset> {
+    public async toolset(agent: ToolsetAgent, fill?: (text: string) => string, conversationId?: Id, options: { readOnly?: boolean; recall?: boolean; model?: string } = {}): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
         const effects = await this.db.assistant.toolEffects.get();
@@ -247,7 +260,7 @@ export class ToolModel {
             );
         const wanted = new Set(agent.skills ?? []);
         const skills = wanted.size > 0 ? (await this.skills()).filter((skill) => wanted.has(skill._id)) : [];
-        return new Toolset({ tools, skills, providers, fill, conversationId, ...(agent._id !== undefined ? { agentId: agent._id } : {}) });
+        return new Toolset({ tools, skills, providers, fill, conversationId, ...(agent._id !== undefined ? { agentId: agent._id } : {}), ...(options.model ? { model: options.model } : {}) });
     }
 
     private all(): ToolProvider[] {
@@ -281,7 +294,7 @@ export class ToolModel {
     }
 
     /** The config file's plugins, or null when the file can't be read or isn't valid (the issues say why). */
-    private readConfig(file: string): readonly McpEntry[] | null {
+    private readConfig(file: string): ToolsSettings | null {
         let section: unknown;
         try {
             section = readConfigFile(file, this.env).tools ?? {};
@@ -296,7 +309,7 @@ export class ToolModel {
             return null;
         }
         this.configIssues = [];
-        return parsed.data.mcp;
+        return parsed.data;
     }
 
     /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
@@ -326,7 +339,7 @@ export class ToolModel {
         await Promise.all(toStart.map((plugin) => plugin.start()));
     }
 
-    private view(provider: ToolProvider, states: Map<string, ToolState>, enabled: boolean): ToolProviderView {
+    private async view(provider: ToolProvider, states: Map<string, ToolState>, enabled: boolean): Promise<ToolProviderView> {
         const { status, error } = provider.status();
         return {
             id: provider.id,
@@ -338,6 +351,7 @@ export class ToolModel {
             status,
             error,
             enabled,
+            notices: (await provider.notices?.()) ?? [],
             tools: provider.tools().map((tool) => {
                 const name = toolName(provider.id, tool.name);
                 const state = states.get(name);
