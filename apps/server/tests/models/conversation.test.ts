@@ -559,7 +559,7 @@ describe('ConversationModel', () => {
         expect(end.message).toMatchObject({ text: '', thinking: 'Hmm.', stopped: true });
     });
 
-    it('lists pinned first, then the most recently updated', async () => {
+    it('lists pinned first, then the newest created (a new message does not move it)', async () => {
         const conversations = model();
         const create = async (text: string) => (await conversations.create({ text }, recorder().events, signal()))._id;
         const a = await create('a');
@@ -568,10 +568,10 @@ describe('ConversationModel', () => {
         expect((await conversations.list()).map((s) => s._id)).toEqual([c, b, a]);
         await conversations.update(a, { pinned: true });
         expect((await conversations.list()).map((s) => s._id)).toEqual([a, c, b]);
-        // A later millisecond than c's reply, so the order doesn't fall back on the ids.
+        // A later millisecond than c's reply, so b is the most recently updated: it stays below c.
         await new Promise((resolve) => setTimeout(resolve, 5));
         await conversations.send(b, { text: 'again' }, recorder().events, signal());
-        expect((await conversations.list()).map((s) => s._id)).toEqual([a, b, c]);
+        expect((await conversations.list()).map((s) => s._id)).toEqual([a, c, b]);
     });
 
     it('renames (which counts as an update), and pins or changes the model (which do not)', async () => {
