@@ -12,6 +12,7 @@
 - **The text size.** A− and A+ step through 85% to 280%, remembered in this browser (`localStorage`, `jarvis.reading.zoom`).
 - **Keys** (outside the text box): Space plays or pauses, ← and → move a sentence, + and − change the text size.
 - **Pinning.** 📌 on a text in the list keeps it at the top (pinned first, then the most recently changed), as in Conversations; pinning doesn't change when it was changed. Pinned texts are never deleted to make room.
+- **Day groups.** The list is in groups so it stays short: the pinned texts, then one group a calendar day (local time), newest first, by `updatedAt` (the date the list is ordered by, so the order inside and across groups is the list's). A header says **Today**, **Yesterday** or the date ("Mon, Nov 30", with the year when it isn't this one) and how many texts it holds; clicking it opens or closes the group. Pinned and Today start open, older days closed, and the open text's day opens, so it is never hidden. What the user opens or closes is remembered in this browser (`localStorage`, `jarvis.reading.days`; days gone from the list are forgotten). The grouping is `reading-days.ts`.
 - Coming back to the screen opens the last text, as Conversations does.
 
 ## Where reading stopped
@@ -40,6 +41,7 @@ Moving through a text or pinning it doesn't change its `updatedAt`, so the list 
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/server/src/types/reading.ts`, `models/reading.ts`                | The schema and the model (`ReadingModel`).                                                                                            |
 | `apps/client/src/pages/app/ReadingPage.vue`                            | The page: player, stats, voice button, text box or text. Reads under `reading:<id>`.                                                  |
-| `apps/client/src/pages/app/ReadingList.vue`                            | The list in the panel: rename and delete on hover.                                                                                    |
+| `apps/client/src/pages/app/ReadingList.vue`                            | The list in the panel, in day groups: pin, rename and delete on hover.                                                                |
+| `apps/client/src/pages/app/common/reading-days.ts`                     | The list's day groups (`groupReadings`), which start open (`isGroupOpen`), and the remembered choices (`parseChoices`).               |
 | `apps/client/src/pages/app/common/reading.ts`                          | The store (open, edit, save in line, rename, delete), the sentence saver, and the helpers (`readingStats`, `zoomStep`, `readingKey`). |
 | `apps/client/src/pages/ai/common/voice-settings.ts`, `VoiceButton.vue` | The voice, speed and speech model, one for the app (`speech.ts`), for any screen that speaks.                                         |
