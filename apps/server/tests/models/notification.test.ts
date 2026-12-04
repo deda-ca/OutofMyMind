@@ -14,7 +14,7 @@ import { AppError, createLogger } from '../../src/utility/index.ts';
 
 /** A channel that records what it was asked to do, and fails while `failing` is set. */
 class FakeChannel implements NotificationChannel {
-    readonly id = 'fake';
+    readonly id: string;
     readonly name = 'Fake';
     readonly icon = '🧪';
     sent: { id: number; sendNo: number }[] = [];
@@ -24,6 +24,9 @@ class FakeChannel implements NotificationChannel {
     stopped = false;
 
     snooze: (id: number) => Promise<boolean> = async () => false;
+    constructor(id = 'fake') {
+        this.id = id;
+    }
     start(handlers: ChannelHandlers): void {
         this.acknowledge = handlers.acknowledge;
         this.snooze = handlers.snooze;
@@ -97,6 +100,26 @@ describe('NotificationModel', () => {
         expect(sent.sends).toEqual([expect.objectContaining({ channel: 'fake', ok: true, refs: ['m1'] })]);
         await minutes(30);
         expect(channel.sent).toHaveLength(1);
+    });
+
+    it('takes a module’s channel as it starts and stops: started, sent on, counted in the repeats, then stopped', async () => {
+        const added = new FakeChannel('module');
+        model.addChannel(added);
+        expect(added.stopped).toBe(false);
+        // Started with the others, so its buttons work.
+        expect(await added.acknowledge(1, 'module')).toBe(false);
+        const sent = await model.send({ text: 'Hi', untilAcknowledged: true }, { kind: 'system' });
+        expect(sent.sends.map((send) => send.channel)).toEqual(['fake', 'module']);
+        await model.removeChannel(added);
+        expect(added.stopped).toBe(true);
+        await minutes(5);
+        // The repeat goes on the channel left, as its second send.
+        expect(added.sent).toEqual([{ id: sent._id, sendNo: 1 }]);
+        expect(channel.sent).toEqual([
+            { id: sent._id, sendNo: 1 },
+            { id: sent._id, sendNo: 2 }
+        ]);
+        expect((await model.list()).channels.map((view) => view.id)).toEqual(['fake']);
     });
 
     it('fails a one-off notification the channel refuses, with why', async () => {

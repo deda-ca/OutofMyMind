@@ -18,7 +18,7 @@ const STOPPED_AHEAD_MS = 86_400_000;
 export interface NotificationContext {
     logger: Logger;
     db: JsonDB;
-    /** The channels set up in the config file: Telegram, or none. */
+    /** The server's own channels, set up in the config file (the screens, the phones). The modules' are added with `addChannel`. */
     channels: NotificationChannel[];
     /** The repeat of a notification that waits for an acknowledgement and doesn't say: `every` in ms. */
     repeat: NotificationRepeat;
@@ -33,7 +33,12 @@ export interface NotificationContext {
 export class NotificationModel {
     private readonly logger: Logger;
     private readonly db: JsonDB;
-    private readonly channels: NotificationChannel[];
+    /** The channels now: replaced, never changed in place, so a send going through them isn't upset by one added or taken away. */
+    private channels: NotificationChannel[];
+    /** What the channels call when a button is pressed. */
+    private readonly handlers: ChannelHandlers;
+    /** Started, and not stopped: a channel added now is started at once. */
+    private started = false;
     private readonly defaults: NotificationRepeat;
     private readonly now: () => Date;
     private timer: ReturnType<typeof setTimeout> | null = null;
@@ -50,22 +55,39 @@ export class NotificationModel {
     constructor(ctx: NotificationContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
-        this.channels = ctx.channels;
+        this.channels = [...ctx.channels];
         this.defaults = ctx.repeat;
         this.now = ctx.now ?? (() => new Date());
-    }
-
-    /** Starts the channels, sends again what was being sent when the server stopped, and schedules the repeats. */
-    public async start(): Promise<void> {
-        this.stopped = false;
-        const handlers: ChannelHandlers = {
+        this.handlers = {
             acknowledge: (id, via) => this.acknowledgeOne(id, via),
             snooze: (id) => this.snoozeOne(id, undefined),
             open: () => this.open(),
             forRun: (schedule, due) => this.forRun(schedule, due),
             stoppedAhead: (schedule, due, via) => this.stoppedAhead(schedule, due, via)
         };
-        for (const channel of this.channels) channel.start(handlers);
+    }
+
+    /** A module's channel (Telegram, docs/modules.md): sent on with the others from now, and started if the notifications are. */
+    public addChannel(channel: NotificationChannel): void {
+        if (this.channels.includes(channel)) return;
+        this.channels = [...this.channels, channel];
+        if (this.started) channel.start(this.handlers);
+        this.logger.debug({ channel: channel.id }, 'A notification channel was added.');
+    }
+
+    /** A module's channel taken away (the module stopped, or was turned off): stopped, and no longer sent on. */
+    public async removeChannel(channel: NotificationChannel): Promise<void> {
+        if (!this.channels.includes(channel)) return;
+        this.channels = this.channels.filter((item) => item !== channel);
+        if (this.started) await channel.stop();
+        this.logger.debug({ channel: channel.id }, 'A notification channel was removed.');
+    }
+
+    /** Starts the channels, sends again what was being sent when the server stopped, and schedules the repeats. */
+    public async start(): Promise<void> {
+        this.stopped = false;
+        this.started = true;
+        for (const channel of this.channels) channel.start(this.handlers);
         const unsent = (await this.db.assistant.notification.findAll()).filter((notification) => notification.status === 'sending');
         this.running = Promise.all(unsent.map((notification) => this.deliver(notification._id))).then(() => undefined);
         await this.schedule();
@@ -74,6 +96,7 @@ export class NotificationModel {
 
     public async stop(): Promise<void> {
         this.stopped = true;
+        this.started = false;
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
         await this.running;
@@ -282,10 +305,14 @@ export class NotificationModel {
         await this.schedule();
     }
 
-    /** How many times it has been sent in this round (since the last snooze): the sends on its first channel. */
+    /**
+     * How many times it has been sent in this round (since the last snooze): the most sends on any one channel, as every
+     * send goes on each channel there is then, and a module's channel may come or go between two.
+     */
     private sendCount(notification: Notification): number {
-        const first = this.channels[0]?.id;
-        return notification.sends.slice(notification.round).filter((send) => send.channel === first).length;
+        const counts = new Map<string, number>();
+        for (const send of notification.sends.slice(notification.round)) counts.set(send.channel, (counts.get(send.channel) ?? 0) + 1);
+        return Math.max(0, ...counts.values());
     }
 
     private countToolSend(): void {

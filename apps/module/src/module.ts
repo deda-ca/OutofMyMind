@@ -2,6 +2,7 @@ import type z from 'zod';
 
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
+import type { NotificationChannel } from './notification.ts';
 import type { ModuleAccountHooks, ModuleVault, SignInWindow } from './vault.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
@@ -70,7 +71,7 @@ export interface ModuleHost<Settings> {
     model(): Promise<string | null>;
     /** Its own folder in the data folder, `<dataDir>/system/modules/<id>/`, made before `create`. Backed up, but for `backupExclude`. */
     dataDir: string;
-    /** Sends the owner a notification (the Jarvis screens, and Telegram when set up), as `notify__send` does. */
+    /** Sends the owner a notification (the Jarvis screens, the phones, and the modules' channels), as `notify__send` does. */
     notify(text: string, title?: string): Promise<void>;
     /** Its state changed (a download's progress, the browser opened): the Tools screen showing it loads it again. */
     changed(): void;
@@ -85,6 +86,11 @@ export interface ModuleHost<Settings> {
 /** A module running: its tools (a provider), and how to stop it. */
 export interface ModuleInstance {
     provider: ToolProvider;
+    /**
+     * Its ways to reach the owner (Telegram): added to the notifications' channels while it runs, sent on with the
+     * others, and taken away when it stops. Started and stopped by the notifications, not by the module.
+     */
+    channels?: NotificationChannel[];
     stop?(): Promise<void>;
     /** Its settings changed (the config file was saved): `settings()` gives the new ones now (Mail watches the accounts added). */
     reload?(): void | Promise<void>;
