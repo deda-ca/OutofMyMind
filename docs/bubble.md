@@ -170,7 +170,7 @@ It **doesn't** go on when the user **stopped** it, **skipped** a sentence or **s
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | `id`    | The action's name for the model: `fold-all`. Lower case, digits and `-`.                                                                                                                                              | 40                          |
 | `about` | A few words for the model: "Folds every heading on the list."                                                                                                                                                         | 200                         |
-| `args`  | Optional, kept tiny: each argument's `type` (`string`, `number` or `boolean`), a few words (`about`), and `optional`. `{ heading: { type: 'number', about: 'the heading’s id' } }`.                                   | 4 arguments, 120 a word set |
+| `args`  | Optional, kept tiny: each argument's `type` (`string`, `number` or `boolean`), a few words (`about`), and `optional`. `{ heading: { type: 'number', about: 'the heading’s id' } }`.                                   | 4 arguments, 120 an `about` |
 | `run`   | In the browser only: does it, and returns a short text of what was done ("Folded Groceries."), or throws an `Error` whose message the model reads ("There is no heading 12. The headings: Groceries (3), Work (4)."). | 500 chars of result         |
 
 The page writes them from its state as it is now, like the rest of its screen: the master to-do offers no `show-done` (it has no done to-dos), a list with no headings no `fold`. At most 20 actions a screen.
@@ -180,10 +180,12 @@ The page writes them from its state as it is now, like the rest of its screen: t
 **One tool, `screen__act { action, args? }`**, offered only in the reply to the message that carried the actions (a send, or a new conversation's first message), **not** in a retry or Go on: by then the page may be gone, and the tab retrying may not be the one that sent. Its description is made for that reply and lists the actions:
 
 ```
-Does something on the page the user is talking from, as a click would: it only changes what the screen shows (folding,
-selecting, scrolling, the text size), never data, so use the other tools to change things. The page's actions:
-- fold-all: Folds every heading on the list.
+Does one of the actions of the page the user is talking from, as a click would. It only changes what the screen shows
+(folding, selecting, scrolling, the text size), never data: change things with the other tools. The page runs it and
+says what it did. The page's actions:
+- fold-all: Folds every heading, so only their names show.
 - fold { heading: number, the heading’s id }: Folds one heading.
+- show-done { heading?: number, the heading’s id; none: every heading }: Shows the done to-dos, hidden under each heading.
 …
 ```
 
@@ -223,7 +225,7 @@ Sorting a list isn't an action: a list's order is saved with it (data), so it st
 | `src/screen.ts`                                        | `PageAction` (an action with its `run`), `useScreen` taking them, `fitScreen` sending them without `run`, and `capturePage()`: the page showing as a message is sent.                                                                                                                                            |
 | `src/screen-action.ts`                                 | `followActions(page, post)`: given each of the reply's calls, runs a `screen__act` call once, on that page if it is still showing, and posts its result or its error. Tested.                                                                                                                                    |
 | `JarvisBubble.vue`, `conversation.ts`                  | The store's `onTool` is told the conversation too; the bubble's follows the actions as it opens places.                                                                                                                                                                                                          |
-| `TodoPage.vue`, `WorkspacePage.vue`, `SkillPage.vue`   | Their actions, from what their buttons already do (`pages/assistant/common/todo-actions.ts` for the To-do page's, tested).                                                                                                                                                                                       |
+| `TodoPage.vue`, `WorkspacePage.vue`, `SkillPage.vue`   | Their actions, from what their buttons already do: `pages/assistant/common/todo-actions.ts` (folding and done to-dos, tested) for the To-do page; `src/page-actions.ts` for what pages share (`select` and `unselect` by id, the text size, scrolling to what was selected).                                     |
 
 ## Over a dialog
 
