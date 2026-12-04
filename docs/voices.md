@@ -91,7 +91,7 @@ While a spoken reply hasn't started, Jarvis says short lines that grow more sorr
 The same few words said often are kept: `POST /ai/voice/speak { cache: true }` says them from `<voices>/.cache/<key>.wav` when they are there, else says them and keeps them. The key is the speech model, the voice (and when its files changed) and the text; the WAV is at the model's own speed, so the speed is applied as it is played. Choosing another voice or model, or changing or deleting the chosen voice, empties it.
 
 - **The thinking lines are said ahead**: when the speech model or the voice is known, and again 3 s after either changes, the browser sends them to `POST /ai/voice/prepare`, which says the ones not kept yet in the background, one after another, so they play at once. The tool lines are said when first needed (they name the tool), and kept from then on.
-- **"Yes?" and "Okay."** (hands-free) go through it too.
+- **"Yes?" and "Okay."** (hands-free) go through it too; on a phone the server says them itself through it (`VoiceModel.words`), as it says a failed reply's apology. A tool's question there is said without it (it changes each time).
 - The `.cache` folder starts with a dot, so it is never taken for a voice.
 
 ## Routes (area `ai`, domain `voice`, on the `authed` router)

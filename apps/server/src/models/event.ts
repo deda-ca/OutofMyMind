@@ -17,6 +17,11 @@ export type ScreenEvent =
     | { type: 'device' }
     /** The conversation opened last changed (docs/conversations.md, The last conversation opened): null after New, or its deletion. */
     | { type: 'lastConversation'; conversation: number | null }
+    /**
+     * A reply written for a device (docs/android.md), as it goes: all its text, thinking and tool calls so far, `done` once
+     * its text has ended. A screen showing that conversation shows it live, and can answer its tool's question.
+     */
+    | { type: 'reply'; conversation: number; text: string; thinking: string; tools: unknown[]; done: boolean }
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     | { type: 'tool' }
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, or a Google sign-in started or ended (docs/vault.md). */

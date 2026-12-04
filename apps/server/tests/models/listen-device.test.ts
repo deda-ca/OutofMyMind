@@ -1,0 +1,507 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type WebSocket from 'ws';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { JsonDB } from '../../src/db/index.ts';
+import { ConversationModel, type ConversationResponder, type ReplyOptions, type ReplyPiece } from '../../src/models/conversation.ts';
+import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
+import { DeviceSpeech, SPEECH_LEAD_MS, question, type LiveReply } from '../../src/models/listen-device.ts';
+import { ListenPhrasesSchema, type ListenSettings } from '../../src/config.ts';
+import type { LiveHandlers } from '../../src/utility/transcription.ts';
+import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
+import { toMono } from '../../src/utility/speech.ts';
+import type { Conversation, Device, ListenServerMessage, SpeakerTag, ToolCallView } from '../../src/types/index.ts';
+
+// The voice turn on the server (docs/android.md, The socket, for the phone): a paired device's session, end to end on a
+// stand-in socket. Loud samples are speech to a stand-in voice detection, a stand-in engine "hears" the next words of a
+// list for each phrase, a stand-in responder writes the reply, and stand-in speech is 100 ms of silence a sentence.
+
+const SETTINGS: ListenSettings = {
+    keep: 'all',
+    speechThreshold: 0.5,
+    pause: 700,
+    pauseMid: 1500,
+    speakerThreshold: 0.43,
+    followUp: 30_000,
+    mode: 'wake',
+    key: 'F9',
+    autoSleep: { enabled: false, after: 600_000 },
+    phrases: ListenPhrasesSchema.parse({})
+};
+const logger = createLogger({ console: false });
+
+let dir: string;
+let db: JsonDB;
+
+beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-listen-device-'));
+    db = new JsonDB(path.join(dir, 'db.json'), logger);
+    await db.connect();
+});
+
+afterEach(async () => {
+    await db.disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** What the socket was sent, in order: the JSON messages, and `{ type: 'binary', bytes }` for speech. */
+class Socket extends EventEmitter {
+    readonly OPEN = 1;
+    readonly CONNECTING = 0;
+    readyState = 1;
+    readonly sent: Record<string, unknown>[] = [];
+    send(data: string | Buffer): void {
+        this.sent.push(typeof data === 'string' ? (JSON.parse(data) as Record<string, unknown>) : { type: 'binary', bytes: data.length });
+    }
+    close(): void {
+        this.readyState = 3;
+        this.emit('close');
+    }
+    audio(ms: number, loud: boolean): void {
+        for (let at = 0; at < ms; at += 100) this.emit('message', Buffer.from(new Int16Array(1600).fill(loud ? 5000 : 0).buffer), true);
+    }
+    /** A phrase: a second of speech, then a second of silence. */
+    say(): void {
+        this.audio(1000, true);
+        this.audio(1000, false);
+    }
+    text(message: object): void {
+        this.emit('message', Buffer.from(JSON.stringify(message)), false);
+    }
+    of(type: string): Record<string, unknown>[] {
+        return this.sent.filter((message) => message.type === type);
+    }
+    async next(type: string, count = 1, where: (message: Record<string, unknown>) => boolean = () => true): Promise<Record<string, unknown>> {
+        for (let i = 0; i < 400; i++) {
+            const found = this.sent.filter((message) => message.type === type && where(message));
+            if (found.length >= count) return found[count - 1]!;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error(`No ${type} message #${count}; got ${JSON.stringify(this.sent.filter((message) => message.type !== 'binary'))}`);
+    }
+}
+
+/** A tool call as the loop reports it. */
+function call(status: ToolCallView['status'], decision?: 'allowed' | 'denied'): ToolCallView {
+    return {
+        id: 'c1',
+        round: 1,
+        at: 0,
+        provider: 'shop',
+        tool: 'buy',
+        args: '{}',
+        result: status === 'done' ? (decision === 'allowed' ? 'Bought.' : 'Not done.') : '',
+        isError: false,
+        durationMs: 0,
+        providerName: 'Shop',
+        providerIcon: '🛒',
+        status,
+        approval: { summary: 'Buy the shoes for $50', ...(decision ? { decision, at: new Date() } : {}) }
+    };
+}
+
+/** Writes what it is set to; can fail, or ask the owner about a call first. */
+class Responder implements ConversationResponder {
+    text = 'It is three. Have a nice day.';
+    failWith: Error | null = null;
+    asks = false;
+    seen: Conversation[] = [];
+
+    async *reply(conversation: Conversation, signal: AbortSignal, options: ReplyOptions = {}): AsyncIterable<ReplyPiece> {
+        this.seen.push(conversation);
+        if (this.failWith) throw this.failWith;
+        if (this.asks) {
+            yield { toolCall: call('waiting') };
+            const answer = await options.askOwner!({ id: 'c1', summary: 'Buy the shoes for $50', always: null }, signal);
+            const decision = answer === 'allowed' ? 'allowed' : 'denied';
+            yield { toolCall: call('done', decision) };
+            yield { text: decision === 'allowed' ? 'Done, they are bought.' : 'Okay, I didn’t buy them.' };
+            return;
+        }
+        for (const word of this.text.split(/(?<= )/)) {
+            if (signal.aborted) return;
+            yield { text: word };
+        }
+    }
+}
+
+/** 100 ms of silence at 24 kHz. */
+const speech = (ms = 100) => ({ rate: 24_000, channels: 1, pcm: Buffer.alloc(((24_000 * ms) / 1000) * 2) });
+
+interface Setup {
+    words: string[];
+    /** How long each sentence of a reply sounds: 100 ms by default. */
+    speechMs?: number;
+    voiceTrained?: boolean;
+    speaker?: SpeakerTag;
+}
+
+async function setup(options: Setup) {
+    const device: Device = {
+        _id: 7,
+        kind: 'android',
+        name: 'Pixel 6',
+        tokenHash: 'a'.repeat(64),
+        app: null,
+        voiceTrained: options.voiceTrained ?? false,
+        createdAt: new Date(),
+        lastSeenAt: null
+    };
+    await db.ai.device.insertOne(device);
+    const heard = [...options.words];
+    const spoken: string[] = [];
+    const said: string[] = [];
+    const published: LiveReply[] = [];
+    const responder = new Responder();
+    let listen: ListenModel;
+    const conversation = new ConversationModel({
+        logger,
+        db,
+        responder,
+        speaker: {
+            speak: async (text) => {
+                spoken.push(text);
+                return speech(options.speechMs);
+            }
+        },
+        onLastOpened: () => listen.conversationChanged()
+    });
+    const recordings = path.join(dir, 'recordings');
+    const ctx: ListenContext = {
+        logger,
+        dir: recordings,
+        settings: SETTINGS,
+        voice: { listener: async () => 'audio/nemotron' },
+        engines: {
+            listen: (_ref: string, handlers: LiveHandlers) => {
+                let resolve!: () => void;
+                const done = new Promise<void>((yes) => (resolve = yes));
+                return {
+                    engineName: 'audio.cpp',
+                    transcription: {
+                        write: () => undefined,
+                        end: () => {
+                            handlers.text(heard.shift() ?? '');
+                            resolve();
+                        },
+                        close: () => resolve(),
+                        done
+                    }
+                };
+            }
+        },
+        vad: async () => ({ score: async (frame: Int16Array) => (Math.abs(frame[0] ?? 0) > 1000 ? 0.95 : 0.02) }),
+        ...(options.speaker
+            ? {
+                  people: {
+                      identify: async () => options.speaker!,
+                      prepare: () => undefined,
+                      heard: async () => undefined,
+                      used: async () => undefined
+                  }
+              }
+            : {}),
+        devices: {
+            device: (id) => db.ai.device.findOne(id),
+            seen: async (id, app) => void (await db.ai.device.updateSeen(id, new Date(), app)),
+            appVersion: async () => '2.1.0',
+            conversations: () => conversation,
+            say: async (text) => {
+                said.push(text);
+                return speech();
+            },
+            publish: (reply) => void published.push(reply)
+        }
+    };
+    listen = new ListenModel(ctx);
+    const socket = new Socket();
+    listen.run(socket as unknown as WebSocket, { device });
+    await socket.next('ready');
+    return { socket, conversation, responder, spoken, said, published, device, listen };
+}
+
+/** Wakes the device (the button), and waits for it to be awake. */
+async function wake(socket: Socket): Promise<void> {
+    socket.text({ type: 'wake' });
+    await socket.next('state', 1, (message) => message.awake === true);
+}
+
+/** The speech messages, in order: `begin <text>`, `audio`, `end`. */
+function speechOf(socket: Socket): string[] {
+    return socket.sent.flatMap((message) => {
+        if (message.type === 'binary') return ['audio'];
+        if (message.type !== 'say') return [];
+        if ('begin' in message) return [`begin ${(message.begin as { text: string }).text}`];
+        return ['end'];
+    });
+}
+
+describe('a device’s voice turn on the server (docs/android.md)', () => {
+    it('hello: the app version noted, and welcome with the device, the mode, asleep, the newest app and the conversation', async () => {
+        const { socket } = await setup({ words: [] });
+        socket.text({ type: 'hello', app: '1.0.3' });
+        expect(await socket.next('welcome')).toEqual({
+            type: 'welcome',
+            device: { id: 7, name: 'Pixel 6' },
+            mode: 'button',
+            awake: false,
+            appVersion: '2.1.0',
+            conversation: null,
+            messages: []
+        });
+        expect((await db.ai.device.findOne(7))?.app).toBe('1.0.3');
+        socket.close();
+    });
+
+    it('a woken phrase becomes a message in a new conversation, the last opened, with the device on it; the reply is written and spoken', async () => {
+        const { socket, conversation, spoken, published } = await setup({ words: ['What time is it?'] });
+        await wake(socket);
+        socket.say();
+        const done = await socket.next('reply', 1, (message) => message.done === true);
+        const id = await conversation.lastOpened();
+        expect(id).toEqual(expect.any(Number));
+        expect(done).toEqual({ type: 'reply', conversation: id, text: 'It is three. Have a nice day.', done: true });
+        const saved = await conversation.get(id!);
+        expect(saved.messages[0]).toMatchObject({ role: 'user', text: 'What time is it?', device: { id: 7, name: 'Pixel 6' }, dictations: [expect.any(Number)] });
+        // No `request` for the device to send: the server sent it.
+        expect(socket.of('request')).toHaveLength(0);
+        // Each sentence: begin, its speech, end, in order.
+        await socket.next('say', 4);
+        expect(spoken).toEqual(['It is three.', 'Have a nice day.']);
+        expect(speechOf(socket)).toEqual(['begin It is three.', 'audio', 'end', 'begin Have a nice day.', 'audio', 'end']);
+        expect(socket.sent.filter((message) => message.type === 'binary').map((message) => message.bytes)).toEqual([4800, 4800]);
+        // The conversation and its last messages, once it was made and once the reply was saved.
+        const shown = await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+        expect(shown).toMatchObject({
+            conversation: { id, title: 'What time is it?' },
+            messages: [
+                { role: 'user', text: 'What time is it?' },
+                { role: 'assistant', text: 'It is three. Have a nice day.' }
+            ]
+        });
+        // The screens were shown it live, and told when it ended.
+        expect(published.at(-1)).toMatchObject({ conversation: id, text: 'It is three. Have a nice day.', done: true });
+        socket.close();
+    });
+
+    it('goes to the last conversation opened when there is one; New starts another, made the last opened', async () => {
+        const { socket, conversation, responder } = await setup({ words: ['Add milk.', 'Hello.'] });
+        await conversation.create({ text: 'Earlier' }, { delta: () => undefined }, new AbortController().signal);
+        const first = (await conversation.list())[0]!._id;
+        await conversation.setLastOpened(first);
+        expect(await socket.next('conversation', 1, (message) => message.conversation !== null)).toMatchObject({ conversation: { id: first } });
+        await wake(socket);
+        socket.say();
+        await socket.next('reply', 1, (message) => message.done === true);
+        expect((await conversation.get(first)).messages.map((message) => message.text)).toEqual(['Earlier', 'It is three. Have a nice day.', 'Add milk.', 'It is three. Have a nice day.']);
+        expect((await conversation.get(first)).messages.at(-2)).toMatchObject({ text: 'Add milk.', device: { name: 'Pixel 6' } });
+        expect(responder.seen.at(-1)?._id).toBe(first);
+
+        socket.text({ type: 'new' });
+        await socket.next('conversation', 1, (message) => message.conversation === null);
+        expect(await conversation.lastOpened()).toBe(null);
+        socket.say();
+        await socket.next('reply', 2, (message) => message.done === true);
+        const second = await conversation.lastOpened();
+        expect(second).not.toBe(first);
+        expect((await conversation.get(second!)).messages[0]).toMatchObject({ text: 'Hello.' });
+        socket.close();
+    });
+
+    it('"new conversation" by voice starts one too', async () => {
+        const { socket, conversation, said } = await setup({ words: ['New conversation.'] });
+        await conversation.create({ text: 'Earlier' }, { delta: () => undefined }, new AbortController().signal);
+        await conversation.setLastOpened((await conversation.list())[0]!._id);
+        await wake(socket);
+        socket.say();
+        await socket.next('conversation', 1, (message) => message.conversation === null);
+        expect(await conversation.lastOpened()).toBe(null);
+        await socket.next('say', 1);
+        expect(said).toEqual(['Okay.']);
+        socket.close();
+    });
+
+    it('a press is the owner until the voice is trained on the device: another voice asks then, not after', async () => {
+        const other: SpeakerTag = { who: 'other', person: null, owner: 0.1, match: null, jarvis: 0.05, short: false };
+        const untrained = await setup({ words: ['What time is it?'], speaker: other });
+        await wake(untrained.socket);
+        untrained.socket.say();
+        expect(await untrained.socket.next('heard')).toMatchObject({ use: 'request', speaker: other });
+        await untrained.socket.next('reply', 1, (message) => message.done === true);
+        untrained.socket.close();
+        await db.ai.device.deleteOne(7);
+
+        const trained = await setup({ words: ['What time is it?'], speaker: other, voiceTrained: true });
+        await wake(trained.socket);
+        trained.socket.say();
+        expect(await trained.socket.next('heard')).toMatchObject({ use: 'context' });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(trained.socket.of('reply')).toHaveLength(0);
+        // Only the conversation the untrained device made: nothing was sent from the trained one.
+        expect((await trained.conversation.list()).map((summary) => summary.messageCount)).toEqual([2]);
+        trained.socket.close();
+    });
+
+    it('a tool asking first asks aloud; answered with `answer`', async () => {
+        const { socket, responder, said, published } = await setup({ words: ['Order the shoes.'] });
+        responder.asks = true;
+        await wake(socket);
+        socket.say();
+        expect(await socket.next('ask')).toEqual({ type: 'ask', id: 'c1', text: 'Buy the shoes for $50' });
+        await socket.next('say', 1);
+        expect(said).toEqual(['Buy the shoes for $50? Say yes or no.']);
+        // The screens see the question too, so their buttons work.
+        expect(published.some((reply) => reply.tools.some((shown) => shown.status === 'waiting'))).toBe(true);
+        socket.text({ type: 'answer', id: 'c1', yes: true });
+        expect(await socket.next('answered')).toEqual({ type: 'answered', id: 'c1', yes: true });
+        expect(await socket.next('reply', 1, (message) => message.done === true)).toMatchObject({ text: 'Done, they are bought.' });
+        socket.close();
+    });
+
+    it('a tool asking first is answered by voice, and a screen’s answer settles it for the device', async () => {
+        const voice = await setup({ words: ['Order the shoes.', 'No.'] });
+        voice.responder.asks = true;
+        await wake(voice.socket);
+        voice.socket.say();
+        await voice.socket.next('ask');
+        voice.socket.say();
+        expect(await voice.socket.next('answered')).toEqual({ type: 'answered', id: 'c1', yes: false });
+        expect(await voice.socket.next('heard', 2)).toMatchObject({ text: 'No.', use: 'command' });
+        expect(await voice.socket.next('reply', 1, (message) => message.done === true)).toMatchObject({ text: 'Okay, I didn’t buy them.' });
+        voice.socket.close();
+        await db.ai.device.deleteOne(7);
+
+        const screen = await setup({ words: ['Order the shoes.'] });
+        screen.responder.asks = true;
+        await wake(screen.socket);
+        screen.socket.say();
+        await screen.socket.next('ask');
+        const id = (await screen.conversation.lastOpened())!;
+        screen.conversation.approve(id, 'c1', true);
+        expect(await screen.socket.next('answered')).toEqual({ type: 'answered', id: 'c1', yes: true });
+        // The device's answer, late, changes nothing.
+        screen.socket.text({ type: 'answer', id: 'c1', yes: false });
+        expect(await screen.socket.next('reply', 1, (message) => message.done === true)).toMatchObject({ text: 'Done, they are bought.' });
+        screen.socket.close();
+    });
+
+    it('a reply that fails is said briefly and sent as a warning with its key', async () => {
+        const { socket, responder, said } = await setup({ words: ['What time is it?'] });
+        responder.failWith = new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: 'llama' } });
+        await wake(socket);
+        socket.say();
+        expect(await socket.next('warning')).toEqual({ type: 'warning', key: 'api.engine.unreachable', params: { name: 'llama' } });
+        await socket.next('say', 1);
+        expect(said).toEqual(['I can’t reach the model.']);
+        socket.close();
+    });
+
+    it('talking over the reply with a request stops it: what was left isn’t sent', async () => {
+        const { socket, responder } = await setup({ words: ['Tell me a story.', 'What time is it?'], speechMs: 1500 });
+        responder.text = 'Once upon a time. There was a fox. It ran far away. The end.';
+        await wake(socket);
+        socket.say();
+        // A second and a half a sentence: the first is under way, the rest wait.
+        await socket.next('say', 1);
+        socket.text({ type: 'playback', state: 'playing' });
+        responder.text = 'It is three.';
+        socket.say();
+        await socket.next('say', 1, (message) => 'begin' in message && (message.begin as { text: string }).text === 'It is three.');
+        // Stopped: the device was told, and the story's other sentences never began.
+        const stopAt = socket.sent.findIndex((message) => message.type === 'playback' && message.action === 'stop');
+        expect(stopAt).toBeGreaterThan(0);
+        const begun = speechOf(socket).filter((line) => line.startsWith('begin'));
+        expect(begun).toEqual(['begin Once upon a time.', 'begin It is three.']);
+        socket.close();
+    });
+
+    it('a browser’s session is as it was: told `request`, nothing spoken', async () => {
+        const listen = new ListenModel({
+            logger,
+            dir: path.join(dir, 'recordings'),
+            settings: SETTINGS,
+            voice: { listener: async () => 'audio/nemotron' },
+            engines: {
+                listen: (_ref: string, handlers: LiveHandlers) => ({
+                    engineName: 'audio.cpp',
+                    transcription: { write: () => undefined, end: () => handlers.text('Jarvis, what time is it?'), close: () => undefined, done: Promise.resolve() }
+                })
+            },
+            vad: async () => ({ score: async (frame: Int16Array) => (Math.abs(frame[0] ?? 0) > 1000 ? 0.95 : 0.02) }),
+            devices: {
+                device: async () => null,
+                seen: async () => undefined,
+                appVersion: async () => null,
+                conversations: () => {
+                    throw new Error('not for a browser');
+                },
+                say: async () => {
+                    throw new Error('not for a browser');
+                }
+            }
+        });
+        const socket = new Socket();
+        listen.run(socket as unknown as WebSocket);
+        await socket.next('ready');
+        socket.say();
+        expect(await socket.next('request')).toMatchObject({ text: 'Jarvis, what time is it?' });
+        expect(socket.of('welcome')).toHaveLength(0);
+        socket.close();
+    });
+});
+
+describe('the speech sent to a device', () => {
+    function stream() {
+        const sent: (ListenServerMessage | { type: 'binary' })[] = [];
+        let changes = 0;
+        const speech = new DeviceSpeech({ send: (message) => void sent.push(message), sendAudio: () => void sent.push({ type: 'binary' }), saying: () => undefined, changed: () => void changes++ });
+        return { speech, sent, changes: () => changes };
+    }
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('is sent at most a second ahead of the device; stop drops the rest, and the device is told', async () => {
+        const { speech: out, sent } = stream();
+        for (const text of ['One.', 'Two.', 'Three.']) out.add({ text, reply: true, audio: Promise.resolve(speech(1500)) });
+        await wait(100);
+        // The first sentence's first second (and a piece), no more: the device holds the rest of the lead.
+        const binaries = sent.filter((message) => message.type === 'binary').length;
+        expect(binaries).toBeGreaterThanOrEqual(SPEECH_LEAD_MS / 100);
+        expect(binaries).toBeLessThan(15);
+        expect(out.state).toBe('playing');
+        out.stop();
+        const after = sent.length;
+        await wait(300);
+        expect(sent.length).toBe(after);
+        expect(sent.at(-1)).toEqual({ type: 'playback', action: 'stop' });
+        expect(sent.filter((message) => message.type === 'say')).toHaveLength(1);
+        expect(out.state).toBe('idle');
+    });
+
+    it('pause holds sending, and resume goes on', async () => {
+        const { speech: out, sent } = stream();
+        out.add({ text: 'Long.', reply: true, audio: Promise.resolve(speech(1600)) });
+        await wait(50);
+        expect(out.pause()).toBe(true);
+        expect(sent.at(-1)).toEqual({ type: 'playback', action: 'pause' });
+        const held = sent.length;
+        await wait(800);
+        expect(sent.length).toBe(held);
+        expect(out.state).toBe('paused');
+        out.resume();
+        expect(sent.at(-1)).toEqual({ type: 'playback', action: 'resume' });
+        await wait(900);
+        expect(sent.at(-1)).toEqual({ type: 'say', end: { seq: 0 } });
+        expect(sent.filter((message) => message.type === 'binary')).toHaveLength(16);
+    });
+
+    it('a question is said with how to answer it; speech at another rate is made 24 kHz mono', () => {
+        expect(question('Send the mail to Bob.')).toBe('Send the mail to Bob? Say yes or no.');
+        const stereo = { rate: 48_000, channels: 2, pcm: Buffer.alloc(48_000 * 2 * 2) };
+        const mono = toMono(stereo, 24_000);
+        expect(mono).toMatchObject({ rate: 24_000, channels: 1 });
+        expect(mono.pcm.length).toBe(48_000);
+    });
+});

@@ -89,6 +89,7 @@ import {
     type LineSpeakerUpdate,
     type RecordState,
     type TranscriptItem,
+    type LiveReply,
     type TranscriptLine,
     type TranscriptList,
     type TranscriptListQuery,
@@ -353,6 +354,7 @@ export default class ApiClient {
                 else if (name === 'person') handlers.person?.();
                 else if (name === 'device') handlers.device?.();
                 else if (name === 'lastConversation') handlers.lastConversation?.((json.conversation as Id | null) ?? null);
+                else if (name === 'reply') handlers.reply?.(json as unknown as LiveReply);
                 else if (name === 'tool') handlers.tool?.();
                 else if (name === 'vault') handlers.vault?.();
                 else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});

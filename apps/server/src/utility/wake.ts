@@ -37,6 +37,10 @@ export interface PhraseSettings {
     meetingEnd: string[];
     /** A last word that leaves a sentence open: the speaker is still thinking. */
     openEndings: string[];
+    /** Yes, to a tool that asks first on a device (docs/android.md): "Send it? Say yes or no." */
+    yes: string[];
+    /** No, to the same. */
+    no: string[];
 }
 
 /** The defaults: English. */
@@ -113,7 +117,9 @@ export const DEFAULT_PHRASES: PhraseSettings = {
         'i',
         'my',
         'your'
-    ]
+    ],
+    yes: ['yes', 'yeah', 'yep', 'yup', 'sure', '(do|send|buy|post) it', 'go ahead', '[yes] (allow|approve) it', 'of course', 'correct', 'affirmative'],
+    no: ['no', 'nope', 'nah', "(don't|do not) [do|send|buy|post] [it]", 'cancel [it]', '(deny|refuse) it', 'no way', 'negative']
 };
 
 /** The most phrases one listed phrase may stand for, once its choices are expanded. */
@@ -239,6 +245,8 @@ export class ListenPhrases {
     private readonly onRecord: Set<string>;
     private readonly meetingEnd: Set<string>;
     private readonly openEndings: Set<string>;
+    private readonly yes: Set<string>;
+    private readonly no: Set<string>;
 
     /** Throws on a malformed phrase: the settings' check (`phraseProblem`) finds them first. */
     constructor(settings: PhraseSettings = DEFAULT_PHRASES) {
@@ -259,6 +267,8 @@ export class ListenPhrases {
         this.onRecord = phraseSet(settings.onRecord);
         this.meetingEnd = phraseSet(settings.meetingEnd);
         this.openEndings = phraseSet(settings.openEndings);
+        this.yes = phraseSet(settings.yes);
+        this.no = phraseSet(settings.no);
     }
 
     /** The phrase says Jarvis's name. */
@@ -340,6 +350,15 @@ export class ListenPhrases {
         const said = this.core(text).join(' ');
         if (!said) return null;
         for (const [name, set] of this.controls) if (set.has(said)) return name;
+        return null;
+    }
+
+    /** "Yes", "go ahead" → true; "no", "cancel it" → false; anything else null: the answer to a tool asking first on a device. */
+    answer(text: string): boolean | null {
+        const said = this.core(text).join(' ');
+        if (!said) return null;
+        if (this.yes.has(said)) return true;
+        if (this.no.has(said)) return false;
         return null;
     }
 

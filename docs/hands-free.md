@@ -175,18 +175,19 @@ Matched in code on the text, never by the model, so they are fast and always wor
 
 Every word the rules act on is a setting, `listen.phrases` (`config.jsonc`, or the config editor), applied on save: so you can add the ones you say, or write them for another language. The defaults are English, and they are in `config.example.jsonc`. A list you set **replaces** its default, so copy the default and add to it.
 
-| List                         | What it is                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------ |
-| `names`                      | the wake words: Jarvis's name, and how the speech-to-text model mishears it    |
-| `fillers`                    | words that don't count around a phrase ("please", "okay", "now")               |
-| `dismiss`                    | end a conversation, alone or with the name ("that's all", "stop listening")    |
-| `dismissWithName`            | end it only with the name or after a dismissal ("thanks, Jarvis")              |
-| `stop`, `continue`, `repeat` | the controls of what Jarvis is saying                                          |
-| `newConversation`            | start a new conversation                                                       |
-| `nameOnly`, `followUps`      | the two modes                                                                  |
-| `offRecord`, `onRecord`      | stop and start writing the transcript ([Scribe](scribe.md#using-it))           |
-| `meetingEnd`                 | end the meeting going on: during one, the only thing Jarvis acts on            |
-| `openEndings`                | last words that leave a sentence open ("and", "um"): the turn waits `pauseMid` |
+| List                         | What it is                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `names`                      | the wake words: Jarvis's name, and how the speech-to-text model mishears it                     |
+| `fillers`                    | words that don't count around a phrase ("please", "okay", "now")                                |
+| `dismiss`                    | end a conversation, alone or with the name ("that's all", "stop listening")                     |
+| `dismissWithName`            | end it only with the name or after a dismissal ("thanks, Jarvis")                               |
+| `stop`, `continue`, `repeat` | the controls of what Jarvis is saying                                                           |
+| `newConversation`            | start a new conversation                                                                        |
+| `nameOnly`, `followUps`      | the two modes                                                                                   |
+| `offRecord`, `onRecord`      | stop and start writing the transcript ([Scribe](scribe.md#using-it))                            |
+| `meetingEnd`                 | end the meeting going on: during one, the only thing Jarvis acts on                             |
+| `openEndings`                | last words that leave a sentence open ("and", "um"): the turn waits `pauseMid`                  |
+| `yes`, `no`                  | the answer to a tool asking first on a device ([Replies on the server](#replies-on-the-server)) |
 
 A phrase is matched **whole**, on its words: lower case, with punctuation and apostrophes taken out ("That's all." is "thats all"), and without the name and the fillers. So "Okay Jarvis, stop it please." is the control `stop it`, and "Stop the music in the kitchen" is a request. A dismissal may be several in a row ("okay, thank you, goodbye"), and never has a question mark. A phrase can hold choices: `(a|b)` is one of them, `[a|b]` one of them or nothing; `stop [it|that|talking]` is four phrases. A badly made one (a bracket not closed) is refused on save with where it is. Letters of any language work; Jarvis's own words ("Yes?", "Okay.") are the client's, in `en.ts`.
 
@@ -324,7 +325,7 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 
 ## Satellites: small devices around the house
 
-> **Design (2026-12-03), not built.** The reference device is M5Stack's **Atom VoiceS3R**, chosen over the Atom Voice (ESP32-PICO-D4, SPM1423 PDM microphone, no PSRAM) because only the S3R can clean its own audio before sending it.
+> **Design (2026-12-03).** The server's side is built for devices (2026-12-04, with [Jarvis for Android](android.md)): pairing, the device token, and the voice turn on the server ([Replies on the server](#replies-on-the-server), [The socket for devices](#the-socket-for-devices)). **The firmware is not.** The reference device is M5Stack's **Atom VoiceS3R**, chosen over the Atom Voice (ESP32-PICO-D4, SPM1423 PDM microphone, no PSRAM) because only the S3R can clean its own audio before sending it.
 
 Today Jarvis hears you through a browser. A **satellite** is a small device on a desk or a shelf, in a room, that hears for Jarvis and speaks its replies: "Jarvis, what's on today?" in the kitchen, with no screen open.
 
@@ -348,14 +349,14 @@ The rule of the browser holds: **the device sends and plays, the server decides.
 
 ### Replies on the server
 
-In the browser, the server says `request` and the **bubble** sends it as a message, and the **reader** speaks the reply. A satellite has neither, so for it the server does both:
+In the browser, the server says `request` and the **bubble** sends it as a message, and the **reader** speaks the reply. A device has neither, so for it the server does both. **Built (2026-12-04)** for every paired device (`DeviceSession`, `models/listen-device.ts`; the phone first: [The socket, for the phone](android.md#the-socket-for-the-phone)):
 
-- **The request goes to a conversation on the server** (`ConversationModel`, as the bubble's would): the satellite's own conversation, one per device, so the kitchen and the office don't share a thread; "continue on my screen" later.
-- **The reply is spoken on the server**: each sentence through the chosen voice ([Voices](voices.md)), as the reader asks for it today, and streamed to the satellite on the same socket (binary, 24 kHz mono 16-bit PCM, with `say` begin and end messages). `pause`, `resume`, `stop` and `repeat` ([Interrupting](#interrupting)) act on that stream instead of the reader.
-- **No screen context**: a satellite's message carries its device and room in place of 📍 the screen.
-- **Tools that ask first** ([Asking before acting](tools.md#asking-before-acting)) ask by voice on the satellite ("Send it? Say yes or no"), and on the screens as today.
-
-This "voice turn on the server" is the biggest piece of work here, and it is also what a phone app would use.
+- **The request goes to a conversation on the server** (`ConversationModel`, as the bubble's would): **the last conversation opened**, shared by every screen and device (the owner's choice for the phone, [Decided](android.md#decided)); none, a new one, which becomes the last opened. A room's own conversation for a satellite is for when satellites come.
+- **The reply is spoken on the server**: each sentence through the chosen voice ([Voices](voices.md)), as a browser's spoken reply is, and streamed on the same socket (binary, 24 kHz mono 16-bit PCM, 100 ms a message, between `say` begin and end, at most a second ahead). `pause`, `resume`, `stop` and `repeat` ([Interrupting](#interrupting)) act on that stream instead of the reader; the echo check is fed each sentence as it is sent. The short answers ("Yes?", "Okay.") are spoken too.
+- **No screen context**: the message carries its device (`device: { id, name }`, "📱 Pixel 6" in the transcript) in place of 📍 the screen; a room with satellites.
+- **The screens show it live**: the reply goes to the open screens as it is written (the event stream's `reply`), with Stop and a tool's buttons.
+- **Tools that ask first** ([Asking before acting](tools.md#asking-before-acting)) ask by voice on the device ("Send it? Say yes or no."), and on the screens as today; a yes or no from the owner (`listen.phrases.yes`, `.no`), the device's `answer`, or a screen's buttons settle it, whichever is first.
+- **Who counts as the owner**: until the owner's voice is trained on the device, a phrase said on it while woken by its button counts as the owner's (the press is the proof); then the voice decides.
 
 ### Pairing and signing in
 
@@ -382,26 +383,22 @@ Two satellites hearing the same phrase (an open-plan room) would both send it. T
 
 ### The socket for devices
 
-The same `/api/v1/assistant/listen`, signed in with the device token (`['jarvis', 'device.<token>']`), with what differs:
+> **Built for devices (2026-12-04), for the phone first**: every message both ways, with fields and examples, is in [Jarvis for Android → The socket, for the phone](android.md#the-socket-for-the-phone), the contract the satellite's firmware follows too. Not built: the satellite's own messages below.
 
-| Direction       | Message                                    | Meaning                                                                         |
-| --------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |
-| device → Jarvis | binary                                     | 16 kHz mono 16-bit PCM, only while it hears speech (and the half second before) |
-| device → Jarvis | `{ "type": "hello", "firmware", "gated" }` | its firmware version, and whether it sends only speech                          |
-| device → Jarvis | `{ "type": "button", "press" }`            | `tap` (addressed), `long` (mute or unmute)                                      |
-| device → Jarvis | `{ "type": "playback", "state" }`          | what it is playing: `playing`, `paused`, `idle` (as the browser's `activity`)   |
-| Jarvis → device | binary                                     | speech to play: 24 kHz mono 16-bit PCM                                          |
-| Jarvis → device | `{ "type": "say", "begin" \| "end" }`      | a sentence's audio starts or has ended                                          |
-| Jarvis → device | `{ "type": "playback", "action" }`         | `pause`, `resume`, `stop`, as to the browser                                    |
-| Jarvis → device | `{ "type": "light", "state" }`             | `listening`, `thinking`, `speaking`, `muted`, `idle`                            |
-| Jarvis → device | `{ "type": "update", "url", "version" }`   | a firmware update to fetch                                                      |
+The same `/api/v1/assistant/listen`, signed in with the device token (`['jarvis', 'device.<token>']`). A satellite adds, when its firmware is written:
 
-`state`, `speech`, `hearing`, `heard`, `warning` and `error` are sent as to the browser; the device uses what it can (its light), and ignores the rest.
+| Direction       | Message                                  | Meaning                                              |
+| --------------- | ---------------------------------------- | ---------------------------------------------------- |
+| device → Jarvis | `{ "type": "button", "press" }`          | `tap` (addressed), `long` (mute or unmute)           |
+| Jarvis → device | `{ "type": "light", "state" }`           | `listening`, `thinking`, `speaking`, `muted`, `idle` |
+| Jarvis → device | `{ "type": "update", "url", "version" }` | a firmware update to fetch                           |
+
+Its `hello` already takes `firmware` and `gated`; its audio is sent only while it hears speech (gated), which the server takes as it takes the phone's.
 
 ### Order of work
 
-1. **The voice turn on the server**: a request handled and its reply spoken by the server, tried first with a browser page that plays it (no device needed).
-2. **Device tokens and pairing**, AI → Devices.
+1. ✅ **The voice turn on the server**: a request handled and its reply spoken by the server (built for the phone, 2026-12-04; tested in code).
+2. ✅ **Device tokens and pairing**, AI → Devices (built for the phone, 2026-12-04).
 3. **The firmware** on the Atom VoiceS3R: Wi-Fi setup, pairing, ESP-SR's front end, gated streaming, playback, the button and light.
 4. **Install from the browser**, and updates over Wi-Fi.
 5. **Several satellites** in one room.
@@ -413,14 +410,14 @@ The same `/api/v1/assistant/listen`, signed in with the device token (`['jarvis'
 
 ## Code
 
-| Layer      | Where                                                                                                                                                                                                                                                                                                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`; `types/person.ts`: `VoiceClip`, `SpeakerTag`, `PeopleView`, `TrainClip`                                                                                                                                                                                                                |
-| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (`ListenPhrases`: the name, dismissals, modes, controls, `endsTurn`, from v1, their words from `listen.phrases`), `utility/echo.ts`, `utility/voiceprint.ts` (CAM++ and its features, from v1); `cli/fetch-models.ts` (`npm run fetch-models`) |
-| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`)                                                                                            |
-| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                                                                             |
-| API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                                                                            |
-| Client     | `components/hands-free.ts` (`HandsFree`: the modes, the key, the mode remembered), `components/chime.ts`, `src/hands-free.ts` (the app's session, busy, the toggle and the mode remembered, the key listened for), `pages/HandsFreeButton.vue` (the modes' menu), the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`   |
+| Layer      | Where                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Types      | `types/listen.ts`: the socket's messages, `ListenState`, `PhraseUse`; `types/person.ts`: `VoiceClip`, `SpeakerTag`, `PeopleView`, `TrainClip`                                                                                                                                                                                                                              |
+| Utility    | `utility/vad.ts` (Silero on ONNX Runtime), `utility/phrases.ts` (cutting phrases, from v1), `utility/wake.ts` (`ListenPhrases`: the name, dismissals, modes, controls, `endsTurn`, from v1, their words from `listen.phrases`), `utility/echo.ts`, `utility/voiceprint.ts` (CAM++ and its features, from v1); `cli/fetch-models.ts` (`npm run fetch-models`)               |
+| Model      | `models/listen.ts`: `ListenModel`, a session per socket (voice detection, a live request per phrase, the voice of each, the recordings); `models/listen-rules.ts`: `ListenRules`; `models/listen-device.ts`: `DeviceSession`, `DeviceSpeech` (a paired device's voice turn on the server); `models/person.ts`: `PersonModel` (training, clips, Jarvis's voice, `identify`) |
+| Routes     | `router.ts`: `upgrade` takes `/assistant/listen` as it takes the dictation socket; `GET /ai/person`, `POST /ai/person/owner/clip`, `GET /ai/person/clip/:id/audio`, `DELETE /ai/person/clip/:id`, `POST /ai/person/clip/:id/restore` (`api.person.clipNotFound`)                                                                                                           |
+| API client | `api.listen.open()`, `api.person.view/train/audio/remove/restore`                                                                                                                                                                                                                                                                                                          |
+| Client     | `components/hands-free.ts` (`HandsFree`: the modes, the key, the mode remembered), `components/chime.ts`, `src/hands-free.ts` (the app's session, busy, the toggle and the mode remembered, the key listened for), `pages/HandsFreeButton.vue` (the modes' menu), the bubble and Conversations; `pages/ai/PeoplePage.vue`, `pages/ai/TrainVoiceDialog.vue`                 |
 
 ## Routes
 

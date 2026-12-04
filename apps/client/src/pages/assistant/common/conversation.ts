@@ -17,6 +17,7 @@ import type {
     ReplyHandlers,
     ScreenContext,
     HeardLine,
+    LiveReply,
     MessageSpeaker,
     MessageVoice,
     ToolCallView
@@ -224,6 +225,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
     let replyToken = 0;
     /** Stops the reply being said again. */
     let replayController: AbortController | null = null;
+    /** The reply on screen is one written for a device (`follow`), not sent from here. */
+    let following = false;
 
     function setConversation(conversation: Conversation | null): void {
         if (conversation) {
@@ -592,8 +595,50 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         }
     }
 
+    /**
+     * A reply written for a device (docs/android.md), as the event stream tells it: shown as it goes when its conversation
+     * is on screen and no reply of this screen's is being written. Stop, and the buttons of a tool asking first, act on it
+     * as on one sent from here. Once its text has ended, the conversation is loaded again, with the message and the reply.
+     */
+    function follow(reply: LiveReply): void {
+        if (state.conversation?._id !== reply.conversation || (state.sending && !following)) return;
+        if (reply.done) {
+            if (following) settle();
+            void reload(reply.conversation);
+            return;
+        }
+        if (!following) {
+            following = true;
+            replyToken++;
+            stopReplay();
+            state.replyError = '';
+            state.answered = [];
+            // The device's message, saved before its reply started.
+            void reload(reply.conversation);
+        }
+        state.sending = true;
+        state.streaming = reply.text;
+        state.streamingThinking = reply.thinking;
+        state.streamingTools = reply.tools;
+        state.thinkingNow = reply.thinking !== '' && reply.text === '' && reply.tools.length === 0;
+        // A question answered here is settled once the call moves on.
+        state.answered = state.answered.filter((id) => reply.tools.some((call) => call.id === id && call.status === 'waiting'));
+    }
+
+    /** The messages of the conversation on screen, loaded again (a reply written elsewhere). */
+    async function reload(id: Id): Promise<void> {
+        const token = openToken;
+        try {
+            const conversation = await api.get(id);
+            if (token === openToken && state.conversation?._id === id) state.messages = [...conversation.messages];
+        } catch {
+            // Deleted meanwhile, or the server away: the screen stays as it is.
+        }
+    }
+
     /** The reply is over: nothing is being written any more. */
     function settle(): void {
+        following = false;
         state.sending = false;
         state.stopping = false;
         state.streaming = '';
@@ -736,6 +781,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         retry,
         stop,
         approve,
+        follow,
         replay,
         stopReplay,
         rename,

@@ -1,6 +1,6 @@
 # Devices
 
-> **Built (2026-12-04): part 1 of [Jarvis for Android](android.md)'s server work.** Devices, pairing, the device token on the listen socket, the APK's routes and AI → Devices. What a device's session does with its audio (the voice turn on the server, the socket's messages for devices) is part 2; the `android` notification channel part 3; the `/android` page part 4; the app part 5.
+> **Built (2026-12-04): parts 1 and 2 of [Jarvis for Android](android.md)'s server work.** Devices, pairing, the device token on the listen socket, the APK's routes and AI → Devices (part 1); what a device's session does with its audio, the voice turn on the server and the socket's messages for devices (part 2: [The socket, for the phone](android.md#the-socket-for-the-phone)). The `android` notification channel is part 3; the `/android` page part 4; the app part 5.
 
 A **device** is something other than a browser that talks to Jarvis: a phone running [Jarvis for Android](android.md), and later a [satellite](hands-free.md#satellites-small-devices-around-the-house). It can't sign in as you (your access token is short-lived and opens everything), so it is **paired** once with a six-digit code and gets a **device token** of its own, good only for the listen socket.
 
@@ -14,16 +14,16 @@ A **device** is something other than a browser that talks to Jarvis: a phone run
 
 In `db.json`, `ai.devices` (`DeviceSchema`, `types/device.ts`; `db.ai.device.*`):
 
-| Field          | What                                                                                                                                                                             |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `_id`          | Its id.                                                                                                                                                                          |
-| `kind`         | `android`; `satellite` later.                                                                                                                                                    |
-| `name`         | What the phone said when it paired ("Pixel 6"); renamed on the screen. One line, up to 60 characters.                                                                            |
-| `tokenHash`    | The SHA-256 of its device token. The token itself is kept nowhere on the server.                                                                                                 |
-| `app`          | The app's (or firmware's) version it last said; null until it says. Set at pairing; part 2 updates it from the socket's `hello` (`DeviceModel.seen(id, app)`).                   |
-| `voiceTrained` | Whether the owner's voice has been trained on its microphone; `false` until part 2 sets it. Until then a press on the phone counts as the owner ([Decided](android.md#decided)). |
-| `createdAt`    | When it was paired.                                                                                                                                                              |
-| `lastSeenAt`   | When its listen socket last opened; null until it first does. Written once per connection, never per message.                                                                    |
+| Field          | What                                                                                                                                                                                                                                                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `_id`          | Its id.                                                                                                                                                                                                                                                                |
+| `kind`         | `android`; `satellite` later.                                                                                                                                                                                                                                          |
+| `name`         | What the phone said when it paired ("Pixel 6"); renamed on the screen. One line, up to 60 characters.                                                                                                                                                                  |
+| `tokenHash`    | The SHA-256 of its device token. The token itself is kept nowhere on the server.                                                                                                                                                                                       |
+| `app`          | The app's (or firmware's) version it last said; null until it says. Set at pairing, and from the socket's `hello` (`DeviceModel.seen(id, app)`).                                                                                                                       |
+| `voiceTrained` | Whether the owner's voice has been trained on its microphone; `false` until then (nothing sets it yet: [Later](#later)). While false, a phrase said on it while woken by its button counts as the owner's ([Decided](android.md#decided)); read again at each `hello`. |
+| `createdAt`    | When it was paired.                                                                                                                                                                                                                                                    |
+| `lastSeenAt`   | When its listen socket last opened; null until it first does. Written once per connection, never per message.                                                                                                                                                          |
 
 **Online** is not stored: it is whether the device has a listen socket open now (`DeviceModel.connect` marks it, the socket's close unmarks it). At most 20 devices (`MAX_DEVICES`), so the file stays small.
 
@@ -48,7 +48,7 @@ So the pairing link is `jarvis://pair?host=jarvis.deda.ca&code=123456` and the d
 
 - **The listen socket** (`/api/v1/assistant/listen`) takes `['jarvis', 'device.<token>']` as its protocol list ([The socket for devices](hands-free.md#the-socket-for-devices)). The router's `upgrade` hashes the token and compares it with **every** device's hash in constant time (`DeviceModel.authenticate`); none: `401`, no socket.
 - **Anything else** refuses it: a `device.` entry on the dictation socket or a module's socket is a `401`; as `Authorization: Bearer` (or `bearer.<token>` on a socket) it isn't a JWT, so every authed route and socket refuses it as it would any bad token. The browser's `bearer.<jwt>` is unchanged.
-- **The session knows its device**: `ListenModel.run(ws, { device })` (`ListenClient`, `models/listen.ts`), the device as it was when the socket opened; a browser's session has `{ device: null }`. Part 2 acts on it (the voice turn on the server, the reply spoken on the socket, `hello` with the app's version).
+- **The session knows its device**: `ListenModel.run(ws, { device })` (`ListenClient`, `models/listen.ts`), the device as it was when the socket opened; a browser's session has `{ device: null }`. A device's session is a `DeviceSession` (`models/listen-device.ts`): `button` mode, asleep at first, `hello` and `welcome`, its requests sent to the last conversation opened with the device on the message, and the reply spoken on the socket ([The socket, for the phone](android.md#the-socket-for-the-phone)).
 - **Connecting** marks the device online and notes `lastSeenAt`; closing marks it offline. Both tell AI → Devices (`device` on the event stream).
 - **Remove** deletes the device, so its token is refused from then on, and closes its open sockets with code `4001` (`removed`).
 
@@ -91,4 +91,4 @@ Under `/api/v1`. Error keys: `api.device.notFound`, `tooMany`, `invalidCode`, `i
 ## Later
 
 - **Satellites** pair the same way, with their own setup page in place of the QR codes ([Pairing and signing in](hands-free.md#pairing-and-signing-in)); `kind: 'satellite'` is ready for them. A room per device then.
-- **Train my voice on a device** (part 2): `voiceTrained` set when the owner's clips are recorded from its microphone.
+- **Train my voice on a device**: `voiceTrained` set when the owner's clips are recorded from its microphone (the device's own training screen, with the phone's page or later). Until then a press on it counts as the owner.

@@ -406,6 +406,44 @@ describe('conversation store', () => {
         expect(store.state.answered).toEqual([]);
     });
 
+    it('shows a reply written for a device live in the conversation on screen, its question answered here, then the saved messages', async () => {
+        const waiting: ToolCallView = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'shop',
+            providerName: 'Shop',
+            providerIcon: '🛒',
+            tool: 'buy',
+            args: '{}',
+            result: '',
+            isError: false,
+            durationMs: 0,
+            status: 'waiting',
+            approval: { summary: 'Buy it' }
+        };
+        let messages = [message(1, 'user', 'Earlier')];
+        const api = fakeApi({ get: vi.fn(async (id: number) => conversation(id, messages)) });
+        const store = createConversationStore(api);
+        await store.open(9);
+        // Another conversation's reply isn't shown.
+        store.follow({ conversation: 8, text: 'Elsewhere', thinking: '', tools: [], done: false });
+        expect(store.state.sending).toBe(false);
+        // The device's message is saved: the screen loads it, and shows the reply as it goes.
+        messages = [...messages, { ...message(2, 'user', 'Buy the shoes'), device: { id: 7, name: 'Pixel 6' } }];
+        store.follow({ conversation: 9, text: 'Let me', thinking: '', tools: [], done: false });
+        await vi.waitFor(() => expect(store.state.messages.map((m) => m._id)).toEqual([1, 2]));
+        expect(store.state).toMatchObject({ sending: true, streaming: 'Let me' });
+        store.follow({ conversation: 9, text: 'Let me check.', thinking: '', tools: [waiting], done: false });
+        await store.approve(waiting, true);
+        expect(api.approve).toHaveBeenCalledWith(9, 'c1', true, false);
+        // Done: the saved messages, and nothing being written.
+        messages = [...messages, message(3, 'assistant', 'Let me check. Bought.')];
+        store.follow({ conversation: 9, text: 'Let me check. Bought.', thinking: '', tools: [], done: true });
+        expect(store.state.sending).toBe(false);
+        await vi.waitFor(() => expect(store.state.messages.map((m) => m._id)).toEqual([1, 2, 3]));
+    });
+
     it('lists the chat models by engine, and replies with the one chosen', async () => {
         const view: EngineListView = {
             file: '',

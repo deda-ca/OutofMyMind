@@ -60,6 +60,7 @@ export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './listen.ts';
 export * from './listen-rules.ts';
+export * from './listen-device.ts';
 export * from './person.ts';
 export * from './gateway.ts';
 export * from './skill.ts';
@@ -345,6 +346,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         people: person,
         onChange: (id, item) => event.publish({ type: 'transcript', transcript: id, item })
     });
+    // Paired phones (and later satellites), their tokens and the APK.
+    const device = new DeviceModel({ logger: log('Device'), db, androidDir: config.androidDir, address: publicAddress(config), onChange: () => event.publish({ type: 'device' }) });
     const listen = new ListenModel({
         logger: log('Listen'),
         dir: config.dictationDir,
@@ -353,7 +356,20 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         settings: config.listen,
         file: config.file,
         people: person,
-        scribe: transcript
+        scribe: transcript,
+        // A paired device's voice turn is the server's (docs/android.md): its requests go to the last conversation opened,
+        // the reply is spoken with the chosen voice and sent on its socket, and shown live on the open screens.
+        devices: {
+            device: (id) => db.ai.device.findOne(id),
+            seen: (id, app) => device.seen(id, app),
+            appVersion: async () => {
+                const app = await device.appInfo();
+                return app.available ? app.version : null;
+            },
+            conversations: () => conversation,
+            say: (text, signal, cache) => voice.words(text, signal, cache),
+            publish: (reply) => event.publish({ type: 'reply', ...reply })
+        }
     });
     const backup = new BackupModel({
         config: config.backup,
@@ -373,7 +389,10 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         speaker: voice,
         attachments: attachment,
         // The conversation opened last is shared by every screen and device: they follow it.
-        onLastOpened: (id) => event.publish({ type: 'lastConversation', conversation: id })
+        onLastOpened: (id) => {
+            event.publish({ type: 'lastConversation', conversation: id });
+            listen.conversationChanged();
+        }
     });
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
     // Every change is told to the open screens, which reload.
@@ -455,6 +474,6 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         todo,
         transcript,
         vault: vaultModel,
-        device: new DeviceModel({ logger: log('Device'), db, androidDir: config.androidDir, address: publicAddress(config), onChange: () => event.publish({ type: 'device' }) })
+        device
     };
 }

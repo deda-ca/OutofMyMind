@@ -224,3 +224,30 @@ export function changeTempo(audio: PcmAudio, speed: number): PcmAudio {
     }
     return { rate: audio.rate, channels: audio.channels, pcm };
 }
+
+/**
+ * Speech as one channel at `rate` (a device's 24 kHz, docs/android.md): the channels mixed, and the samples resampled by
+ * linear interpolation when the engine's rate is another. Already so, it comes back as it is.
+ */
+export function toMono(audio: PcmAudio, rate: number): PcmAudio {
+    const channels = Math.max(1, audio.channels);
+    if (channels === 1 && audio.rate === rate) return audio;
+    const frames = Math.floor(audio.pcm.length / 2 / channels);
+    const mixed = new Float32Array(frames);
+    for (let frame = 0; frame < frames; frame++) {
+        let sum = 0;
+        for (let channel = 0; channel < channels; channel++) sum += audio.pcm.readInt16LE((frame * channels + channel) * 2);
+        mixed[frame] = sum / channels;
+    }
+    const length = audio.rate === rate ? frames : Math.max(0, Math.round((frames * rate) / audio.rate));
+    const out = Buffer.alloc(length * 2);
+    const step = audio.rate / rate;
+    for (let index = 0; index < length; index++) {
+        const at = index * step;
+        const left = Math.min(frames - 1, Math.floor(at));
+        const right = Math.min(frames - 1, left + 1);
+        const value = mixed[left]! + (mixed[right]! - mixed[left]!) * (at - left);
+        out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(value))), index * 2);
+    }
+    return { rate, channels: 1, pcm: out };
+}

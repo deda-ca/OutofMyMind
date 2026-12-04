@@ -6,7 +6,7 @@ import { useSpeech } from './speech.ts';
 import { createConversationStore, messageKey, type ConversationStore } from './pages/assistant/common/conversation.ts';
 import { WaitingLines } from './components/waiting-lines.ts';
 import { thinkingLines, waitingLine } from './waiting.ts';
-import { onLastConversationEvent } from './alerts.ts';
+import { onLastConversationEvent, onReplyEvent } from './alerts.ts';
 import { bubbleFollows } from './last-conversation.ts';
 
 // The conversation with Jarvis, for the whole app: one store, used by Conversations and by the bubble (docs/bubble.md),
@@ -108,6 +108,9 @@ export function useConversations(): ConversationStore {
         (id) => id !== undefined && rememberConversation(id)
     );
     onLastConversationEvent(followLast);
+    // A reply written for a device (docs/android.md): shown live where its conversation is open.
+    const store = shared;
+    onReplyEvent((reply) => store.follow(reply));
     return shared;
 }
 

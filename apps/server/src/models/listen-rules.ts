@@ -49,7 +49,9 @@ export type ListenAction =
     /** Off the record (false), or back on (true): the transcript (docs/scribe.md). */
     | { type: 'record'; on: boolean }
     /** End the meeting going on. */
-    | { type: 'endMeeting' };
+    | { type: 'endMeeting' }
+    /** Yes or no to the tool asking first on this device (docs/android.md): the question is settled. */
+    | { type: 'answer'; yes: boolean };
 
 /** The turn being said: phrases for Jarvis, waiting to see if more follows. */
 interface Turn {
@@ -130,6 +132,8 @@ export class ListenRules {
     private pending = 0;
     /** The last speech, or the last time Jarvis was busy, or woken: the safety timer counts from it. */
     private lastActiveAt = -Infinity;
+    /** A tool asks first on this device and waits (docs/android.md): a yes or a no from the owner answers it. */
+    private askingNow = false;
 
     constructor(times: () => ListenTimes, phrases: () => ListenPhrases = () => DEFAULT_LISTEN_PHRASES) {
         this.times = times;
@@ -301,6 +305,11 @@ export class ListenRules {
         }
     }
 
+    /** A tool is asking first, said aloud on this device, or no longer (answered, here or on a screen). */
+    asking(on: boolean): void {
+        this.askingNow = on;
+    }
+
     /** Jarvis says this (a sentence of a reply, or of a text read aloud), for its echo. */
     saying(text: string, now: number): void {
         this.said = [...this.said.filter((item) => now - item.at < SAID_MS), { text, at: now }];
@@ -353,6 +362,15 @@ export class ListenRules {
         if (!words) return { use: 'ignored', actions: goOn };
         // Jarvis's own voice heard back.
         if (speaker.who === 'jarvis') return { use: 'ignored', actions: goOn };
+        // A tool asks first on this device: yes or no from a voice that may ask answers it. Before the echo check: the
+        // question itself says "yes or no", and a bare "yes" heard just after it is the answer, not its echo.
+        if (this.askingNow && allowed(speaker)) {
+            const yes = this.phrases().answer(words);
+            if (yes !== null) {
+                this.askingNow = false;
+                return { use: 'command', actions: [...goOn, { type: 'answer', yes }] };
+            }
+        }
         const sounding = this.playback !== 'idle' || interrupted !== 'none';
         if ((sounding || now - this.quietSince < TAIL_MS) && this.echo(words, now)) return { use: 'ignored', actions: goOn };
 

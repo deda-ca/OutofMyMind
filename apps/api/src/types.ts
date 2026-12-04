@@ -404,6 +404,8 @@ export interface ScreenEventHandlers {
     device?(): void;
     /** The conversation opened last changed, on this screen or another, or a device (null: New, or it was deleted). */
     lastConversation?(conversation: Id | null): void;
+    /** A reply written for a device (docs/android.md), as it goes: a screen showing its conversation shows it live. */
+    reply?(reply: LiveReply): void;
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, a Google sign-in started or ended (docs/vault.md). */
@@ -645,6 +647,8 @@ export interface ConversationMessage {
     voice?: MessageVoice;
     /** The user's, said hands-free: what others said nearby since the last message. */
     heard?: HeardLine[];
+    /** The user's, said on a paired device (a phone) whose voice turn the server handled: which, by its name then. */
+    device?: MessageDevice;
     /** A reply: the tools it called, in order (docs/tools.md). */
     tools?: ToolCallRecord[];
 }
@@ -1527,6 +1531,24 @@ export interface MessageSpeaker {
     owner: false;
 }
 
+/** The device a message was said on (docs/android.md): its id and its name then ("Pixel 6"). */
+export interface MessageDevice {
+    id: Id;
+    name: string;
+}
+
+/**
+ * A reply written for a device (docs/android.md), as the event stream's `reply` tells it: all its text, thinking and tool
+ * calls so far; `done` once its text has ended (the conversation is then loaded again).
+ */
+export interface LiveReply {
+    conversation: Id;
+    text: string;
+    thinking: string;
+    tools: ToolCallView[];
+    done: boolean;
+}
+
 /** How a message's voice matched: who, the person's name, and the match (0 to 1; to the person's clips for a person, to the owner's otherwise). */
 export interface MessageVoice {
     who: 'owner' | 'person' | 'other' | 'unknown';
@@ -1738,6 +1760,41 @@ export type ListenMessage =
     | { type: 'warning'; key: string; params: Record<string, string | number> }
     /** It failed; the socket closes. */
     | { type: 'error'; key: string; params: Record<string, string | number> };
+
+/** Speech Jarvis sends a paired device on the listen socket (docs/android.md, The socket, for the phone): 24 kHz mono 16-bit PCM, 100 ms a message. */
+export const DEVICE_SPEECH_RATE = 24_000;
+
+/** A message of the conversation, as a device shows it: who, and the text (Markdown), cut for a phone. */
+export interface DeviceMessage {
+    id: Id;
+    role: ConversationRole;
+    text: string;
+}
+
+/** The conversation a device talks into (the last opened): its id and its name (the first message, cut, while it has none). */
+export interface DeviceConversation {
+    id: Id;
+    title: string;
+}
+
+/** What a paired device sends on the listen socket, besides the browser's `wake`, `sleep`, `release`, `mode`, `addressed` and `stop` (docs/android.md). */
+export type DeviceClientMessage =
+    | { type: 'hello'; app?: string; firmware?: string; gated?: boolean }
+    | { type: 'playback'; state: ListenPlayback }
+    | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
+    | { type: 'new' }
+    | { type: 'answer'; id: string; yes: boolean }
+    | { type: 'conversation' };
+
+/** What Jarvis sends only to a paired device, besides the browser's messages but `request`, `new` and `say { what }` (docs/android.md). */
+export type DeviceMessageFromServer =
+    | { type: 'welcome'; device: { id: Id; name: string }; mode: ListenMode; awake: boolean; appVersion: string | null; conversation: DeviceConversation | null; messages: DeviceMessage[] }
+    | { type: 'conversation'; conversation: DeviceConversation | null; messages: DeviceMessage[] }
+    | { type: 'reply'; conversation: Id; text: string; done: boolean }
+    | { type: 'say'; begin: { seq: number; text: string } }
+    | { type: 'say'; end: { seq: number } }
+    | { type: 'ask'; id: string; text: string }
+    | { type: 'answered'; id: string; yes: boolean | null };
 
 /** The dictation socket's audio: 16 kHz mono 16-bit little-endian PCM. */
 export const DICTATION_SAMPLE_RATE = 16_000;
