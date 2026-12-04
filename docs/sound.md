@@ -98,7 +98,7 @@ Each row has the app's name and icon (from PipeWire), a dot while it plays (leve
 
 ### Listening
 
-**Listen** (or `sound__listen`) starts a **player** on the device. It goes on in the floating player on other pages, as [Read aloud](reading.md)'s does, and keeps playing with the phone's screen locked. How:
+**Listen** (or `sound__listen`) starts a **player** on the device. It goes on over other pages on the Jarvis bubble, as a [Read aloud](reading.md) reading does ([Bubble → Step 4](bubble.md#step-4-the-apps-one-voice)), and keeps playing with the phone's screen locked. How:
 
 ```
 the app  ──►  pw-record --target <node>  ──►  ffmpeg (Opus)  ──►  GET /api/v1/module/sound/listen/<source>?token=…  ──►  <audio> on the phone

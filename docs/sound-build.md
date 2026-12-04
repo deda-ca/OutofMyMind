@@ -18,7 +18,7 @@ Sound is a **module**. Nothing here is new architecture. Where the host needs mo
 | [Tools](tools.md)                                   | Providers, `defineTool`, effects, `ToolContext`                                                                                        |
 | [Authentication → Link tokens](auth.md#link-tokens) | How an `<audio src>` is let in without the access token                                                                                |
 | [Workspace](workspace.md)                           | The one route that streams media today (`mediaLink`, `media` in `apps/server/src/router.ts`): the model for the module's route         |
-| [Read aloud](reading.md), [Client](client.md)       | The floating player, Bootstrap 6's class names, adding a screen                                                                        |
+| [Read aloud](reading.md), [Client](client.md)       | How a reading shows on the Jarvis bubble, Bootstrap 6's class names, adding a screen                                                   |
 
 Where the code goes:
 
@@ -283,11 +283,11 @@ The rules ([Ducking](sound.md#ducking-the-rest-turned-down-while-jarvis-speaks))
 
 ## Package 8: the listen player
 
-**Owns:** `apps/client/src/components/listen-player.ts` and its floating player component; the Play card; Media Session; ducking on the device; their text and tests.
+**Owns:** `apps/client/src/components/listen-player.ts` and how the Jarvis bubble shows it; the Play card; Media Session; ducking on the device; their text and tests.
 
 - **Playing**: `api.module.link('sound', 'listen/<source>')`, then an `<audio>` element on `api.module.url(…, { device })`. On an error or a `401` after a long pause, get a new link once and carry on.
-- **Where it shows**: a floating player, as Read aloud's (`docs/reading.md`, The floating player), on every page while listening: the source's name, pause and play, **Only on this device** (a toggle: sends `only`), Stop (sends `stop`). On `ended`: "Spotify stopped playing" and the list of what is playing now, to pick another.
-- **Starting from `listen`**: `play()` at once; if the browser refuses (no tap on this page yet), a **Play** card in the floating player.
+- **Where it shows**: on the Jarvis bubble, as a reading does (`docs/bubble.md`, Step 4: the ring, the title chip, the arc of buttons, the panel), on every page while listening: the source's name, pause and play, **Only on this device** (a toggle: sends `only`), Stop (sends `stop`). On `ended`: "Spotify stopped playing" and the list of what is playing now, to pick another.
+- **Starting from `listen`**: `play()` at once; if the browser refuses (no tap on this page yet), a **Play** card in the bubble's panel.
 - **Media Session**: the title (the app and what it says), play, pause, stop, so the lock screen shows it and its buttons work.
 - **Ducking here**: while `SpeechPlayer.speaking`, the `<audio>`'s volume fades to `duck.level` (from the last `state`, else 0.3) in 150 ms, and back 800 ms after the speech stops, in 400 ms. In the browser, at once, with nothing from the server.
 
