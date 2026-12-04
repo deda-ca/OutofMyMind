@@ -26,6 +26,7 @@ import type { DictationEngines, DictationVoice } from './dictation.ts';
 import { ListenRules, UNKNOWN_SPEAKER, type ListenAction } from './listen-rules.ts';
 import { SHORT_SPEECH_MS } from './person.ts';
 import { ListenPhrases } from '../utility/wake.ts';
+import { DeviceSession, type ListenDevices } from './listen-device.ts';
 
 /** Who is speaking (the person model): a phrase's speech tagged, and Jarvis's own voice learned ahead. */
 export interface ListenPeople {
@@ -73,12 +74,15 @@ interface Session {
     release(): void;
     /** The settings were saved: the mode (unless the device chose one) and the key. */
     refresh(): void;
+    /** The conversation opened last changed: a device is sent it (docs/android.md). */
+    conversation(): void;
 }
 
 /**
  * Who is at the other end of a session: a browser (the owner signed in, `device` null), or a paired device signed in with
- * its token (docs/devices.md), as the device was when its socket opened. Part 2 (the voice turn on the server) acts on it:
- * a device's requests go to the last conversation opened, and its reply is spoken on the server.
+ * its token (docs/devices.md), as the device was when its socket opened. A device's session is the voice turn on the
+ * server (docs/android.md, The socket, for the phone): its requests go to the last conversation opened, and its reply is
+ * spoken on the server and streamed on the socket (`DeviceSession`).
  */
 export interface ListenClient {
     device: Device | null;
@@ -104,6 +108,8 @@ export interface ListenContext {
     people?: ListenPeople;
     /** The transcript; absent (tests), nothing is written. */
     scribe?: ListenScribe;
+    /** What a device's session needs (the conversations, the voice, the devices); absent, a device is treated as a browser. */
+    devices?: ListenDevices;
 }
 
 /** How long a phrase's last words may take once its audio has ended. */
@@ -153,6 +159,7 @@ export class ListenModel {
     private readonly vad: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     private readonly people: ListenPeople | null;
     private readonly scribe: ListenScribe | null;
+    private readonly devices: ListenDevices | null;
     private settings: ListenSettings;
     /** The phrases of the settings, ready to match. */
     private phrases: ListenPhrases;
@@ -171,6 +178,7 @@ export class ListenModel {
         this.vad = ctx.vad ?? (() => Vad.create());
         this.people = ctx.people ?? null;
         this.scribe = ctx.scribe ?? null;
+        this.devices = ctx.devices ?? null;
     }
 
     /** The settings now. */
@@ -213,6 +221,11 @@ export class ListenModel {
         return ended;
     }
 
+    /** The conversation opened last changed (docs/conversations.md): the devices' sessions are sent it. */
+    public conversationChanged(): void {
+        for (const session of this.sessions) session.conversation();
+    }
+
     /** Reads the `listen` section of the config file again (the config editor's save). An invalid one leaves the settings as they were. */
     public reload(): void {
         if (!this.file) return;
@@ -244,9 +257,42 @@ export class ListenModel {
             }),
             () => this.phrases
         );
-        /** The mode this device chose (the bubble's menu); null: `listen.mode`. */
-        let deviceMode: ListenMode | null = null;
-        rules.setMode(this.settings.mode);
+        /** The mode this device chose (the bubble's menu); null: `listen.mode`. A paired device starts in `button`, its own. */
+        let deviceMode: ListenMode | null = client.device ? 'button' : null;
+        rules.setMode(deviceMode ?? this.settings.mode);
+        /** A paired device's side: the voice turn on the server (docs/android.md). */
+        const device =
+            client.device && this.devices
+                ? new DeviceSession({
+                      device: client.device,
+                      logger: this.logger,
+                      devices: this.devices,
+                      send,
+                      sendAudio: (pcm) => {
+                          if (socket.readyState === socket.OPEN) socket.send(pcm);
+                      },
+                      activity: (writing, playback) => {
+                          rules.setActivity(writing, playback, Date.now());
+                          void after([]);
+                      },
+                      saying: (text, reply) => {
+                          rules.saying(text.slice(0, 2000), Date.now());
+                          if (reply) void this.scribe?.said(text.slice(0, 2000)).catch((error: unknown) => this.logger.warn({ err: error }, 'A sentence could not be written.'));
+                      },
+                      asking: (on) => rules.asking(on),
+                      listening: () => {
+                          const { mode, awake } = rules.snapshot();
+                          return { mode, awake };
+                      }
+                  })
+                : null;
+        /**
+         * Who the rules take a phrase's voice to be. On a device whose owner's voice isn't trained there, a press is the
+         * proof (docs/android.md, Decided): awake in `button` or `hold`, every voice but Jarvis's own is the owner's.
+         */
+        const trusted = (speaker: SpeakerTag): SpeakerTag => (device?.trustsPress && rules.listenMode !== 'wake' && speaker.who !== 'jarvis' ? { ...speaker, who: 'owner', person: null } : speaker);
+        /** A device without a listening model stays connected (for what is sent to it), but hears nothing. */
+        let deaf = false;
         const phrases = new Phrases({ rate: DICTATION_SAMPLE_RATE, speechThreshold: this.settings.speechThreshold, pauseMs: this.settings.pause });
         let model: string | null = null;
         let vad: { score(frame: Int16Array): Promise<number> } | null = null;
@@ -293,24 +339,32 @@ export class ListenModel {
                 if (action.type === 'request') {
                     const person = action.speaker.who === 'person' ? action.speaker.person : null;
                     const voice = voiceOf(action.speaker);
-                    send({
-                        type: 'request',
+                    const request = {
                         text: action.text,
                         recordings: action.phrases.filter((id) => kept.get(id)),
                         ...(person ? { speaker: { name: person.name, owner: false as const } } : {}),
                         ...(voice ? { voice } : {}),
                         heard: heardSince
-                    });
+                    };
+                    // A device has no bubble to send it: the server sends it (docs/android.md).
+                    if (device) device.request(request);
+                    else send({ type: 'request', ...request });
                     heardSince = [];
                     if (person) void this.people?.used(person._id).catch((error: unknown) => this.logger.warn({ err: error }, 'A grant could not be used up.'));
                 } else if (action.type === 'record') void this.scribe?.setRecord(action.on).catch((error: unknown) => this.logger.warn({ err: error }, 'The record could not be set.'));
                 else if (action.type === 'endMeeting') void this.scribe?.endMeeting('jarvis').catch((error: unknown) => this.logger.warn({ err: error }, 'The meeting could not be ended.'));
-                else if (action.type === 'say') send({ type: 'say', what: action.what });
-                else if (action.type === 'playback') send({ type: 'playback', action: action.action });
-                else if (action.type === 'asleep') {
+                else if (action.type === 'say') {
+                    if (device) device.sayWord(action.what);
+                    else send({ type: 'say', what: action.what });
+                } else if (action.type === 'playback') {
+                    if (device) device.playback(action.action);
+                    else send({ type: 'playback', action: action.action });
+                } else if (action.type === 'asleep') {
                     send({ type: 'asleep', why: action.why });
                     drop();
-                } else send({ type: 'new' });
+                } else if (action.type === 'answer') device?.answer(null, action.yes);
+                else if (device) void device.newConversation();
+                else send({ type: 'new' });
             }
             tellState();
             if (timer) clearTimeout(timer);
@@ -361,7 +415,8 @@ export class ListenModel {
                     void after([]);
                 }),
             release,
-            refresh: setMode
+            refresh: setMode,
+            conversation: () => void device?.sendConversation()
         };
 
         const end = () => {
@@ -369,6 +424,7 @@ export class ListenModel {
             over = true;
             this.sessions.delete(handle);
             if (timer) clearTimeout(timer);
+            device?.end();
             // The phrase under way is ended as said, so its recording is kept.
             for (const event of phrases.flush()) onPhrase(event);
             if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) socket.close(1000);
@@ -421,9 +477,17 @@ export class ListenModel {
             phrase.trailing = event.reason === 'pause' ? Math.round((this.settings.pause / 1000) * DICTATION_SAMPLE_RATE) : 0;
             phrase.transcription?.end();
             endings = endings.then(() =>
-                this.finish(phrase, rules, kept, send, after, (line) => {
-                    heardSince = [...heardSince, line].slice(-HEARD_MAX);
-                })
+                this.finish(
+                    phrase,
+                    rules,
+                    kept,
+                    send,
+                    after,
+                    (line) => {
+                        heardSince = [...heardSince, line].slice(-HEARD_MAX);
+                    },
+                    trusted
+                )
             );
         };
 
@@ -444,7 +508,7 @@ export class ListenModel {
                     void this.people
                         .identify(joined(phrase.audio), phrases.speechMs)
                         .then((speaker) => {
-                            const released = rules.early(speaker);
+                            const released = rules.early(trusted(speaker));
                             if (released.length) void after(released);
                         })
                         .catch((error: unknown) => this.logger.warn({ err: error }, 'A voice could not be checked.'));
@@ -467,17 +531,44 @@ export class ListenModel {
         socket.on('message', (data: Buffer, isBinary: boolean) => {
             if (over) return;
             if (isBinary) {
-                if (data.length % 2 !== 0 || data.length > DICTATION_FRAME_MAX) return;
+                if (deaf || data.length % 2 !== 0 || data.length > DICTATION_FRAME_MAX) return;
                 const pcm = new Int16Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.length));
                 if (!vad) early.push(pcm);
                 else onAudio(pcm);
                 return;
             }
-            let message: { type?: unknown; writing?: unknown; playback?: unknown; text?: unknown; reply?: unknown; mode?: unknown };
+            let message: {
+                type?: unknown;
+                writing?: unknown;
+                playback?: unknown;
+                text?: unknown;
+                reply?: unknown;
+                mode?: unknown;
+                app?: unknown;
+                firmware?: unknown;
+                state?: unknown;
+                action?: unknown;
+                id?: unknown;
+                yes?: unknown;
+            };
             try {
                 message = JSON.parse(String(data)) as typeof message;
             } catch {
                 return;
+            }
+            // A device's own messages (docs/android.md, The socket, for the phone). It doesn't send `activity` or `saying`:
+            // the server knows what it writes and says for it.
+            if (device) {
+                if (message?.type === 'activity' || message?.type === 'saying') return;
+                if (message?.type === 'hello') return void device.hello(message).catch((error: unknown) => this.logger.warn({ err: error }, 'The welcome could not be sent.'));
+                if (message?.type === 'playback' && (message.state === 'idle' || message.state === 'playing' || message.state === 'paused')) return device.reportPlayback(message.state);
+                if (message?.type === 'control' && (message.action === 'stop' || message.action === 'continue' || message.action === 'repeat')) return device.control(message.action);
+                if (message?.type === 'new') {
+                    device.playback('stop');
+                    return void device.newConversation();
+                }
+                if (message?.type === 'answer' && typeof message.id === 'string' && typeof message.yes === 'boolean') return device.answer(message.id, message.yes);
+                if (message?.type === 'conversation') return void device.sendConversation(true);
             }
             if (message?.type === 'activity' && typeof message.writing === 'boolean' && (message.playback === 'idle' || message.playback === 'playing' || message.playback === 'paused')) {
                 rules.setActivity(message.writing, message.playback, Date.now());
@@ -504,6 +595,13 @@ export class ListenModel {
         void (async () => {
             model = await this.voice.listener();
             if (over) return;
+            if (!model && device) {
+                // A device stays connected without a listening model: what is sent to it still reaches it.
+                deaf = true;
+                early.length = 0;
+                send({ type: 'warning', key: 'api.dictation.noModel', params: {} });
+                return;
+            }
             if (!model) {
                 send({ type: 'error', key: 'api.dictation.noModel', params: {} });
                 return end();
@@ -537,7 +635,8 @@ export class ListenModel {
         kept: Map<Id, boolean>,
         send: (message: ListenServerMessage) => void,
         after: (actions: ListenAction[]) => Promise<void>,
-        overheard: (line: HeardLine) => void
+        overheard: (line: HeardLine) => void,
+        trusted: (speaker: SpeakerTag) => SpeakerTag = (speaker) => speaker
     ): Promise<void> {
         if (phrase.transcription) {
             const timeout = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), WORDS_MS).unref());
@@ -567,7 +666,7 @@ export class ListenModel {
                 this.logger.warn({ phrase: phrase.id, err: error }, 'A phrase’s voice could not be told.');
             }
         }
-        const { use, actions } = rules.phrase(phrase.id, text, Date.now(), speaker ?? UNKNOWN_SPEAKER);
+        const { use, actions } = rules.phrase(phrase.id, text, Date.now(), trusted(speaker ?? UNKNOWN_SPEAKER));
         const keep = text !== '' && onRecord && (this.settings.keep === 'all' || use === 'request' || use === 'command');
         if (keep) {
             try {

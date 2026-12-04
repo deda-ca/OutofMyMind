@@ -525,6 +525,32 @@
                 "i",
                 "my",
                 "your"
+            ],
+            // Yes, to a tool that asks first, said on a device (docs/android.md): "Send it? Say yes or no." Applied on
+            // save.
+            "yes": [
+                "yes",
+                "yeah",
+                "yep",
+                "yup",
+                "sure",
+                "(do|send|buy|post) it",
+                "go ahead",
+                "[yes] (allow|approve) it",
+                "of course",
+                "correct",
+                "affirmative"
+            ],
+            // No, to the same. Applied on save.
+            "no": [
+                "no",
+                "nope",
+                "nah",
+                "(don't|do not) [do|send|buy|post] [it]",
+                "cancel [it]",
+                "(deny|refuse) it",
+                "no way",
+                "negative"
             ]
         }
     },

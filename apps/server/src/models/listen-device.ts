@@ -1,0 +1,635 @@
+import { AppError, StatusCode, type Logger } from '../utility/index.ts';
+import { toMono, type PcmAudio } from '../utility/speech.ts';
+import {
+    DEVICE_APP_MAX,
+    DEVICE_MESSAGES,
+    DEVICE_MESSAGE_TEXT_MAX,
+    DEVICE_SPEECH_CHUNK_MS,
+    DEVICE_SPEECH_RATE,
+    summarizeConversation,
+    type Device,
+    type DeviceConversation,
+    type DeviceMessage,
+    type HeardLine,
+    type Id,
+    type ListenMode,
+    type ListenPlayback,
+    type ListenSay,
+    type ListenServerMessage,
+    type MessageSpeaker,
+    type MessageVoice,
+    type PlaybackAction,
+    type ToolCallView
+} from '../types/index.ts';
+import type { ConversationModel, ReplyEnd, ReplyEvents } from './conversation.ts';
+
+// The voice turn on the server (docs/android.md, The socket, for the phone; docs/hands-free.md, Replies on the server).
+// A browser's hands-free session is told `request` and sends it itself, and its reader speaks the reply. A paired device
+// (a phone, later a satellite) has neither, so the server does both: the request goes to the last conversation opened
+// through `ConversationModel`, as the bubble's would, with the device on the message; the reply is spoken sentence by
+// sentence with the chosen voice and streamed on the socket as 24 kHz PCM between `say` begin and end; the reply's text
+// and the conversation's last messages go to the device as they change; and a tool that asks first asks aloud.
+
+/** What Jarvis says on a device in place of the browser's short answers (the browser's are in `en.ts`). */
+export const DEVICE_WORDS: Record<ListenSay, string> = { yes: 'Yes?', okay: 'Okay.', ended: 'Meeting ended.', sleeping: 'Going to sleep.' };
+
+/** Said after a tool's question: how to answer it. */
+const ASK_SUFFIX = 'Say yes or no.';
+
+/** A reply that failed, said briefly: why, as far as the device's owner can act on it. */
+export function sorry(error: AppError): string {
+    if (error.key === 'api.conversation.noModel') return 'No model is chosen to answer with.';
+    if (error.key.startsWith('api.engine.')) return 'I can’t reach the model.';
+    return 'Sorry, the reply failed.';
+}
+
+/** Speech is sent at most this far ahead of where the device plays, so stop and pause act at once on what is left. */
+export const SPEECH_LEAD_MS = 1000;
+/** The reply's text is sent (and published) at most this often while it is written. */
+const PROGRESS_MS = 150;
+/** Words said on a device (not a reply's) that take longer than this are given up, so what follows isn't held. */
+const SAY_TIMEOUT_MS = 30_000;
+/** The bytes of one binary message of speech. */
+const CHUNK_BYTES = ((DEVICE_SPEECH_RATE * DEVICE_SPEECH_CHUNK_MS) / 1000) * 2;
+
+/** What a device's session needs of the conversations: `ConversationModel`. */
+export type DeviceConversations = Pick<ConversationModel, 'lastOpened' | 'setLastOpened' | 'get' | 'create' | 'send' | 'approve' | 'speakMessage'>;
+
+/** A device's reply as it is written, for the open screens (the event stream's `reply`): they show it live, and can answer its tool's question. */
+export interface LiveReply {
+    conversation: Id;
+    text: string;
+    thinking: string;
+    tools: ToolCallView[];
+    /** The reply's text has ended: the screens load the conversation again. */
+    done: boolean;
+}
+
+/** What the listen model needs for devices' sessions. Absent: a device's session is treated as a browser's. */
+export interface ListenDevices {
+    /** The device as it is kept now (whether its owner's voice is trained); null once removed. */
+    device(id: Id): Promise<Device | null>;
+    /** The device said hello: seen now, running this app version. */
+    seen(id: Id, app?: string): Promise<void>;
+    /** The newest app the server has for devices (docs/devices.md, The APK); null: none. */
+    appVersion(): Promise<string | null>;
+    /** The conversations: a getter, as they are made after the listen model. */
+    conversations(): DeviceConversations;
+    /** A few words in the chosen voice and speed (`cache`: from the speech cache). */
+    say(text: string, signal: AbortSignal, cache: boolean): Promise<PcmAudio>;
+    /** A device's reply, as it is written, to the open screens. */
+    publish?(reply: LiveReply): void;
+}
+
+/** A sentence to say: its words, its speech (on its way), and whether it is part of a reply (a line of the transcript). */
+interface Sentence {
+    text: string;
+    audio: Promise<PcmAudio | null>;
+    reply: boolean;
+}
+
+/** What the speech stream needs from its session. */
+interface SpeechContext {
+    send(message: ListenServerMessage): void;
+    sendAudio(pcm: Buffer): void;
+    /** A sentence's speech starts: its echo is known, and a reply's is a line of the transcript. */
+    saying(text: string, reply: boolean): void;
+    /** What is being said changed (playing, paused, idle). */
+    changed(): void;
+}
+
+/**
+ * What Jarvis says on a device: sentences in order, each as `say` begin, its speech in 100 ms binary messages, `say` end.
+ * Sent in step with the device's playing, at most `SPEECH_LEAD_MS` ahead, so pausing holds what is left here and stopping
+ * drops it. One sentence at a time.
+ */
+export class DeviceSpeech {
+    private readonly ctx: SpeechContext;
+    private queue: Sentence[] = [];
+    /** Bumped by `stop`: what was under way stops. */
+    private generation = 0;
+    private running = false;
+    private paused = false;
+    /** Called when a pause ends (or a stop). */
+    private resumed: (() => void) | null = null;
+    private seq = 0;
+    /** When the speech sent so far ends at the device, on this clock (ms). */
+    private playsUntil = 0;
+    /** Paused: how much speech the device was still holding. */
+    private heldMs = 0;
+    private idleTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Aborted by `stop`: the words being said for this stream (a reply's speech has its own signal). */
+    private controller = new AbortController();
+    private over = false;
+
+    constructor(ctx: SpeechContext) {
+        this.ctx = ctx;
+    }
+
+    /** Playing (sentences waiting, being sent, or still playing at the device), paused, or idle. */
+    get state(): ListenPlayback {
+        if (this.paused) return 'paused';
+        return this.queue.length > 0 || this.running || Date.now() < this.playsUntil ? 'playing' : 'idle';
+    }
+
+    /** Aborted when what is said is stopped: for the words being said now. */
+    get signal(): AbortSignal {
+        return this.controller.signal;
+    }
+
+    /** One more sentence, after the others. */
+    add(sentence: Sentence): void {
+        if (this.over) return;
+        this.queue.push(sentence);
+        this.ctx.changed();
+        void this.pump();
+    }
+
+    /** Holds it: the device is told, and nothing more is sent until `resume`. False when nothing is being said. */
+    pause(): boolean {
+        if (this.paused || this.state === 'idle') return false;
+        this.paused = true;
+        this.heldMs = Math.max(0, this.playsUntil - Date.now());
+        this.clearIdle();
+        this.ctx.send({ type: 'playback', action: 'pause' });
+        this.ctx.changed();
+        return true;
+    }
+
+    /** Goes on from where it was held. */
+    resume(): void {
+        if (!this.paused) return;
+        this.paused = false;
+        this.playsUntil = Date.now() + this.heldMs;
+        this.ctx.send({ type: 'playback', action: 'resume' });
+        this.wake();
+        this.scheduleIdle();
+        this.ctx.changed();
+    }
+
+    /** Drops what is left: the sentences waiting, the one being sent, and what the device holds (it is told `stop`). */
+    stop(): void {
+        const sounding = this.state !== 'idle';
+        this.generation++;
+        this.controller.abort();
+        this.controller = new AbortController();
+        this.queue = [];
+        this.paused = false;
+        this.playsUntil = Date.now();
+        this.wake();
+        this.clearIdle();
+        if (sounding) this.ctx.send({ type: 'playback', action: 'stop' });
+        this.ctx.changed();
+    }
+
+    /** The session ended: nothing more is sent. */
+    end(): void {
+        this.over = true;
+        this.generation++;
+        this.controller.abort();
+        this.queue = [];
+        this.wake();
+        this.clearIdle();
+    }
+
+    private wake(): void {
+        const resumed = this.resumed;
+        this.resumed = null;
+        resumed?.();
+    }
+
+    private async pump(): Promise<void> {
+        if (this.running || this.over) return;
+        this.running = true;
+        const generation = this.generation;
+        try {
+            while (this.queue.length > 0 && generation === this.generation) {
+                const sentence = this.queue[0]!;
+                const audio = await sentence.audio.catch(() => null);
+                if (generation !== this.generation) return;
+                this.queue.shift();
+                if (!audio || audio.pcm.length < 2) continue;
+                const pcm = toMono(audio, DEVICE_SPEECH_RATE).pcm;
+                const seq = this.seq++;
+                this.ctx.saying(sentence.text, sentence.reply);
+                this.ctx.send({ type: 'say', begin: { seq, text: sentence.text } });
+                for (let at = 0; at < pcm.length; at += CHUNK_BYTES) {
+                    await this.ready(generation);
+                    if (generation !== this.generation) return;
+                    const chunk = pcm.subarray(at, Math.min(pcm.length, at + CHUNK_BYTES));
+                    this.ctx.sendAudio(chunk);
+                    this.playsUntil = Math.max(this.playsUntil, Date.now()) + (chunk.length / 2 / DEVICE_SPEECH_RATE) * 1000;
+                }
+                this.ctx.send({ type: 'say', end: { seq } });
+            }
+        } finally {
+            this.running = false;
+            if (!this.over) {
+                // Stopped while it waited: what was added since is said now.
+                if (this.queue.length > 0) void this.pump();
+                this.scheduleIdle();
+                this.ctx.changed();
+            }
+        }
+    }
+
+    /** Waits until the next piece may be sent: not paused, and the device less than `SPEECH_LEAD_MS` from the end of what it has. */
+    private async ready(generation: number): Promise<void> {
+        for (;;) {
+            if (generation !== this.generation) return;
+            if (this.paused) {
+                await new Promise<void>((resolve) => (this.resumed = resolve));
+                continue;
+            }
+            const wait = this.playsUntil - SPEECH_LEAD_MS - Date.now();
+            if (wait <= 0) return;
+            await new Promise((resolve) => setTimeout(resolve, wait).unref());
+        }
+    }
+
+    /** When the device has played what it was sent, what is said is idle: the session is told. */
+    private scheduleIdle(): void {
+        this.clearIdle();
+        const left = this.playsUntil - Date.now();
+        if (this.paused || left <= 0) return;
+        this.idleTimer = setTimeout(() => {
+            this.idleTimer = null;
+            this.ctx.changed();
+        }, left + 5);
+        this.idleTimer.unref();
+    }
+
+    private clearIdle(): void {
+        if (this.idleTimer) clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+    }
+}
+
+/** A request said on the device, as the rules made it: the words, the recordings they were said in, who said them, and what others said. */
+export interface DeviceRequest {
+    text: string;
+    recordings: Id[];
+    speaker?: MessageSpeaker;
+    voice?: MessageVoice;
+    heard: HeardLine[];
+}
+
+/** The reply being written for the device. */
+interface Turn {
+    controller: AbortController;
+    /** Known once the message is saved. */
+    conversation: Id | null;
+    text: string;
+    thinking: string;
+    tools: ToolCallView[];
+    /** Its text is still being written. */
+    writing: boolean;
+    timer: ReturnType<typeof setTimeout> | null;
+}
+
+/** What a device's session receives from the listen model's session. */
+export interface DeviceSessionContext {
+    device: Device;
+    logger: Logger;
+    devices: ListenDevices;
+    send(message: ListenServerMessage): void;
+    sendAudio(pcm: Buffer): void;
+    /** What Jarvis is doing for the device changed: writing a reply, and saying something (or holding it). */
+    activity(writing: boolean, playback: ListenPlayback): void;
+    /** A sentence about to be said: its echo is known; a reply's is a line of the transcript. */
+    saying(text: string, reply: boolean): void;
+    /** A tool is asking first on this device, or no longer: a yes or a no by voice answers it. */
+    asking(on: boolean): void;
+    /** The mode, and awake or asleep, for `welcome`. */
+    listening(): { mode: ListenMode; awake: boolean };
+}
+
+/** A message's text, cut for a phone's screen. */
+function cut(text: string): string {
+    return text.length > DEVICE_MESSAGE_TEXT_MAX ? `${text.slice(0, DEVICE_MESSAGE_TEXT_MAX - 1)}…` : text;
+}
+
+/** A tool's summary as a spoken question: "Send the mail to Bob? Say yes or no." */
+export function question(summary: string): string {
+    const plain = summary.replace(/\s+/g, ' ').replace(/[\s.!?…:;,]+$/u, '');
+    return `${plain}? ${ASK_SUFFIX}`;
+}
+
+/**
+ * A paired device's side of a hands-free session (docs/android.md): `hello` and `welcome`, the requests sent to the last
+ * conversation opened, the reply written to the device and the screens and spoken on the socket, interrupting acting on
+ * that speech, the conversation's last messages, and tools that ask first asking aloud.
+ */
+export class DeviceSession {
+    private readonly ctx: DeviceSessionContext;
+    private readonly logger: Logger;
+    private readonly speech: DeviceSpeech;
+    private device: Device;
+    /** What the device's player says it is doing. */
+    private reported: ListenPlayback = 'idle';
+    private turn: Turn | null = null;
+    /** The tool asking first, in which conversation, waiting for an answer. */
+    private asked: { conversation: Id; id: string } | null = null;
+    /** The activity last told, and the conversation last sent: each only when it changes. */
+    private lastActivity = '';
+    private lastConversation = '';
+    private over = false;
+
+    constructor(ctx: DeviceSessionContext) {
+        this.ctx = ctx;
+        this.device = ctx.device;
+        this.logger = ctx.logger;
+        this.speech = new DeviceSpeech({
+            send: (message) => this.send(message),
+            sendAudio: (pcm) => {
+                if (!this.over) ctx.sendAudio(pcm);
+            },
+            saying: (text, reply) => ctx.saying(text, reply),
+            changed: () => this.changed()
+        });
+    }
+
+    /**
+     * Until the owner's voice is trained on this device, a press of its button is the proof: what is said while it is
+     * awake (in `button` or `hold`) counts as the owner's, whatever the voiceprint says (docs/android.md, Decided).
+     */
+    get trustsPress(): boolean {
+        return !this.device.voiceTrained;
+    }
+
+    /** `hello`: the app's version noted, and `welcome` with where things stand. */
+    async hello(message: { app?: unknown; firmware?: unknown }): Promise<void> {
+        const said = typeof message.app === 'string' ? message.app : typeof message.firmware === 'string' ? message.firmware : '';
+        const app = said.trim().slice(0, DEVICE_APP_MAX) || undefined;
+        try {
+            await this.ctx.devices.seen(this.device._id, app);
+            this.device = (await this.ctx.devices.device(this.device._id)) ?? this.device;
+        } catch (error) {
+            this.logger.warn({ err: error, deviceId: this.device._id }, 'The device’s hello could not be noted.');
+        }
+        const appVersion = await this.ctx.devices.appVersion().catch(() => null);
+        const shown = await this.conversation();
+        this.lastConversation = JSON.stringify(shown);
+        this.send({ type: 'welcome', device: { id: this.device._id, name: this.device.name }, ...this.ctx.listening(), appVersion, ...shown });
+    }
+
+    /** Sends the conversation and its last messages, unless the device has them as they are (`force`: it asked). */
+    async sendConversation(force = false): Promise<void> {
+        const shown = await this.conversation();
+        const key = JSON.stringify(shown);
+        if (!force && key === this.lastConversation) return;
+        this.lastConversation = key;
+        this.send({ type: 'conversation', ...shown });
+    }
+
+    /** The device's player says what it is doing. */
+    reportPlayback(state: ListenPlayback): void {
+        this.reported = state;
+        this.changed();
+    }
+
+    /** A request heard on the device: to the last conversation opened (none: a new one, which becomes the last opened). */
+    request(request: DeviceRequest): void {
+        // The rules stopped what was going on first; a turn still writing is stopped now.
+        this.turn?.controller.abort();
+        const turn: Turn = { controller: new AbortController(), conversation: null, text: '', thinking: '', tools: [], writing: true, timer: null };
+        this.turn = turn;
+        this.changed();
+        void this.run(turn, request)
+            .catch((error: unknown) => {
+                if (turn.controller.signal.aborted) return;
+                const failure = error instanceof AppError ? error : new AppError(StatusCode.ServerError, 'api.conversation.replyFailed', { cause: error });
+                this.logger.warn({ err: error, deviceId: this.device._id }, 'A device’s request could not be sent.');
+                this.failed(failure);
+            })
+            .finally(() => {
+                turn.writing = false;
+                if (turn.timer) clearTimeout(turn.timer);
+                if (this.turn === turn) this.turn = null;
+                this.changed();
+            });
+    }
+
+    /** Pause, resume, stop (what is said, and the reply being written) or say the last reply again: on this device's speech. */
+    playback(action: PlaybackAction): void {
+        if (action === 'pause') this.speech.pause();
+        else if (action === 'resume') this.speech.resume();
+        else if (action === 'stop') {
+            this.speech.stop();
+            this.turn?.controller.abort();
+        } else void this.repeat();
+    }
+
+    /** A control from the device (a press while Jarvis speaks, the screen's buttons): as the phrases are. */
+    control(action: 'stop' | 'continue' | 'repeat'): void {
+        if (action === 'continue') this.playback('resume');
+        else if (action === 'repeat') this.playback('repeat');
+        // "Stop" holds what is being said (it can go on), as the phrase does; with nothing said, it stops the reply being written.
+        else if (this.speech.state === 'playing') this.playback('pause');
+        else this.playback('stop');
+    }
+
+    /** One of Jarvis's short answers ("Okay.", "Yes?"), said on the device. */
+    sayWord(what: ListenSay): void {
+        this.say(DEVICE_WORDS[what], true);
+    }
+
+    /** A new conversation (`new`, or "new conversation"): the next request starts one, and it is the last opened everywhere. */
+    async newConversation(): Promise<void> {
+        try {
+            await this.ctx.devices.conversations().setLastOpened(null);
+        } catch (error) {
+            this.logger.warn({ err: error }, 'A new conversation could not be started.');
+        }
+        await this.sendConversation();
+    }
+
+    /** The answer to the tool asking first: from the device (`answer`, its id) or by voice (null: the one asking now). */
+    answer(id: string | null, yes: boolean): void {
+        const asked = this.asked;
+        if (!asked || (id !== null && id !== asked.id)) return;
+        try {
+            this.ctx.devices.conversations().approve(asked.conversation, asked.id, yes);
+        } catch (error) {
+            // Answered on a screen first, or no longer waiting: the tool's next step says so.
+            this.logger.debug({ err: error }, 'A device’s answer came too late.');
+        }
+    }
+
+    /** The socket closed: the reply being written stops (as a browser closing its stream stops it), and nothing more is sent. */
+    end(): void {
+        this.over = true;
+        this.speech.end();
+        this.turn?.controller.abort();
+        if (this.turn?.timer) clearTimeout(this.turn.timer);
+    }
+
+    private send(message: ListenServerMessage): void {
+        if (!this.over) this.ctx.send(message);
+    }
+
+    /** Some words to say after what is being said (`cache`: the same few words, kept in the speech cache). */
+    private say(text: string, cache: boolean): void {
+        const audio = this.ctx.devices.say(text, AbortSignal.any([this.speech.signal, AbortSignal.timeout(SAY_TIMEOUT_MS)]), cache).catch((error: unknown) => {
+            if (!this.speech.signal.aborted) this.logger.warn({ err: error, text }, 'Words could not be said on the device.');
+            return null;
+        });
+        this.speech.add({ text, audio, reply: false });
+    }
+
+    /** Tells the session what Jarvis is doing for the device, when it changed. */
+    private changed(): void {
+        if (this.over) return;
+        const writing = this.turn?.writing === true;
+        let playback = this.speech.state;
+        if (playback === 'idle' && this.reported === 'playing') playback = 'playing';
+        const key = `${writing}:${playback}`;
+        if (key === this.lastActivity) return;
+        this.lastActivity = key;
+        this.ctx.activity(writing, playback);
+    }
+
+    /** The conversation the device talks into, and its last messages. */
+    private async conversation(): Promise<{ conversation: DeviceConversation | null; messages: DeviceMessage[] }> {
+        const conversations = this.ctx.devices.conversations();
+        const id = await conversations.lastOpened().catch(() => null);
+        const found = id === null ? null : await conversations.get(id).catch(() => null);
+        if (!found) return { conversation: null, messages: [] };
+        return {
+            conversation: { id: found._id, title: found.title || summarizeConversation(found).preview },
+            messages: found.messages.slice(-DEVICE_MESSAGES).map((message) => ({ id: message._id, role: message.role, text: cut(message.text) }))
+        };
+    }
+
+    /** Sends the request and follows its reply: the text to the device and the screens, its sentences spoken, a question asked. */
+    private async run(turn: Turn, request: DeviceRequest): Promise<void> {
+        const conversations = this.ctx.devices.conversations();
+        const input = {
+            text: request.text,
+            ...(request.recordings.length ? { dictations: request.recordings } : {}),
+            ...(request.speaker ? { speaker: request.speaker } : {}),
+            ...(request.voice ? { voice: request.voice } : {}),
+            ...(request.heard.length ? { heard: request.heard } : {}),
+            device: { id: this.device._id, name: this.device.name },
+            speak: true
+        };
+        let created = false;
+        const events: ReplyEvents = {
+            saved: (_message, conversationId) => {
+                turn.conversation = conversationId;
+                // A new one is the last opened: the screens move to it, and the device is sent it.
+                if (created) void conversations.setLastOpened(conversationId).catch((error: unknown) => this.logger.warn({ err: error }, 'The new conversation could not be made the last opened.'));
+                this.progress(turn, true);
+            },
+            delta: (text) => {
+                turn.text += text;
+                this.progress(turn);
+            },
+            thinking: (text) => {
+                turn.thinking += text;
+                this.progress(turn);
+            },
+            tool: (call) => {
+                const at = turn.tools.findIndex((shown) => shown.id === call.id && shown.round === call.round);
+                if (at >= 0) turn.tools.splice(at, 1, call);
+                else turn.tools.push(call);
+                this.toolCall(turn, call);
+                this.progress(turn, true);
+            },
+            audio: (audio) => this.speech.add({ text: audio.text, reply: true, audio: Promise.resolve({ rate: audio.rate, channels: audio.channels, pcm: Buffer.from(audio.pcm, 'base64') }) }),
+            audioError: (error) => this.send({ type: 'warning', key: error.key, params: error.params ?? {} }),
+            written: (end) => this.written(turn, end)
+        };
+        const last = await conversations.lastOpened();
+        const signal = turn.controller.signal;
+        if (last === null) {
+            created = true;
+            await conversations.create(input, events, signal);
+        } else {
+            try {
+                await conversations.send(last, input, events, signal);
+            } catch (error) {
+                // Deleted as it was said: a new one.
+                if (!(error instanceof AppError && error.key === 'api.conversation.notFound') || turn.conversation !== null) throw error;
+                created = true;
+                await conversations.create(input, events, signal);
+            }
+        }
+        await this.sendConversation();
+    }
+
+    /** The reply's text ended: the device and the screens are told, and a failure is said. */
+    private written(turn: Turn, end: ReplyEnd): void {
+        turn.writing = false;
+        this.progress(turn, true);
+        this.changed();
+        if (end.error && !turn.controller.signal.aborted) this.failed(end.error);
+        void this.sendConversation();
+    }
+
+    /** A reply that failed: said briefly, and sent as `warning` with its key, as the browser shows it. */
+    private failed(error: AppError): void {
+        this.say(sorry(error), true);
+        this.send({ type: 'warning', key: error.key, params: error.params ?? {} });
+    }
+
+    /** A tool call started, waits or ended: a question asked aloud, or settled. */
+    private toolCall(turn: Turn, call: ToolCallView): void {
+        if (call.status === 'waiting' && call.approval && turn.conversation !== null) {
+            this.asked = { conversation: turn.conversation, id: call.id };
+            this.ctx.asking(true);
+            this.say(question(call.approval.summary), false);
+            this.send({ type: 'ask', id: call.id, text: call.approval.summary });
+            return;
+        }
+        if (this.asked?.id !== call.id || call.status === 'waiting') return;
+        this.asked = null;
+        this.ctx.asking(false);
+        const decision = call.approval?.decision;
+        this.send({ type: 'answered', id: call.id, yes: decision === 'allowed' ? true : decision === 'denied' ? false : null });
+    }
+
+    /** The reply so far, to the device and the screens: at most every `PROGRESS_MS`, or now. */
+    private progress(turn: Turn, now = false): void {
+        if (turn.conversation === null || this.over) return;
+        const flush = () => {
+            turn.timer = null;
+            if (this.over || turn.conversation === null) return;
+            this.send({ type: 'reply', conversation: turn.conversation, text: turn.text, done: !turn.writing });
+            this.ctx.devices.publish?.({ conversation: turn.conversation, text: turn.text, thinking: turn.thinking, tools: [...turn.tools], done: !turn.writing });
+        };
+        if (now) {
+            if (turn.timer) clearTimeout(turn.timer);
+            flush();
+            return;
+        }
+        if (turn.timer) return;
+        turn.timer = setTimeout(flush, PROGRESS_MS);
+        turn.timer.unref();
+    }
+
+    /** "Say that again": the last reply of the conversation, said again. */
+    private async repeat(): Promise<void> {
+        this.speech.stop();
+        const conversations = this.ctx.devices.conversations();
+        const signal = this.speech.signal;
+        try {
+            const id = await conversations.lastOpened();
+            if (id === null) return;
+            const reply = (await conversations.get(id)).messages.filter((message) => message.role === 'assistant' && message.text).at(-1);
+            if (!reply || signal.aborted) return;
+            await conversations.speakMessage(
+                id,
+                reply._id,
+                {
+                    audio: (audio) => this.speech.add({ text: audio.text, reply: false, audio: Promise.resolve({ rate: audio.rate, channels: audio.channels, pcm: Buffer.from(audio.pcm, 'base64') }) })
+                },
+                signal
+            );
+        } catch (error) {
+            if (signal.aborted) return;
+            this.logger.warn({ err: error }, 'The last reply could not be said again.');
+            if (error instanceof AppError) this.send({ type: 'warning', key: error.key, params: error.params ?? {} });
+        }
+    }
+}

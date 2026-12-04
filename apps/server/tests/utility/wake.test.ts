@@ -131,3 +131,16 @@ describe('phrases from the settings', () => {
         expect(ListenPhrasesSchema.parse({ dismiss: ['enough for today'] }).dismiss).toEqual(['enough for today']);
     });
 });
+
+describe('yes or no (a tool asking first on a device)', () => {
+    it('is the whole phrase, with the name and fillers around it; anything else is neither', () => {
+        expect(phrases.answer('Yes.')).toBe(true);
+        expect(phrases.answer('Okay, go ahead please.')).toBe(true);
+        expect(phrases.answer('Jarvis, send it.')).toBe(true);
+        expect(phrases.answer('No.')).toBe(false);
+        expect(phrases.answer('Don’t send it.')).toBe(false);
+        expect(phrases.answer('Cancel.')).toBe(false);
+        expect(phrases.answer('Yes, but to Maria instead.')).toBe(null);
+        expect(phrases.answer('Okay.')).toBe(null);
+    });
+});

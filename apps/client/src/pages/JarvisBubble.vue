@@ -613,6 +613,7 @@ onUnmounted(() => {
                 <div v-for="message in recent" :key="message._id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
                     <div v-if="message.role === 'user'" class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start">
                         <div v-if="message.screen" class="text-xs fg-2"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>{{ screenLine(message.screen) }}</div>
+                        <div v-else-if="message.device" class="text-xs fg-2" :title="t('assistant.conversation.deviceTitle')">📱 {{ message.device.name }}</div>
                         {{ message.text }}
                     </div>
                     <MarkdownText v-else :text="message.text" />

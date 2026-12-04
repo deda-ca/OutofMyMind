@@ -40,6 +40,13 @@ export const MessageVoiceSchema = z.object({
 });
 export type MessageVoice = z.infer<typeof MessageVoiceSchema>;
 
+/**
+ * The device a message was said on (docs/android.md): a paired phone's voice turn, handled on the server. Its id and its
+ * name as it was then ("Pixel 6"); in place of the screen a browser's message carries.
+ */
+export const MessageDeviceSchema = z.object({ id: IdSchema, name: z.string().max(60) });
+export type MessageDevice = z.infer<typeof MessageDeviceSchema>;
+
 /** A phrase someone else said near Jarvis since the owner's last message: who (null: a voice not known), what, when, and the voice's match. */
 export const HeardLineSchema = z.object({ name: z.string().max(60).nullable(), text: z.string().max(HEARD_TEXT_MAX), at: IsoDate, score: z.number().min(-1).max(1).optional() });
 export type HeardLine = z.infer<typeof HeardLineSchema>;
@@ -123,7 +130,9 @@ export const ConversationMessageSchema = z.object({
     /** The user's, said hands-free: how its voice matched (the owner's too). */
     voice: MessageVoiceSchema.optional(),
     /** The user's, said hands-free: what others said nearby since the last message (docs/hands-free.md). */
-    heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional()
+    heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional(),
+    /** The user's, said on a paired device (a phone), whose voice turn the server handled: which. */
+    device: MessageDeviceSchema.optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -213,6 +222,12 @@ export const ConversationMessageCreateSchema = z.object({
 });
 
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
+
+/**
+ * A message as the server itself sends it: a device's voice turn (docs/android.md) adds the device it was said on. Not
+ * part of the routes' bodies: only the server says a message came from a device.
+ */
+export type ConversationMessageInput = ConversationMessageCreate & { device?: MessageDevice };
 
 /**
  * Asking again for a reply: whether to speak it, and, when it replaces a stopped reply, whether to go on from it (its

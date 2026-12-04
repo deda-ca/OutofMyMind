@@ -828,6 +828,7 @@ export default {
             voiceOther: 'A voice not known: {score} to yours',
             voiceShort: '{line} (short, a guess)',
             screenTitle: 'Sent from this screen, with what was selected',
+            deviceTitle: 'Said on this device, by voice',
             contextPartReplies: 'Jarvis’s replies',
             contextPartToolCalls: 'Tool calls and results'
         },

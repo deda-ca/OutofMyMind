@@ -504,7 +504,9 @@ export const ListenPhrasesSchema = z
         offRecord: phraseList(DEFAULT_PHRASES.offRecord, 'Stop writing the transcript (docs/scribe.md): off the record until said otherwise, or the next day. Applied on save.'),
         onRecord: phraseList(DEFAULT_PHRASES.onRecord, 'Write the transcript again: back on the record. Applied on save.'),
         meetingEnd: phraseList(DEFAULT_PHRASES.meetingEnd, 'End the meeting going on (docs/scribe.md): during a meeting, the one thing said to Jarvis it acts on. Applied on save.'),
-        openEndings: phraseList(DEFAULT_PHRASES.openEndings, 'Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.')
+        openEndings: phraseList(DEFAULT_PHRASES.openEndings, 'Last words that leave a sentence open ("and", "um"): the turn waits pauseMid for more. Applied on save.'),
+        yes: phraseList(DEFAULT_PHRASES.yes, 'Yes, to a tool that asks first, said on a device (docs/android.md): "Send it? Say yes or no." Applied on save.'),
+        no: phraseList(DEFAULT_PHRASES.no, 'No, to the same. Applied on save.')
     })
     .strict();
 

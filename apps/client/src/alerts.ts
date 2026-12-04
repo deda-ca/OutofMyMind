@@ -1,5 +1,5 @@
 import { computed, reactive, watch } from 'vue';
-import type { Notification, TranscriptItem } from '@jarvis/api';
+import type { LiveReply, Notification, TranscriptItem } from '@jarvis/api';
 
 import { api } from './api/index.ts';
 import { Beeper } from './beeper.ts';
@@ -75,6 +75,15 @@ const lastConversationListeners = new Set<LastConversationListener>();
 export function onLastConversationEvent(listener: LastConversationListener): () => void {
     lastConversationListeners.add(listener);
     return () => lastConversationListeners.delete(listener);
+}
+
+type ReplyListener = (reply: LiveReply) => void;
+const replyListeners = new Set<ReplyListener>();
+
+/** Calls `listener` as a reply written for a device goes (docs/android.md): the screen showing its conversation shows it live. Returns how to stop. */
+export function onReplyEvent(listener: ReplyListener): () => void {
+    replyListeners.add(listener);
+    return () => replyListeners.delete(listener);
 }
 
 type ModuleListener = (module: string, name: string, data: Record<string, unknown>) => void;
@@ -360,6 +369,9 @@ export function startAlerts(): void {
                         },
                         lastConversation: (conversation) => {
                             for (const listener of lastConversationListeners) listener(conversation);
+                        },
+                        reply: (reply) => {
+                            for (const listener of replyListeners) listener(reply);
                         },
                         tool: () => {
                             for (const listener of listeners.tool) listener();

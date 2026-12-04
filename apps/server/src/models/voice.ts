@@ -191,6 +191,16 @@ export class VoiceModel {
     }
 
     /**
+     * A few words said with the chosen voice, model and speed, as PCM: what Jarvis says on a device (docs/android.md),
+     * "Okay.", a question, an apology. `cache`: from the speech cache, else said and kept there (the same few words often).
+     */
+    public async words(text: string, signal: AbortSignal, cache: boolean): Promise<PcmAudio> {
+        const choice = await this.db.ai.voiceChoice.get();
+        const said = cache ? await this.cached(text, signal) : await this.say(text, choice.voice, choice.model, signal);
+        return changeTempo(said, choice.speed);
+    }
+
+    /**
      * Says texts ahead into the speech cache, with the chosen voice and model, one after another in the background (docs/voices.md,
      * The speech cache): the waiting lines, so they play at once. Texts already kept or waiting are skipped. Returns how many were added.
      */

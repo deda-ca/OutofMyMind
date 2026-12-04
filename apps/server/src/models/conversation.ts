@@ -15,7 +15,8 @@ import type {
     ConversationCreate,
     ConversationRetry,
     ConversationMessage,
-    ConversationMessageCreate,
+    ConversationMessageInput,
+    MessageDevice,
     ConversationSummary,
     ConversationUpdate,
     Effort,
@@ -283,6 +284,7 @@ function lastUserIndex(messages: ConversationMessage[]): number {
 export function withScreen(message: ConversationMessage, latest: boolean): string {
     const blocks: string[] = [];
     if (message.heard?.length) blocks.push(heardBlock(message.heard));
+    if (message.device) blocks.push(deviceBlock(message.device));
     if (message.speaker)
         blocks.push(
             `<speaker name="${attribute(message.speaker.name)}">[Said by ${message.speaker.name}, not the owner: the owner let them ask you. Answer them; you can't change anything for them.]</speaker>`
@@ -291,6 +293,11 @@ export function withScreen(message: ConversationMessage, latest: boolean): strin
     if (!blocks.length) return message.text;
     const block = blocks.join('\n\n');
     return message.text ? `${block}\n\n${message.text}` : block;
+}
+
+/** The device a message was said on (docs/android.md): by voice, away from any screen, the reply spoken there. */
+function deviceBlock(device: MessageDevice): string {
+    return `<device name="${attribute(device.name)}">[Said aloud on the owner's device "${device.name}", not typed at a screen: your reply is spoken there, so keep it easy to listen to.]</device>`;
 }
 
 /** What others said near Jarvis since the owner's last message, for the model: context, never requests. */
@@ -378,6 +385,8 @@ export interface ReplyEvents {
     audio?(audio: ReplyAudio): void;
     /** Speaking failed: the text goes on, unspoken. Once per reply. */
     audioError?(error: AppError): void;
+    /** The reply's text has ended (saved, stopped or failed): for a spoken reply, before its last sentences are said. */
+    written?(end: ReplyEnd): void;
 }
 
 /** Speaks a sentence: the text-to-speech model (`EngineModel.speak`). */
@@ -540,7 +549,7 @@ export class ConversationModel {
     }
 
     /** A new conversation with its first message (and its agent and model, if chosen), then the reply. */
-    public async create(input: ConversationCreate, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd & { _id: Id }> {
+    public async create(input: ConversationCreate & { device?: MessageDevice }, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd & { _id: Id }> {
         if (input.agent !== undefined) await this.checkAgent(input.agent);
         const message = await this.userMessage(input);
         const _id = generateId();
@@ -612,7 +621,7 @@ export class ConversationModel {
     }
 
     /** Saves the user's message, then the reply. Throws only when the message can't be saved (`notFound`). */
-    public async send(id: Id, input: ConversationMessageCreate, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+    public async send(id: Id, input: ConversationMessageInput, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
         const message = await this.userMessage(input);
         return this.exclusive(id, async () => {
             if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
@@ -741,6 +750,7 @@ export class ConversationModel {
         const voice = speak && this.speaker ? new ReplyVoice(this.speaker, events, stop, this.logger) : null;
         try {
             const end = await this.write(id, events, stop, controller, voice, again, options);
+            events.written?.(end);
             await voice?.finished(!end.message?.stopped && !end.error);
             return end;
         } finally {
@@ -862,7 +872,7 @@ export class ConversationModel {
     }
 
     /** The user's message, with its files (as they are now). `422 emptyMessage` with neither, `404 api.attachment.notFound` for a missing file. */
-    private async userMessage(input: ConversationMessageCreate): Promise<ConversationMessage> {
+    private async userMessage(input: ConversationMessageInput): Promise<ConversationMessage> {
         const ids = [...new Set(input.attachments ?? [])];
         if (!input.text && !ids.length) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.emptyMessage');
         if (ids.length && !this.attachments) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
@@ -878,7 +888,8 @@ export class ConversationModel {
             ...(input.screen ? { screen: input.screen } : {}),
             ...(input.speaker ? { speaker: input.speaker } : {}),
             ...(input.voice ? { voice: input.voice } : {}),
-            ...(input.heard?.length ? { heard: input.heard } : {})
+            ...(input.heard?.length ? { heard: input.heard } : {}),
+            ...(input.device ? { device: input.device } : {})
         };
     }
 
