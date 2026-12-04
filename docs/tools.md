@@ -314,6 +314,8 @@ The summary is what the owner reads, so it says plainly what will happen (cut to
 
 Each is saved on the call (`approval`), and the transcript shows it. A call not allowed is a failed result, so the model can say so or try another way.
 
+**On a phone** ([Jarvis for Android](android.md#the-socket-for-the-phone)), where the reply is the server's own: the question is said aloud ("Send the mail to Bob? Say yes or no.") and sent to the phone as `ask`; the owner's "yes" or "no" said there, the phone's **Yes** / **No**, or the screens' buttons (which show the reply live) answer it, whichever comes first.
+
 **Safe by construction**: the toolset refuses to run a call that asks unless the loop passes the owner's OK, so a path that forgets to ask can't act. The answer is a route of its own, on the `authed` router: `POST /assistant/conversation/:id/tool/:callId/approval { allow, always? }` (`404 api.conversation.approvalNotFound` when nothing waits for it: answered, timed out or stopped; `400 api.conversation.alwaysNotOffered` for `always` on a call that didn't offer it). The transcript and the bubble show three buttons when Always is offered: **Allow once**, the Always label, **Deny**.
 
 ## Data
