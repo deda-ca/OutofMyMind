@@ -10,10 +10,11 @@ import { ConversationModel, type ConversationResponder, type ReplyOptions, type 
 import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
 import { DeviceSpeech, SPEECH_LEAD_MS, question, type DeviceAlerts, type LiveReply } from '../../src/models/listen-device.ts';
 import { ListenPhrasesSchema, type ListenSettings } from '../../src/config.ts';
+import { WorkspaceModel } from '../../src/models/workspace.ts';
 import type { LiveHandlers } from '../../src/utility/transcription.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
 import { toMono } from '../../src/utility/speech.ts';
-import type { Conversation, Device, ListenServerMessage, SpeakerTag, ToolCallView } from '../../src/types/index.ts';
+import { DEVICE_IMAGE_MAX_BYTES, type Conversation, type Device, type ListenServerMessage, type SpeakerTag, type ToolCallView } from '../../src/types/index.ts';
 
 // The voice turn on the server (docs/android.md, The socket, for the phone): a paired device's session, end to end on a
 // stand-in socket. Loud samples are speech to a stand-in voice detection, a stand-in engine "hears" the next words of a
@@ -148,6 +149,8 @@ interface Setup {
     voiceProblem?: AppError;
     /** Each phrase's transcription can't start: this. */
     listenFails?: AppError;
+    /** The workspace's images are pushed to the device (from `<dir>/workspace`). */
+    images?: boolean;
 }
 
 async function setup(options: Setup) {
@@ -182,6 +185,14 @@ async function setup(options: Setup) {
         onLastOpened: () => listen.conversationChanged()
     });
     const recordings = path.join(dir, 'recordings');
+    // The workspace, as the device's images are read from it: which were looked at and which read.
+    const workspace = new WorkspaceModel({ logger, dir: path.join(dir, 'workspace') });
+    const looked: string[] = [];
+    const read: string[] = [];
+    const images = {
+        imageInfo: (name: string) => (looked.push(name), workspace.imageInfo(name)),
+        image: (name: string) => (read.push(name), workspace.image(name))
+    };
     const ctx: ListenContext = {
         logger,
         dir: recordings,
@@ -227,14 +238,15 @@ async function setup(options: Setup) {
                 return speech();
             },
             publish: (reply) => void published.push(reply),
-            ...(options.alerts ? { alerts: options.alerts } : {})
+            ...(options.alerts ? { alerts: options.alerts } : {}),
+            ...(options.images ? { images } : {})
         }
     };
     listen = new ListenModel(ctx);
     const socket = new Socket();
     listen.run(socket as unknown as WebSocket, { device });
     await socket.next('ready');
-    return { socket, conversation, responder, spoken, said, published, device, listen };
+    return { socket, conversation, responder, spoken, said, published, device, listen, looked, read };
 }
 
 /** Wakes the device (the button), and waits for it to be awake. */
@@ -666,6 +678,93 @@ describe('a device’s voice turn on the server (docs/android.md)', () => {
         socket.say();
         expect(await socket.next('request')).toMatchObject({ text: 'Jarvis, what time is it?' });
         expect(socket.of('welcome')).toHaveLength(0);
+        socket.close();
+    });
+});
+
+describe('workspace images pushed to a device (docs/android.md, Images)', () => {
+    const workspaceDir = () => path.join(dir, 'workspace');
+    const put = (name: string, bytes: Buffer) => {
+        fs.mkdirSync(path.dirname(path.join(workspaceDir(), name)), { recursive: true });
+        fs.writeFileSync(path.join(workspaceDir(), name), bytes);
+    };
+    const images = (socket: Socket, name: string) => socket.of('image').filter((message) => message.path === name);
+    const SOUP = Buffer.from([137, 80, 78, 71, 1, 2, 3]);
+
+    it('an image the reply shows is sent once with its bytes, after the text, never inside a sentence; missing and too large ones as missing; web and `..` never read', async () => {
+        put('recipes/soup.png', SOUP);
+        put('big.png', Buffer.alloc(DEVICE_IMAGE_MAX_BYTES + 1));
+        fs.writeFileSync(path.join(dir, 'secret.png'), SOUP);
+        const { socket, responder, looked, read } = await setup({ words: ['Show me the soup.'], images: true });
+        responder.text = 'Here it is. ![Soup](recipes/soup.png) ![web](https://x.test/a.png) ![up](../secret.png) ![big](big.png) ![gone](gone.png) Enjoy it.';
+        await wake(socket);
+        socket.say();
+        await socket.next('image', 3);
+        expect(images(socket, 'recipes/soup.png')).toEqual([{ type: 'image', path: 'recipes/soup.png', mime: 'image/png', data: SOUP.toString('base64') }]);
+        expect(images(socket, 'big.png')).toEqual([{ type: 'image', path: 'big.png', missing: true }]);
+        expect(images(socket, 'gone.png')).toEqual([{ type: 'image', path: 'gone.png', missing: true }]);
+        // Only the image in the workspace, small enough, is read; the web image and the one above it are never looked at.
+        expect(read).toEqual(['recipes/soup.png']);
+        expect(looked.some((name) => name.includes('secret') || name.includes('x.test'))).toBe(false);
+        // After the reply that shows it, and between sentences, never inside one.
+        const first = socket.sent.findIndex((message) => message.type === 'image');
+        expect(socket.sent.findIndex((message) => message.type === 'reply' && String(message.text).includes('soup.png'))).toBeLessThan(first);
+        let inSentence = false;
+        for (const message of socket.sent) {
+            if (message.type === 'say' && 'begin' in message) inSentence = true;
+            if (message.type === 'say' && 'end' in message) inSentence = false;
+            if (message.type === 'image') expect(inSentence).toBe(false);
+        }
+        expect(speechOf(socket).filter((line) => line.startsWith('begin'))).toHaveLength(2);
+        // The conversation after the reply shows it too: the device has it as it is, so it isn't sent again.
+        await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+        await pause(100);
+        expect(images(socket, 'recipes/soup.png')).toHaveLength(1);
+        expect(read).toEqual(['recipes/soup.png']);
+        socket.close();
+    });
+
+    it('is sent again once the file changed, and all again when the page asks for the conversation', async () => {
+        put('soup.png', SOUP);
+        const { socket, conversation, responder, listen } = await setup({ words: ['Show me the soup.'], images: true });
+        responder.text = 'Here: ![Soup](soup.png)';
+        await wake(socket);
+        socket.say();
+        await socket.next('image', 1);
+        await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+
+        // Another message showing it, unchanged: not sent again.
+        const id = (await conversation.lastOpened())!;
+        await conversation.send(id, { text: 'Again.' }, { delta: () => undefined }, new AbortController().signal);
+        listen.conversationChanged();
+        await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 4);
+        await pause(50);
+        expect(socket.of('image')).toHaveLength(1);
+
+        // Changed: sent again with its new bytes.
+        const changed = Buffer.from([137, 80, 78, 71, 9, 9]);
+        put('soup.png', changed);
+        fs.utimesSync(path.join(workspaceDir(), 'soup.png'), new Date(), new Date(Date.now() + 5000));
+        await conversation.send(id, { text: 'Once more.' }, { delta: () => undefined }, new AbortController().signal);
+        listen.conversationChanged();
+        expect(await socket.next('image', 2)).toEqual({ type: 'image', path: 'soup.png', mime: 'image/png', data: changed.toString('base64') });
+
+        // The page opened (it has none): all of them again.
+        socket.text({ type: 'conversation' });
+        await socket.next('image', 3);
+        socket.close();
+    });
+
+    it('a browser’s messages and a device without the workspace get no images', async () => {
+        put('soup.png', SOUP);
+        const { socket, responder, read } = await setup({ words: ['Show me the soup.'] });
+        responder.text = 'Here: ![Soup](soup.png)';
+        await wake(socket);
+        socket.say();
+        await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+        await pause(50);
+        expect(socket.of('image')).toHaveLength(0);
+        expect(read).toEqual([]);
         socket.close();
     });
 });

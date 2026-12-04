@@ -56,12 +56,26 @@ export class WorkspaceModel {
      * but an image type, `422 api.workspace.tooLarge` past `FILE_IMAGE_MAX_BYTES`.
      */
     public async image(name: string): Promise<{ type: string; bytes: Buffer }> {
+        const { file, type, bytes } = await this.imageFile(name);
+        if (bytes > FILE_IMAGE_MAX_BYTES) throw new AppError(StatusCode.UnprocessableEntity, 'api.workspace.tooLarge', { params: { size: FILE_IMAGE_MAX_BYTES / 1024 } });
+        return { type, bytes: await fs.readFile(file) };
+    }
+
+    /**
+     * An image in the folder as it is now, without reading it: its type, size and when it last changed (the phone is sent
+     * one again only once it changed, docs/android.md, Images). `422 api.workspace.notImage`, `404 api.workspace.notFound`.
+     */
+    public async imageInfo(name: string): Promise<{ type: string; bytes: number; updatedAt: Date }> {
+        const { type, bytes, updatedAt } = await this.imageFile(name);
+        return { type, bytes, updatedAt };
+    }
+
+    private async imageFile(name: string): Promise<{ file: string; type: string; bytes: number; updatedAt: Date }> {
         const file = await this.resolve(name);
         const type = FILE_IMAGE_TYPES[path.extname(file).toLowerCase()];
         if (!type) throw new AppError(StatusCode.UnprocessableEntity, 'api.workspace.notImage');
         const stat = await this.statFile(file, name);
-        if (stat.size > FILE_IMAGE_MAX_BYTES) throw new AppError(StatusCode.UnprocessableEntity, 'api.workspace.tooLarge', { params: { size: FILE_IMAGE_MAX_BYTES / 1024 } });
-        return { type, bytes: await fs.readFile(file) };
+        return { file, type, bytes: stat.size, updatedAt: stat.mtime };
     }
 
     /**

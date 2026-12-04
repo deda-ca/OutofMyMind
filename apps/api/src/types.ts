@@ -1825,6 +1825,9 @@ export type DeviceMessageFromServer =
     | { type: 'say'; end: { seq: number } }
     | { type: 'ask'; id: string; text: string }
     | { type: 'answered'; id: string; yes: boolean | null }
+    /** A workspace image the messages or the reply show: its type and bytes (base64), or `missing` (not there, not an image, too large). */
+    | { type: 'image'; path: string; mime: string; data: string }
+    | { type: 'image'; path: string; missing: true }
     | { type: 'notify'; id: string; kind: DeviceAlertKind; title: string; text: string; ring: boolean; ack: boolean; snooze: number | null; at: number }
     | { type: 'finished'; id: string }
     | { type: 'upcoming'; alarms: DeviceUpcomingAlarm[] };

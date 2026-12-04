@@ -1,7 +1,9 @@
+import { messageImagePaths } from '@jarvis/shared';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { toMono, type PcmAudio } from '../utility/speech.ts';
 import {
     DEVICE_APP_MAX,
+    DEVICE_IMAGE_MAX_BYTES,
     DEVICE_MESSAGES,
     DEVICE_MESSAGE_TEXT_MAX,
     DEVICE_SPEECH_CHUNK_MS,
@@ -24,13 +26,15 @@ import {
     type ToolCallView
 } from '../types/index.ts';
 import type { ConversationModel, ReplyEnd, ReplyEvents } from './conversation.ts';
+import type { WorkspaceModel } from './workspace.ts';
 
 // The voice turn on the server (docs/android.md, The socket, for the phone; docs/hands-free.md, Replies on the server).
 // A browser's hands-free session is told `request` and sends it itself, and its reader speaks the reply. A paired device
 // (a phone, later a satellite) has neither, so the server does both: the request goes to the last conversation opened
 // through `ConversationModel`, as the bubble's would, with the device on the message; the reply is spoken sentence by
 // sentence with the chosen voice and streamed on the socket as 24 kHz PCM between `say` begin and end; the reply's text
-// and the conversation's last messages go to the device as they change; and a tool that asks first asks aloud.
+// and the conversation's last messages go to the device as they change, with the workspace images they show; and a tool
+// that asks first asks aloud.
 
 /** What Jarvis says on a device in place of the browser's short answers (the browser's are in `en.ts`). */
 export const DEVICE_WORDS: Record<ListenSay, string> = { yes: 'Yes?', okay: 'Okay.', ended: 'Meeting ended.', sleeping: 'Going to sleep.' };
@@ -111,6 +115,8 @@ export interface ListenDevices {
     publish?(reply: LiveReply): void;
     /** The `android` notification channel; absent when it is off. */
     alerts?: DeviceAlerts;
+    /** The workspace's images, sent to the device as its messages and reply show them (docs/android.md, Images); absent: none are. */
+    images?: Pick<WorkspaceModel, 'imageInfo' | 'image'>;
 }
 
 /** A sentence to say: its words, its speech (on its way), and whether it is part of a reply (a line of the transcript). */
@@ -162,6 +168,11 @@ export class DeviceSpeech {
     get state(): ListenPlayback {
         if (this.paused) return 'paused';
         return this.queue.length > 0 || this.running || Date.now() < this.playsUntil ? 'playing' : 'idle';
+    }
+
+    /** Sentences waiting or being sent: what is sent now would hold up their speech. */
+    get sending(): boolean {
+        return this.queue.length > 0 || this.running;
     }
 
     /** Aborted when what is said is stopped: for the words being said now. */
@@ -379,6 +390,11 @@ export class DeviceSession {
     private over = false;
     /** Told to the notification channel (after `welcome`). */
     private linked = false;
+    /** Each workspace image sent on this socket, as it was then (`<bytes>:<mtime>`, or `missing`): sent once, again once it changed. */
+    private readonly sentImages = new Map<string, string>();
+    /** The images to check and send, once nothing is waiting to be said. */
+    private readonly imageQueue = new Set<string>();
+    private sendingImages = false;
     /** The phone's buttons sent before `welcome`: passed on then. */
     private readonly held: [string, DeviceAlertAction][] = [];
     /** This session, as the notification channel sends to it. */
@@ -439,6 +455,7 @@ export class DeviceSession {
         const shown = await this.conversation();
         this.lastConversation = JSON.stringify(shown);
         this.send({ type: 'welcome', device: { id: this.device._id, name: this.device.name }, ...this.ctx.listening(), appVersion, ...shown });
+        this.queueImages(shown.messages, true);
         // Then the notifications' part (the `android` channel), once a session: the buttons pressed on the phone while it
         // was offline first (sent as it connects), so what they ended isn't sent to it again; then the alarms coming, and
         // what still waits.
@@ -457,13 +474,18 @@ export class DeviceSession {
         else if (this.held.length < HELD_ALERTS_MAX) this.held.push([id, action]);
     }
 
-    /** Sends the conversation and its last messages, unless the device has them as they are (`force`: it asked). */
+    /**
+     * Sends the conversation and its last messages, unless the device has them as they are, then the images they show that
+     * it doesn't have as they are. `force`: it asked (the page opened, and has none of them), so all are sent again.
+     */
     async sendConversation(force = false): Promise<void> {
         const shown = await this.conversation();
         const key = JSON.stringify(shown);
         if (!force && key === this.lastConversation) return;
         this.lastConversation = key;
+        if (force) this.sentImages.clear();
         this.send({ type: 'conversation', ...shown });
+        this.queueImages(shown.messages, true);
     }
 
     /** The device's player says what it is doing. */
@@ -576,9 +598,66 @@ export class DeviceSession {
         this.speech.add({ text, audio, reply: false });
     }
 
+    /**
+     * The workspace images Jarvis's messages show (docs/android.md, Images), to send after the message that shows them.
+     * `recheck`: one already sent is looked at again, and sent again if it changed (a reply as it is written only adds new ones).
+     */
+    private queueImages(messages: { role: string; text: string }[], recheck: boolean): void {
+        if (!this.ctx.devices.images) return;
+        for (const message of messages) {
+            if (message.role !== 'assistant') continue;
+            for (const path of messageImagePaths(message.text)) if (recheck || !this.sentImages.has(path)) this.imageQueue.add(path);
+        }
+        void this.sendImages();
+    }
+
+    /**
+     * Sends the images queued, one at a time, while nothing is waiting to be said: an image is one big text message, which
+     * would hold up the speech behind it, so it goes between what is said (`changed` goes on once speech is sent).
+     */
+    private async sendImages(): Promise<void> {
+        const images = this.ctx.devices.images;
+        if (this.sendingImages || !images) return;
+        this.sendingImages = true;
+        try {
+            for (const path of this.imageQueue) {
+                if (this.over || this.speech.sending) return;
+                this.imageQueue.delete(path);
+                const image = await this.readImage(images, path);
+                if (!image || this.over) continue;
+                // Speech started meanwhile: after it.
+                if (this.speech.sending) {
+                    this.imageQueue.add(path);
+                    return;
+                }
+                this.sentImages.set(path, image.key);
+                this.send(image.message);
+            }
+        } finally {
+            this.sendingImages = false;
+        }
+    }
+
+    /** An image as the device is to be sent it, with what it is now; null when the device has it as it is. */
+    private async readImage(images: NonNullable<ListenDevices['images']>, path: string): Promise<{ key: string; message: ListenServerMessage } | null> {
+        try {
+            const info = await images.imageInfo(path);
+            const key = `${info.bytes}:${info.updatedAt.getTime()}`;
+            if (this.sentImages.get(path) === key) return null;
+            if (info.bytes > DEVICE_IMAGE_MAX_BYTES) return { key, message: { type: 'image', path, missing: true } };
+            const { type, bytes } = await images.image(path);
+            return { key, message: { type: 'image', path, mime: type, data: bytes.toString('base64') } };
+        } catch (error) {
+            // Not there, not an image, outside the workspace: shown as missing.
+            if (!(error instanceof AppError)) this.logger.warn({ err: error, path }, 'A workspace image could not be read for the device.');
+            return this.sentImages.get(path) === 'missing' ? null : { key: 'missing', message: { type: 'image', path, missing: true } };
+        }
+    }
+
     /** Tells the session what Jarvis is doing for the device, when it changed. */
     private changed(): void {
         if (this.over) return;
+        if (this.imageQueue.size > 0 && !this.speech.sending) void this.sendImages();
         const writing = this.turn?.writing === true;
         let playback = this.speech.state;
         if (playback === 'idle' && this.reported === 'playing') playback = 'playing';
@@ -711,6 +790,7 @@ export class DeviceSession {
             turn.timer = null;
             if (this.over || turn.conversation === null) return;
             this.send({ type: 'reply', conversation: turn.conversation, text: turn.text, done: !turn.writing });
+            this.queueImages([{ role: 'assistant', text: turn.text }], false);
             this.ctx.devices.publish?.({ conversation: turn.conversation, text: turn.text, thinking: turn.thinking, tools: [...turn.tools], done: !turn.writing });
         };
         if (now) {

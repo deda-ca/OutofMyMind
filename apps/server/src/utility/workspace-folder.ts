@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { WORKSPACE_IMAGE_TYPES } from '@jarvis/shared';
 
 // The workspace's rules (docs/workspace.md, docs/tools.md Built-in tools), shared by the Workspace tool and the Workspace screen
 // so both keep to the same folder: a path is relative to it and can't leave it (no `..`, no absolute path, no symbolic
@@ -8,16 +9,13 @@ import path from 'node:path';
 /** The largest file, in bytes. */
 export const FILE_MAX_BYTES = 256 * 1024;
 
-/** The images a file can show, by extension (docs/workspace.md, Images and links). Not SVG: it can carry a script. */
-export const FILE_IMAGE_TYPES: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.avif': 'image/avif',
-    '.bmp': 'image/bmp'
-};
+/** Types by extension, the extension with its dot (`.png`), as `path.extname` gives it. */
+function withDots(types: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(types).map(([extension, type]) => [`.${extension}`, type]));
+}
+
+/** The images a file can show, by extension with its dot (docs/workspace.md, Images and links): `@jarvis/shared`'s, as the client's. Not SVG: it can carry a script. */
+export const FILE_IMAGE_TYPES: Record<string, string> = withDots(WORKSPACE_IMAGE_TYPES);
 
 /**
  * The audio and video the Workspace screen plays, by extension (docs/workspace.md, Audio and video): what browsers play
