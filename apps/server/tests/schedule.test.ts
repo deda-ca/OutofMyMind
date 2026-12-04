@@ -51,8 +51,8 @@ describe('Schedule tools', () => {
             text: 'Not done: A timer doesn’t repeat: for that, set an alarm or a reminder.'
         });
         expect(await tool(provider, 'set', { kind: 'alarm', title: 'x', time: 'soonish' })).toMatchObject({ isError: true, text: expect.stringMatching(/isn't a time I understand/) });
-        await tool(provider, 'set', { kind: 'alarm', title: 'Gym Monday', time: '6am', date: 'monday' });
-        await tool(provider, 'set', { kind: 'alarm', title: 'Gym Friday', time: '6am', date: 'friday' });
+        await tool(provider, 'set', { kind: 'alarm', title: 'Gym Monday', time: '6am', date: 'tomorrow' });
+        await tool(provider, 'set', { kind: 'alarm', title: 'Gym Friday', time: '7am', date: 'tomorrow' });
         expect(await tool(provider, 'cancel', { schedule: 'gym' })).toMatchObject({ isError: true, text: expect.stringMatching(/^Several match/) });
         expect(await tool(provider, 'cancel', { schedule: 'swim' })).toMatchObject({ isError: true, text: expect.stringMatching(/^Nothing scheduled matches "swim"/) });
     });
