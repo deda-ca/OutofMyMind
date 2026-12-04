@@ -378,6 +378,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             conversations: () => conversation,
             say: (text, signal, cache) => voice.words(text, signal, cache),
             publish: (reply) => event.publish({ type: 'reply', ...reply }),
+            // The workspace images its messages show, pushed on its socket (docs/android.md, Images).
+            images: workspace,
             ...(android ? { alerts: android } : {})
         }
     });

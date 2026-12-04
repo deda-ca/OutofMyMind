@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import AndroidPage from '../src/pages/android/AndroidPage.vue';
 import { applyMessage, connect, initialView, phaseOf, problemText, tapMessage, wordsOf } from '../src/pages/android/android-view.ts';
@@ -231,6 +231,7 @@ describe('the page', () => {
         host?.remove();
         app = host = null;
         delete (window as { jarvis?: unknown }).jarvis;
+        vi.unstubAllGlobals();
     });
 
     function mount() {
@@ -272,13 +273,37 @@ describe('the page', () => {
         expect(posted.at(-1)).toBe('{"type":"answer","id":"call_2","yes":true}');
     });
 
-    it('shows a workspace image in a reply as a link: the page has no credential to fetch it', async () => {
+    it('shows the workspace images the server pushed, in a message and in the reply, without fetching them', async () => {
+        let made = 0;
+        const revoked: string[] = [];
+        vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => `blob:${++made}`), revokeObjectURL: vi.fn((url: string) => void revoked.push(url)) });
+        const fetched = vi.fn();
+        vi.stubGlobal('fetch', fetched);
         const { root, receive } = inApp();
-        const messages = [{ id: 3, role: 'assistant' as const, text: 'Saved: ![Soup](recipes/images/soup.jpg)', device: null }];
-        await receive(shell({ conversation: { ...conversation, messages } }));
-        expect(root.querySelector('.md-image')).toBeNull();
+        const messages = [{ id: 3, role: 'assistant' as const, text: 'Saved: ![Soup](recipes/images/soup.jpg) ![Cat](cat.png)', device: null }];
+        await receive(shell({ conversation: { ...conversation, messages }, reply: 'Here again: ![Soup](/recipes/images/soup.jpg)' }));
+        await nextTick();
+        // Waiting for the server: placeholders, no image yet.
+        expect(root.querySelectorAll('.md-image.is-waiting')).toHaveLength(3);
         expect(root.querySelector('img')).toBeNull();
-        expect(root.querySelector('.md a')?.getAttribute('href')).toBe('recipes/images/soup.jpg');
+
+        await receive({ type: 'image', path: 'recipes/images/soup.jpg', mime: 'image/jpeg', data: btoa('\xff\xd8\xff') });
+        const shown = [...root.querySelectorAll<HTMLImageElement>('.md-image img')];
+        expect(shown.map((image) => image.getAttribute('src'))).toEqual(['blob:1', 'blob:1']);
+        expect(shown[0]!.alt).toBe('Soup');
+        // One that can't be sent: the missing mark with its path.
+        await receive({ type: 'image', path: 'cat.png', missing: true });
+        const missing = root.querySelector<HTMLElement>('.md-image.is-missing')!;
+        expect(missing.getAttribute('aria-label')).toBe('Cat');
+        expect(missing.title).toContain('cat.png');
+        // Sent again (the file changed): the new one everywhere, the old one freed.
+        await receive({ type: 'image', path: 'recipes/images/soup.jpg', mime: 'image/jpeg', data: btoa('new') });
+        expect([...root.querySelectorAll('.md-image img')].map((image) => image.getAttribute('src'))).toEqual(['blob:2', 'blob:2']);
+        expect(revoked).toEqual(['blob:1']);
+        expect(fetched).not.toHaveBeenCalled();
+        app?.unmount();
+        app = null;
+        expect(revoked).toEqual(['blob:1', 'blob:2']);
     });
 
     it('stops and snoozes a ringing alarm', async () => {

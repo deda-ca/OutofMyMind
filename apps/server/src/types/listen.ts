@@ -48,6 +48,11 @@ export const DEVICE_SPEECH_CHUNK_MS = 100;
 /** The last messages of the conversation a device is sent (`welcome`, `conversation`), and the longest text of each. */
 export const DEVICE_MESSAGES = 10;
 export const DEVICE_MESSAGE_TEXT_MAX = 600;
+/**
+ * The largest workspace image a device is sent (docs/android.md, Images), in bytes as it is on disk (a third more as
+ * base64): a larger one is sent as `missing`.
+ */
+export const DEVICE_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
 
 /** A message of the conversation, as a device shows it: who, the text (Markdown), cut for a phone, and the device it was said on, if any. */
 export interface DeviceMessage {
@@ -173,6 +178,13 @@ export type ListenServerMessage =
     | { type: 'ask'; id: string; text: string }
     /** The question is settled, here or on a screen: yes, no, or null (no answer in time, or the reply stopped). */
     | { type: 'answered'; id: string; yes: boolean | null }
+    /**
+     * A workspace image the messages or the reply show (docs/android.md, Images): its type and bytes (base64), after the
+     * message that shows it; once a connection, again once it changed, and all again on `conversation` (the page opened).
+     */
+    | { type: 'image'; path: string; mime: string; data: string }
+    /** One that can't be shown: not there, not an image, or past `DEVICE_IMAGE_MAX_BYTES`. */
+    | { type: 'image'; path: string; missing: true }
     // The `android` notification channel (docs/notifications.md): to the phones that said hello.
     /** A notification to show, or to ring (`ring`); sent again with each repeat, and on reconnecting while it waits. */
     | { type: 'notify'; id: string; kind: DeviceAlertKind; title: string; text: string; ring: boolean; ack: boolean; snooze: number | null; at: number }

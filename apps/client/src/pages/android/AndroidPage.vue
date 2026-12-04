@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue';
 import MarkdownText from '../../components/MarkdownText.vue';
+import { MESSAGE_IMAGES } from '../../components/message-images.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import { restoreTheme, showTheme } from '../../theme.ts';
 import { connect, initialView, phaseOf, problemText, tapMessage, wordsOf, type AndroidPhase } from './android-view.ts';
 import { shellBridge, type Bridge, type FromPage } from './bridge.ts';
+import { createPhoneImages } from './phone-images.ts';
 
 /**
  * The screen of Jarvis for Android (docs/android.md, The page as built): loaded in the app's WebView, without the app's
  * layout and without signing in. Everything on it comes from the shell over the bridge; its buttons send the shell
- * messages. Opened in a normal browser it only says to open it in the app.
+ * messages. Opened in a normal browser it only says to open it in the app. The workspace images its messages and the
+ * reply show are the ones the server pushed (docs/android.md, Images): it never fetches one.
  */
 const view = reactive(initialView(false));
 const sheetOpen = ref(false);
@@ -17,6 +20,8 @@ const messagesBox = ref<HTMLElement | null>(null);
 /** The problem on show, with when it came: each new one stays until dismissed, so it can be read after the fact. */
 const shownProblem = ref<string | null>(null);
 const problemAt = ref('');
+const images = createPhoneImages();
+provide(MESSAGE_IMAGES, images);
 let bridge: Bridge | null = null;
 let stop: (() => void) | null = null;
 
@@ -102,12 +107,13 @@ function onKey(event: KeyboardEvent): void {
 onMounted(() => {
     showTheme('dark');
     bridge = shellBridge(window);
-    stop = connect(view, bridge);
+    stop = connect(view, bridge, images);
     document.addEventListener('keydown', onKey);
 });
 
 onUnmounted(() => {
     stop?.();
+    images.clear();
     dismissProblem();
     document.removeEventListener('keydown', onKey);
     restoreTheme();
@@ -284,6 +290,27 @@ onUnmounted(() => {
 
 .android-md {
     user-select: text;
+}
+/* A workspace image (MarkdownText's styles fit it to the width): not opened on a tap here. Until the server sends it, a
+   faint box with the image mark. */
+.android-md :deep(.md-image img) {
+    cursor: default;
+}
+.android-md :deep(.md-image.is-waiting) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 6rem;
+    margin-block: 0.35em;
+    border-radius: 0.375rem;
+    background: color-mix(in oklab, currentColor 6%, transparent);
+}
+.android-md :deep(.md-image.is-waiting)::before {
+    content: '\f03e';
+    font-family: 'Font Awesome 7 Free', 'Font Awesome 6 Free';
+    font-weight: 900;
+    opacity: 0.35;
 }
 
 .android-words {
