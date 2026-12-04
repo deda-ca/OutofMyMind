@@ -313,7 +313,7 @@ describe('ReadAloud', () => {
         expect(asked.slice(-2)).toEqual(['One two.', 'Three four five.']);
     });
 
-    it('keeps why a sentence could not be said, for the floating player, until reading starts again', async () => {
+    it('keeps why a sentence could not be said, for the bubble, until reading starts again', async () => {
         const failure = new Error('no engine');
         let fail = true;
         const errors: unknown[] = [];

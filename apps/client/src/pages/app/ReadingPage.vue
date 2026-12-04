@@ -35,7 +35,7 @@ import { READING_TEXT_MAX, createReadingStore, readingKey, readingLabel, reading
  * word being said highlighted, and the texts kept in the right-hand panel. `/assistant/reading` is a new text, saved with its
  * first keystrokes; `/assistant/reading/:id` opens one, where reading stopped.
  *
- * It reads with the app's reader (`speech.ts`), so leaving the page doesn't stop it: the floating player takes over,
+ * It reads with the app's reader (`speech.ts`), so leaving the page doesn't stop it: the Jarvis bubble shows it,
  * and coming back to the text shows it being read again.
  */
 const route = useRoute();

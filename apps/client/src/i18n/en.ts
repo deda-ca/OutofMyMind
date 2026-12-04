@@ -300,6 +300,7 @@ export default {
         notFound: { title: 'Page not found', lead: "That page doesn't exist.", back: 'Back to Jarvis' },
         bubble: {
             talk: 'Talk to Jarvis: tap, then speak; it is sent when you tap again or press Send (drag to move)',
+            talkReading: 'Talk to Jarvis: tap, then speak; the reading pauses and goes on once Jarvis has answered (hover or long-press for its buttons)',
             open: 'Jarvis: no listening model is set, so type instead (drag to move)',
             listening: 'Listening… tap to send what is in the box',
             thinking: 'Thinking…',
@@ -362,18 +363,17 @@ export default {
             turnOffItem: 'Turn hands-free off'
         },
         textSize: { label: 'Text size', smaller: 'Smaller text (−)', bigger: 'Bigger text (+)' },
-        readAloudBar: {
+        bubbleReading: {
             label: 'Reading aloud',
             untitled: 'Reading aloud',
             position: 'Sentence {sentence} of {sentences}',
             open: 'Go to “{title}”',
+            controls: 'Reading “{title}”',
             play: 'Go on reading',
             pause: 'Pause',
             previous: 'Previous sentence',
             next: 'Next sentence',
             stop: 'Stop reading (it goes on from here next time)',
-            fold: 'Make the player small',
-            unfold: 'Show the player: “{title}”',
             close: 'Close'
         }
     },

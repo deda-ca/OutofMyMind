@@ -144,7 +144,7 @@ async function load(): Promise<void> {
     stroke-linecap: round;
 }
 
-/* Above the sticky table headers and the floating player, as the other bubbles. */
+/* Above the sticky table headers, as the other bubbles. */
 .menu {
     --bs-menu-zindex: var(--bs-z-popover);
 }
