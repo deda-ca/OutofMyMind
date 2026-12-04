@@ -1,11 +1,11 @@
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { Id, Skill, SkillCreate, SkillListView, SkillUpdate } from '../types/index.ts';
 
 /** What the skill model receives. */
 export interface SkillContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** Called after a skill is added, changed or deleted (told to the open screens, which reload). */
     onChange?: () => void;
 }
@@ -16,7 +16,7 @@ export interface SkillContext {
  */
 export class SkillModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly onChange: () => void;
 
     constructor(ctx: SkillContext) {

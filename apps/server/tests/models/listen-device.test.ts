@@ -5,7 +5,7 @@ import path from 'node:path';
 import type WebSocket from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { ConversationModel, type ConversationResponder, type ReplyOptions, type ReplyPiece } from '../../src/models/conversation.ts';
 import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
 import { DeviceSpeech, SPEECH_LEAD_MS, question, type DeviceAlerts, type LiveReply } from '../../src/models/listen-device.ts';
@@ -35,11 +35,11 @@ const SETTINGS: ListenSettings = {
 const logger = createLogger({ console: false });
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-listen-device-'));
-    db = new JsonDB(path.join(dir, 'db.json'), logger);
+    db = new Database(path.join(dir, 'db.json'), logger);
     await db.connect();
 });
 

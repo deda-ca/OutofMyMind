@@ -16,7 +16,7 @@ export interface WebBackend {
      * question): its answer's text. Without it, `question` isn't offered.
      */
     ask?: (model: string, system: string, user: string, signal: AbortSignal) => Promise<string>;
-    /** How many searches each search API had this month (db.json), so each stops at its free allowance. */
+    /** How many searches each search API had this month (Jarvis's database), so each stops at its free allowance. */
     usage: SearchUsageStore;
     /** Their own search and fetcher (tests). */
     search?: WebSearch;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildConfig } from '../src/config.ts';
 import { createLogger, toAppError, StatusCode } from '../src/utility/index.ts';
-import { JsonDB } from '../src/db/index.ts';
+import { Database } from '../src/db/index.ts';
 import { createModels } from '../src/models/index.ts';
 import { isLoopbackAddress } from '../src/router.ts';
 import { startTestServer } from './helpers.ts';
@@ -18,7 +18,7 @@ describe('config', () => {
         expect(c.port).toBe(6080);
         expect(c.dataDir).toBe(dir);
         expect(c.tlsPath).toBe(path.join(dir, 'system/secrets/tls/server'));
-        expect(c.dbFile).toBe(path.join(dir, 'system', 'data', 'db.json'));
+        expect(c.dbFile).toBe(path.join(dir, 'system', 'data', 'db.ledger'));
         expect(c.auth.token.accessTokenExpiresIn).toBe(10 * 60_000);
         fs.rmSync(dir, { recursive: true });
     });
@@ -53,7 +53,7 @@ describe('config', () => {
             lock: c.lockFile
         }).toEqual({
             workspace: at('workspace'),
-            db: at('system/data/db.json'),
+            db: at('system/data/db.ledger'),
             conversations: at('system/data/conversations'),
             readings: at('system/data/readings'),
             transcripts: at('system/data/transcripts'),
@@ -95,7 +95,7 @@ describe('models', () => {
         const dir = temp();
         const c = buildConfig({ env: 'test' }, { baseDir: dir });
         const logger = createLogger({ console: false });
-        const model = createModels(c, logger, new JsonDB(c.dbFile, logger), '1.2.3');
+        const model = createModels(c, logger, new Database(c.dbFile, logger), '1.2.3');
         expect(model.system.info()).toMatchObject({ name: 'jarvis', version: '1.2.3', env: 'test' });
         fs.rmSync(dir, { recursive: true });
     });

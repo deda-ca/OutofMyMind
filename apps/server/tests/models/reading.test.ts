@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { MAX_READINGS, ReadingModel } from '../../src/models/reading.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let model: ReadingModel;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-reading-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     model = new ReadingModel({ logger: createLogger({ console: false }), db });
     model.start();

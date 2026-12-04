@@ -1,0 +1,133 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "engine": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+        },
+        "global": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "maxLength": 80
+                    },
+                    "value": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "pattern": "^[^\\r\\n]*$"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "header": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "key",
+                    "value",
+                    "enabled"
+                ]
+            }
+        },
+        "models": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[^[\\]\\r\\n;#]+$"
+                    },
+                    "alias": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^[\\]\\r\\n;#]*$"
+                    },
+                    "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000,
+                        "pattern": "^[^\\r\\n]*$"
+                    },
+                    "mmproj": {
+                        "type": "string",
+                        "maxLength": 1000,
+                        "pattern": "^[^\\r\\n]*$"
+                    },
+                    "notes": {
+                        "type": "string",
+                        "maxLength": 2000
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "params": {
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string",
+                                    "maxLength": 80
+                                },
+                                "value": {
+                                    "type": "string",
+                                    "maxLength": 2000,
+                                    "pattern": "^[^\\r\\n]*$"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
+                                },
+                                "header": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "required": [
+                                "key",
+                                "value",
+                                "enabled"
+                            ]
+                        }
+                    },
+                    "effort": {
+                        "type": "string",
+                        "enum": [
+                            "off",
+                            "low",
+                            "medium",
+                            "high",
+                            "max"
+                        ]
+                    }
+                },
+                "required": [
+                    "alias",
+                    "model",
+                    "mmproj",
+                    "notes",
+                    "enabled",
+                    "params"
+                ]
+            }
+        },
+        "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+    },
+    "required": [
+        "engine",
+        "global",
+        "models",
+        "updatedAt"
+    ]
+}

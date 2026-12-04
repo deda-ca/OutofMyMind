@@ -29,7 +29,7 @@ export interface FileCollectionOptions<S extends z.ZodType<{ _id: Id }>, Summary
  * Records kept one file each, `<dir>/<id>.json`, for data that grows (conversations, texts to read aloud): only their
  * summaries are in memory, and a change rewrites that one record's file through a `JsonFile` (checked first, written to a
  * temporary file and renamed, writes queued). A damaged file is logged and left out, never overwritten, and doesn't stop
- * the server. Only `JsonDB` uses it; its queries hand out copies.
+ * the server. Only `Database` uses it; its queries hand out copies.
  */
 export class FileCollection<S extends z.ZodType<{ _id: Id }>, Summary> {
     readonly dir: string;

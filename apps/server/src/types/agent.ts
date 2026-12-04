@@ -3,7 +3,7 @@ import { IdSchema, IsoDate } from './common.ts';
 import { EffortSchema, ModelRefSchema, TemperatureSchema } from './engine.ts';
 import { TOOL_LIST_MAX, ToolNameSchema } from './tool.ts';
 
-// Agents (docs/agents.md): named instructions a conversation replies with. Kept in db.json.
+// Agents (docs/agents.md): named instructions a conversation replies with. Kept in the database.
 
 /** The longest agent prompt, and the longest shared instructions, in characters. */
 export const AGENT_PROMPT_MAX = 20_000;

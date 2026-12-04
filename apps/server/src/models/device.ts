@@ -4,13 +4,13 @@ import path from 'node:path';
 
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { AndroidAppInfoSchema, PAIRING_CODE_LENGTH, type Device, type DevicePair, type DeviceUpdate, type DeviceView, type Id, type PairingCode } from '../types/index.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 
 /** How long a pairing code is good for. */
 export const PAIRING_CODE_TTL_MS = 10 * 60_000;
 /** Wrong codes a pairing code takes before it is ended: a guess has 1 in a million each, so a few tries are safe. */
 export const PAIRING_CODE_TRIES = 5;
-/** The most devices paired at once, so `db.json` stays small. */
+/** The most devices paired at once, so the database stays small. */
 export const MAX_DEVICES = 20;
 /** A device token's random bytes: 256 bits, base64url (43 characters, all valid in a WebSocket protocol entry). */
 const TOKEN_BYTES = 32;
@@ -24,7 +24,7 @@ export const ANDROID_APP_INFO_FILE = 'jarvis.json';
 /** What the device model receives. */
 export interface DeviceContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** Where the release puts the APK and its version: `<dataDir>/system/android`. */
     androidDir: string;
     /** Jarvis's public address (`publicAddress`, config.ts): the pairing link's host, and the APK's origin. */
@@ -53,7 +53,7 @@ interface Pairing {
  */
 export class DeviceModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly androidDir: string;
     private readonly address: { host: string; origin: string };
     private readonly onChange: () => void;

@@ -59,7 +59,7 @@ export interface BackupManifest extends BackupOrigin {
     appVersion: string;
     /** The deployed commit, or null when the server runs from a checkout. */
     commit: string | null;
-    /** `version` in `db.json`: the database's format. Null when the file has none. */
+    /** The database's format version, from its first line (`db.ledger`). Null when it has none. */
     dbVersion: number | null;
     /** When the backup was made (ISO). */
     createdAt: string;
@@ -69,11 +69,12 @@ export interface BackupManifest extends BackupOrigin {
 export function manifest(db: Buffer, now: Date, origin: BackupOrigin): BackupManifest {
     let dbVersion: number | null = null;
     try {
-        const parsed: unknown = JSON.parse(db.toString('utf8'));
+        const end = db.indexOf(0x0a);
+        const parsed: unknown = JSON.parse(db.subarray(0, end < 0 ? db.length : end).toString('utf8'));
         const value = (parsed as { version?: unknown } | null)?.version;
         if (typeof value === 'number') dbVersion = value;
     } catch {
-        // Not JSON: the zip still holds the file as it was.
+        // No first line: the zip still holds the file as it was.
     }
     const { env, domain, address, port } = origin;
     return { appVersion: version, commit: build.commit, dbVersion, createdAt: now.toISOString(), env, domain, address, port };
@@ -354,8 +355,9 @@ export interface RunResult {
  * file, pass or fail. Throws `BackupNoSpaceError` when the disk is short, and the error of whatever else failed; the
  * status file records either.
  *
- * The database is read once, whole, into the zip: `JsonDB` only ever replaces `db.json` by renaming a complete file over
- * it, so any read is a whole, consistent file, while the server runs or not.
+ * The database is read once, whole, into the zip. `db.ledger` is only ever appended to (or replaced whole by a compaction,
+ * renamed over it), so a read while the server runs is every change before it, and at most an unfinished one at the
+ * end, which the next open cuts back (docs/backup.md).
  */
 export async function runBackup(options: RunOptions): Promise<RunResult> {
     const started = Date.now();

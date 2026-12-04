@@ -3,7 +3,7 @@ import { IdSchema, IsoDate } from './common.ts';
 import { TOOL_LIST_MAX, ToolNameSchema } from './tool.ts';
 
 // Skills (docs/skills.md): how to do a task. Instructions (templates in them) and the tools it needs, given to agents; the model
-// loads one when it needs it (`skill__load`). Kept in db.json.
+// loads one when it needs it (`skill__load`). Kept in the database.
 
 /** The longest instructions, in characters. */
 export const SKILL_TEXT_MAX = 20_000;

@@ -2,7 +2,7 @@ import z from 'zod';
 import { IdSchema, IsoDate } from './common.ts';
 
 // Transcripts (docs/scribe.md): everything hands-free hears, in order, with who said it. One a day; a meeting is one of
-// its own (step 3). The list is in db.json (`TranscriptSchema`); each transcript's lines are a JSON-lines file of rows
+// its own (step 3). The list is in `<transcriptDir>/index.json` (`TranscriptSchema`); each transcript's lines are a JSON-lines file of rows
 // (`TranscriptRowSchema`), appended and never rewritten: a change is a row that knows what it replaced.
 
 /** The longest title. */
@@ -23,7 +23,7 @@ export const TRANSCRIPT_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 
 export const MinutesSchema = z.object({ text: z.string().max(MINUTES_MAX), at: IsoDate, by: z.enum(['user', 'jarvis']) });
 export type Minutes = z.infer<typeof MinutesSchema>;
 
-/** A transcript, as the list holds it (db.json). Its lines are in its file; the counts here are kept as lines are added. */
+/** A transcript, as the list holds it (`index.json`). Its lines are in its file; the counts here are kept as lines are added. */
 export const TranscriptSchema = z.object({
     _id: IdSchema,
     kind: z.enum(TRANSCRIPT_KINDS),
@@ -92,7 +92,7 @@ export const TranscriptRowSchema = z.discriminatedUnion('type', [
 export type TranscriptRow = z.infer<typeof TranscriptRowSchema>;
 export type TranscriptLineRow = Extract<TranscriptRow, { type: 'line' }>;
 
-/** Whether Jarvis is writing: off the record until a time (the next local midnight), or on (null). Kept in db.json. */
+/** Whether Jarvis is writing: off the record until a time (the next local midnight), or on (null). Kept in the database. */
 export const ScribeStateSchema = z.object({ offUntil: IsoDate.nullable() });
 export type ScribeState = z.infer<typeof ScribeStateSchema>;
 

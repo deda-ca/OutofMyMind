@@ -47,7 +47,7 @@ describe('GET /system/maintenance', () => {
         });
         expect(view.server).toMatchObject({ env: 'test', domain: 'localhost', node: process.versions.node, logLevel: 'info' });
         expect(typeof view.server.version).toBe('string');
-        expect(view.storage.database.bytes).toBe(fs.statSync(path.join(t.dir, 'system', 'data', 'db.json')).size);
+        expect(view.storage.database.bytes).toBe(fs.statSync(path.join(t.dir, 'system', 'data', 'db.ledger')).size);
         expect(view.storage.dataDir).toMatchObject({ complete: true });
         expect(view.storage.logs).not.toBeNull();
     });
@@ -68,7 +68,7 @@ describe('POST /system/maintenance/backup', () => {
         expect(run.archive).toMatch(/^data-.*\.zip$/);
         const zip = path.join(t.dir, 'system', 'backups', run.archive);
         const names = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n');
-        expect(names).toEqual(expect.arrayContaining(['manifest.json', 'system/data/db.json', 'system/secrets/.key-encryption.key']));
+        expect(names).toEqual(expect.arrayContaining(['manifest.json', 'system/data/db.ledger', 'system/secrets/.key-encryption.key']));
         // The generated password is left out.
         expect(names).not.toContain('system/secrets/.admin-password');
 
@@ -109,7 +109,8 @@ describe('config', () => {
                     'system/backups',
                     'system/server.lock',
                     'system/secrets/.admin-password',
-                    'system/data/db.json.tmp',
+                    'system/data/db.ledger.lock',
+                    'system/data/db.ledger.compact',
                     'system/modules/browser/chromium',
                     'system/modules/browser/profile',
                     'system/modules/browser/cdp.json',

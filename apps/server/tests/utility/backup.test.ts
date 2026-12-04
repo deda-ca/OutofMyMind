@@ -39,8 +39,8 @@ beforeEach(() => {
     fs.writeFileSync(path.join(dataDir, '.env'), 'SECRET=1\n');
     fs.writeFileSync(path.join(dataDir, '.key-encryption.key'), 'k'.repeat(44));
     fs.writeFileSync(path.join(dataDir, 'tls', 'server-key.pem'), 'key');
-    fs.writeFileSync(path.join(dataDir, 'db.json'), JSON.stringify({ version: 1, user: null, keys: [], sessions: [] }));
-    fs.writeFileSync(path.join(dataDir, 'db.json.tmp'), 'half a write');
+    fs.writeFileSync(path.join(dataDir, 'db.ledger'), '{"format":"ledger-db","version":2,"base":1764000000,"k":"00000000"}\n');
+    fs.writeFileSync(path.join(dataDir, 'db.ledger.lock'), '1234\n');
     fs.writeFileSync(path.join(dataDir, 'logs', 'jarvis.log'), 'a log line\n');
     fs.writeFileSync(path.join(dataDir, 'server.lock'), '{}');
     fs.writeFileSync(path.join(dataDir, '.admin-password'), 'secret');
@@ -50,10 +50,10 @@ afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-const exclude = () => ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp'].map((item) => path.join(dataDir, item));
+const exclude = () => ['logs', 'backups', 'server.lock', '.admin-password', 'db.ledger.lock'].map((item) => path.join(dataDir, item));
 
 function options(overrides: Partial<RunOptions> = {}): RunOptions {
-    return { dataDir, dbFile: path.join(dataDir, 'db.json'), dir: backupDir, keep: KEEP, exclude: exclude(), origin: ORIGIN, freeBytes: () => Number.MAX_SAFE_INTEGER, ...overrides };
+    return { dataDir, dbFile: path.join(dataDir, 'db.ledger'), dir: backupDir, keep: KEEP, exclude: exclude(), origin: ORIGIN, freeBytes: () => Number.MAX_SAFE_INTEGER, ...overrides };
 }
 
 /** The names in a zip, read back with the system's unzip. */
@@ -191,7 +191,7 @@ describe('dataFolderFiles', () => {
         fs.mkdirSync(path.join(dataDir, 'logs-old'));
         fs.writeFileSync(path.join(dataDir, 'logs-old', 'x'), 'x');
         fs.symlinkSync(path.join(dataDir, '.env'), path.join(dataDir, 'env-link'));
-        const names = dataFolderFiles({ dataDir, backupDir, exclude: exclude(), dbFile: path.join(dataDir, 'db.json') }).map((file) => file.name);
+        const names = dataFolderFiles({ dataDir, backupDir, exclude: exclude(), dbFile: path.join(dataDir, 'db.ledger') }).map((file) => file.name);
         // `logs` is not a prefix of `logs-old`; symlinks are left out.
         expect(names.sort()).toEqual(['.env', '.key-encryption.key', 'config.jsonc', 'logs-old/x', 'tls/server-key.pem']);
     });
@@ -200,7 +200,7 @@ describe('dataFolderFiles', () => {
         const elsewhere = path.join(dataDir, 'archive', 'zips');
         fs.mkdirSync(elsewhere, { recursive: true });
         fs.writeFileSync(path.join(elsewhere, 'data-2026-11-30.zip'), 'zip');
-        const names = dataFolderFiles({ dataDir, backupDir: elsewhere, exclude: [], dbFile: path.join(dataDir, 'db.json') }).map((file) => file.name);
+        const names = dataFolderFiles({ dataDir, backupDir: elsewhere, exclude: [], dbFile: path.join(dataDir, 'db.ledger') }).map((file) => file.name);
         expect(names.some((name) => name.startsWith('archive/'))).toBe(false);
     });
 });
@@ -210,9 +210,9 @@ describe('runBackup', () => {
         const now = new Date('2026-11-30T08:30:00.000Z');
         const result = await runBackup(options({ now }));
         expect(path.basename(result.archive)).toBe('data-2026-11-30.zip');
-        expect(zipNames(result.archive)).toEqual(['.env', '.key-encryption.key', 'config.jsonc', 'db.json', 'manifest.json', 'tls/server-key.pem']);
-        expect(JSON.parse(zipFile(result.archive, 'db.json'))).toMatchObject({ version: 1 });
-        expect(JSON.parse(zipFile(result.archive, 'manifest.json'))).toMatchObject({ dbVersion: 1, createdAt: now.toISOString(), env: 'test', domain: 'localhost', address: '10.0.0.5', port: 6080 });
+        expect(zipNames(result.archive)).toEqual(['.env', '.key-encryption.key', 'config.jsonc', 'db.ledger', 'manifest.json', 'tls/server-key.pem']);
+        expect(zipFile(result.archive, 'db.ledger')).toContain('"format":"ledger-db"');
+        expect(JSON.parse(zipFile(result.archive, 'manifest.json'))).toMatchObject({ dbVersion: 2, createdAt: now.toISOString(), env: 'test', domain: 'localhost', address: '10.0.0.5', port: 6080 });
         // Only the zip and the status are left in the folder, the zip and the folder for the owner only.
         expect(fs.readdirSync(backupDir).sort()).toEqual(['data-2026-11-30.zip', 'status.json']);
         expect(fs.statSync(result.archive).mode & 0o777).toBe(0o600);
@@ -241,7 +241,7 @@ describe('runBackup', () => {
 
     it('fails without a database, and the last success is kept', async () => {
         writeStatus(backupDir, { lastRun: null, lastSuccess: '2026-11-29T03:30:00.000Z' });
-        fs.rmSync(path.join(dataDir, 'db.json'));
+        fs.rmSync(path.join(dataDir, 'db.ledger'));
         await expect(runBackup(options())).rejects.toThrow();
         expect(readStatus(backupDir)).toMatchObject({ lastRun: { ok: false }, lastSuccess: '2026-11-29T03:30:00.000Z' });
     });

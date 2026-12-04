@@ -74,7 +74,7 @@ export const VaultHistoryWhySchema = z.enum(['changed', 'deleted', 'restored', '
 export const VaultHistorySchema = z.object({ at: IsoDate, why: VaultHistoryWhySchema, sealed: Sealed }).strict();
 export type VaultHistory = z.infer<typeof VaultHistorySchema>;
 
-/** An account, as kept in `db.json` (`vault.accounts`). */
+/** An account, as kept in the database (`vault.account`). */
 export const VaultAccountSchema = z
     .object({
         id: VaultIdSchema,
@@ -113,7 +113,7 @@ export type VaultKeyRecord = z.infer<typeof VaultKeySchema>;
 /** An earlier value of an API key, sealed. Never trimmed. */
 export const VaultApiKeyHistorySchema = z.object({ at: IsoDate, sealed: Sealed }).strict();
 
-/** An API key (docs/vault.md, API keys), as kept in `db.json` (`vault.apiKeys`): named by the engine it is for, its value sealed. */
+/** An API key (docs/vault.md, API keys), as kept in the database (`vault.apiKey`): named by the engine it is for, its value sealed. */
 export const VaultApiKeySchema = z
     .object({
         id: VaultIdSchema,

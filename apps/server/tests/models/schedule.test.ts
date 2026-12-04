@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { ScheduleModel, type ScheduleNotifier, type ScriptRunner, type TaskRunner } from '../../src/models/schedule.ts';
 import { ScheduleError, type Notification, type NotificationSend, type NotificationSource, type ScheduleSet, type ScriptRun } from '../../src/types/index.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
@@ -63,7 +63,7 @@ class FakeTasks implements TaskRunner {
 }
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let notifier: FakeNotifier;
 let tasks: FakeTasks;
 let model: ScheduleModel;
@@ -82,7 +82,7 @@ beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(START);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-schedule-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     notifier = new FakeNotifier();
     tasks = new FakeTasks();

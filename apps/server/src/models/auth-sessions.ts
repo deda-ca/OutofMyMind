@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 import { type Logger, generateId, expiresIn } from '../utility/index.ts';
 import type { Id, Session, SessionToken } from '../types/index.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import type { AuthContext } from './auth.ts';
 
 /** The most sign-ins kept. A new one past it ends the oldest, so the database can't grow however often someone signs in. */
@@ -14,7 +14,7 @@ export const MAX_SESSIONS = 20;
  * cookie), so the id itself is never kept anywhere.
  */
 export class AuthSessions {
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly logger: Logger;
     private readonly signingSecret: string;
     private readonly lifetime: number;

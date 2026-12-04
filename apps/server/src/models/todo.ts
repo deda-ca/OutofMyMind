@@ -1,6 +1,6 @@
 import { TODO_DEFAULT_PRIORITY, TODO_MASTER_PARTS, compareMaster, compareTodos, isOverdue, localDay, masterPart } from '@jarvis/shared';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { parseV1Todo } from '../utility/todo-import.ts';
 import {
@@ -27,7 +27,7 @@ import {
 /** What the to-do model receives. `now` is for tests. */
 export interface TodoContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** Called when anything changes: the open screens are told. */
     onChange?: () => void;
     now?: () => Date;
@@ -36,11 +36,11 @@ export interface TodoContext {
 /**
  * To-do lists (docs/todos.md): lists with headings, their to-dos, and the master to-do, built from them each time it is
  * asked for, so it can't go out of step. The order of a list and of the master comes from `@jarvis/shared`, the same
- * rules the screen uses. Kept in db.json.
+ * rules the screen uses. Kept in the database.
  */
 export class TodoModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly onChange: () => void;
     private readonly now: () => Date;
 

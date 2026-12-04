@@ -7,7 +7,7 @@ import { ipKeyGenerator } from 'express-rate-limit';
 import { type Logger, JWT, JwtError, type JwtToken, AppError, StatusCode, generateId, expiresIn } from '../utility/index.ts';
 import { CredentialSchema, PasswordChangeSchema, type Credential, type PasswordChange, type RequestContext, type Session, type User, type UserProfile } from '../types/index.ts';
 import type { Config } from '../config.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AuthKeys } from './auth-keys.ts';
 import { AuthLockout } from './auth-lockout.ts';
 import { AuthSessions } from './auth-sessions.ts';
@@ -19,7 +19,7 @@ export type AuthConfig = Config['auth'];
 export interface AuthContext {
     config: AuthConfig;
     logger: Logger;
-    db: JsonDB;
+    db: Database;
 }
 
 /** Password hashing parameters (PBKDF2). */
@@ -62,7 +62,7 @@ const NO_ONE = { passwordSalt: crypto.randomBytes(16).toString('hex'), passwordH
 export class AuthModel {
     private readonly config: AuthConfig;
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     readonly keys: AuthKeys;
     readonly sessions: AuthSessions;
     /** Wrong passwords by the address that sent them (`maxTries`). */

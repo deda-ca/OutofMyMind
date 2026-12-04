@@ -14,7 +14,7 @@ beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-cli-'));
     fs.writeFileSync(path.join(dir, 'config.jsonc'), '{ "log": { "console": false }, "backup": { "keep": { "daily": 2 } } }\n');
     fs.mkdirSync(path.join(dir, 'system', 'data'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'system', 'data', 'db.json'), JSON.stringify({ version: 1 }));
+    fs.writeFileSync(path.join(dir, 'system', 'data', 'db.ledger'), '{"format":"ledger-db","version":2,"base":1764000000,"k":"00000000"}\n');
 });
 
 afterEach(() => {

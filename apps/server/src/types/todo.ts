@@ -4,7 +4,7 @@ import { TODO_DUE_WITHIN, TODO_PRIORITIES, TODO_SORTS, type TodoMasterPart } fro
 import { IdSchema, IsoDate } from './common.ts';
 
 // To-do lists (docs/todos.md): lists (Home, Work) with headings, and their to-dos. The master to-do is built from them
-// each time, never stored. Kept in db.json.
+// each time, never stored. Kept in the database.
 
 export const TODO_LIST_NAME_MAX = 60;
 export const TODO_HEADING_NAME_MAX = 80;

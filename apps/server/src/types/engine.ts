@@ -4,7 +4,7 @@ import { IsoDate } from './common.ts';
 import { parseDuration } from '../utility/duration.ts';
 
 // The AI engines (docs/engines.md): the engines in the `ai` section of the config file, what Jarvis records about the
-// engines it started (in `db.json`), and what the Engines screen sees. Every config field carries its description as
+// engines it started (in the database), and what the Engines screen sees. Every config field carries its description as
 // metadata: the Configuration page draws its form from it (docs/config-editor.md).
 
 /** What an engine is, which says what to expect from it beyond plain OpenAI. Jarvis never builds arguments from it. */
@@ -237,7 +237,7 @@ export interface EngineFileIssue {
 }
 
 /**
- * An engine Jarvis started, recorded in `db.json` so a later Jarvis (after a restart or a crash) can take it back.
+ * An engine Jarvis started, recorded in the database so a later Jarvis (after a restart or a crash) can take it back.
  * `startTime` is the process's start time (`/proc/<pid>/stat`), so a reused PID is never taken for the engine.
  */
 export const EngineRunSchema = z.object({

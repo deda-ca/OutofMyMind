@@ -34,7 +34,7 @@ export interface AttachmentContext {
 /**
  * The files given to Jarvis in conversations (docs/attachments.md). Each is kept in its own folder, `<dir>/<id>/`: its
  * bytes as they came (`content`), what it is (`attachment.json`), and for a PDF the text read out of it when it was added
- * (`text.txt`). Like the voice library, these are files, not records, so they stay out of `db.json`. What kind of file
+ * (`text.txt`). Like the voice library, these are files, not records, so they stay out of the database. What kind of file
  * it is (text, image, PDF, other) is decided once, from its bytes, when it is added.
  */
 export class AttachmentModel {

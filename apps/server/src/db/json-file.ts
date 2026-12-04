@@ -13,7 +13,7 @@ import z from 'zod';
  *   overlap and none is lost. `update` reads the file inside the queue, so it always changes the latest.
  * - **A damaged file is never overwritten by a read.** `read` throws, and the caller decides what to do.
  *
- * `JsonDB` keeps `db.json` with one, and each conversation file with another. Only `db/` uses it: models call the
+ * `Database` keeps the transcripts' list with one, and each conversation and text to read aloud with another. Only `db/` uses it: models call the
  * database's queries, never a file.
  */
 export class JsonFile<S extends z.ZodType> {

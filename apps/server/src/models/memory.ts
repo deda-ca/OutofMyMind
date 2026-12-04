@@ -1,13 +1,13 @@
 import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MAX, MEMORY_RULE_KINDS, type MemoryFacts } from '@jarvis/shared';
 import { MemorySettingsSchema, readConfigFile, type MemorySettings } from '../config.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { Id, Memory, MemoryBudget, MemoryCreate, MemoryFields, MemoryListView, MemorySource, MemoryUpdate, MemoryVersion } from '../types/index.ts';
 
 /** What the memory model receives. */
 export interface MemoryContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** How the facts reach the model and how much room they have; read again with `reload()`. */
     settings: MemorySettings;
     /** The config file `reload()` reads `memory` from; null when the configuration was built in code. */
@@ -133,7 +133,7 @@ function sameFields(a: MemoryFields, b: MemoryFields): boolean {
  */
 export class MemoryModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly file: string | null;
     private readonly env: NodeJS.ProcessEnv;
     private readonly onChange: () => void;

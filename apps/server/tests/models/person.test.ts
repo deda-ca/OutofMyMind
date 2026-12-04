@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { PersonModel } from '../../src/models/person.ts';
 import { createLogger } from '../../src/utility/index.ts';
 import { wavHeader } from '../../src/utility/speech.ts';
@@ -13,7 +13,7 @@ import { wavHeader } from '../../src/utility/speech.ts';
 // same level are the same voice. Loud samples are speech to a stand-in voice detection.
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let spoken: string[];
 
 /** A unit vector at an angle set by `level`: close levels give close voiceprints. */
@@ -59,7 +59,7 @@ function model(options: { voiceprints?: boolean; jarvisLevel?: number; noJarvis?
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-person-'));
     fs.mkdirSync(path.join(dir, 'dictations'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     spoken = [];
 });

@@ -4,7 +4,7 @@ import { IdSchema, IsoDate } from './common.ts';
 
 // Scripts and commands (docs/scripts.md): saved TypeScript or JavaScript files in the workspace's `scripts/`, and
 // shell lines run once, both in one sandbox that sees `workspace/sandbox/` and nothing else of yours. What is kept in
-// db.json: the runs' records, the rules you gave with Always, the allowed folders, and per script when you last allowed
+// the database: the runs' records, the rules you gave with Always, the allowed folders, and per script when you last allowed
 // it. The scripts themselves are files.
 
 /** A script's name: a slug, its file `scripts/<name>.ts` or `.js`. */

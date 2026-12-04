@@ -1,4 +1,4 @@
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import {
     TRANSCRIPT_TEXT_MAX,
@@ -37,7 +37,7 @@ export interface TranscriptPeople {
 /** What the transcript model receives. */
 export interface TranscriptContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     people: TranscriptPeople;
     /** Told when a line or a mark is added (`item`), or something else changed (null: reload). */
     onChange?: (transcript: Id | null, item: TranscriptItem | null) => void;
@@ -101,13 +101,13 @@ const words = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 /**
  * Transcripts (docs/scribe.md): Jarvis as a scribe. Every phrase hands-free hears, and every sentence Jarvis says in a
  * reply, is a line of today's transcript, with who said it, unless it is off the record (until said otherwise, or the next
- * day). The list is in db.json; each transcript's lines are a file of rows, appended and never rewritten, so a change (a
+ * day). The list is in `index.json`; each transcript's lines are a file of rows, appended and never rewritten, so a change (a
  * line given to someone else) is a row too, and can be undone by another. Names are looked up when read: a person named
  * or merged later shows as who they are now, in every transcript.
  */
 export class TranscriptModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly people: TranscriptPeople;
     private readonly onChange: (transcript: Id | null, item: TranscriptItem | null) => void;
     private readonly now: () => Date;

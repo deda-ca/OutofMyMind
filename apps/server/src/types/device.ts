@@ -24,7 +24,7 @@ const DeviceName = z
     .max(DEVICE_NAME_MAX)
     .refine((value) => !/[\r\n]/.test(value), 'One line');
 
-/** A paired device, as kept in `db.json`. Its token is kept only as its SHA-256, as sessions are (docs/auth.md). */
+/** A paired device, as kept in the database. Its token is kept only as its SHA-256, as sessions are (docs/auth.md). */
 export const DeviceSchema = z.object({
     _id: IdSchema,
     kind: z.enum(DEVICE_KINDS),

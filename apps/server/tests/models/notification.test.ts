@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { MAX_NOTIFICATIONS, NotificationModel, TOOL_SENDS_PER_HOUR } from '../../src/models/notification.ts';
 import type { AcknowledgeHandler, ChannelHandlers, NotificationChannel } from '../../src/channels/channel.ts';
 import type { Notification, NotificationChannelView } from '../../src/types/index.ts';
@@ -48,7 +48,7 @@ class FakeChannel implements NotificationChannel {
 }
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let channel: FakeChannel;
 let model: NotificationModel;
 const repeat = { every: 5 * 60_000, times: 3 };
@@ -63,7 +63,7 @@ beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-notification-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     channel = new FakeChannel();
     model = await startModel();
@@ -242,7 +242,8 @@ describe('NotificationModel', () => {
         model = await startModel();
         await vi.advanceTimersByTimeAsync(0);
         expect(channel.sent.some((item) => item.id === 777)).toBe(true);
-        expect((await model.get(777)).status).toBe('delivered');
+        // Written through the database's queue, a moment after the send.
+        await vi.waitFor(async () => expect((await model.get(777)).status).toBe('delivered'));
     });
 
     it('keeps the most recent, never dropping one still waiting', async () => {

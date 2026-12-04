@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startTestServer, type TestServer } from './helpers.ts';
+import { LedgerDB } from '@jarvis/ledger-db';
+import { ledgerFile, startTestServer, storedRecords, type TestServer } from './helpers.ts';
+import { COLLECTIONS, Sessions } from '../src/db/collections.ts';
 import { MAX_SESSIONS } from '../src/models/auth-sessions.ts';
 import { buildConfig } from '../src/config.ts';
 import { Server } from '../src/server.ts';
@@ -29,15 +31,15 @@ async function token(cookie: string): Promise<string> {
 }
 
 describe('the user', () => {
-    it('is created from the config, with the password in .admin-password and a hash in db.json', async () => {
+    it('is created from the config, with the password in .admin-password and a hash in the database', async () => {
         t = await startTestServer();
         expect(t.password.length).toBeGreaterThanOrEqual(20);
         expect(fs.statSync(path.join(t.dir, 'system', 'secrets', '.admin-password')).mode & 0o777).toBe(0o600);
-        const db = JSON.parse(fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8'));
-        expect(db.user).toMatchObject({ email: t.email, firstName: 'Ada', lastName: 'Lovelace' });
-        expect(JSON.stringify(db)).not.toContain(t.password);
-        expect(db.keys).toHaveLength(1);
-        expect(fs.statSync(path.join(t.dir, 'system', 'data', 'db.json')).mode & 0o777).toBe(0o600);
+        const db = await storedRecords(t.dir);
+        expect(db['auth.user']).toEqual([expect.objectContaining({ email: t.email, firstName: 'Ada', lastName: 'Lovelace' })]);
+        expect(fs.readFileSync(ledgerFile(t.dir), 'utf8')).not.toContain(t.password);
+        expect(db['auth.key']).toHaveLength(1);
+        expect(fs.statSync(ledgerFile(t.dir)).mode & 0o777).toBe(0o600);
     });
 });
 
@@ -233,6 +235,8 @@ describe('restarting', () => {
     /** A second server on the same data folder, started as `Server.start()` would. */
     async function restart(firstName = 'Ada', lastName = 'Lovelace') {
         const config = buildConfig({ env: 'test', tls: false, log: { output: [] }, auth: { user: { email: t.email, firstName, lastName } } }, { baseDir: t.dir });
+        // One process holds the database at a time: the first server lets go of it, as a stopped one would.
+        await t.server.db.disconnect();
         const again = new Server({ config });
         await again.db.connect();
         await again.model.auth.start();
@@ -283,15 +287,16 @@ describe('restarting', () => {
     it('drops a session that expired while the server was off, and writes that', async () => {
         t = await startTestServer();
         await signIn();
+        // The session expires while the server is off: set by hand, through the ledger.
         await t.server.db.disconnect();
-        const file = path.join(t.dir, 'system', 'data', 'db.json');
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        data.sessions[0].expireAt = new Date(Date.now() - 1000).toISOString();
-        fs.writeFileSync(file, JSON.stringify(data));
+        const ledger = await LedgerDB.open({ storage: ledgerFile(t.dir), collections: COLLECTIONS, checkIdTime: false });
+        const [stored] = await ledger.collection(Sessions).find();
+        await ledger.collection(Sessions).updateOne(stored!._id, { expireAt: new Date(Date.now() - 1000) });
+        await ledger.close();
 
         const { again, stop } = await restart();
         expect(again.model.auth.sessions.size).toBe(0);
-        expect(JSON.parse(fs.readFileSync(file, 'utf8')).sessions).toEqual([]);
+        expect((await storedRecords(t.dir))['auth.session']).toEqual([]);
         await stop();
     });
 
@@ -303,13 +308,13 @@ describe('restarting', () => {
         for (let i = 1; i < MAX_SESSIONS + 5; i++) await sessions.create(userId, '127.0.0.1', 'node');
         expect(sessions.size).toBe(MAX_SESSIONS);
         expect(sessions.get(first.sessionId)).toBeNull();
-        expect(JSON.parse(fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8')).sessions).toHaveLength(MAX_SESSIONS);
+        expect((await storedRecords(t.dir))['auth.session']).toHaveLength(MAX_SESSIONS);
     });
 
     it('stores a hash of the session id, never the id', async () => {
         t = await startTestServer();
         const { cookie } = await signIn();
-        const text = fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8');
+        const text = fs.readFileSync(ledgerFile(t.dir), 'utf8');
         expect(text).not.toContain(sessionIdOf(cookie));
         expect(text).toContain(AuthSessions.hashToken(sessionIdOf(cookie)));
     });

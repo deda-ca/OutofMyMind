@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { parseWav, wavHeader, type PcmAudio } from '../utility/speech.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
@@ -18,7 +18,7 @@ export interface PersonVoice {
 /** What the person model receives. */
 export interface PersonContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The clips' audio and voiceprints. */
     dir: string;
     /** The dictations' recordings: training clips, and the hands-free phrases people are named from. */
@@ -97,7 +97,7 @@ interface Heard {
  */
 export class PersonModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly dir: string;
     private readonly dictationDir: string;
     private readonly voice: PersonVoice;
@@ -115,7 +115,7 @@ export class PersonModel {
     private learning: Promise<void> | null = null;
     /** The phrases heard lately, oldest first. */
     private recent: Heard[] = [];
-    /** Each person's merge and whether they are deleted, kept in step with db.json, to know whose clips count for whom. */
+    /** Each person's merge and whether they are deleted, kept in step with the database, to know whose clips count for whom. */
     private state = new Map<Id, { mergedInto: MergeTarget | null; deleted: boolean; name: string; named: boolean; ignored: boolean }>();
     /** The voiceprint of the last phrase identified, kept beside its recording once it is kept (for Find matches). */
     private lastPrint: { recording: Id; print: Float32Array } | null = null;
@@ -584,7 +584,7 @@ export class PersonModel {
         return this.threshold();
     }
 
-    /** People's merges, deletions, names and ignoring, read again from db.json after a change. */
+    /** People's merges, deletions, names and ignoring, read again from the database after a change. */
     private async refresh(): Promise<void> {
         this.state = new Map(
             (await this.db.ai.person.findAll()).map((person) => [
@@ -630,7 +630,7 @@ export class PersonModel {
         return best;
     }
 
-    /** Keeps speech as a clip of a voice: its WAV and voiceprint as files, its record in db.json. */
+    /** Keeps speech as a clip of a voice: its WAV and voiceprint as files, its record in the database. */
     private async keep(
         who: 'owner' | Id,
         speech: Int16Array,

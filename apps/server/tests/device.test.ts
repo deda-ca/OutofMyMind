@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 
-import { startTestServer, type TestServer } from './helpers.ts';
+import { startTestServer, storedRecords, type TestServer } from './helpers.ts';
 import type { ListenClient, ScreenEvent } from '../src/models/index.ts';
 import { PAIRING_CODE_TRIES } from '../src/models/device.ts';
 import { publicAddress } from '../src/config.ts';
@@ -101,7 +101,7 @@ describe('pairing', () => {
         expect(first.body.device).toMatchObject({ kind: 'android', name: 'Pixel 6', app: '1.0.0', voiceTrained: false, online: false, lastSeenAt: null });
         expect(first.body.device).not.toHaveProperty('tokenHash');
         // Only its hash is kept.
-        const stored = fs.readFileSync(path.join(t.dir, 'system/data/db.json'), 'utf8');
+        const stored = fs.readFileSync(path.join(t.dir, 'system/data/db.ledger'), 'utf8');
         expect(stored).not.toContain(first.body.token as string);
         expect(events).toContainEqual({ type: 'device' });
 
@@ -151,9 +151,12 @@ describe('the device token', () => {
         expect(ws.protocol).toBe('jarvis');
         expect(sessions).toHaveLength(1);
         expect(sessions[0]!.client?.device).toMatchObject({ _id: id, name: 'Pixel 6', kind: 'android' });
-        const listed = (await call('GET', '/ai/device')).body.devices as { online: boolean; lastSeenAt: string | null }[];
-        expect(listed[0]).toMatchObject({ online: true });
-        expect(listed[0]!.lastSeenAt).not.toBeNull();
+        // Seen is written as the socket opens, without holding it up: it lands a moment later.
+        await vi.waitFor(async () => {
+            const listed = (await call('GET', '/ai/device')).body.devices as { online: boolean; lastSeenAt: string | null }[];
+            expect(listed[0]).toMatchObject({ online: true });
+            expect(listed[0]!.lastSeenAt).not.toBeNull();
+        });
 
         const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
         ws.close();
@@ -266,6 +269,6 @@ describe('the last conversation opened', () => {
     it('survives a restart of the database', async () => {
         const id = await conversation(1003);
         await call('PUT', '/assistant/conversation/last', { conversation: id });
-        expect(JSON.parse(fs.readFileSync(path.join(t.dir, 'system/data/db.json'), 'utf8')).assistant.lastConversation).toBe(id);
+        expect((await storedRecords(t.dir)).state).toEqual([expect.objectContaining({ key: 'lastConversation', value: id })]);
     });
 });

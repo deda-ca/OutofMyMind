@@ -3,7 +3,7 @@ import { IdSchema, IsoDate } from './common.ts';
 
 // People (docs/hands-free.md, Who is speaking): the voices Jarvis knows, by voiceprint: the owner's, trained on AI → People;
 // other people's, named from what they said; and Jarvis's own (from its speech model, not stored). A clip is a recording of
-// a voice kept to match against: its record here, in db.json; its audio and voiceprint as files (`<data>/people/<id>.wav`,
+// a voice kept to match against: its record here, in the database; its audio and voiceprint as files (`<data>/people/<id>.wav`,
 // `.f32`). Nothing is deleted: removing a clip or a person sets `deletedAt`, and Restore clears it; a person's changes are
 // kept in their history.
 

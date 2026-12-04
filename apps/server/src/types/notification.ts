@@ -5,7 +5,7 @@ import { parseDuration } from '../utility/duration.ts';
 import { IdSchema, IsoDate } from './common.ts';
 
 // Notifications (docs/notifications.md): short messages to the owner, sent on a channel (Telegram), and repeated until
-// the owner acknowledges them when asked to. Kept in db.json.
+// the owner acknowledges them when asked to. Kept in the database.
 
 /** The longest title and text. */
 export const NOTIFICATION_TITLE_MAX = 120;

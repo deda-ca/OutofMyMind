@@ -1,0 +1,324 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+        },
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+        },
+        "email": {
+            "type": "string",
+            "maxLength": 320
+        },
+        "fromName": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "user": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "maxLength": 320
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "provider": {
+            "type": "string",
+            "enum": [
+                "gmail",
+                "icloud",
+                "fastmail",
+                "outlook",
+                "other"
+            ]
+        },
+        "servers": {
+            "type": "object",
+            "properties": {
+                "imap": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "host": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 253,
+                                    "pattern": "^[a-z0-9.:[\\]-]+$"
+                                },
+                                "port": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 65535
+                                },
+                                "security": {
+                                    "type": "string",
+                                    "enum": [
+                                        "tls",
+                                        "starttls",
+                                        "none"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "host",
+                                "port",
+                                "security"
+                            ],
+                            "additionalProperties": false
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "smtp": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "host": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 253,
+                                    "pattern": "^[a-z0-9.:[\\]-]+$"
+                                },
+                                "port": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 65535
+                                },
+                                "security": {
+                                    "type": "string",
+                                    "enum": [
+                                        "tls",
+                                        "starttls",
+                                        "none"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "host",
+                                "port",
+                                "security"
+                            ],
+                            "additionalProperties": false
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "caldav": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "maxLength": 500,
+                            "format": "uri"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "carddav": {
+                    "default": null,
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "maxLength": 500,
+                            "format": "uri"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "imap",
+                "smtp",
+                "caldav"
+            ],
+            "additionalProperties": false
+        },
+        "uses": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "enum": [
+                    "mail",
+                    "calendar",
+                    "contacts"
+                ]
+            }
+        },
+        "signIn": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "password"
+                        },
+                        "password": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "password"
+                    ],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "google"
+                        },
+                        "refreshToken": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384
+                        },
+                        "scopes": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": [
+                                    "mail",
+                                    "calendar",
+                                    "contacts"
+                                ]
+                            }
+                        },
+                        "error": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "enum": [
+                                        "invalidGrant"
+                                    ]
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "refreshToken",
+                        "scopes",
+                        "error"
+                    ],
+                    "additionalProperties": false
+                }
+            ]
+        },
+        "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "usedAt": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "deletedAt": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "history": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "why": {
+                        "type": "string",
+                        "enum": [
+                            "changed",
+                            "deleted",
+                            "restored",
+                            "signedIn"
+                        ]
+                    },
+                    "sealed": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384
+                    }
+                },
+                "required": [
+                    "at",
+                    "why",
+                    "sealed"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": [
+        "id",
+        "name",
+        "email",
+        "fromName",
+        "user",
+        "provider",
+        "servers",
+        "uses",
+        "signIn",
+        "createdAt",
+        "updatedAt",
+        "usedAt",
+        "deletedAt",
+        "history"
+    ],
+    "additionalProperties": false
+}

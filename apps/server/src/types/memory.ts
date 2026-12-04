@@ -4,7 +4,7 @@ import { IdSchema, IsoDate } from './common.ts';
 
 // Memory (docs/memory.md): what Jarvis is told to remember. One short sentence each, of a kind, in the system prompt or looked
 // up when it matters. Nothing is ever deleted: a delete sets `deletedAt`, and every change is kept in the memory's history.
-// Kept in db.json.
+// Kept in the database.
 
 /** A day, `YYYY-MM-DD` (local). */
 export const DaySchema = z.iso.date();

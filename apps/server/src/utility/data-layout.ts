@@ -9,7 +9,7 @@ export const DATA_PATHS = {
     /** Everything Jarvis needs to run. */
     system: 'system',
     /** The database: the user's password hash and the signing keys. */
-    db: 'system/data/db.json',
+    db: 'system/data/db.ledger',
     /** The conversations, one JSON file each (docs/conversations.md). */
     conversations: 'system/data/conversations',
     /** The texts kept to read aloud, one JSON file each (docs/reading.md). */

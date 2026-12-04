@@ -2,23 +2,32 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JsonDB } from '../src/db/index.ts';
+import { dump, type HistoryDump, type PlainDump } from '@jarvis/ledger-db';
+import { Database, changesBy } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
-import type { Agent, Conversation, ConversationMessage, CryptoKey, Reading, Session, User } from '../src/types/index.ts';
+import { TODO_PRIORITIES, TODO_SORTS } from '@jarvis/shared';
+import type { Agent, Conversation, ConversationMessage, CryptoKey, Reading, Session, Todo, TodoList, User } from '../src/types/index.ts';
 
 let dir: string;
 let file: string;
-let db: JsonDB;
+let db: Database;
 
 const open = async () => {
-    const opened = new JsonDB(file, createLogger({ console: false }));
+    const opened = new Database(file, createLogger({ console: false }));
     await opened.connect();
     return opened;
 };
 
+/** Closes the database and opens it again from the file (one process holds the file at a time). */
+const reopen = async () => {
+    await db.disconnect();
+    db = await open();
+    return db;
+};
+
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-db-'));
-    file = path.join(dir, 'db.json');
+    file = path.join(dir, 'db.ledger');
     db = await open();
 });
 
@@ -48,123 +57,102 @@ const session = (id: number, expireAt = new Date(Date.now() + 60_000)): Session 
     createdAt: new Date('2026-01-03T00:00:00Z'),
     expireAt
 });
-const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+const TODO_BASE = {
+    createdAt: new Date('2026-01-05T00:00:00Z'),
+    updatedAt: new Date('2026-01-05T00:00:00Z'),
+    headingId: null,
+    notes: '',
+    steps: [],
+    priority: TODO_PRIORITIES[0],
+    due: null,
+    pinned: false,
+    master: 'auto' as const,
+    done: false,
+    doneAt: null,
+    createdBy: { kind: 'screen' as const }
+};
+const list = (id: number): TodoList => ({ _id: id, name: `List ${id}`, icon: '', inMaster: true, sort: TODO_SORTS[0], headings: [], createdAt: new Date('2026-01-04T00:00:00Z'), updatedAt: new Date('2026-01-04T00:00:00Z') });
+const todo = (id: number, listId: number): Todo => ({ ...TODO_BASE, _id: id, listId, title: `To-do ${id}` });
+/** The current records, by collection, as the file has them (dates as ISO strings). */
+const onDisk = async (): Promise<Record<string, Record<string, unknown>[]>> => {
+    const plain = (await dump(file)) as PlainDump;
+    return Object.fromEntries(plain.collections.map((collection) => [collection.name, collection.documents.map((item) => ({ _id: item.id, ...(item.doc as Record<string, unknown>) }))]));
+};
+const text = () => fs.readFileSync(file, 'utf8');
 
 describe('the file', () => {
-    it('is created, with nothing in it, when there is none', () => {
-        expect(onDisk()).toEqual({
-            version: 1,
-            user: null,
-            keys: [],
-            sessions: [],
-            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [], devices: [] },
-            assistant: {
-                agents: [],
-                sharedPrompt: null,
-                skills: [],
-                toolStates: [],
-                toolEffects: { read: true, write: true, destructive: true, external: true },
-                toolProvidersOff: [],
-                notifications: [],
-                schedules: [],
-                todoLists: [],
-                todos: [],
-                memories: [],
-                scribe: { offUntil: null },
-                scripts: [],
-                scriptRuns: [],
-                scriptRules: [],
-                scriptFolders: [],
-                lastConversation: null
-            },
-            modules: {},
-            vault: { key: null, accounts: [], apiKeys: [] }
-        });
+    it('is created, a Ledger DB file with every collection and no records, mode 600', async () => {
+        const plain = (await dump(file)) as PlainDump;
+        expect(plain.format).toBe('ledger-db');
+        expect(plain.collections.map((collection) => collection.name)).toEqual(
+            expect.arrayContaining(['auth.user', 'auth.session', 'assistant.todo', 'assistant.todoList', 'vault.account', 'settings', 'state', 'modules.value'])
+        );
+        expect(plain.collections.every((collection) => collection.documents.length === 0)).toBe(true);
+        expect(plain.collections.find((collection) => collection.name === 'assistant.todo')).toMatchObject({ history: 'forever', parent: { field: 'listId', collection: 'assistant.todoList' } });
+        expect(plain.collections.find((collection) => collection.name === 'auth.session')).toMatchObject({ history: 'none' });
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     });
 
-    it('reads a file from before sessions were kept', async () => {
+    it('is left alone when it is damaged', async () => {
         await db.disconnect();
-        fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [] }));
-        db = await open();
-        expect(await db.auth.session.findAll()).toEqual([]);
-    });
-
-    it('moves the templates of a file from before they went into the instructions, and writes it', async () => {
-        await db.disconnect();
-        const at = '2026-01-01T00:00:00.000Z';
-        const skill = { _id: 1, name: 'Shopping', icon: '', description: '', tools: [], alwaysLoad: false, createdAt: at, updatedAt: at };
-        const skills = [
-            { ...skill, instructions: 'Keep the list.\n', templates: [{ name: 'list.md', content: '# List\n```\ncode\n```\n' }] },
-            { ...skill, _id: 2, name: 'Empty', instructions: '', templates: [{ name: 'a', content: 'b' }] },
-            { ...skill, _id: 3, name: 'None', instructions: 'As is.' }
-        ];
-        fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [], assistant: { agents: [], sharedPrompt: null, skills } }));
-        db = await open();
-        const found = await db.assistant.skill.findAll();
-        expect(found.map((item) => item.instructions)).toEqual(['Keep the list.\n\nTemplate "list.md":\n````\n# List\n```\ncode\n```\n````', 'Template "a":\n```\nb\n```', 'As is.']);
-        expect(found.every((item) => !('templates' in item))).toBe(true);
-        expect(fs.readFileSync(file, 'utf8')).not.toContain('templates');
-    });
-
-    it('is left alone when it is damaged or not valid', async () => {
-        await db.disconnect();
-        for (const text of ['{ not json', JSON.stringify({ version: 2, user: null, keys: [] })]) {
-            fs.writeFileSync(file, text);
-            await expect(new JsonDB(file, createLogger({ console: false })).connect()).rejects.toThrow(/not valid/);
-            expect(fs.readFileSync(file, 'utf8')).toBe(text);
-        }
-        fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [] }));
+        const garbage = '{ not a ledger\n';
+        fs.writeFileSync(file, garbage);
+        await expect(new Database(file, createLogger({ console: false })).connect()).rejects.toThrow(/could not be opened.*left as is/);
+        expect(fs.readFileSync(file, 'utf8')).toBe(garbage);
+        fs.rmSync(file);
         db = await open();
     });
 
-    it('is written whole and in order when changed at once, with no temporary file left', async () => {
+    it('keeps every change made at once, in order', async () => {
         await Promise.all(Array.from({ length: 20 }, (_, i) => db.auth.key.insertOne(key(i + 1))));
-        expect(onDisk().keys.map((k: { _id: number }) => k._id)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
-        expect(fs.existsSync(`${file}.tmp`)).toBe(false);
+        expect((await onDisk())['auth.key']!.map((item) => item._id)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
     });
 
     it('stores dates as ISO strings and restores them as Dates', async () => {
         await db.auth.user.insertOne(user());
         await db.auth.session.insertOne(session(1, new Date('2099-01-01T00:00:00Z')));
-        expect(onDisk().user.createdAt).toBe('2026-01-01T00:00:00.000Z');
-        expect(onDisk().sessions[0].expireAt).toBe('2099-01-01T00:00:00.000Z');
-        await db.disconnect();
-        db = await open();
+        expect((await onDisk())['auth.user']![0]!.createdAt).toBe('2026-01-01T00:00:00.000Z');
+        expect((await onDisk())['auth.session']![0]!.expireAt).toBe('2099-01-01T00:00:00.000Z');
+        await reopen();
         const restored = (await db.auth.user.findOne(1))!;
         expect(restored.createdAt).toBeInstanceOf(Date);
         expect(restored).toEqual(user());
         expect((await db.auth.session.findAll())[0]!.expireAt).toEqual(new Date('2099-01-01T00:00:00Z'));
     });
 
-    it('refuses a file with a bad date, and leaves it', async () => {
-        await db.disconnect();
-        const text = JSON.stringify({ version: 1, user: null, keys: [{ _id: 1, algorithm: 'RS256', publicKey: 'p', privateKey: 'k', createdAt: 'yesterday' }] });
-        fs.writeFileSync(file, text);
-        await expect(new JsonDB(file, createLogger({ console: false })).connect()).rejects.toThrow(/not valid/);
-        expect(fs.readFileSync(file, 'utf8')).toBe(text);
-        fs.writeFileSync(file, JSON.stringify({ version: 1, user: null, keys: [] }));
-        db = await open();
-    });
-
     it('refuses a change that would make the data invalid, and changes nothing', async () => {
-        const before = fs.readFileSync(file, 'utf8');
+        const before = text();
         await expect(db.auth.user.insertOne({ ...user(), email: '' })).rejects.toThrow();
         await expect(db.auth.key.insertOne({ ...key(1), createdAt: new Date('not a date') })).rejects.toThrow();
         expect(await db.auth.user.findAll()).toEqual([]);
         expect(await db.auth.key.findAll()).toEqual([]);
-        expect(fs.readFileSync(file, 'utf8')).toBe(before);
+        expect(text()).toBe(before);
     });
 
     it('is not written by a query that changes nothing', async () => {
         await db.auth.session.insertOne(session(1));
-        const before = fs.statSync(file).mtimeMs;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        const before = text();
         expect(await db.auth.session.deleteOne(999)).toBe(false);
         expect(await db.auth.session.deleteExpired()).toBe(0);
         expect(await db.auth.session.deleteAllExcept(1)).toBe(0);
         expect(await db.auth.user.updateLastLoginAt(5, new Date())).toBe(false);
-        expect(fs.statSync(file).mtimeMs).toBe(before);
+        await db.assistant.toolEffects.set({ read: true, write: true, destructive: true, external: true });
+        await db.assistant.toolProvider.setOff('web', false);
+        expect(text()).toBe(before);
+    });
+
+    it('writes several records changed together as one change, with who made it and the query', async () => {
+        await db.assistant.todoList.insertOne(list(1), [todo(11, 1), todo(12, 1)]);
+        await changesBy({ by: 'jarvis', conversationId: 77 }, () => db.assistant.todoList.deleteOne(1));
+        expect(await db.assistant.todo.findAll()).toEqual([]);
+        const history = (await dump(file, { history: true })) as HistoryDump;
+        const metas = history.changes.map((change) => (change.body as { meta?: Record<string, unknown> }).meta).filter((meta) => meta?.action !== 'ledger.collections');
+        expect(metas).toEqual([
+            { by: 'system', action: 'assistant.todoList.insertOne' },
+            { by: 'jarvis', conversationId: 77, action: 'assistant.todoList.deleteOne' }
+        ]);
+        // The delete: the list and both its to-dos, in the one change.
+        expect(history.changes.at(-1)!.blocks.filter((block) => block.doc === null)).toHaveLength(3);
     });
 });
 
@@ -195,7 +183,7 @@ describe('auth.user', () => {
         const at = new Date('2026-05-05T05:05:05Z');
         expect(await db.auth.user.updateLastLoginAt(1, at)).toBe(true);
         expect((await db.auth.user.findOne(1))?.lastLoginAt).toEqual(at);
-        expect(onDisk().user.lastLoginAt).toBe('2026-05-05T05:05:05.000Z');
+        expect((await onDisk())['auth.user']![0]!.lastLoginAt).toBe('2026-05-05T05:05:05.000Z');
     });
 
     it('hands out copies', async () => {
@@ -228,7 +216,7 @@ describe('auth.session', () => {
         expect(await db.auth.session.deleteExpired()).toBe(1);
         expect(await db.auth.session.deleteOne(2)).toBe(true);
         expect(await db.auth.session.deleteAllExcept(3)).toBe(1);
-        expect(onDisk().sessions.map((s: { _id: number }) => s._id)).toEqual([3]);
+        expect((await onDisk())['auth.session']!.map((item) => item._id)).toEqual([3]);
     });
 
     it('survives a reopen', async () => {
@@ -240,28 +228,14 @@ describe('auth.session', () => {
 });
 
 describe('ai.voiceChoice', () => {
-    it('reads a choice saved before the speed and stt existed as speed 1 and no stt', async () => {
-        await db.ai.voiceChoice.set({ model: null, voice: 'zoe', speed: 1, stt: null });
-        await db.disconnect();
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        data.ai.voiceChoice = { model: null, voice: 'zoe' };
-        fs.writeFileSync(file, JSON.stringify(data));
-        const reopened = await open();
-        expect(await reopened.ai.voiceChoice.get()).toEqual({ model: null, voice: 'zoe', speed: 1, stt: null });
-        await reopened.disconnect();
-        db = await open();
-    });
-
     it('starts empty, is set, survives a reopen, and is not written when unchanged', async () => {
         expect(await db.ai.voiceChoice.get()).toEqual({ model: null, voice: null, speed: 1, stt: null });
         await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
-        const before = fs.statSync(file).mtimeMs;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        const before = text();
         await db.ai.voiceChoice.set({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
-        expect(fs.statSync(file).mtimeMs).toBe(before);
-        const reopened = await open();
+        expect(text()).toBe(before);
+        const reopened = await reopen();
         expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
-        await reopened.disconnect();
     });
 });
 
@@ -275,11 +249,10 @@ describe('ai.device', () => {
         expect(await db.ai.device.updateName(1, 'Kitchen')).toBe(true);
         expect(await db.ai.device.updateSeen(1, new Date('2026-12-04T11:00:00Z'), '2.0.0')).toBe(true);
         expect(await db.ai.device.updateName(2, 'Nobody')).toBe(false);
-        const reopened = await open();
+        const reopened = await reopen();
         expect(await reopened.ai.device.findAll()).toEqual([
             { _id: 1, kind: 'android', name: 'Kitchen', tokenHash: 'ab', app: '2.0.0', voiceTrained: false, createdAt: created, lastSeenAt: new Date('2026-12-04T11:00:00Z') }
         ]);
-        await reopened.disconnect();
         expect(await db.ai.device.deleteOne(1)).toBe(true);
         expect(await db.ai.device.deleteOne(1)).toBe(false);
         expect(await db.ai.device.findAll()).toEqual([]);
@@ -287,22 +260,15 @@ describe('ai.device', () => {
 });
 
 describe('assistant.lastConversation', () => {
-    it('starts null (a file from before it too), is set, survives a reopen, and is not written when unchanged', async () => {
+    it('starts null, is set, survives a reopen, and is not written when unchanged', async () => {
         expect(await db.assistant.lastConversation.get()).toBeNull();
         await db.assistant.lastConversation.set(42);
-        const before = fs.statSync(file).mtimeMs;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        const before = text();
         await db.assistant.lastConversation.set(42);
-        expect(fs.statSync(file).mtimeMs).toBe(before);
-        const reopened = await open();
+        expect(text()).toBe(before);
+        const reopened = await reopen();
         expect(await reopened.assistant.lastConversation.get()).toBe(42);
-        await reopened.disconnect();
-
-        await db.disconnect();
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        delete data.assistant.lastConversation;
-        fs.writeFileSync(file, JSON.stringify(data));
-        db = await open();
+        await db.assistant.lastConversation.set(null);
         expect(await db.assistant.lastConversation.get()).toBeNull();
     });
 });
@@ -324,10 +290,9 @@ describe('modules', () => {
 
     it('is not written when a value doesn’t change', async () => {
         await db.modules.set('web', 'usage', [1, 2]);
-        const written = fs.statSync(file).mtimeMs;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        const written = text();
         await db.modules.set('web', 'usage', [1, 2]);
-        expect(fs.statSync(file).mtimeMs).toBe(written);
+        expect(text()).toBe(written);
     });
 });
 
@@ -387,7 +352,7 @@ describe('assistant.conversation', () => {
         const stored = JSON.parse(fs.readFileSync(conversationFile(100), 'utf8'));
         expect(stored.messages[0].createdAt).toBe('2026-11-30T14:00:00.000Z');
         expect((fs.statSync(conversationFile(100)).mode & 0o777).toString(8)).toBe('600');
-        expect(onDisk()).not.toHaveProperty('conversations');
+        expect(text()).not.toContain('Hello there');
 
         const found = await db.assistant.conversation.findOne(100);
         expect(found?.messages[0]?.createdAt).toBeInstanceOf(Date);
@@ -516,7 +481,7 @@ describe('assistant.agent', () => {
         expect(await db.assistant.agent.deleteOne(1)).toBe(false);
         await db.assistant.sharedPrompt.set('Be brief.');
 
-        const reopened = await open();
+        const reopened = await reopen();
         const agents = await reopened.assistant.agent.findAll();
         expect(agents.map((item) => [item._id, item.name, item.model, item.isDefault])).toEqual([
             [2, 'Chef', undefined, true],
@@ -525,7 +490,6 @@ describe('assistant.agent', () => {
         expect('model' in agents[0]!).toBe(false);
         expect(agents[0]!.createdAt).toEqual(new Date('2026-01-04T00:00:00Z'));
         expect(await reopened.assistant.sharedPrompt.get()).toBe('Be brief.');
-        await reopened.disconnect();
     });
 
     it('hands out copies, and refuses an invalid agent', async () => {
@@ -543,15 +507,14 @@ describe('ai.engine', () => {
         await db.ai.engine.upsertOne({ id: 'basalt', pid: 100, startTime: '42', spec: 'a', startedAt });
         await db.ai.engine.upsertOne({ id: 'llama', pid: 200, startTime: null, spec: 'b', startedAt });
         await db.ai.engine.upsertOne({ id: 'basalt', pid: 300, startTime: '43', spec: 'c', startedAt });
-        const reopened = await open();
+        const reopened = await reopen();
         expect(await reopened.ai.engine.findAll()).toEqual([
-            { id: 'llama', pid: 200, startTime: null, spec: 'b', startedAt },
-            { id: 'basalt', pid: 300, startTime: '43', spec: 'c', startedAt }
+            { id: 'basalt', pid: 300, startTime: '43', spec: 'c', startedAt },
+            { id: 'llama', pid: 200, startTime: null, spec: 'b', startedAt }
         ]);
         expect(await db.ai.engine.deleteOne('llama')).toBe(true);
         expect(await db.ai.engine.deleteOne('llama')).toBe(false);
         expect((await db.ai.engine.findAll()).map((run) => run.id)).toEqual(['basalt']);
-        await reopened.disconnect();
     });
 });
 

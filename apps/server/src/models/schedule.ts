@@ -1,6 +1,6 @@
 import { WhenError, describeIn, describeRepeat, describeTime, nextAfter, parseSpokenDuration, parseWhen, type Repeat } from '@jarvis/shared';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import {
     MAX_SCHEDULES,
@@ -79,7 +79,7 @@ const SCRIPT_FAILURES_MAX = 5;
 /** What the schedule model receives. `now` is for tests. */
 export interface ScheduleContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     notifier: ScheduleNotifier;
     tasks: TaskRunner | null;
     /** The scripts, for a script schedule: a getter, as they may be made after. */
@@ -95,11 +95,11 @@ export interface ScheduleContext {
  * Timers, alarms, reminders and tasks (docs/schedules.md). One clock wakes for the soonest one due; it goes off by its
  * kind: a timer or alarm rings (a notification repeated until ⏹ Stop), a reminder sends its message, a task runs its
  * instructions as a fresh reply and sends the answer. Missed while Jarvis was off: a one-off goes off late, a repeat
- * only if it was due in the last 30 minutes. Kept in db.json.
+ * only if it was due in the last 30 minutes. Kept in the database.
  */
 export class ScheduleModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly notifier: ScheduleNotifier;
     private readonly tasks: TaskRunner | null;
     private readonly scripts: (() => ScriptRunner) | null;

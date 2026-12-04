@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { ScriptModel, type RunRequest, type ScriptSandbox } from '../../src/models/script.ts';
 import type { Notification, NotificationSend, NotificationSource, Schedule } from '../../src/types/index.ts';
 import { AppError, createLogger, generateId } from '../../src/utility/index.ts';
@@ -56,7 +56,7 @@ class FakeNotifier {
 
 let dir: string;
 let files: string;
-let db: JsonDB;
+let db: Database;
 let sandbox: FakeSandbox;
 let notifier: FakeNotifier;
 let model: ScriptModel;
@@ -91,7 +91,7 @@ const SITE_CHECK = `/** Checks the site.\n * @network\n */\nawait fetch('https:/
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-script-'));
     files = path.join(dir, 'files');
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     sandbox = new FakeSandbox();
     notifier = new FakeNotifier();

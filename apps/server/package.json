@@ -7,6 +7,7 @@
     "scripts": {
         "start": "node src/main.ts",
         "backup": "node src/cli/backup.ts",
+        "db": "node src/cli/db.ts",
         "config-example": "node src/cli/config-example.ts",
         "dev": "node --watch src/main.ts",
         "test": "vitest",
@@ -17,6 +18,7 @@
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
     "license": "ISC",
     "dependencies": {
+        "@jarvis/ledger-db": "*",
         "@jarvis/module": "*",
         "@jarvis/module-browser": "*",
         "@jarvis/module-calendar": "*",

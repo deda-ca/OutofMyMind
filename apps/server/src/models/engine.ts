@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
 
 import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
@@ -163,7 +163,7 @@ export interface EngineContext {
     config: Omit<Config['ai'], 'gateway' | 'thinkingBudgets'> & { thinkingBudgets?: ThinkingBudgets };
     /** The config file, which the engines are read from again on Reload and when the config editor saves it; null when the configuration was built in code. */
     file: string | null;
-    db: JsonDB;
+    db: Database;
     logger: Logger;
     /** Where `${NAME}` in the config file is read from. */
     env?: NodeJS.ProcessEnv;
@@ -231,7 +231,7 @@ function newRuntime(): Runtime {
 export class EngineModel {
     private readonly config: EngineContext['config'];
     private readonly configFile: string | null;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly logger: Logger;
     private readonly env: NodeJS.ProcessEnv;
     private readonly stopGraceMs: number;
@@ -937,7 +937,8 @@ export class EngineModel {
             if (runtime.child !== child) return;
             runtime.child = null;
             if (runtime.status === 'stopping') return;
-            void this.exited(id, runtime, code);
+            // After shutdown the database is closed: the run is forgotten at the next start instead.
+            void this.exited(id, runtime, code).catch((error: unknown) => this.logger.warn({ err: error, engine: id }, 'The engine exited; its run could not be forgotten.'));
         });
     }
 

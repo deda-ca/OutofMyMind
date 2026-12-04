@@ -11,14 +11,14 @@ export * from './duckduckgo.ts';
 
 // Searching (docs/web.md, Taking turns): one search API per search, taking turns so each one's free allowance lasts; the
 // next one when it fails; DuckDuckGo's page, paced, when none answers. How much each API was used this month is kept in
-// db.json, so each stops at its allowance; what each source is going through is kept here, for the Tools screen.
+// Jarvis's database, so each stops at its allowance; what each source is going through is kept here, for the Tools screen.
 
 /** How long a source that refused (too many requests, a CAPTCHA) is left alone. DuckDuckGo blocks for about an hour. */
 export const REST_MS: Record<'api' | 'duckduckgo', number> = { api: 15 * 60_000, duckduckgo: 60 * 60_000 };
 /** The least time between two searches on DuckDuckGo's page. */
 export const DUCKDUCKGO_GAP_MS = 5000;
 
-/** How the searches are counted, a record per API and month (db.json). */
+/** How the searches are counted, a record per API and month (Jarvis's database). */
 export interface SearchUsageStore {
     findMonth(month: string): Promise<WebSearchUsage[]>;
     record(provider: string, month: string, change: { searches?: number; exhausted?: boolean }): Promise<void>;

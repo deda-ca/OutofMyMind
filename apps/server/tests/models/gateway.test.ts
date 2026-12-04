@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { GatewaySchema } from '../../src/config.ts';
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { EngineModel } from '../../src/models/engine.ts';
 import { GatewayModel } from '../../src/models/gateway.ts';
 import { EngineEntrySchema, VoiceWaitSchema } from '../../src/types/index.ts';
@@ -19,13 +19,13 @@ const FAKE = path.join(import.meta.dirname, '../fixtures/fake-engine.ts');
 const KEY = 'gateway-key-0123456789';
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let children: ChildProcess[];
 let gateways: GatewayModel[];
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-gateway-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     children = [];
     gateways = [];

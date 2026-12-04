@@ -81,7 +81,7 @@ export interface SearchResult {
 /** A month as `YYYY-MM`. */
 export const MonthSchema = z.string().regex(/^\d{4}-\d{2}$/);
 
-/** How much a search API was used in a month, as db.json keeps it (docs/web.md, Taking turns). */
+/** How much a search API was used in a month, as Jarvis's database keeps it (docs/web.md, Taking turns). */
 export const WebSearchUsageSchema = z.object({
     provider: z.string().max(30),
     month: MonthSchema,

@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { LogModule } from '@jarvis/shared';
 import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { Modules } from '../modules/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
@@ -142,7 +142,7 @@ export interface Model {
 }
 
 /** Creates every model. Call `start()` on each when the server starts. */
-export function createModels(config: Config, rootLogger: Logger, db: JsonDB, version: string, filter?: SecretFilter): Model {
+export function createModels(config: Config, rootLogger: Logger, db: Database, version: string, filter?: SecretFilter): Model {
     // Each model logs with its module name (see LOG_MODULES), so the log can be filtered on it.
     const log = (module: LogModule) => rootLogger.child({ module });
     const system = new SystemModel({ logger: log('System'), config, version });
@@ -406,8 +406,12 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         dbFile: config.dbFile,
         origin: { env: config.env, domain: config.domain, address: hostAddress(), port: config.port },
         logger: log('Backup'),
-        // The modules write what belongs in the zip first: the browser's sign-ins (docs/browser.md, Backups).
-        beforeRun: () => modules.beforeBackup()
+        // First the database lets go of what it no longer wants (each night), and the modules write what belongs in the
+        // zip: the browser's sign-ins (docs/browser.md, Backups).
+        beforeRun: async () => {
+            await db.compactIfWorthIt().catch((error: unknown) => log('Backup').warn({ err: error }, 'The database could not be compacted; backing up as it is.'));
+            await modules.beforeBackup();
+        }
     });
     // Replies come from the conversation's agent and model (or the defaults), on its engine.
     const conversation = new ConversationModel({

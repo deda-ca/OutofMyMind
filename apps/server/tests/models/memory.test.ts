@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { AgentModel } from '../../src/models/agent.ts';
 import { MemoryModel, buildMemoryBlock, type BlockMemory } from '../../src/models/memory.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
@@ -14,13 +14,13 @@ import { AppError, createLogger } from '../../src/utility/index.ts';
 const NOW = new Date(2026, 11, 2, 10, 0);
 const USER = { by: 'user' as const };
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let model: MemoryModel;
 let changes: number;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-memory-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     changes = 0;
     model = new MemoryModel({ logger: createLogger({ console: false }), db, settings: { facts: 'inject', budget: 3000 }, onChange: () => changes++ });

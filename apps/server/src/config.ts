@@ -232,7 +232,7 @@ const BackupSchema = z
             .meta({ description: 'How many copies are kept. A copy stays if any tier keeps it.' }),
         exclude: z
             .array(Text)
-            .default(['system/logs', 'system/backups', 'system/server.lock', 'system/secrets/.admin-password', 'system/data/db.json.tmp'])
+            .default(['system/logs', 'system/backups', 'system/server.lock', 'system/secrets/.admin-password', 'system/data/db.ledger.lock', 'system/data/db.ledger.compact'])
             .meta({ kind: 'json', description: 'Paths in the data folder left out of the zip (a folder leaves out what is in it). The backup folder is always left out.' })
     })
     .strict();

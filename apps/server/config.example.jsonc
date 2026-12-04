@@ -138,7 +138,8 @@
             "system/backups",
             "system/server.lock",
             "system/secrets/.admin-password",
-            "system/data/db.json.tmp"
+            "system/data/db.ledger.lock",
+            "system/data/db.ledger.compact"
         ]
     },
 

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { MEETING_IDLE_MS, TranscriptModel, localDay, type TranscriptPeople } from '../../src/models/transcript.ts';
 import { createLogger } from '../../src/utility/index.ts';
 import type { Id, SpeakerTag, TranscriptItem } from '../../src/types/index.ts';
@@ -12,7 +12,7 @@ import type { Id, SpeakerTag, TranscriptItem } from '../../src/types/index.ts';
 // speaker changed and undone, search and read, and a file's damaged line skipped.
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let clock: Date;
 let told: { transcript: Id | null; item: TranscriptItem | null }[];
 /** The people: Zoe (7), Speaker 2 (8) merged into Zoe, Speaker 3 (9) merged into the owner, the TV (10) ignored. */
@@ -41,7 +41,7 @@ function model(): TranscriptModel {
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-transcript-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     clock = new Date(2026, 11, 1, 10, 0);
     told = [];
@@ -151,7 +151,7 @@ describe('storage', () => {
         await db.disconnect();
         expect(written()).toMatchObject([{ lines: 2 }]);
         expect(fs.statSync(index).mode & 0o777).toBe(0o600);
-        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
         await db.connect();
         expect((await model().byDay())!.lines).toBe(2);
     });
@@ -193,7 +193,7 @@ describe('search and read', () => {
 
         // A restart: the database opened again.
         await db.disconnect();
-        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
         await db.connect();
         const again = model();
         await again.start();

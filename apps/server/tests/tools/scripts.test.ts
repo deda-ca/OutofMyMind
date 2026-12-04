@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { ScriptModel, type ScriptSandbox } from '../../src/models/script.ts';
 import { runToolLoop, type AskOwner, type ChatRound, type LoopPiece } from '../../src/models/tool-loop.ts';
 import { BuiltInProvider, ScriptsProvider, Toolset, defineTool, type Tool, type ToolProvider } from '../../src/tools/index.ts';
@@ -42,14 +42,14 @@ class WebProvider extends BuiltInProvider {
 }
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let sandbox: FakeSandbox;
 let model: ScriptModel;
 let provider: ScriptsProvider;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-scripts-tools-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     sandbox = new FakeSandbox();
     model = new ScriptModel({

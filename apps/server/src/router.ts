@@ -8,6 +8,7 @@ import type { ModuleSocket } from '@jarvis/module';
 
 import type { HealthResponse, HealthStatus, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
+import { changesBy } from './db/index.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, type ReplyEnd, type ReplyEvents, LOG_STREAMS } from './models/index.ts';
 import {
@@ -165,6 +166,9 @@ export class Routes {
     /** Build the router and return it. It is mounted at `/api/v1`. */
     public getRouter(): Router {
         const router = Router();
+        // Every change a request makes is the owner's (docs/database.md, Who made a change): there is one user. A tool Jarvis
+        // calls while answering says it is Jarvis's instead (the toolset).
+        router.use((_request, _response, next) => changesBy({ by: 'owner' }, next));
 
         // Public.
         router.get('/health', this.healthCheck);

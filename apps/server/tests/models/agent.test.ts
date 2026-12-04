@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { AgentModel, fillPrompt } from '../../src/models/agent.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
 import { DEFAULT_SHARED_PROMPT } from '../../src/types/index.ts';
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-agent-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
 });
 

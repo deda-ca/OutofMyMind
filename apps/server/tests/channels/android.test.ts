@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { AndroidChannel, alertId, parseAlertId, runId } from '../../src/channels/android.ts';
 import type { ChannelHandlers, NotificationChannel } from '../../src/channels/channel.ts';
 import type { DeviceLink } from '../../src/models/listen-device.ts';
@@ -58,7 +58,7 @@ class Other implements NotificationChannel {
 const START = new Date(2026, 10, 30, 20, 0);
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let other: Other;
 let android: AndroidChannel;
 let notification: NotificationModel;
@@ -68,7 +68,7 @@ beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(START);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-android-'));
-    db = new JsonDB(path.join(dir, 'db.json'), logger);
+    db = new Database(path.join(dir, 'db.json'), logger);
     await db.connect();
     other = new Other();
     android = new AndroidChannel({ logger, schedules: () => ({ kind: async (id) => (await db.assistant.schedule.findOne(id))?.kind ?? null, upcoming: () => schedule.upcoming() }) });

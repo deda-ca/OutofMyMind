@@ -4,7 +4,7 @@ import { IdSchema, IsoDate } from './common.ts';
 import { REPEAT_TIMES_MAX, REPEAT_TIMES_MIN, SNOOZE_MAX } from './notification.ts';
 
 // Timers, alarms, reminders and tasks (docs/schedules.md): something Jarvis does at a time, once or repeatedly. Kept in
-// db.json. When says what was said ("10m", "7pm", "weekdays"); @jarvis/shared's when.ts works out the times.
+// the database. When says what was said ("10m", "7pm", "weekdays"); @jarvis/shared's when.ts works out the times.
 
 export const SCHEDULE_TITLE_MAX = 80;
 export const SCHEDULE_MESSAGE_MAX = 500;

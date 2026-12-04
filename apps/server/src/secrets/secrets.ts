@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-// Secrets kept in db.json, encrypted: AES-256-GCM, with a key derived from the key encryption secret (docs/auth.md) for
+// Secrets kept in the database, encrypted: AES-256-GCM, with a key derived from the key encryption secret (docs/auth.md) for
 // one purpose, so each use has its own key and the secret itself is never used as one. The Vault (docs/vault.md) wraps
 // its vault key with the one for `vault`, and encrypts its entries' secrets with the vault key itself.
 

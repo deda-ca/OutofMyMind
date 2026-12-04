@@ -18,6 +18,7 @@
         "test:scripts": "node --test 'scripts/tests/*.test.ts'",
         "test:android": "if [ -d \"${ANDROID_HOME:-/usr/lib/android-sdk}/platforms\" ]; then cd apps/android && ./gradlew test --console=plain -q; else echo 'Skipped: no Android SDK (docs/android.md, One-time setup).'; fi",
         "backup": "npm run backup --workspace apps/server -- --env \"$PWD/.data/.env\"",
+        "db": "npm run db --workspace apps/server -- --env \"$PWD/.data/.env\"",
         "config-example": "npm run config-example --workspace apps/server",
         "release": "scripts/release.sh",
         "deploy": "scripts/deploy.sh",

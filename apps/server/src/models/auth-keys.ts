@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 
 import { type Logger, generateId, AppError, StatusCode } from '../utility/index.ts';
 import type { CryptoKey } from '../types/index.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import type { AuthContext } from './auth.ts';
 
 const generateKeyPair = promisify(crypto.generateKeyPair);
@@ -21,7 +21,7 @@ export type CryptoKeyObject = CryptoKey & {
  * Not done yet: rotation. When it is, the older keys keep verifying until the tokens they signed have expired.
  */
 export class AuthKeys {
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly secret: string;
     private readonly logger: Logger;
 

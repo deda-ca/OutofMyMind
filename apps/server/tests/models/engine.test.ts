@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { LedgerDB } from '@jarvis/ledger-db';
+import { Database } from '../../src/db/index.ts';
+import { COLLECTIONS, Presets } from '../../src/db/collections.ts';
 import { EngineModel, type ChatOptions } from '../../src/models/engine.ts';
 import { DebugModel, type DebugEvent } from '../../src/models/debug.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
@@ -17,14 +19,14 @@ import { VoiceWaitSchema, type EngineView } from '../../src/types/index.ts';
 const FAKE = path.join(import.meta.dirname, '../fixtures/fake-engine.ts');
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let models: EngineModel[];
 /** Every process group a test started, killed afterwards whatever happened. */
 let pids: number[];
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-engine-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     models = [];
     pids = [];
@@ -599,12 +601,13 @@ describe('EngineModel', () => {
             updatedAt: new Date(),
             models: [{ name: 'X', alias: '', model: FAKE, mmproj: '', notes: '', enabled: true, params: [] }]
         });
-        // The file as an older Jarvis wrote it: no `name`.
-        const raw = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
-        raw.ai.presets[0].models[0] = { alias: 'Legacy', model: FAKE, mmproj: '', notes: '', enabled: true, params: [] };
+        // As an older Jarvis kept it: no `name`. Set through the ledger, as a hand fix would be.
         await db.disconnect();
-        fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(raw));
-        db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+        const ledger = await LedgerDB.open({ storage: path.join(dir, 'db.json'), collections: COLLECTIONS, checkIdTime: false });
+        const [stored] = await ledger.collection(Presets).ids();
+        await ledger.collection(Presets).updateOne(stored!, { models: [{ alias: 'Legacy', model: FAKE, mmproj: '', notes: '', enabled: true, params: [] }] });
+        await ledger.close();
+        db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
         await db.connect();
 
         const model = newModel();

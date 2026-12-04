@@ -3,6 +3,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import { dump, type PlainDump } from '@jarvis/ledger-db';
+
 import { buildConfig } from '../src/config.ts';
 import { Server } from '../src/server.ts';
 
@@ -72,4 +74,13 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
             fs.rmSync(dir, { recursive: true, force: true });
         }
     };
+}
+
+/** The database file of a data folder. */
+export const ledgerFile = (dir: string): string => path.join(dir, 'system', 'data', 'db.ledger');
+
+/** The current records in a data folder's database, by collection, as the file has them (dates as ISO strings). */
+export async function storedRecords(dir: string): Promise<Record<string, Record<string, unknown>[]>> {
+    const plain = (await dump(ledgerFile(dir))) as PlainDump;
+    return Object.fromEntries(plain.collections.map((collection) => [collection.name, collection.documents.map((item) => ({ _id: item.id, ...(item.doc as Record<string, unknown>) }))]));
 }

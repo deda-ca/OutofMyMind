@@ -1,6 +1,6 @@
 import { VaultFailure, type HostEventName, type ModuleSecretDefinition, type ModuleSecrets, type ModuleVault, type ModuleVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/module';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AuthLockout } from '../models/auth-lockout.ts';
 import { SecretFilter } from '../secrets/filter.ts';
 import { SecretBox } from '../secrets/secrets.ts';
@@ -28,7 +28,7 @@ export const LOCKED_MESSAGE = 'The Vault is locked: ask the user to unlock it on
 /** What the Vault is made of. */
 export interface VaultContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The key encryption secret: the vault key is wrapped with a key derived from it for `vault`. */
     secret: string;
     /** The filter on tool results and the log: told the secrets while unlocked. */

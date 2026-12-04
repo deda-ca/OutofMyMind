@@ -199,7 +199,7 @@ describe('Taking turns', () => {
         return item;
     }
 
-    /** db.json's usage records, in memory. */
+    /** The database's usage records, in memory. */
     function memoryUsage(): SearchUsageStore & { records: WebSearchUsage[] } {
         const records: WebSearchUsage[] = [];
         return {

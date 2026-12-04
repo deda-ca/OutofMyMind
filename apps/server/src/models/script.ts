@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import { describeRepeat, type Repeat } from '@jarvis/shared';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { FolderPathError, resolveInFolder, writeAtomic } from '../utility/workspace-folder.ts';
 import { classifyCommand } from '../utility/command-line.ts';
@@ -69,7 +69,7 @@ export interface ScriptSettings {
 /** What the script model receives. `now`, `sandbox` and `installed` are for tests. */
 export interface ScriptContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The workspace: the sandbox folder and the scripts are in it. */
     workspaceDir: string;
     settings: ScriptSettings;
@@ -174,7 +174,7 @@ const LIB = 'lib';
  */
 export class ScriptModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly workspaceDir: string;
     private readonly scriptsDir: string;
     private readonly settings: ScriptSettings;

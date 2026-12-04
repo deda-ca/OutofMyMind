@@ -1,11 +1,11 @@
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { DEFAULT_SHARED_PROMPT, type Agent, type AgentCreate, type AgentListView, type AgentUpdate, type Id } from '../types/index.ts';
 
 /** What the agent model receives. */
 export interface AgentContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The user's first name, for `{{user}}`. */
     userName: string;
     /** The tools the built-in agent starts with: every built-in tool (docs/agents.md, Tools and skills). */
@@ -39,7 +39,7 @@ export function fillPrompt(text: string, values: PromptValues): string {
  */
 export class AgentModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly userName: string;
     private readonly builtInTools: () => string[];
 

@@ -2,7 +2,7 @@ import z from 'zod';
 
 import type { ModuleStore } from '@jarvis/module';
 
-// What Contacts keeps in Jarvis's database (`modules.contacts` in db.json, docs/contacts.md, Data and undo): each change
+// What Contacts keeps in Jarvis's database (`modules.value`, module `contacts`, docs/contacts.md, Data and undo): each change
 // Jarvis made to an address book, with the card as it was before, so a wrong change or delete can be put back (by hand
 // today; by an undo tool, or Ledger DB's general undo, later). The contacts themselves stay on their servers.
 

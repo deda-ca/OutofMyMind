@@ -1,4 +1,4 @@
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
 import { replyHistory, runToolLoop, type AskOwner, type LoopPiece } from './tool-loop.ts';
@@ -476,7 +476,7 @@ interface Again {
 /** What the conversation model receives. */
 export interface ConversationContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     responder: ConversationResponder;
     /** Checks an agent a conversation is given exists (throws `api.agent.notFound`). Absent: not checked (tests). */
     checkAgent?: (id: Id) => Promise<unknown>;
@@ -507,7 +507,7 @@ export interface ConversationAttachments {
  */
 export class ConversationModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly responder: ConversationResponder;
     private readonly checkAgent: (id: Id) => Promise<unknown>;
     private readonly speaker: Speaker | null;

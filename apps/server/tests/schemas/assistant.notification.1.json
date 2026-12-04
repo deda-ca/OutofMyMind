@@ -1,0 +1,203 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+        },
+        "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "title": {
+            "type": "string",
+            "maxLength": 120
+        },
+        "text": {
+            "type": "string",
+            "maxLength": 2000
+        },
+        "repeat": {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "every": {
+                            "type": "integer",
+                            "minimum": 60000,
+                            "maximum": 86400000
+                        },
+                        "times": {
+                            "type": "integer",
+                            "minimum": 2,
+                            "maximum": 100
+                        }
+                    },
+                    "required": [
+                        "every",
+                        "times"
+                    ]
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "ring": {
+            "default": false,
+            "type": "boolean"
+        },
+        "snooze": {
+            "default": null,
+            "anyOf": [
+                {
+                    "type": "integer",
+                    "minimum": 60000,
+                    "maximum": 86400000
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "round": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+        },
+        "away": {
+            "default": false,
+            "type": "boolean"
+        },
+        "source": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conversation",
+                        "schedule",
+                        "script",
+                        "test",
+                        "system"
+                    ]
+                },
+                "id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                },
+                "due": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+            },
+            "required": [
+                "kind"
+            ]
+        },
+        "status": {
+            "type": "string",
+            "enum": [
+                "sending",
+                "delivered",
+                "failed",
+                "waiting",
+                "snoozed",
+                "acknowledged",
+                "expired",
+                "cancelled"
+            ]
+        },
+        "sends": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "channel": {
+                        "type": "string",
+                        "maxLength": 30
+                    },
+                    "ok": {
+                        "type": "boolean"
+                    },
+                    "error": {
+                        "type": "string",
+                        "maxLength": 500
+                    },
+                    "refs": {
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 40
+                        }
+                    }
+                },
+                "required": [
+                    "at",
+                    "channel",
+                    "ok"
+                ]
+            }
+        },
+        "nextAt": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "endedAt": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "acknowledgedVia": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "maxLength": 30
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        }
+    },
+    "required": [
+        "_id",
+        "createdAt",
+        "title",
+        "text",
+        "repeat",
+        "source",
+        "status",
+        "sends",
+        "nextAt",
+        "endedAt",
+        "acknowledgedVia"
+    ]
+}

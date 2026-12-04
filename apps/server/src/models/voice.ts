@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { changeTempo, parseWav, wavHeader, type PcmAudio } from '../utility/speech.ts';
 import { VOICE_AUDIO_MAX } from '../types/index.ts';
@@ -32,7 +32,7 @@ export interface VoiceEngines {
 /** What the voice model receives. */
 export interface VoiceContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The library: a folder per voice. */
     dir: string;
     engines: VoiceEngines;
@@ -46,7 +46,7 @@ export interface VoiceContext {
  */
 export class VoiceModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly dir: string;
     private readonly engines: VoiceEngines;
     /** The recordings read, by name, with the time their files changed, so each sentence doesn't read them again. */

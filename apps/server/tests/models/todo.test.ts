@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import { TodoModel } from '../../src/models/todo.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
 
@@ -12,13 +12,13 @@ import { AppError, createLogger } from '../../src/utility/index.ts';
 
 const NOW = new Date(2026, 11, 2, 10, 0);
 let dir: string;
-let db: JsonDB;
+let db: Database;
 let model: TodoModel;
 let changes: number;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-todo-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     changes = 0;
     model = new TodoModel({ logger: createLogger({ console: false }), db, now: () => NOW, onChange: () => changes++ });

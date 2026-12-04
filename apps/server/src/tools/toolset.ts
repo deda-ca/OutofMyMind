@@ -1,4 +1,5 @@
 import { APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
+import { changesBy } from '../db/index.ts';
 import { pluginText } from './mcp.ts';
 import type { Tool, ToolProvider } from './tool.ts';
 
@@ -248,7 +249,9 @@ export class Toolset {
                 isError: true
             };
         try {
-            const outcome = await found.tool.run(parsed as Record<string, unknown>, {
+            // What the tool changes in the database is Jarvis's, in this conversation (docs/database.md, Who made a change).
+            const author = { by: 'jarvis' as const, ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}) };
+            const outcome = await changesBy(author, () => found.tool.run(parsed as Record<string, unknown>, {
                 signal,
                 ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
                 ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
@@ -257,7 +260,7 @@ export class Toolset {
                 ...(approved ? { approval: approved } : {}),
                 ...(this.unattended ? { unattended: true } : {}),
                 ...(callId !== undefined ? { callId } : {})
-            });
+            }));
             if (found.provider.source === 'plugin' || found.tool.external || outcome.outside) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {

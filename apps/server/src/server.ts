@@ -10,7 +10,7 @@ import { loadConfig, loadEnvFile, type Config, getOrCreateTlsCredentials } from 
 import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock, version } from './utility/index.ts';
 import { Routes } from './router.ts';
 import { type Model, createModels } from './models/index.ts';
-import { JsonDB } from './db/index.ts';
+import { Database } from './db/index.ts';
 import { SecretFilter } from './secrets/filter.ts';
 import { ATTACHMENT_MAX_BYTES } from './types/index.ts';
 
@@ -36,7 +36,7 @@ export class Server {
     /** The server's own logger (module `Server`). */
     log: Logger;
     /** The database: one JSON file. */
-    db: JsonDB;
+    db: Database;
     /** The routes. */
     routes: Routes;
     /** The models. */
@@ -69,7 +69,7 @@ export class Server {
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
         // Create the database; it is read when the server starts.
-        this.db = new JsonDB(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), {
+        this.db = new Database(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), {
             conversationDir: this.config.conversationDir,
             readingDir: this.config.readingDir,
             transcriptDir: this.config.transcriptDir

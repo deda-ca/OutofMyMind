@@ -8,7 +8,7 @@ import { MODULE_IDS } from '../modules/registry.ts';
 
 // Tools and tool calling (docs/tools.md): what Jarvis can do while it replies. Built-in tools are classes in
 // `src/tools/`; modules bring theirs (docs/modules.md); plugins are MCP servers, from the plugins folder or the config file (`tools.mcp`). What you changed about
-// each tool (on or off, a plugin tool's effect) and the effects' switches are kept in db.json.
+// each tool (on or off, a plugin tool's effect) and the effects' switches are kept in the database.
 
 /** A provider's id: a slug. It starts its tools' names (`workspace__write`), so no `_` and no `/`. */
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "stocks"');
@@ -158,7 +158,7 @@ export type ToolsSettings = z.infer<typeof ToolsSchema>;
 export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
 
 /**
- * What was changed about a tool, as db.json keeps it. A tool with no record has its defaults: on when built in, off when
+ * What was changed about a tool, as the database keeps it. A tool with no record has its defaults: on when built in, off when
  * a plugin; its effect as it declares it.
  */
 export const ToolStateSchema = z.object({

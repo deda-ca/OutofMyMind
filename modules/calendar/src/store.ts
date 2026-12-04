@@ -2,7 +2,7 @@ import z from 'zod';
 
 import type { ModuleStore } from '@jarvis/module';
 
-// What the Calendar keeps in Jarvis's database (`modules.calendar` in db.json, docs/calendar.md, Data and undo): the
+// What the Calendar keeps in Jarvis's database (`modules.value`, module `calendar`, docs/calendar.md, Data and undo): the
 // reminders given, so each is given once, and the event as it was before each change Jarvis made, so a wrong move or
 // delete can be put back. The calendars themselves stay on their servers.
 

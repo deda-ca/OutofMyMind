@@ -1,11 +1,11 @@
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import type { Id, Reading, ReadingCreate, ReadingSummary, ReadingUpdate } from '../types/index.ts';
 
 /** What the reading model receives. */
 export interface ReadingContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
 }
 
 /** The most texts kept: past it, the oldest are deleted when a new one is made (never a pinned one). */
@@ -17,7 +17,7 @@ export const MAX_READINGS = 500;
  */
 export class ReadingModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
 
     constructor(ctx: ReadingContext) {
         this.logger = ctx.logger;

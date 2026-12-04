@@ -1,0 +1,173 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+        {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "const": "voiceChoice"
+                },
+                "value": {
+                    "type": "object",
+                    "properties": {
+                        "model": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "maxLength": 240,
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,39}\\/.+$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "voice": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "speed": {
+                            "default": 1,
+                            "type": "number",
+                            "minimum": 0.5,
+                            "maximum": 2
+                        },
+                        "stt": {
+                            "default": null,
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "maxLength": 240,
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,39}\\/.+$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    },
+                    "required": [
+                        "model",
+                        "voice"
+                    ]
+                }
+            },
+            "required": [
+                "key",
+                "value"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "const": "toolEffects"
+                },
+                "value": {
+                    "type": "object",
+                    "properties": {
+                        "read": {
+                            "type": "boolean"
+                        },
+                        "write": {
+                            "type": "boolean"
+                        },
+                        "destructive": {
+                            "type": "boolean"
+                        },
+                        "external": {
+                            "type": "boolean"
+                        }
+                    },
+                    "required": [
+                        "read",
+                        "write",
+                        "destructive",
+                        "external"
+                    ]
+                }
+            },
+            "required": [
+                "key",
+                "value"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "const": "toolProvidersOff"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "required": [
+                "key",
+                "value"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "const": "sharedPrompt"
+                },
+                "value": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "key",
+                "value"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "const": "scribe"
+                },
+                "value": {
+                    "type": "object",
+                    "properties": {
+                        "offUntil": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    },
+                    "required": [
+                        "offUntil"
+                    ]
+                }
+            },
+            "required": [
+                "key",
+                "value"
+            ]
+        }
+    ]
+}

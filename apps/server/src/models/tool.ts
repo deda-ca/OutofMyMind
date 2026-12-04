@@ -1,5 +1,5 @@
 import { formatPath, readConfigFile } from '../config.ts';
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { modulesSchema, type ModuleState, type Modules, type ModulesSettings } from '../modules/index.ts';
 import { setModuleEnabled } from '../utility/module-settings.ts';
@@ -54,7 +54,7 @@ export interface ToolSettingsFile {
 /** What the tool model receives. */
 export interface ToolContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The Workspace tools' folder. */
     workspaceDir: string;
     /** Applied to every tool result: the Vault's secrets replaced by their names (docs/vault.md). */
@@ -114,7 +114,7 @@ export interface ToolsetAgent {
  */
 export class ToolModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     private readonly file: string | null;
     private readonly env: NodeJS.ProcessEnv;
     private readonly workspaceDir: string;

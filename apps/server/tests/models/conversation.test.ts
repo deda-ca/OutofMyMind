@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JsonDB } from '../../src/db/index.ts';
+import { Database } from '../../src/db/index.ts';
 import {
     ConversationModel,
     EchoResponder,
@@ -21,11 +21,11 @@ import { Toolset, toolName } from '../../src/tools/index.ts';
 import type { Agent, Conversation } from '../../src/types/index.ts';
 
 let dir: string;
-let db: JsonDB;
+let db: Database;
 
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-conversation-'));
-    db = new JsonDB(path.join(dir, 'db.json'), createLogger({ console: false }));
+    db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
 });
 

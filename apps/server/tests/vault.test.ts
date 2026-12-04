@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { VaultFailure } from '@jarvis/module';
 import type { GoogleEndpoints } from '../src/accounts/index.ts';
-import { JsonDB } from '../src/db/index.ts';
+import { Database } from '../src/db/index.ts';
 import { SecretBox } from '../src/secrets/secrets.ts';
 import { SecretFilter } from '../src/secrets/filter.ts';
 import { FieldBox, Vault, VaultError, moduleSecretId, newVaultKey, serverHosts, uniqueId, type AccountFields } from '../src/vault/index.ts';
@@ -58,7 +58,7 @@ const NONE = { name: 'Weather' };
 
 let dir: string;
 let file: string;
-let db: JsonDB;
+let db: Database;
 let vault: Vault;
 let filter: SecretFilter;
 let notified: string[];
@@ -87,7 +87,7 @@ function makeVault(): Vault {
 async function restart(): Promise<void> {
     vault.stop();
     await db.disconnect();
-    db = new JsonDB(file, quiet);
+    db = new Database(file, quiet);
     await db.connect();
     vault = makeVault();
     await vault.start();
@@ -107,7 +107,7 @@ const mail = (password = 'app-password-1', email = 'ada@example.com'): AccountFi
 beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-vault-'));
     file = path.join(dir, 'db.json');
-    db = new JsonDB(file, quiet);
+    db = new Database(file, quiet);
     await db.connect();
     filter = new SecretFilter();
     notified = [];

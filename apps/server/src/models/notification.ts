@@ -1,4 +1,4 @@
-import type { JsonDB } from '../db/index.ts';
+import type { Database } from '../db/index.ts';
 import { ChannelUnavailable, type ChannelHandlers, type NotificationChannel } from '../channels/channel.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { SNOOZE_DEFAULT, SNOOZE_MAX, type Id, type Notification, type NotificationListView, type NotificationRepeat, type NotificationSend, type NotificationSource } from '../types/index.ts';
@@ -17,7 +17,7 @@ const STOPPED_AHEAD_MS = 86_400_000;
 /** What the notification model receives. `now` is for tests. */
 export interface NotificationContext {
     logger: Logger;
-    db: JsonDB;
+    db: Database;
     /** The server's own channels, set up in the config file (the screens, the phones). The modules' are added with `addChannel`. */
     channels: NotificationChannel[];
     /** The repeat of a notification that waits for an acknowledgement and doesn't say: `every` in ms. */
@@ -28,11 +28,11 @@ export interface NotificationContext {
 /**
  * Notifications (docs/notifications.md): sends them on the channels, sends one again every `repeat.every` until the owner
  * acknowledges it (or `repeat.times` sends), and takes the acknowledgement from any channel, the API or the model. Kept
- * in db.json, so a waiting notification goes on repeating after a restart.
+ * in the database, so a waiting notification goes on repeating after a restart.
  */
 export class NotificationModel {
     private readonly logger: Logger;
-    private readonly db: JsonDB;
+    private readonly db: Database;
     /** The channels now: replaced, never changed in place, so a send going through them isn't upset by one added or taken away. */
     private channels: NotificationChannel[];
     /** What the channels call when a button is pressed. */
