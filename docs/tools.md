@@ -82,7 +82,7 @@ External is separate from the other three because it says something different: f
     | else (or no annotations)      | `destructive` (MCP's own default for `destructiveHint`)  |
     | `openWorldHint` not `false`   | external (MCP's own default for `openWorldHint` is true) |
 
-    A plugin with no annotations is therefore destructive and external: it can't reach a read-only or offline Jarvis until you say what it does. The hints are the plugin's own claim, so the Tools screen lets you **change a plugin tool's effect and external** (kept in `db.json`, with **Reset** back to the plugin's).
+    A plugin with no annotations is therefore destructive and external: it can't reach a read-only or offline Jarvis until you say what it does. The hints are the plugin's own claim, so the Tools screen lets you **change a plugin tool's effect and external** (kept in the database, with **Reset** back to the plugin's).
 
 ## The Tools screen
 
@@ -353,7 +353,7 @@ Each is saved on the call (`approval`), and the transcript shows it. A call not 
 
 ## Data
 
-In `db.json`, under `assistant`:
+In the database: `assistant.toolState`, and `toolProvidersOff` in `settings`:
 
 ```ts
 /** What you changed about a tool; a tool with no record has its defaults (on when built in, off when a plugin). */

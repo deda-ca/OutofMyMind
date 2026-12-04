@@ -21,7 +21,7 @@ All on the screen, nothing in a file (2026-12-04):
 - **Five wrong codes make a new one**, so it can't be guessed.
 - The code is made from the system's random source each time pairing starts (a new token, a chat forgotten, a restart while pairing), and kept only in memory.
 - **Forget the chat** (a button on the card) stops sending to it and pairs again with a new code: a new phone, or a new account.
-- The chat is kept in the module's store (`modules.telegram` in `db.json`), not the Vault: it isn't secret, only who to send to.
+- The chat is kept in the module's store (in the database's `modules.value`), not the Vault: it isn't secret, only who to send to.
 
 ### While the Vault is locked
 

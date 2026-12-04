@@ -38,7 +38,7 @@ Steps:
 2. **Test:** `npm run typecheck` and `npm test`.
 3. **Build** the client.
 4. **Stage:** the server's `app.js`, `package.json` and `src/`, the built client as `client/`, and `shared/`. The server's dependencies are pinned to the versions installed here and `@jarvis/shared` points at `file:./shared`. A `build.json` (`repoVersion`, `commit`, `builtAt`) is added.
-5. **Upload** with `rsync --delete` to `<appRoot>/app/`. `<appRoot>/data/` (db.json, `.env`, config, logs, backups) is never touched, and neither is the host's `node_modules`, `tmp/` and `.htaccess`.
+5. **Upload** with `rsync --delete` to `<appRoot>/app/`. `<appRoot>/data/` (the database, `.env`, config, logs, backups) is never touched, and neither is the host's `node_modules`, `tmp/` and `.htaccess`.
 6. **Install** the production dependencies on the host (after the target's `nodeSetup`).
 7. **Restart** with the target's `restart` command, run in the app root.
 8. **Check:** waits up to `healthTimeout` seconds for `/api/v1/health` to report the deployed `commit`. It asks **on the host, over SSH** (`curl -k` to the target's `localUrl`, `https://127.0.0.1:6080` by default: the server's own port, `http://` if its `tls` is off), because `/health` tells the commit only to the machine itself or a signed-in caller, never to the internet ([Authentication → Health](auth.md#health)). The host needs `curl`. If it doesn't report it, the last log lines are printed and the deploy fails. (On cPanel the server has no port of its own, only the web server's, so this check can't see the commit there.)

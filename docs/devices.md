@@ -12,7 +12,7 @@ A **device** is something other than a browser that talks to Jarvis: a phone run
 
 ## The device record
 
-In `db.json`, `ai.devices` (`DeviceSchema`, `types/device.ts`; `db.ai.device.*`):
+In the database, `ai.device` (`DeviceSchema`, `types/device.ts`; `db.ai.device.*`):
 
 | Field          | What                                                                                                                                                                                                                                                                   |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,7 +81,7 @@ Under `/api/v1`. Error keys: `api.device.notFound`, `tooMany`, `invalidCode`, `i
 | Layer      | Where                                                                                                                                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Types      | `types/device.ts`: `DeviceSchema`, `DeviceView`, `DeviceUpdateSchema`, `DevicePairSchema`, `PairingCode`, `AndroidAppInfoSchema`, `DEVICE_TOKEN_PREFIX`                                                                                                |
-| Data       | `db.ai.device.findAll / findOne / insertOne / updateName / updateSeen / deleteOne` (`json-db.ts`)                                                                                                                                                      |
+| Data       | `db.ai.device.findAll / findOne / insertOne / updateName / updateSeen / deleteOne` (`database.ts`)                                                                                                                                                      |
 | Model      | `models/device.ts`: `DeviceModel` (`list`, `rename`, `remove`, `pairingCode`, `pair`, `authenticate`, `connect`, `seen`, `isOnline`, `appFile`, `appInfo`); `publicAddress` in `config.ts`                                                             |
 | Routes     | `router.ts`: the handlers in `this.device`; the device branch of `upgrade`                                                                                                                                                                             |
 | API client | `api.device.list / code / rename / remove / pair / appInfo`; the event stream's `device` handler                                                                                                                                                       |

@@ -280,7 +280,7 @@ Built (`pages/ai/PeoplePage.vue`, `TrainVoiceDialog.vue`), reloaded when Jarvis 
 
 ### Data
 
-- **`db.json`** (through `JsonDB` queries, `db.ai.voiceClip.*` and `db.ai.person.*`, [Adding data](database.md#adding-data)): `ai.voiceClips`, each `{ _id, person: "owner" | <person id>, text, device, seconds, similarity, recording, createdAt, deletedAt }`; `ai.people`, each `{ _id, name, grant: { kind, at } | null, createdAt, deletedAt, history }`.
+- **The database** (through `Database` queries, `db.ai.voiceClip.*` and `db.ai.person.*`, [Adding data](database.md#adding-data)): `ai.voiceClips`, each `{ _id, person: "owner" | <person id>, text, device, seconds, similarity, recording, createdAt, deletedAt }`; `ai.people`, each `{ _id, name, grant: { kind, at } | null, createdAt, deletedAt, history }`.
 - **Files**: clips' audio and voiceprints are binary, so they live as files, as [voices](voices.md#the-library-a-folder-per-voice) do: `<data>/system/media/people/<id>.wav` (the speech, 16 kHz) and `<id>.f32` (512 floats). Voiceprints are stored, not recomputed at start (130 ms each); the owner's are read into memory at start. Because every recording is kept, they can all be recomputed with a better model later, without training again.
 - **A phrase's tag** is in its recording's `<id>.json` (`speaker`), beside its words.
 
@@ -454,7 +454,7 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 | Interrupting needed headphones                                                    | Jarvis's own voice is known, and its sentence is matched: no headphones.                                               |
 | `wake.ts`, `controls.ts`, `bargeIn.ts`, `PhraseSegmenter`, CAM++ and its features | Ported as they are: plain functions with their tests.                                                                  |
 | `Assistant` (one class with the rules, the model calls and speaking)              | The rules only (`ListenRules`); the bubble sends, replies go through `ConversationModel`, speaking through the reader. |
-| SQLite and its own session files                                                  | `JsonDB` and the conversation files, like the rest of v2.                                                              |
+| SQLite and its own session files                                                  | `Database` and the conversation files, like the rest of v2.                                                              |
 | Unknown voices grouped as "Speaker A/B"; phrases split where the voice changes    | Later.                                                                                                                 |
 
 ## Later

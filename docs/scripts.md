@@ -24,8 +24,8 @@ Everything is set up by talking to Jarvis. **Assistant → Scripts** is for seei
 | The sandbox folder | `workspace/sandbox/`: the one folder of yours that scripts and commands read and write                       | The workspace ([Workspace](workspace.md)), shown on Assistant → Workspace like any folder     |
 | The scripts        | `workspace/scripts/<name>.ts` or `.js`, a comment at the top saying what it does and what it needs           | The workspace, editable on Assistant → Workspace                                              |
 | The sandbox        | bubblewrap (filesystem, network, processes) for everything; Node's permission model on top for scripts       | v1's `plugins/scripts/runner.ts`, ported and widened                                          |
-| The approvals      | Rules: "Always allow ffmpeg", "site-check may use the network"; listed and revocable                         | `db.json` through `JsonDB`, out of reach of any script or file edit                           |
-| The runs           | A record per run: what ran, who started it, the exit, the output, the files it changed, and how to undo them | `db.json` (the record), a log file per run, and hard links kept for undo                      |
+| The approvals      | Rules: "Always allow ffmpeg", "site-check may use the network"; listed and revocable                         | The database, through `Database`, out of reach of any script or file edit                           |
+| The runs           | A record per run: what ran, who started it, the exit, the output, the files it changed, and how to undo them | The database (the record), a log file per run, and hard links kept for undo                      |
 | The tools          | 📜 Scripts (`scripts`): `list`, `read`, `save`, `run`, `command`, `runs`, `stop`, `undo`, `delete`           | A built-in provider ([Tools](tools.md#built-in-tools))                                        |
 | On a schedule      | A fifth schedule kind, `script`, beside timer, alarm, reminder and task: saved, approved scripts only        | The one clock in `ScheduleModel` ([Schedules](schedules.md)); no second scheduler             |
 | Telling you        | Failures (and output, when asked), and a long run's end, as notifications                                    | `NotificationModel` ([Notifications](notifications.md)): Telegram and the open Jarvis screens |
@@ -52,9 +52,9 @@ v1's scripts were the **scripts plugin** (`plugins/scripts/`, an MCP server): th
 **`workspace/sandbox/`** is created on first start, and is created again if it is ever missing. It is an ordinary folder in Assistant → Workspace: you drop a video there from your file manager (it is `<dataDir>/workspace/sandbox/`) and see the `.mp3` Jarvis made appear beside it.
 
 - **Scripts and commands read and write it**, make folders in it, move, rename and delete in it.
-- **They see nothing else of yours.** Not the rest of the workspace (notes, lists, recipes), not your home folder, never the data folder (`.env`, `db.json`, the keys, the logs, the backups). Scripts' own code (`workspace/scripts/`) is there **read-only**, so a script can be run and import its helpers but can't change itself.
+- **They see nothing else of yours.** Not the rest of the workspace (notes, lists, recipes), not your home folder, never the data folder (`.env`, the database, the keys, the logs, the backups). Scripts' own code (`workspace/scripts/`) is there **read-only**, so a script can be run and import its helpers but can't change itself.
 - **Paths are the Workspace tools' paths**: the working directory is the workspace, so `sandbox/videos/talk.mp4` is the same path in a script, in a command, in `workspace__read` and on the Workspace screen. Inside the sandbox the workspace holds only `sandbox/` and `scripts/`.
-- **It is a list of allowed folders that starts with this one.** The list is kept in `db.json` (`scriptFolders`), shown on the Scripts screen. **Only you add to it**, on the screen; no tool adds a folder, so Jarvis can never grant itself one. In this version the list holds `sandbox` alone and the screen has no Add button: a folder outside the workspace needs a way to name its paths (the Workspace tools can't see it) and makes the undo snapshot bigger, so adding folders is [Later](#later). Whatever is added later, the data folder and the home folder itself are refused.
+- **It is a list of allowed folders that starts with this one.** The list is kept in the database (`assistant.scriptFolder`), shown on the Scripts screen. **Only you add to it**, on the screen; no tool adds a folder, so Jarvis can never grant itself one. In this version the list holds `sandbox` alone and the screen has no Add button: a folder outside the workspace needs a way to name its paths (the Workspace tools can't see it) and makes the undo snapshot bigger, so adding folders is [Later](#later). Whatever is added later, the data folder and the home folder itself are refused.
 - **The Workspace tools work in it as anywhere** (`workspace__list` and `workspace__read` see its text files; `workspace__delete` asks). A big file (a video) is listed; only text is read.
 - **The Workspace screen** shows a file it can't display (a video, an archive) as its name, type and size, with no viewer, instead of "not text"; and the bubble is told its path as for any open file (`fileScreen`), so "this" works for a video too.
 
@@ -174,7 +174,7 @@ At no level, whatever you approve:
 
 ### Secrets: the Vault never leaks
 
-Runs are your user, so without the sandbox a script could read `.env`, `.key-encryption.key` and `db.json`, which together open the Vault. The sandbox is what stops that:
+Runs are your user, so without the sandbox a script could read `.env`, `.key-encryption.key` and `db.ledger`, which together open the Vault. The sandbox is what stops that:
 
 - **None of the data folder exists inside** but the allowed folders, `scripts/` and a script's state folder.
 - **A clean environment** (`--clearenv`): none of Jarvis's `.env` values.
@@ -241,7 +241,7 @@ Two things need your OK: **the programs** a run starts and **the network**. Writ
 
 ### The rules
 
-Kept in `db.json` (`assistant.scriptRule`), **out of the workspace: no script, command or file edit can reach them**, and no tool makes one except through your **Always** on an approval.
+Kept in the database (`assistant.scriptRule`), **out of the workspace: no script, command or file edit can reach them**, and no tool makes one except through your **Always** on an approval.
 
 ```ts
 interface ScriptRule {
@@ -404,7 +404,7 @@ interface ScriptRun {
 }
 ```
 
-- **The whole output** (to 1 MB, filtered) is a file beside it: `<dataDir>/system/scripts/runs/<id>.log`, deleted with the record. The record stays small, because `db.json` is held in memory and rewritten whole.
+- **The whole output** (to 1 MB, filtered) is a file beside it: `<dataDir>/system/scripts/runs/<id>.log`, deleted with the record. The record stays small, because the database holds its records in memory.
 - **Kept**: the last 20 runs of each script, the last 50 one-offs and the last 100 commands (`script.keepRuns: { script, oneoff, command }`); older ones are deleted with their files and undo.
 - **At start**, a run a previous Jarvis left `queued` or `running` is marked `stopped` ("Jarvis stopped while it ran."), its snapshot dropped.
 - **The log** (`'Script'` in `LOG_MODULES`): each run's start and end (kind, script or the start of the line, run id, who, exit, duration, and how long its snapshot took, `snapshotMs`) at `info`, a refusal at `warn`. Never the output.
@@ -565,8 +565,8 @@ The Schedules screen shows a script schedule under **Reminders and tasks** with 
 | The tool contract's additions                                                                        | `apps/module/src/tool.ts`: `ToolContext.readOutside`, `ask(args, context)` with `always`, `ToolOutcome.outside`; `tools/toolset.ts`; the approval route's `always`                                                                                                               |
 | Workspace: `scripts/` refused, `sandbox/` and `scripts/` made at start, a file shown that isn't text | `apps/server/src/tools/workspace.ts` (`checkNotScript`); `ScriptModel.start`; `WorkspacePage.vue`, `common/workspace.ts` (`state.other`, `fileType`, `workspaceScreen`)                                                                                                          |
 | The schedule kind                                                                                    | `types/schedule.ts`, `models/schedule.ts`, `tools/schedule.ts`; `'script'` in `NotificationSourceSchema`                                                                                                                                                                         |
-| Data                                                                                                 | `db.assistant.script.*`, `scriptRun.*`, `scriptRule.*`, `scriptFolder.*` in `JsonDB`; `<dataDir>/system/scripts/` (`runs/`, `state/`, `versions/`, `undo/`), backed up but for `runs/` and `undo/`                                                                               |
-| Settings                                                                                             | `script` in the config file: `timeout` (`60s`), `timeoutMax` (`1h`), `memory` (512), `concurrent` (4), `wait` (`30s`), `keepRuns`, `undoKeep` (20), `undoDays` (7). Defaults for everything. The folders and rules are not settings: they are in `db.json`, given on the screen. |
+| Data                                                                                                 | `db.assistant.script.*`, `scriptRun.*`, `scriptRule.*`, `scriptFolder.*` in `Database`; `<dataDir>/system/scripts/` (`runs/`, `state/`, `versions/`, `undo/`), backed up but for `runs/` and `undo/`                                                                               |
+| Settings                                                                                             | `script` in the config file: `timeout` (`60s`), `timeoutMax` (`1h`), `memory` (512), `concurrent` (4), `wait` (`30s`), `keepRuns`, `undoKeep` (20), `undoDays` (7). Defaults for everything. The folders and rules are not settings: they are in the database, given on the screen. |
 | Log module                                                                                           | `'Script'` in `LOG_MODULES`                                                                                                                                                                                                                                                      |
 | API client                                                                                           | `api.script.*` (`apps/api`)                                                                                                                                                                                                                                                      |
 | Screen                                                                                               | `apps/client/src/pages/assistant/ScriptPage.vue`; `pages/assistant/common/script.ts` (tested); `script` in `pages/sections.ts`                                                                                                                                                   |
@@ -612,7 +612,7 @@ interface ScriptView {
 
 Server, then the API, then the client; each step tested before the next.
 
-1. ✅ **The sandbox** (`script-sandbox.ts`), from v1's `runner.ts` with its tests (they skip where bubblewrap can't start): the bwrap layout (system read-only, the allowed folders read-write, `scripts/` read-only, nothing else of the data folder), scripts under Node's permissions, commands under `bash -c`, network only when asked, the clean environment, killing the group, the output and memory limits. Tests that a run can't read `.env`, `db.json`, the home folder or a note beside `sandbox/`, or Jarvis's environment; that ffmpeg and curl run; that `sudo` can't.
+1. ✅ **The sandbox** (`script-sandbox.ts`), from v1's `runner.ts` with its tests (they skip where bubblewrap can't start): the bwrap layout (system read-only, the allowed folders read-write, `scripts/` read-only, nothing else of the data folder), scripts under Node's permissions, commands under `bash -c`, network only when asked, the clean environment, killing the group, the output and memory limits. Tests that a run can't read `.env`, `db.ledger`, the home folder or a note beside `sandbox/`, or Jarvis's environment; that ffmpeg and curl run; that `sudo` can't.
 2. ✅ **The classifier** (`command-line.ts`), test-first on a table of real lines: programs through pipes, `&&`, subshells, substitutions, loops and wrappers; builtins; interpreters; the destructive list; lines it can't classify.
 3. ✅ **The header** (`script-header.ts`) with tests.
 4. ✅ **Types, data, `ScriptModel`** with a fake sandbox and clock: save (checks, versions), run and command (rules, asking, queue, one per script, limits, the background hand-off, the end's notification), rules (Always, remove), stop, runs and pruning, the Vault filter.
@@ -633,7 +633,7 @@ Server, then the API, then the client; each step tested before the next.
 - **Network and the machine's programs are in the first version.** Jarvis acts on the computer through scripting: "extract the audio from this video with ffmpeg", "convert this", "use a script on this file".
 - **Commands are part of this feature**: one runner, two ways in, saved scripts and commands, sharing the limits, Stop, run records, approvals, undo and screen.
 - **Always sandboxed, never unrestricted**, at any level: no "on the machine" level, no root, no installing system packages.
-- **Approve once is enough**: the first time a script needs the network or a program, or a command uses a program, Jarvis asks, and **Always** is an answer (keyed by program: "Always allow ffmpeg"). Destructive commands and anything after reading from outside still ask, with no Always for the latter; schedules run only saved, approved scripts, never commands. The rules live in `db.json`, listed and revocable on the screen.
+- **Approve once is enough**: the first time a script needs the network or a program, or a command uses a program, Jarvis asks, and **Always** is an answer (keyed by program: "Always allow ffmpeg"). Destructive commands and anything after reading from outside still ask, with no Always for the latter; schedules run only saved, approved scripts, never commands. The rules live in the database, listed and revocable on the screen.
 - **One folder of yours, not the home folder**: `workspace/sandbox/`, read-write, made for dropping things in for Jarvis. Nothing else of yours is visible (not the rest of the workspace, not the home folder, never the data folder); `workspace/scripts/` read-only. **A list of allowed folders** starting with this one; only you add to it, on the screen; no tool for it.
 
 **In this revision (for review):**
@@ -659,7 +659,7 @@ Server, then the API, then the client; each step tested before the next.
 - **Moving or copying one named file onto a name that doesn't exist** (`mv a.txt b.txt` with no `b.txt`) isn't destructive; onto one that exists, or with a glob or several sources, it is.
 - **Memory without the user's systemd**: `prlimit --data` on commands only; a script has Node's heap limit. Never a run without bubblewrap.
 - **`HOME` and `TMPDIR` are the scratch `/tmp`** (a tmpfs, gone with the run); a script's state folder is `JARVIS_STATE`.
-- **"Changed since you allowed it"** is kept per script in `db.json` (`assistant.scripts`: the code's hash when you last allowed it).
+- **"Changed since you allowed it"** is kept per script in the database (`assistant.script`: the code's hash when you last allowed it).
 - **Run ids** are the usual generated ids, not small counters (`run 41` in the examples reads as a long number).
 - **`script.keepRuns` is by kind** (`{ script: 20, oneoff: 50, command: 100 }`).
 - **The External and Destructive switches don't apply to Run on the Scripts screen**: they limit the model; the provider's switch stops screen runs too.

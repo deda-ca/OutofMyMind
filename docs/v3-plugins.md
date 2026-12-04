@@ -142,7 +142,7 @@ An MCP plugin from someone else comes from wherever its author keeps it (a URL, 
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                   | deleting the folder          |
 | Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                               | deleting the folder          |
-| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.<id>` in `db.json`) | purging them, in one call    |
+| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.value` in the database) | purging them, in one call    |
 | Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (today `modules.<id>` in `config.jsonc`)       | purging it, with its records |
 
 So removing a plugin is the host's code, a few lines, and the same for every plugin. A native plugin writes only there (it is Jarvis's own code, and the host gives it no other place); an MCP plugin can write anywhere today, until it is sandboxed to its folder ([Trust](#trust)). This is why **Ledger DB's collections carry their plugin's id** from the start.
@@ -222,7 +222,7 @@ The 🌐 Web provider was written against one interface, `WebBackend`. It never 
 What moved out as a folder, untouched: the provider and its tools (`tools/web.ts`), fetching and reading pages (`utility/web-page.ts`), the search APIs (`utility/web-search/`), its types, tests and doc. What it touched outside that folder was about 160 lines in 16 files, of two kinds:
 
 - **Made for it, but generic**, so they stayed in the host: notices on the Tools screen, the reply's model passed to every tool.
-- **Wiring for the Web alone**, which the host now does for every module: building its backend, reading its settings again on save, registering its provider, its config section, its data in `db.json`, its text, its log name.
+- **Wiring for the Web alone**, which the host now does for every module: building its backend, reading its settings again on save, registering its provider, its config section, its data in the database, its text, its log name.
 
 ### Building v2 features so they lift out
 

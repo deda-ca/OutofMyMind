@@ -1,8 +1,8 @@
 # Backup
 
-The server backs up its data folder on a schedule, with no cron job outside it. Each run writes one file: a **zip of the data folder** (the settings, `.env`, the key encryption secret, the certificate and `db.json`), enough to restore a whole install. Zips are kept by three retention tiers. The same backup runs from the Maintenance page ("Back up now") and from the command line.
+The server backs up its data folder on a schedule, with no cron job outside it. Each run writes one file: a **zip of the data folder** (the settings, `.env`, the key encryption secret, the certificate and `db.ledger`), enough to restore a whole install. Zips are kept by three retention tiers. The same backup runs from the Maintenance page ("Back up now") and from the command line.
 
-Taken from JustWash v4 (`docs/backup.md` there), with two changes: the database is `db.json`, zipped as it is (no SQLite snapshot), and a failed run is logged, not emailed (Jarvis sends no email).
+Taken from JustWash v4 (`docs/backup.md` there), with two changes: the database is `db.ledger`, zipped as it is (no SQLite snapshot), and a failed run is logged, not emailed (Jarvis sends no email).
 
 Code: `src/utility/backup.ts` (the run, the retention, the due time, the status file), `src/utility/zip.ts` (the zip writer), `src/models/backup.ts` (the schedule and "Back up now"), `src/models/maintenance.ts` (the page's data), `src/cli/backup.ts` (the command line). The types are in `src/types/backup.ts` and `src/types/maintenance.ts`.
 
@@ -16,10 +16,10 @@ Built from `dataDir` (see [Configuration → The data folder](config.md#the-data
 | ---------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `config.jsonc`                                             | yes            | The settings. Secrets are `${NAME}` references.                                                                                                                                                                                                                                           |
 | `.env`                                                     | yes            | The secrets the config refers to. Without it the config can't start.                                                                                                                                                                                                                      |
-| `system/secrets/.key-encryption.key`                       | yes            | Without it the signing keys in `db.json` can't be read.                                                                                                                                                                                                                                   |
+| `system/secrets/.key-encryption.key`                       | yes            | Without it the signing keys in `db.ledger` can't be read.                                                                                                                                                                                                                                   |
 | `system/secrets/tls/`                                      | yes            | The certificate and key, so a restored server keeps the same certificate.                                                                                                                                                                                                                 |
-| `system/data/db.json`                                      | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not.                                                                                                                                           |
-| `system/data/db.json.tmp`                                  | **no**         | A write in progress.                                                                                                                                                                                                                                                                      |
+| `system/data/db.ledger` | yes, read once | Copied as it is. It is only appended to, so a copy taken mid-write can only end in an unfinished change, which the next open cuts back. A proper snapshot is step 3 of [Ledger DB → Order of work](ledger-db.md#order-of-work). |
+| `system/data/db.ledger.lock`, `system/data/db.ledger.compact` | **no** | The ledger's lock while it is open; a compaction in progress. |
 | `system/secrets/.admin-password`                           | **no**         | Meant to be deleted after the first sign-in.                                                                                                                                                                                                                                              |
 | `system/logs/`                                             | **no**         | Logs are big, and the log viewer covers the recent part.                                                                                                                                                                                                                                  |
 | `system/backups/`                                          | **no**         | Would copy the backups into themselves. The backup folder is always left out, wherever it is.                                                                                                                                                                                             |
@@ -45,7 +45,7 @@ The **no** rows are `backup.exclude`'s defaults (the browser's are the module's 
 }
 ```
 
-`appVersion` is the server package version; `commit` comes from `build.json` (written by the deploy script; `null` in a checkout); `dbVersion` is `db.json`'s `version`; `env`, `domain` and `port` come from the config; `address` is the host's first IPv4 address (`null` when it has none).
+`appVersion` is the server package version; `commit` comes from `build.json` (written by the deploy script; `null` in a checkout); `dbVersion` is the ledger's format version, from `db.ledger`'s first line; `env`, `domain` and `port` come from the config; `address` is the host's first IPv4 address (`null` when it has none).
 
 **Secrets.** The zip holds the key encryption secret, `.env` and the password hash. Anyone with a zip can read the signing keys. Keep copies off the host as protected as the host.
 
@@ -82,7 +82,7 @@ The `backup` section of the config file (see [Configuration](config.md)):
     "time": "03:30",
     // "dir": "./backups",
     "keep": { "daily": 14, "weekly": 8, "monthly": 12 },
-    "exclude": ["system/logs", "system/backups", "system/server.lock", "system/secrets/.admin-password", "system/data/db.json.tmp"]
+    "exclude": ["system/logs", "system/backups", "system/server.lock", "system/secrets/.admin-password", "system/data/db.ledger.lock", "system/data/db.ledger.compact"]
 }
 ```
 
@@ -94,7 +94,7 @@ The `backup` section of the config file (see [Configuration](config.md)):
 
 - **Scheduled:** `Server` starts the schedule after the database is read, and `destroy()` waits for a run in progress before the database closes.
 - **One run**, the same for every trigger:
-    1. Reads `db.json` (a missing one fails the run).
+    1. Reads `db.ledger` (a missing one fails the run).
     2. Room check: the free space on the backup folder's disk must be at least twice the size of what goes in the zip. Below that, the run stops before writing anything.
     3. The zip, written to `<name>.<pid>.partial` and renamed when complete, so an interrupted run never replaces a good zip. A failed zip removes its partial file.
     4. Pruning, by the tiers.
@@ -131,7 +131,7 @@ Manual; there is no restore tool.
 1. Check `manifest.json` (`unzip -p data-<date>.zip manifest.json`). A `dbVersion` newer than the running code knows means the backup is from a newer release: deploy that release (its `appVersion` or `commit`) first.
 2. Stop the server.
 3. Move the current data folder aside. Don't delete it yet.
-4. Unzip `data-<date>.zip` into an empty data folder. For the database only, extract `system/data/db.json` and `system/secrets/.key-encryption.key` from the same zip: one doesn't work without the other.
+4. Unzip `data-<date>.zip` into an empty data folder. For the database only, extract `system/data/db.ledger` and `system/secrets/.key-encryption.key` from the same zip: one doesn't work without the other.
 5. Start the server.
 
 ## Tests

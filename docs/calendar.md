@@ -92,7 +92,7 @@ Each is a failed result in words: no such account or calendar; signing in refuse
 
 ## Data and undo
 
-- **Kept** (`modules.calendar` in `db.json`, through `host.store`): `reminded`, the reminders given, and `history`, **the event as it was before each change Jarvis made**: the iCalendar text of the last 200 updates and deletes, with when, which calendar, its id and address, and which conversation. So a wrong move or delete can be put back, by hand today and with a tool when [undo](ledger-db.md) is built ([Later](#later)). Your calendars themselves stay on their servers.
+- **Kept** (in the database's `modules.value`, through `host.store`): `reminded`, the reminders given, and `history`, **the event as it was before each change Jarvis made**: the iCalendar text of the last 200 updates and deletes, with when, which calendar, its id and address, and which conversation. So a wrong move or delete can be put back, by hand today and with a tool when [undo](ledger-db.md) is built ([Later](#later)). Your calendars themselves stay on their servers.
 - **Backup**: the settings and the store.
 
 ## Pieces

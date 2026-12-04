@@ -62,7 +62,7 @@ Each file is a folder, `<data>/system/media/attachments/<id>/` (mode 700, files 
 | `attachment.json` | The `Attachment`: name (folders removed), type, size, kind, date |
 | `text.txt`        | A PDF only: the text read out of it                              |
 
-Like the voice library, these are files, not records, so they are not in `db.json` and the model reads and writes its own folder. The backup zips the data folder, so they are included.
+Like the voice library, these are files, not records, so they are not in the database and the model reads and writes its own folder. The backup zips the data folder, so they are included.
 
 ## Routes
 

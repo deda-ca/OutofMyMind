@@ -95,7 +95,7 @@ A small reader and writer of its own (`src/vcard.ts`, about 400 lines with comme
 ## Data and caching
 
 - **In memory only**, per address book: its cards (the text and what Jarvis read of it), its change tag. A question reads a book again at most once a minute: its change tag first (`getctag`, or `sync-token`; nothing more when it didn't move), then its listing (`PROPFIND` depth 1, ETags only), then **only the cards new or with another ETag** (multiget, 100 at a time; one by one on a server without multiget). Hundreds of contacts cost one small request a minute while asked. The address books found are kept for an hour (a failure tried again after a minute), and looked up again on a Vault change or Check now.
-- **Kept** (`modules.contacts` in `db.json`, through `host.store`): `choices` (the address books per account) and `history` (below). No contact is written to disk.
+- **Kept** (in the database's `modules.value`, through `host.store`): `choices` (the address books per account) and `history` (below). No contact is written to disk.
 - **Backup**: the settings and the store.
 
 ## Safety

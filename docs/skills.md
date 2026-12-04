@@ -49,7 +49,7 @@ Template "shopping.md":
 
 A template (a text to fill in: the shopping list, the meeting notes) goes **in the instructions**: its name, then its text in a fenced block, as above. Use more backticks for the fence than any run in the text (four if the text has a code block). The dialog shows this under the instructions.
 
-Templates were a separate list until they were merged into the instructions: the model got them as one text anyway, right after the instructions, so keeping them apart changed nothing it saw. They would be worth splitting out again for something only a separate template can do: the model loading one by name only when it needs it, or a tool writing one to a file exactly. A file from before has its templates moved to the end of each skill's instructions when it loads (`JsonDB.connect()`), in the same form.
+Templates were a separate list until they were merged into the instructions: the model got them as one text anyway, right after the instructions, so keeping them apart changed nothing it saw. They would be worth splitting out again for something only a separate template can do: the model loading one by name only when it needs it, or a tool writing one to a file exactly. A file from before has its templates moved to the end of each skill's instructions when it loads (`Database.connect()`), in the same form.
 
 ## Tools
 
@@ -94,7 +94,7 @@ export const SkillSchema = z.object({
 });
 ```
 
-- **Stored in `db.json`** (`assistant.skills`), as `db.assistant.skill.*` queries (`findAll`, `findOne`, `insertOne`, `update`, `deleteOne`), like the agents: few and small, edited on a screen.
+- **Stored in the database** (`assistant.skill`), as `db.assistant.skill.*` queries (`findAll`, `findOne`, `insertOne`, `update`, `deleteOne`), like the agents: few and small, edited on a screen.
 - **Deleting a skill** takes it off every agent that has it.
 - A tool a skill lists that is gone (a plugin removed) stays on its list, shown as missing.
 
@@ -150,7 +150,7 @@ Jarvis helps write skills: you say what the task is, it asks what it needs to, s
 | v1                                                                                                                               | v2                                                                                                                         |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Markdown files that governed workspace files (the to-do format), with a guard that refused writes until the rules had been read. | A skill is know-how for a task, not tied to a file: instructions (templates in them) and the tools it needs, given to agents. |
-| Files in a folder, read again when they changed.                                                                                 | Records in `db.json`, edited on the Skills screen, as agents are.                                                          |
+| Files in a folder, read again when they changed.                                                                                 | Records in the database, edited on the Skills screen, as agents are.                                                          |
 | The rules were always loaded for the file they governed.                                                                         | Loaded by the model when it needs one (`skill__load`), or always; the agent's tools, not the skill, decide what it can do. |
 
 ## Decided
@@ -158,7 +158,7 @@ Jarvis helps write skills: you say what the task is, it asks what it needs to, s
 1. **A skill never adds tools.** The agent sets what can be done; a skill only says how.
 2. **A skill whose tools the agent lacks is still offered**, with the missing tools named when it is loaded, so the agent can do the part it can and say so for the rest.
 3. **Loaded on demand by default**, for small context windows; **Always load** per skill for the short ones used all the time.
-4. **Kept in `db.json`**, not files, as agents are.
+4. **Kept in the database**, not files, as agents are.
 
 ## Later
 

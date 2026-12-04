@@ -16,7 +16,7 @@ List (Home)                       ← a "file": separate, its own screen
 flowchart LR
     C[Conversation: todo__add, todo__done…] --> M[TodoModel]
     S[To-do screen] --> M
-    M --> D[(db.json: lists, to-dos)]
+    M --> D[(db.ledger: lists, to-dos)]
     M -->|computed, never stored| X[Master to-do]
     M -->|"event { type: 'todo' }"| E[every open screen reloads]
 ```
@@ -27,7 +27,7 @@ v1 kept to-dos as Markdown files (`todo.md`, `todo-justwash.md`) that the model 
 
 | v1                                                                                                                                                                                                                                       | v2                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Markdown edited by the model.** The format drifted: a due date written `DUE:2026-11-30` in the text in one place and `· due …` in another, priority tags on some lines only, empty sections left behind. A tick was read, edit, write. | **Records in `db.json`**, changed only through `TodoModel`. The tools take fields (`due`, `priority`), so the shape can't drift, and a tick is one call.                                        |
+| **Markdown edited by the model.** The format drifted: a due date written `DUE:2026-11-30` in the text in one place and `· due …` in another, priority tags on some lines only, empty sections left behind. A tick was read, edit, write. | **Records in the database**, changed only through `TodoModel`. The tools take fields (`due`, `priority`), so the shape can't drift, and a tick is one call.                                        |
 | **The master was a copy**, written by the model. It went out of step: items in the master that weren't in `todo.md`, sections in `todo.md` missing from the master, a tick in one not in the other.                                      | **The master is computed**, every time it is shown, from the lists. There is nothing to keep in step: it has no to-dos of its own, only the lists' to-dos, sorted.                              |
 | **Priority meant time**: `[P1]` this week, `[P2]` this month, `[P3]` someday; deadlines a separate `due`.                                                                                                                                | **Two things**: when it's due (a day, or "this week", "this month") and how much it matters (high, normal, low). "Not important, later" is low with no date.                                    |
 | **The model worked out dates** ("Friday" → 2026-11-13) by itself.                                                                                                                                                                        | **The model never works out a date** (as in [Schedules](schedules.md)): it passes what was said ("friday", "this week", "end of month"), `when.ts` reads it, and the tool answers with the day. |
@@ -184,7 +184,7 @@ A built-in provider, **📝 To-do** (`todo`):
 | v1's files                                                        | `apps/server/src/utility/todo-import.ts`: `parseV1Todo`                                                                 |
 | The rules: lists, headings, to-dos, the master, finding           | `apps/server/src/models/todo.ts`: `TodoModel`                                                                           |
 | The tools                                                         | `apps/server/src/tools/todo.ts`: `TodoProvider`                                                                         |
-| Data                                                              | `db.assistant.todoList.*`, `db.assistant.todo.*` in `JsonDB`                                                            |
+| Data                                                              | `db.assistant.todoList.*`, `db.assistant.todo.*` in `Database`                                                          |
 | Live updates                                                      | `{ type: 'todo' }` on the event stream (`models/event.ts`); `onScreenEvent('todo', …)` in the client                    |
 | Log module                                                        | `'Todo'` in `LOG_MODULES`                                                                                               |
 | API client                                                        | `api.todo.*`                                                                                                            |

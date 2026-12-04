@@ -10,16 +10,16 @@ Jarvis has **one user, who is also the admin**. There are no roles, permissions,
 | What                         | Where                                                                  | Lifetime                                       |
 | ---------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |
 | The user's email and name    | `config.jsonc` (`auth.user`)                                           | Applied to the user at every start             |
-| The user's password          | `db.json`: a salted PBKDF2 hash, never the password                    | Until changed                                  |
-| The signing key              | `db.json`: RSA key pair, private key encrypted                         | Until rotation exists: forever                 |
+| The user's password          | `db.ledger`: a salted PBKDF2 hash, never the password                  | Until changed                                  |
+| The signing key              | `db.ledger`: RSA key pair, private key encrypted                       | Until rotation exists: forever                 |
 | The key's encryption secret  | `.key-encryption.key` (a separate file)                                | Forever. **Back it up.**                       |
-| Sessions                     | `db.json` (the hash of the session id, never the id), and memory       | Until sign-out or expiry; a restart keeps them |
+| Sessions                     | `db.ledger` (the hash of the session id, never the id), and memory     | Until sign-out or expiry; a restart keeps them |
 | When a session was last used | Memory only (writing it would rewrite the file on every token refresh) | Until restart                                  |
 | Failed-sign-in counts        | Memory only, by address and for all addresses together                 | `lockTimeout`                                  |
 
 Everything is under the data folder (`dataDir`, `.data/` in development), and everything in it is read from paths relative to the config file. The database, the key file and the password file are mode `600`.
 
-A restart does **not** sign anyone out: the sessions are loaded back from `db.json` (the expired ones are dropped), and the access tokens still verify because the key survived. Everything that could be used to sign in is out of reach of a stolen `db.json` alone: it holds only the SHA-256 of each session id, and the cookie also needs the signing secret in `.key-encryption.key`, a separate file, to be accepted.
+A restart does **not** sign anyone out: the sessions are loaded back from `db.ledger` (the expired ones are dropped), and the access tokens still verify because the key survived. Everything that could be used to sign in is out of reach of a stolen `db.ledger` alone: it holds only the SHA-256 of each session id, and the cookie also needs the signing secret in `.key-encryption.key`, a separate file, to be accepted.
 
 ## The user
 
@@ -110,9 +110,9 @@ The client sends its token with the health check when signed in (`api.health()`)
 
 `Routes.getRouter()` registers the public routes first, then mounts one `authed` router with `authenticate` on it. **A new route goes on `authed` unless it must be public**, so it can't forget the check. `authenticate` sets `request.ctx = { userId, sessionId }`.
 
-## The database (`db.json`)
+## The database (`db.ledger`)
 
-Models never touch the file: they call `JsonDB`'s queries (`db.auth.user`, `db.auth.key`, `db.auth.session`), which keep `db.json` in memory and write it whole on every change. How that works and how to add data: [Database](database.md).
+Models never touch the file: they call `Database`'s queries (`db.auth.user`, `db.auth.key`, `db.auth.session`), kept in `db.ledger` in collections with no history (old password hashes and keys don't stay), each write one change. How that works and how to add data: [Database](database.md).
 
 - `AuthKeys` loads the keys at start and creates the first one when there are none.
 - `AuthSessions` loads the sessions at start into a map, answers every request from it, and writes through on change: sign-in, sign-out, a password change (the other sessions), the cap, and the hourly clean-up of expired ones.

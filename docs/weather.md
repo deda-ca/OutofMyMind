@@ -77,7 +77,7 @@ modules/weather/
   tests/weather.test.ts against a fake Open-Meteo
 ```
 
-It has no text of its own on the screens (no `i18n/en.ts`), no data in `db.json` and no data folder. It only reads, so there is nothing to undo.
+It has no text of its own on the screens (no `i18n/en.ts`), no data in the database and no data folder. It only reads, so there is nothing to undo.
 
 ## Later
 

@@ -21,13 +21,13 @@ Measured on the setup here (Qwen3-TTS 1.7B Base, a 4-second sentence): audio.cpp
 
 - **A voice's name is its folder**: letters, digits, spaces, `-` and `_`, up to 40, starting with a letter or digit (`VoiceNameSchema`). Names are unique whatever their case.
 - **A voice can be added by copying a folder in**, as well as on the screen: the list reads the folder each time. A folder without both files isn't a voice, and one whose recording can't be read is left out with a warning in the log.
-- **The files, not `db.json`, hold the voices.** The recordings are binary and up to 5 MB each, which doesn't belong in the JSON file that is rewritten on every change; and a folder is what you would copy in by hand. The backups include them (they zip the data folder).
+- **The files, not the database, hold the voices.** The recordings are binary and up to 5 MB each, which doesn't belong in the JSON file that is rewritten on every change; and a folder is what you would copy in by hand. The backups include them (they zip the data folder).
 - **Only 16-bit PCM WAV** is taken (`parseWav`), so Jarvis can check it and show its length without a decoder. Both engines would take other formats; convert with `ffmpeg -i in.mp3 -ac 1 -ar 24000 -sample_fmt s16 reference.wav`.
 - The recordings are read once and kept in memory, read again when their files change.
 
 ## What speaks: the choice
 
-The **speech model** and the **voice** chosen are stored in `db.json` (`ai.voiceChoice: { model, voice }`), so every device uses the same ones. Null means the default:
+The **speech model** and the **voice** chosen are stored in the database (the `voiceChoice` setting: `{ model, voice }`), so every device uses the same ones. Null means the default:
 
 - **Model**: null is `ai.voice.tts` from the configuration. Otherwise any model reference; the pickers list the models whose task is `tts` (audio.cpp's speech models, and a llama.cpp model that reports `output_modalities: ["audio"]`).
 - **Voice**: null sends no voice from the library, so `ai.voice.ttsOptions` apply as they are (audio.cpp's `"voice": "jarvis"` from its `voice_dir`, say). A voice from the library replaces any `voice`, `voice_ref` or reference in the options. Deleting the chosen voice sets it back to null.
@@ -53,7 +53,7 @@ How fast Jarvis speaks (`ai.voiceChoice.speed`, 0.5 to 2, default 1) is chosen b
 
 ## What listens: the choice
 
-The **speech-to-text model** that [dictation](dictation.md) streams to is chosen the same way, beside the voice: `ai.voiceChoice.stt` in `db.json`, null for the default (`ai.voice.stt` in the configuration). `PUT /ai/voice/choice { stt }` sets it, `GET /ai/voice` gives it (`stt`, and the default as `sttDefault`), and the voice button's bubble and AI → Voices have a **Listens with** picker.
+The **speech-to-text model** that [dictation](dictation.md) streams to is chosen the same way, beside the voice: `voiceChoice.stt` in the database's settings, null for the default (`ai.voice.stt` in the configuration). `PUT /ai/voice/choice { stt }` sets it, `GET /ai/voice` gives it (`stt`, and the default as `sttDefault`), and the voice button's bubble and AI → Voices have a **Listens with** picker.
 
 The **speaker** Jarvis speaks on is chosen in the browser, not on the server: Conversations' speaker button has a caret whose menu lists the browser's audio outputs (`components/speakers.ts`, like the microphones; `pages/assistant/SpeakerButton.vue`). The choice is remembered in this browser (`jarvis.speaker`) and `SpeechPlayer` sends its audio context to it with `setSinkId`, so it applies to the next sentence. Chrome and Edge can do this; a browser without `setSinkId` plays on the system's default, and the menu says so.
 

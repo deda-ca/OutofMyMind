@@ -11,7 +11,7 @@
 | `src/server.ts`             | The `Server` class: config, logger, models, routes, Express, TLS or plain HTTP, the single-instance lock, serving the built client, shutdown.                                                                                                                                                                                                              |
 | `src/config.ts`             | The config schema (zod), the JSONC and `.env` loading, and `getOrCreateTlsCredentials`. See [Configuration](config.md).                                                                                                                                                                                                                                    |
 | `src/router.ts`             | The `Routes` class: every route and handler, mounted at `/api/v1`.                                                                                                                                                                                                                                                                                         |
-| `src/db/`                   | `JsonDB`: keeps `db.json` in memory and writes it whole on every change, and holds the queries models call (`db.auth.…`). See [Database](database.md).                                                                                                                                                                                                     |
+| `src/db/`                   | `Database`: opens `db.ledger` ([Ledger DB](ledger-db.md)), writes each change with who made it, and holds the queries models call (`db.auth.…`). See [Database](database.md).                                                                                                                                                                                                     |
 | `src/models/`               | One class per domain, plus `index.ts` with the `Model` interface and `createModels`. `auth*.ts` is sign-in, sessions, the signing key and password hashing.                                                                                                                                                                                                |
 | `src/types/`                | Zod schemas and their inferred types, per domain. `express.d.ts` adds `request.ctx`.                                                                                                                                                                                                                                                                       |
 | `src/utility/`              | `logger.ts`, `error.ts` (`AppError` and the error handlers), `duration.ts`, `instance-lock.ts`, `id.ts` (record ids), `jwt.ts`, `build.ts` (the version and `build.json`), `backup.ts` and `zip.ts` ([Backup](backup.md)), `config-editor.ts` (the config check and the example, [Config editor](config-editor.md)), `restart.ts` ([Restart](restart.md)). |
@@ -33,7 +33,7 @@
     4. Builds Express: `trust proxy`, cookies, JSON bodies, the routes at `/api/v1`, the built client, and last the error handler.
 3. `start()`:
     1. Takes the data-folder lock (`<dataDir>/system/server.lock`), so a second server can't run on the same data.
-    2. `db.connect()` reads `system/data/db.json` (creating it when there is none), then starts the models in order. `auth.start()` creates the user and the signing key when they don't exist yet; `backup.start()` schedules the backups.
+    2. `db.connect()` opens `system/data/db.ledger` (creating it when there is none), then starts the models in order. `auth.start()` creates the user and the signing key when they don't exist yet; `backup.start()` schedules the backups.
     3. Listens: HTTPS with the key and certificate in `<dataDir>/system/secrets/tls/` (generated self-signed with `openssl` when missing) or plain HTTP when `tls` is `false`.
 
 ## Shutdown
@@ -66,5 +66,5 @@ The data folder is `.data/` in the repository root (not committed): `.env` and `
 - **Models don't know Express.** They take plain values and throw `AppError`.
 - **Routes don't hold rules.** Parse, call the model, answer. A module's handlers are one object on `Routes` (`this.auth.signIn`), never loose methods.
 - **`Server` is the only place that knows the order** things start and stop in.
-- **Models call the database's queries** (`db.auth.…`), never the file. Only `Server` creates the `JsonDB`.
+- **Models call the database's queries** (`db.auth.…`), never the file. Only `Server` creates the `Database`.
 - **No global state.** A model gets what it needs through its constructor (`logger`, config parts), so tests can build one alone.

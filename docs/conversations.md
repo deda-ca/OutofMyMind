@@ -31,7 +31,7 @@ The domain is **`conversation`**, used in every layer, as the [naming rules](arc
 | Layer      | Name                                                                                               |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | Types      | `apps/server/src/types/conversation.ts`: `ConversationSchema`, `ConversationMessageSchema`         |
-| Data       | `db.assistant.conversation.*` (`JsonDB`), one file each through `JsonFile` (`db/json-file.ts`)     |
+| Data       | `db.assistant.conversation.*` (`Database`), one file each through `JsonFile` (`db/json-file.ts`)     |
 | Model      | `apps/server/src/models/conversation.ts`: `ConversationModel`                                      |
 | Log module | `'Conversation'` in `LOG_MODULES`                                                                  |
 | Routes     | `/api/v1/assistant/conversation…`, handlers in `this.conversation`                                 |
@@ -109,17 +109,17 @@ export const ConversationMessageCreateSchema = z.object({ text: z.string().trim(
 
 ### Storage: one JSON file per conversation
 
-Each conversation is one JSON file, `<data>/system/data/conversations/<id>.json`: the whole `Conversation` record (its title, pin, times and messages), encoded with `ConversationSchema` (dates as ISO strings, as in `db.json`). **Every change rewrites that conversation's file in full.** That is simple, and a conversation stays small enough for it. Only that one conversation's file is rewritten, never the others, and never `db.json`.
+Each conversation is one JSON file, `<data>/system/data/conversations/<id>.json`: the whole `Conversation` record (its title, pin, times and messages), encoded with `ConversationSchema` (dates as ISO strings). **Every change rewrites that conversation's file in full.** That is simple, and a conversation stays small enough for it. Only that one conversation's file is rewritten, never the others, and never the database.
 
 - **Deleting** a conversation deletes its file. Deleting or editing a single message later is just a change to the record, written in full like any other change.
-- **Each write is safe** the way `db.json`'s is: the record is checked by its schema first (an invalid one throws and changes nothing), written to `<id>.json.tmp`, then renamed over `<id>.json`. A crash mid-write can't leave half a file. Mode `600`.
+- **Each write is safe**: the record is checked by its schema first (an invalid one throws and changes nothing), written to `<id>.json.tmp`, then renamed over `<id>.json`. A crash mid-write can't leave half a file. Mode `600`.
 - **Writes are queued per conversation**, so two changes to one conversation (two tabs sending at once) run one after the other, each on the latest data, and none is lost.
-- **A damaged or invalid file** is logged and left out of the list, and never overwritten, as `db.json` is. Unlike `db.json`, it doesn't stop the server: one bad conversation shouldn't stop Jarvis.
+- **A damaged or invalid file** is logged and left out of the list, and never overwritten. Unlike a damaged database, it doesn't stop the server: one bad conversation shouldn't stop Jarvis.
 - **What's in memory:** the summaries (the list), built at start-up by reading each file once and kept current by every write. A conversation's messages are read from its file when it is opened or sent to.
 - **No size cap.** A conversation file over 1 MB logs a warning on each write, so we know when full rewrites need revisiting.
 - The backup already zips the whole data folder, so these files are included.
 
-**Code.** The safe-write part of `JsonDB` (check with the schema, write the `.tmp`, rename, queue) moves into a small class, `JsonFile<T>` (`apps/server/src/db/json-file.ts`): `read()` (decode with the schema, or `null` when there is no file), `write(value)`, `delete()`, and `settled()` (wait for writes in line). `JsonDB` uses one for `db.json`, so its behaviour doesn't change, and the conversation queries use one per conversation file. The queries are `db.assistant.conversation.*` on `JsonDB`: `findAllSummaries()`, `findOne(id)`, `insertOne(conversation)`, `update(id, { title?, pinned? })`, `appendMessages(id, messages)`, `deleteOne(id)`. Models still never touch a file, as the rules require. Each query returns copies, as the other queries do, and `disconnect()` waits for the conversation writes too.
+**Code.** The safe-write part (check with the schema, write the `.tmp`, rename, queue) is a small class, `JsonFile<T>` (`apps/server/src/db/json-file.ts`): `read()` (decode with the schema, or `null` when there is no file), `write(value)`, `delete()`, and `settled()` (wait for writes in line). The conversation queries use one per conversation file. The queries are `db.assistant.conversation.*` on `Database`: `findAllSummaries()`, `findOne(id)`, `insertOne(conversation)`, `update(id, { title?, pinned? })`, `appendMessages(id, messages)`, `deleteOne(id)`. Models still never touch a file, as the rules require. Each query returns copies, as the other queries do, and `disconnect()` waits for the conversation writes too.
 
 **Later.** If conversations grow too large for full rewrites, the format can change behind these same queries (for example to append-only [JSON Lines](https://jsonlines.org/)) with no change to the model, routes or client.
 
@@ -314,7 +314,7 @@ The page fills the space between the menu and the panel and never scrolls as a w
 
 ### The last conversation opened
 
-**One for every screen and device**, kept by the server (`db.json`, `assistant.lastConversation`; decided for [Jarvis for Android](android.md#decided)): the conversation you last had open, in Conversations, in the bubble on any computer, or on the phone. So a conversation started at the desk goes on from the phone, and **New** anywhere (the phone's too) moves the others to a new one.
+**One for every screen and device**, kept by the server (the database's `state`, key `lastConversation`; decided for [Jarvis for Android](android.md#decided)): the conversation you last had open, in Conversations, in the bubble on any computer, or on the phone. So a conversation started at the desk goes on from the phone, and **New** anywhere (the phone's too) moves the others to a new one.
 
 - **Setting it**: opening a conversation in Conversations or the bubble (`conversations.ts`, `rememberConversation`), and a new one once its first message is saved; **New** sets it to null. A phone's requests go to it, a new conversation the phone's request made becomes it, and the phone's **New** (or "new conversation" said there) sets it to null, through `ConversationModel.setLastOpened` ([The socket, for the phone](android.md#the-socket-for-the-phone)).
 - **Reading it**: Conversations opened without an id, and the bubble's first send after the app starts (`ensureConversation`), open it; null is a new conversation. A browser that remembered its own before (`jarvis.conversation` in `localStorage`) moves it to the server once, then forgets it.
@@ -388,7 +388,7 @@ All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go
 It was built once, in the order of [Adding a module](adding-a-module.md), with no temporary code:
 
 1. **Groundwork: areas.** The screens and API routes moved to their [areas](#paths-follow-the-menus-areas), and the layout got its right-hand panel.
-2. **Storage.** `JsonFile`, `JsonDB` moved onto it, and the `db.assistant.conversation.*` queries.
+2. **Storage.** `JsonFile`, the database moved onto it, and the `db.assistant.conversation.*` queries.
 3. **Server.** Types, `ConversationModel` with `EchoResponder`, routes, error keys, `LOG_MODULES`.
 4. **API client.** Types and methods.
 5. **Client.** Markdown, the page, the list and the transcript.

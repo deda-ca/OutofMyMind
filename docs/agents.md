@@ -24,7 +24,7 @@ This first version keeps only what a reply needs today:
 
 The fields marked "later" are added when the feature they belong to is built, as optional fields, so agents saved before still load.
 
-**Compared with v1.** v1 kept each agent in a Markdown file (`agents/<id>.md` with frontmatter) and the shared text in `SYSTEM.md`, read again whenever a file changed. That made agents editable in a text editor, but meant parsing frontmatter, watching files and handling half-written edits. Here agents are ordinary records in `db.json`, edited on the Agents screen, like every other piece of v2 data. Kept from v1: the shared text, the built-in Jarvis agent that can't be deleted, the icon, the optional model. Left out for now: voice and temperature (added later, above), HTML comments in the text, and a separate speech model.
+**Compared with v1.** v1 kept each agent in a Markdown file (`agents/<id>.md` with frontmatter) and the shared text in `SYSTEM.md`, read again whenever a file changed. That made agents editable in a text editor, but meant parsing frontmatter, watching files and handling half-written edits. Here agents are ordinary records in the database, edited on the Agents screen, like every other piece of v2 data. Kept from v1: the shared text, the built-in Jarvis agent that can't be deleted, the icon, the optional model. Left out for now: voice and temperature (added later, above), HTML comments in the text, and a separate speech model.
 
 ## The system prompt
 
@@ -91,7 +91,7 @@ export const AgentSchema = z.object({
 });
 ```
 
-- **Stored in `db.json`**, as `db.assistant.agent.*` queries (`findAll`, `findOne`, `insertOne`, `update`, `setDefault`, `deleteOne`), plus `db.assistant.sharedPrompt` (`get`, `set`) for the shared instructions. Agents are few and small, so they belong in `db.json`, not files of their own like conversations.
+- **Stored in the database** (`assistant.agent`), as `db.assistant.agent.*` queries (`findAll`, `findOne`, `insertOne`, `update`, `setDefault`, `deleteOne`), plus `db.assistant.sharedPrompt` (`get`, `set`) for the shared instructions. Agents are few and small, so they belong in the database, not files of their own like conversations.
 - **Ids** are numbers from `generateId()`, like every record. The conversation stores the agent's `_id`.
 - **The first start** (or a database without agents) seeds **Jarvis** (`builtIn` and `isDefault`, empty prompt, no model: the shared instructions already say who Jarvis is) and the default shared instructions.
 - **Conversations** gain `agent?: Id` (absent: the default agent). **Assistant messages** gain `agent?: { _id, name, icon }`, a copy taken when the reply is written, so a reply still shows its agent after the agent is renamed or deleted.
@@ -164,7 +164,7 @@ In the order of [Adding a module](adding-a-module.md), each step tested before t
 
 ## Decided
 
-1. **The shared instructions live in `db.json`**, edited on the Agents screen (not in `config.jsonc`).
+1. **The shared instructions live in the database** (the `sharedPrompt` setting), edited on the Agents screen (not in `config.jsonc`).
 2. **Any agent can be made the default** (one button); Jarvis is the default until another is chosen.
 3. **Picking an agent clears a model picked in that conversation**, so the agent's own model applies; picking a model afterwards overrides it again.
 4. **Icons are emoji**, typed or pasted.

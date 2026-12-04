@@ -47,12 +47,12 @@ Then export it from **`types/index.ts`**: `export * from './skill.ts';`.
 
 ## 2. Data
 
-Jarvis has one small database, `JsonDB` ([Database](database.md)): a JSON file, `db.json`, held in memory and rewritten whole on every change. A model decides where its data lives, behind its own methods, so routes and the client never see how it is stored.
+Jarvis has one database, `Database` ([Database](database.md)): a [Ledger DB](ledger-db.md) file, `db.ledger`, each write one change, with who made it. A model decides where its data lives, behind its own methods, so routes and the client never see how it is stored.
 
 - Keep the storage detail inside the model class (a private `Map`, later a handle to the database).
 - Hand out **copies** (plain objects), never the stored objects, so a caller can't change a record behind the model's back.
 - Don't let the model's public methods mention how the data is stored.
-- **Data that must survive a restart goes in `db.json`.** Add its queries to `JsonDB` (the steps are in [Database → Adding data](database.md#adding-data)), pass `db: JsonDB` to the model's constructor, and call `await this.db.skill.findAll()`, `await this.db.skill.insertOne(skill)`. A model never reads or writes the file. Anything that can be rebuilt stays in memory.
+- **Data that must survive a restart goes in the database.** Add its collection and queries to `Database` (the steps are in [Database → Adding data](database.md#adding-data)), pass `db: Database` to the model's constructor, and call `await this.db.skill.findAll()`, `await this.db.skill.insertOne(skill)`. A model never reads or writes the file. Anything that can be rebuilt stays in memory.
 - The example below keeps its skills in a `Map`, which is lost on a restart: fine for a sketch, wrong for a real skill list.
 
 Ids come from `generateId()` (`utility/id.ts`): a number that sorts by creation time and stays a safe integer. The example's counter is a stand-in.

@@ -21,7 +21,7 @@ Each text keeps `sentence`: the sentence reading is at. It is saved 5 s after th
 
 ## Storage
 
-Texts grow, so like conversations they are not in `db.json`: each is its own file, `<data>/system/data/readings/<id>.json` (`readingDir` in the config), through a `FileCollection` (`db/file-collection.ts`), the class conversations use too ([Database](database.md#conversations-one-file-each)). The queries are `db.app.reading.*`. A text is up to 500,000 characters (`READING_TEXT_MAX`); the route takes a 4 MB body. At most 500 texts are kept (`MAX_READINGS`); past that, the oldest not pinned go.
+Texts grow, so like conversations they are not in `db.ledger` (yet): each is its own file, `<data>/system/data/readings/<id>.json` (`readingDir` in the config), through a `FileCollection` (`db/file-collection.ts`), the class conversations use too ([Database](database.md#conversations-one-file-each)). The queries are `db.app.reading.*`. A text is up to 500,000 characters (`READING_TEXT_MAX`); the route takes a 4 MB body. At most 500 texts are kept (`MAX_READINGS`); past that, the oldest not pinned go.
 
 Moving through a text or pinning it doesn't change its `updatedAt`, so the list order (pinned first, then the most recently changed) doesn't jump while reading. `pinned` is absent on texts kept before pinning, which counts as not pinned.
 

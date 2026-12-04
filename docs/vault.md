@@ -24,7 +24,7 @@ The owner's choices (2026-12-03):
 
 ### An account
 
-For Mail and Calendar. Kept in `db.json` (`vault.account`):
+For Mail and Calendar. Kept in the database (`vault.account`):
 
 | Field                                           | What                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,7 +43,7 @@ The **check that a password goes only where it belongs** is the account's server
 
 ### A login
 
-For sites, typed by the Browser. Kept in `db.json` (`vault.login`):
+For sites, typed by the Browser. Kept in the database (`vault.login`):
 
 | Field                                           | What                                                                                                                                                                              |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,7 +60,7 @@ For sites, typed by the Browser. Kept in `db.json` (`vault.login`):
 
 ### An API key
 
-For an AI engine in the cloud (OpenAI, Anthropic, …; [Engines → Keys in the Vault](engines.md#keys-in-the-vault)). Kept in `db.json` (`vault.apiKeys`):
+For an AI engine in the cloud (OpenAI, Anthropic, …; [Engines → Keys in the Vault](engines.md#keys-in-the-vault)). Kept in the database (`vault.apiKey`):
 
 | Field                                 | What                                                                                                 |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -130,7 +130,7 @@ The OAuth sign-in built as [Connected accounts](accounts.md) stays, as **one way
 `SecretBox` (`apps/server/src/secrets/secrets.ts`, built) derives a key per purpose from the key encryption secret. The Vault adds one step, so the passphrase can be turned on, changed or off without encrypting every entry again:
 
 - **A vault key**, 32 random bytes, made on first use. Every secret field is encrypted with it (AES-256-GCM, bound to the entry's `id` and the field's name, so a value can't be moved to another entry or field).
-- **The vault key is kept wrapped**: encrypted by `SecretBox` for `vault`, in `db.json`.
+- **The vault key is kept wrapped**: encrypted by `SecretBox` for `vault`, in the database (`vault.key`).
 - **With a passphrase**, the vault key is wrapped a second time, first by a key from the passphrase (scrypt, `N` 2¹⁷, `r` 8, `p` 1, a random salt; about half a second), then by `SecretBox`. Opening it needs both the key file and the passphrase.
 
 ## Passphrase
@@ -234,7 +234,7 @@ Mail and Calendar keep their own settings for each account (watch; calendars, re
 
 ## One store, with room for another
 
-The Vault keeps its entries in **one store, its own** (`db.json`, as above). The code reaches it through one small interface (list without secrets, read, write, delete, lock and unlock), so a password manager you already use can stand behind the Vault one day without the rest changing ([Later](#later)). Nothing more is built for that now.
+The Vault keeps its entries in **one store, its own** (the database's `vault.*` collections, as above). The code reaches it through one small interface (list without secrets, read, write, delete, lock and unlock), so a password manager you already use can stand behind the Vault one day without the rest changing ([Later](#later)). Nothing more is built for that now.
 
 ## The Vault screen
 
@@ -252,7 +252,7 @@ As [Memory](memory.md) does: nothing is deleted for real. Delete marks an entry;
 ## How safe this is, honestly
 
 - **Safe from the model**: it never has a password, a token, a secret or a code, so no page, email or prompt injection can get one out of it; a login is typed only on its own sites, and an account's password sent only to its own servers.
-- **Safe from a stolen `db.json`** on its own: the vault key is wrapped with a key derived from a separate file.
+- **Safe from a stolen `db.ledger`** on its own: the vault key is wrapped with a key derived from a separate file.
 - **Without a passphrase, not safe from someone with the whole data folder or a backup zip**: the key file is in both ([Backup → Secrets](backup.md)). With two-factor secrets in the Vault, that someone has both factors.
 - **With a passphrase, safe from them too**: the zip holds the vault key wrapped by your passphrase. The price: after every restart Jarvis can't read your mail, your calendar or sign in for you until you unlock it.
 - **Not safe while unlocked from someone who can read Jarvis's memory**, or from code running as you on this machine. The same holds for any password manager that is unlocked.
@@ -294,7 +294,7 @@ Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.n
 
 ## Building it
 
-1. ✅ **The Vault**: storage in `JsonDB` (accounts; logins with step 4), the vault key, the passphrase and the lock, the filter, the model and routes, `host.vault`; the Google sign-in's tokens moved into accounts.
+1. ✅ **The Vault**: storage in `Database` (accounts; logins with step 4), the vault key, the passphrase and the lock, the filter, the model and routes, `host.vault`; the Google sign-in's tokens moved into accounts.
 2. ✅ **Accounts**: finding the servers, trying them, Add account, the Vault screen's Accounts tab (and locked, unlocked, passphrase).
 3. ✅ **Mail and Calendar on the Vault**: their accounts from `host.vault`, their per-account choices on the account's page, `vault.*` events; the Accounts page and `host.accounts` removed.
 4. **Logins**: the Logins tab; `browser__sign_in` with two-factor codes; tried on a real site.

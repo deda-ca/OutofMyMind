@@ -77,14 +77,14 @@ One search is **one API call**, not all of them at once:
 1. **The APIs set up take turns**: each search starts with the one after the API that answered last, so the searches spread over them and each one's allowance lasts.
 2. **An API is skipped** when:
     - it has had its **monthly searches** this month (its free allowance, or `monthly` when set);
-    - it said its **credits are used up** (HTTP 402, Brave's `QUOTA_LIMITED`, Tavily's 432 and 433): kept in db.json, so not asked again this month, even after a restart;
+    - it said its **credits are used up** (HTTP 402, Brave's `QUOTA_LIMITED`, Tavily's 432 and 433): kept in the database, so not asked again this month, even after a restart;
     - its **key was refused** (401, 403, Brave's `SUBSCRIPTION_TOKEN_INVALID`): not asked again until the key changes;
     - it **refused searches** (429): rested for 15 minutes.
 3. **When one fails** (any of the above, no answer in 10 seconds, an answer that can't be read), the same search goes on to the next.
 4. **DuckDuckGo's page** is the last resort when no API answers (and `modules.web.duckduckgo` is on, the default): one search at a time, at least 5 seconds apart, and rested for an hour after a CAPTCHA.
 5. **When nothing answers**, the tool fails with what each one said, and tells the model to say so rather than answer as if it had searched.
 
-Each search an API answers is counted in the module's store (db.json, `modules.web.usage`): a record per API and month (`provider`, `month` as `YYYY-MM` in local time, `searches`, `exhausted`), kept for 12 months. The count is Jarvis's own; an API's dashboard is the truth, and `monthly` can be set lower to leave a margin.
+Each search an API answers is counted in the module's store (the database's `modules.value`, key `usage`): a record per API and month (`provider`, `month` as `YYYY-MM` in local time, `searches`, `exhausted`), kept for 12 months. The count is Jarvis's own; an API's dashboard is the truth, and `monthly` can be set lower to leave a margin.
 
 The results are `count` at most (default 5), each a title, an address, a snippet (cleaned of tags and Markdown, cut near 300 characters) and a date when the API gives one. The result says which API answered.
 

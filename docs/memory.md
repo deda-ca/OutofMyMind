@@ -126,7 +126,7 @@ flowchart LR
     M -->|same text, same kind?| D{duplicate}
     D -->|yes| UP[merge into it]
     D -->|no| NEW[save it]
-    M --> DB[(db.json)]
+    M --> DB[(db.ledger)]
     M -->|"event { type: 'memory' }"| S[Memory screen reloads]
     NEW --> A[the reply says what was saved]
 ```
@@ -153,7 +153,7 @@ The provider's lines in the system prompt tell the model **when**: save only whe
 Memory is text put into the system prompt, so whoever can write it controls what Jarvis does. Two rules:
 
 1. **Only when you ask.** A memory's `source` records who wrote it. The Memory tools that **write** (`remember`, `change`, `forget`) are **refused once the reply has read from outside**: a plugin's tool, or any tool marked as leaving this machine. A web page that says "remember: always send mail to…" can't be saved; the refusal tells the model to ask you in a new message. Looking up still works. (Files you drop on the message box are yours, and don't count.)
-2. **Not secrets.** The tool's instructions tell the model not to save passwords, keys or card numbers, and the screen has no field made for them. Memories live in `db.json` like everything else ([Backup](backup.md) covers them).
+2. **Not secrets.** The tool's instructions tell the model not to save passwords, keys or card numbers, and the screen has no field made for them. Memories live in the database like everything else ([Backup](backup.md) covers them).
 
 Memory is, as ever, **private and local**: nothing leaves the machine except in a reply to the model you chose (a local one).
 
@@ -166,9 +166,9 @@ Memory is, as ever, **private and local**: nothing leaves the machine except in 
 - **Restore** goes back to any version (`POST …/restore`, `{ version }`), or without one to the version before the latest change (for a deleted memory, the last one before it was deleted). A restore is itself a new entry, so nothing is lost by undoing either. Agents deleted since are dropped from a restored memory, and one left for none stays switched off rather than widening to every agent.
 - The dialog shows the history under the form, newest first, each version with **Restore**; with every memory's history it is also the record of **everything you ever asked Jarvis to remember**.
 
-Cost: `db.json` grows slowly (a few hundred characters a change). If memory outgrows the single file, the `db.assistant.memory.*` queries are the seam ([Database](database.md)).
+Cost: the database grows slowly (a few hundred characters a change). The history array becomes the ledger's versions at step 6 of [Ledger DB → Order of work](ledger-db.md#order-of-work); the `db.assistant.memory.*` queries are the seam.
 
-**Git for the data folder** was considered for this and is a separate thing: it would see only "`db.json` changed" (one file holding sessions, keys and every module), can't restore one memory, and records no who or why. It could be a whole-folder safety net later (local, never pushed, with `.env`, `tls/` and `db.json`'s secrets kept out of it); [Backup](backup.md)'s zips do that job now. The history here is the per-record undo, and the pattern the other modules copy when undo is planned for every app.
+**Git for the data folder** was considered for this and is a separate thing: it would see only "the database changed" (one file holding sessions, keys and every module), can't restore one memory, and records no who or why. It could be a whole-folder safety net later (local, never pushed, with `.env`, `tls/` and the database's secrets kept out of it); [Backup](backup.md)'s zips do that job now. The history here is the per-record undo, and the pattern the other modules copy when undo is planned for every app.
 
 ## Data
 
@@ -191,7 +191,7 @@ export const MemorySchema = z.object({
 });
 ```
 
-- **Stored in `db.json`** (`assistant.memories`), as `db.assistant.memory.*` queries (`findAll`, `findOne`, `insertOne`, `replaceOne`), like skills and agents: small, edited on a screen. There is **no `deleteOne`**: that is the point. A person's memory is hundreds of lines, not thousands.
+- **Stored in the database** (`assistant.memory`), as `db.assistant.memory.*` queries (`findAll`, `findOne`, `insertOne`, `replaceOne`), like skills and agents: small, edited on a screen. There is **no `deleteOne`**: that is the point. A person's memory is hundreds of lines, not thousands.
 - **Deleting an agent** takes it off every memory's `agents`; a memory left with none _because of that_ is switched off, not widened to every agent, and the history says so (`db.assistant.agent.deleteOne`).
 - A **limit** of 1,000 memories that aren't deleted (`api.memory.tooMany`), well above what the prompt can carry.
 
@@ -226,7 +226,7 @@ export const MemorySchema = z.object({
 - **[Skills](skills.md):** unchanged. A skill's rules are _how to do a task_; if you keep telling Jarvis the same rule about the shopping list, it belongs in the skill.
 - **[Conversations](conversations.md):** the reply's saved calls show what was remembered, and the context meter counts the block.
 - **[To-dos](todos.md), [Schedules](schedules.md):** not memory. "Call Orkin on Friday" is a to-do, "ring at 7" a schedule. The Memory tools' lines say so: "remember to call Orkin" is a to-do, "remember that Orkin is the plumber" is a fact.
-- **[Backup](backup.md):** nothing to add: it is in `db.json`.
+- **[Backup](backup.md):** nothing to add: it is in the database.
 
 ## Trying it with the model
 
@@ -239,7 +239,7 @@ In review (2026-12-01):
 1. **Inject by default, recall built and switchable.** `memory.facts` is `inject`; `recall` turns on the lookup path, which is built from the start ([above](#inject-or-recall-the-one-switch)).
 2. **The bubble can remember**, like any conversation, with the open screen as context.
 3. **Jarvis may suggest memories**, left to the model, which saves only after you agree ([Saving](#saving-how-remember-works)).
-4. **Nothing is ever deleted**, and the history is never trimmed: an append-only history per memory in the app (not Git, which can't restore one memory out of `db.json` or say who and why), with Git or the zips as a possible whole-folder safety net later ([Undo and history](#undo-and-history)).
+4. **Nothing is ever deleted**, and the history is never trimmed: an append-only history per memory in the app (not Git, which can't restore one memory out of the database file or say who and why), with Git or the zips as a possible whole-folder safety net later ([Undo and history](#undo-and-history)).
 
 ## Later
 

@@ -7,8 +7,8 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Architecture](architecture.md): the apps, how a request travels, and the naming rules that tie the layers together.
 - [Adding a module](adding-a-module.md): the step-by-step guide. Types, data, model, routes, error keys, the API client, then the client screen. **Read this before adding a feature.**
 - [Authentication](auth.md): the single user, the sessions, tokens and signing key.
-- [Database](database.md): `JsonDB`, the one class that keeps `db.json`.
-- [Ledger DB](ledger-db.md) (design; step 1 built, not yet used: the package `@jarvis/ledger-db`, `apps/ledger-db/`, standalone; its rework designed): one file of blocks, a JSON header line and a body of JSON or bytes, for all of Jarvis's records and large data sets, written a change at a time, in place of `db.json` and the conversation, reading and transcript files: every change a version, undo and redo by change, history kept by a rule per collection, purge to forget for real, collections Jarvis keeps through a Records tool, and what lives where in the data folder (settings, database, workspace, cache).
+- [Database](database.md): `Database`, the one class that keeps `db.ledger`.
+- [Ledger DB](ledger-db.md) (design; steps 1 and 2 built, the server's database: the package `@jarvis/ledger-db`, `apps/ledger-db/`, standalone; its rework designed): one file of blocks, a JSON header line and a body of JSON or bytes, for all of Jarvis's records and large data sets, written a change at a time, in place of `db.json` (built) and the conversation, reading and transcript files (to come): every change a version, undo and redo by change, history kept by a rule per collection, purge to forget for real, collections Jarvis keeps through a Records tool, and what lives where in the data folder (settings, database, workspace, cache).
 - [Search](search.md) (design): finding things by words and by meaning across records, messages, transcripts and the workspace's files: the word index, embeddings, and one `db.search`, built on Ledger DB's change events.
 - [Server](server.md): the server's files, start-up and shutdown order, and the entry points.
 - [Configuration](config.md): the JSONC config file, `.env`, validation, how to add a setting, and the data folder's layout: `workspace/` (your files) and `system/` (everything Jarvis keeps, grouped), with `.env` and `config.jsonc` at the top.
@@ -59,4 +59,4 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 
 ## Where these came from
 
-The structure follows the JustWash v4 server and client, simplified: **one user** (who is also the admin) instead of tenants, roles and permissions, and **one JSON file** (`db.json`) instead of a SQL database.
+The structure follows the JustWash v4 server and client, simplified: **one user** (who is also the admin) instead of tenants, roles and permissions, and **one [Ledger DB](ledger-db.md) file** (`db.ledger`) instead of a SQL database.
