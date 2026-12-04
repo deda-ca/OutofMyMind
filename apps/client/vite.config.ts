@@ -50,14 +50,14 @@ export default defineConfig(({ command }) => ({
         })
     },
     server: {
-        port: 6081,
+        port: 7071,
         host: '0.0.0.0',
         strictPort: true,
         // Only the dev server needs them, and only when present: a build runs without the data folder.
         https: command === 'serve' && hasTls ? { key: fs.readFileSync(keyUrl), cert: fs.readFileSync(certUrl) } : undefined,
         proxy: {
             '/api': {
-                target: `${hasTls ? 'https' : 'http'}://localhost:6080`,
+                target: `${hasTls ? 'https' : 'http'}://localhost:7070`,
                 changeOrigin: true,
                 secure: false,
                 ws: true
