@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import MarkdownText from '../../components/MarkdownText.vue';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import { restoreTheme, showTheme } from '../../theme.ts';
-import { PROBLEM_MS, connect, initialView, phaseOf, problemText, tapMessage, wordsOf, type AndroidPhase } from './android-view.ts';
+import { connect, initialView, phaseOf, problemText, tapMessage, wordsOf, type AndroidPhase } from './android-view.ts';
 import { shellBridge, type Bridge, type FromPage } from './bridge.ts';
 
 /**
@@ -14,11 +14,11 @@ import { shellBridge, type Bridge, type FromPage } from './bridge.ts';
 const view = reactive(initialView(false));
 const sheetOpen = ref(false);
 const messagesBox = ref<HTMLElement | null>(null);
-/** The problem on show: each new one for `PROBLEM_MS`, or until dismissed. */
+/** The problem on show, with when it came: each new one stays until dismissed, so it can be read after the fact. */
 const shownProblem = ref<string | null>(null);
+const problemAt = ref('');
 let bridge: Bridge | null = null;
 let stop: (() => void) | null = null;
-let problemTimer: ReturnType<typeof setTimeout> | null = null;
 
 const phase = computed(() => phaseOf(view));
 const words = computed(() => wordsOf(view));
@@ -75,19 +75,17 @@ function turnOff(): void {
 }
 
 function dismissProblem(): void {
-    if (problemTimer) clearTimeout(problemTimer);
-    problemTimer = null;
     shownProblem.value = null;
 }
 
-// A new problem shows briefly, then goes (the shell keeps it until the next phrase; it isn't shown again meanwhile).
+// A new problem shows until dismissed, even once the shell has cleared it (the next phrase heard): what went wrong stays
+// on the screen to be read, with its time. Each new one replaces it.
 watch(
     () => view.problem,
     (problem) => {
-        dismissProblem();
         if (!problem) return;
         shownProblem.value = problemText(problem);
-        problemTimer = setTimeout(dismissProblem, PROBLEM_MS);
+        problemAt.value = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     }
 );
 
@@ -139,7 +137,9 @@ onUnmounted(() => {
         <!-- What needs attention: the phone removed, a problem, an update. -->
         <div v-if="view.connection === 'removed'" class="alert theme-danger m-2 mb-0" role="alert"><i class="fa-solid fa-link-slash me-2" aria-hidden="true"></i>{{ t('ai.android.removed') }}</div>
         <div v-else-if="shownProblem" class="alert theme-warning m-2 mb-0 d-flex align-items-start gap-2 py-2 text-sm" role="alert">
-            <span class="flex-grow-1">{{ shownProblem }}</span>
+            <span class="flex-grow-1"
+                >{{ shownProblem }} <span class="fg-3">{{ problemAt }}</span></span
+            >
             <button type="button" class="btn-text btn-icon btn-sm" :title="t('ai.android.dismiss')" :aria-label="t('ai.android.dismiss')" @click="dismissProblem">
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
             </button>

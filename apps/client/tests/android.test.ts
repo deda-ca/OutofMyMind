@@ -146,7 +146,18 @@ describe('the page and the shell', () => {
         bridge.receive({ type: 'answered', id: 'call_1', yes: true });
         expect(view.ask).toBeNull();
         bridge.receive({ type: 'warning', key: 'api.listen.phraseFailed', params: {} });
-        expect(view.problem).toBe('api.listen.phraseFailed');
+        expect(view.problem).toEqual({ key: 'api.listen.phraseFailed', params: {} });
+    });
+
+    it('keeps a warning’s params from the socket, under the shell’s state, and shows them filled in', () => {
+        const { bridge, view } = started();
+        bridge.receive(shell());
+        bridge.receive({ type: 'warning', key: 'api.engine.notRunning', params: { name: 'audio.cpp' } });
+        bridge.receive(shell({ problem: 'api.engine.notRunning' }));
+        expect(view.problem).toEqual({ key: 'api.engine.notRunning', params: { name: 'audio.cpp' } });
+        expect(problemText(view.problem!)).toBe('audio.cpp is not running. Start it on AI → Engines.');
+        bridge.receive(shell());
+        expect(view.problem).toBeNull();
     });
 
     it('shows a question until it is answered', () => {
@@ -285,6 +296,9 @@ describe('the page', () => {
         expect(root.textContent).toContain('The microphone was refused');
         await receive(shell({ problem: 'api.listen.phraseFailed' }));
         expect(root.textContent).not.toContain('api.listen.phraseFailed');
+        // Kept until dismissed, even once the shell clears it.
+        await receive(shell());
+        expect(root.textContent).toContain('couldn’t be made out');
     });
 });
 

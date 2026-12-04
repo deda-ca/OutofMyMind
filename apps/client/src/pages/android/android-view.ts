@@ -29,8 +29,8 @@ export interface AndroidView {
     /** The conversation (the last opened); null: a new one to come. */
     conversation: PhoneConversation | null;
     ask: PhoneQuestion | null;
-    /** A key from the server, or the shell's own words. */
-    problem: string | null;
+    /** What went wrong: a key from the server with its params, or the shell's own words (as the key, with none). */
+    problem: PageProblem | null;
     /** The newer app's version name, null: none. */
     update: string | null;
     /** The app's own version. */
@@ -40,11 +40,14 @@ export interface AndroidView {
     ringing: PhoneRinging | null;
 }
 
+/** A problem as the page keeps it: the server's `warning` or `error` whole (its params fill in the text), or the shell's words. */
+export interface PageProblem {
+    key: string;
+    params: Record<string, string | number>;
+}
+
 /** What the big button shows. */
 export type AndroidPhase = 'connecting' | 'removed' | 'asleep' | 'listening' | 'thinking' | 'speaking';
-
-/** How long a problem shows before the page takes it down (it can be dismissed sooner). */
-export const PROBLEM_MS = 6000;
 
 export function initialView(hasShell: boolean): AndroidView {
     return {
@@ -79,7 +82,9 @@ function applyShell(view: AndroidView, state: ShellState): void {
     view.reply = state.reply ?? '';
     view.conversation = state.conversation ?? null;
     view.ask = state.ask ?? null;
-    view.problem = state.problem || null;
+    // The shell keeps only the key: the same problem keeps the params the socket's message brought.
+    if (!state.problem) view.problem = null;
+    else if (view.problem?.key !== state.problem) view.problem = { key: state.problem, params: {} };
     view.update = state.update || null;
     view.version = state.version || null;
     view.ringing = state.ringing ?? null;
@@ -152,10 +157,6 @@ function applySocket(view: AndroidView, message: Exclude<ToPage, ShellState>): v
         case 'answered':
             if (view.ask?.id === message.id) view.ask = null;
             return;
-        case 'warning':
-        case 'error':
-            view.problem = message.key;
-            return;
         default:
             return;
     }
@@ -169,12 +170,15 @@ export function applyMessage(view: AndroidView, message: ToPage): void {
     if (message.type === 'speech') view.speech = message.on;
     if (message.type === 'asleep') view.speech = false;
     if (message.type === 'welcome') view.device = message.device.name;
+    // Always from the socket's message, which has the params ("{name} is not running." needs the engine's name).
+    if (message.type === 'warning' || message.type === 'error') view.problem = { key: message.key, params: message.params ?? {} };
     if (!view.fromShell) applySocket(view, message);
 }
 
-/** A problem as shown: a key the catalog knows through `t()`, else the shell's own words as they are. */
-export function problemText(problem: string): string {
-    return has(problem) ? t(problem) : problem;
+/** A problem as shown: a key the catalog knows through `t()` with its params, else the shell's own words as they are. */
+export function problemText(problem: PageProblem | string): string {
+    const { key, params } = typeof problem === 'string' ? { key: problem, params: {} } : problem;
+    return has(key) ? t(key, params) : key;
 }
 
 /** What the big button shows now. */
