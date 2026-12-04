@@ -98,11 +98,13 @@ export interface ModelGroup {
 
 /**
  * The models of every engine that do `task` (chat, speaking: `tts`, or listening: `stt`, the models that can be dictated
- * to), by engine, for a picker. Engines that list none are left out.
+ * to), by engine, for a picker. Engines that list none are left out, and so are the engines turned off (docs/engines.md,
+ * Turning an engine off): their models can't be chosen.
  */
 export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): ModelGroup[] {
     const does = (model: EngineListView['engines'][number]['models'][number]) => (task === 'stt' ? model.listens : model.task === task);
     return view.engines
+        .filter((engine) => engine.enabled !== false)
         .map((engine) => ({
             engine: engine.id,
             name: engine.name,
@@ -111,6 +113,18 @@ export function modelGroups(view: EngineListView, task: ModelTask = 'chat'): Mod
             models: engine.models.filter((model) => does(model) && model.enabled !== false).map((model) => ({ ref: model.ref, name: model.name, state: model.state, effort: model.effort ?? null }))
         }))
         .filter((group) => group.models.length > 0);
+}
+
+/** The ids of the engines turned off: a choice of one of their models is kept, and marked as such (`engineOff`). */
+export function disabledEngines(view: Pick<EngineListView, 'engines'>): string[] {
+    return view.engines.filter((engine) => engine.enabled === false).map((engine) => engine.id);
+}
+
+/** Whether a model reference (`<engine>/<model>`) is on an engine that is turned off. */
+export function engineOff(ref: string | null | undefined, disabled: readonly string[]): boolean {
+    if (!ref) return false;
+    const at = ref.indexOf('/');
+    return disabled.includes(at < 0 ? ref : ref.slice(0, at));
 }
 
 export interface SendResult {
@@ -181,6 +195,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         replyError: '',
         /** The chat models, by engine; and the one a conversation uses when it names none. */
         models: [] as ModelGroup[],
+        /** The engines turned off: a model of theirs chosen here is marked, not offered. */
+        disabledEngines: [] as string[],
         defaultModel: null as string | null,
         modelsError: '',
         /** The model picked for a new conversation; null: the agent's, else the default. */
@@ -236,6 +252,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             const view = await engines.list();
             state.defaultModel = view.defaultModel;
             state.models = modelGroups(view);
+            state.disabledEngines = disabledEngines(view);
             state.modelsError = '';
         } catch (error) {
             state.modelsError = errorMessage(error);

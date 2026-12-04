@@ -190,6 +190,7 @@ describe('GatewayModel', () => {
         const closed = await freePort();
         const { base } = await newGateway([
             entry({ id: 'hidden', url: `http://127.0.0.1:${closed}`, gateway: false }),
+            entry({ id: 'off', url: `http://127.0.0.1:${closed}`, enabled: false }),
             entry({ id: 'stopped', url: `http://127.0.0.1:${closed}`, command: process.execPath, args: [FAKE, '--port', String(closed)] }),
             entry({ id: 'gone', kind: 'openai', url: `http://127.0.0.1:${closed}` })
         ]);
@@ -199,6 +200,8 @@ describe('GatewayModel', () => {
         };
         expect(await status('/nope/v1/models')).toMatchObject({ status: 404, body: { error: { type: 'not_found_error' } } });
         expect(await status('/hidden/v1/models')).toMatchObject({ status: 404 });
+        // Turned off: as unknown (docs/engines.md, Turning an engine off).
+        expect(await status('/off/v1/models')).toMatchObject({ status: 404, body: { error: { type: 'not_found_error' } } });
         expect(await status('/stoppedx/v1/models')).toMatchObject({ status: 404 });
         expect(await status('/stopped/v1/models')).toMatchObject({ status: 503, body: { error: { message: "Fake stopped is not running. Start it on Jarvis's AI → Engines." } } });
         expect(await status('/stopped/v1/messages', { method: 'POST', body: '{}' })).toMatchObject({ status: 503, body: { type: 'error', error: { type: 'api_error' } } });

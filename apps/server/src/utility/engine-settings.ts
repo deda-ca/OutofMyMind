@@ -8,13 +8,13 @@ import { applyEdits, modify, parse as parseJsonc, type FormattingOptions, type P
 const FORMAT: FormattingOptions = { insertSpaces: true, tabSize: 4, eol: '\n' };
 
 /** The fields of an engine block the screen edits. Any other field in the block (`apiKey`, a hand-added one) is left alone, except as `setEngineBlock` says. */
-export const ENGINE_FORM_FIELDS = ['id', 'name', 'kind', 'url', 'command', 'args', 'cwd', 'modelDir', 'env', 'apis', 'gateway', 'preset', 'autoStart', 'startTimeout'] as const;
+export const ENGINE_FORM_FIELDS = ['id', 'name', 'kind', 'url', 'command', 'args', 'cwd', 'modelDir', 'env', 'apis', 'enabled', 'gateway', 'preset', 'autoStart', 'startTimeout'] as const;
 
 /** The order a new block's fields are written in: the form's, then the key's. */
 const NEW_BLOCK_ORDER = [...ENGINE_FORM_FIELDS, 'apiKey', 'vaultKey'];
 
 /** The defaults: a field set to one of these is removed from the block, so the default applies. */
-const DEFAULTS: Record<string, unknown> = { gateway: true, preset: false, autoStart: false };
+const DEFAULTS: Record<string, unknown> = { enabled: true, gateway: true, preset: false, autoStart: false };
 
 /** A block's fields as written: `undefined` means "not in the block". */
 export type EngineBlock = Record<string, unknown>;

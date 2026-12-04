@@ -13,6 +13,8 @@ export interface EngineForm {
     name: string;
     kind: EngineKind;
     url: string;
+    /** On (docs/engines.md, Turning an engine off); a text when the file has a `${NAME}` there. */
+    enabled: boolean | string;
     /** Jarvis starts and stops it: the command and what goes with it are saved. */
     local: boolean;
     command: string;
@@ -80,6 +82,7 @@ export function emptyForm(): EngineForm {
         name: '',
         kind: 'openai',
         url: '',
+        enabled: true,
         local: false,
         command: '',
         args: '',
@@ -151,6 +154,7 @@ export function formFromSettings(settings: EngineSettings): EngineForm {
         name: settings.name,
         kind: settings.kind,
         url: settings.url,
+        enabled: settings.enabled ?? true,
         local: Boolean(settings.command),
         command: settings.command ?? '',
         args: (settings.args ?? []).join('\n'),
@@ -172,7 +176,7 @@ export function formFromSettings(settings: EngineSettings): EngineForm {
  * (arguments, folder, environment, its models file, starting) is left out, and the server removes it from the block.
  */
 export function settingsFromForm(form: EngineForm): EngineSettings {
-    const settings: EngineSettings = { id: form.id.trim(), name: form.name.trim(), kind: form.kind, url: form.url.trim(), gateway: form.gateway };
+    const settings: EngineSettings = { id: form.id.trim(), name: form.name.trim(), kind: form.kind, url: form.url.trim(), enabled: form.enabled, gateway: form.gateway };
     if (form.apis.length > 0) settings.apis = [...form.apis];
     if (form.modelDir.trim()) settings.modelDir = form.modelDir.trim();
     if (!form.local) return settings;

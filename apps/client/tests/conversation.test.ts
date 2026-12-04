@@ -12,7 +12,7 @@ import {
     type ReplyHandlers,
     type ToolCallView
 } from '@jarvis/api';
-import { createConversationStore, messageKey, modelGroups, speedChoices, speedLabel, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
+import { createConversationStore, disabledEngines, engineOff, messageKey, modelGroups, speedChoices, speedLabel, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
 import {
     contextUse,
     conversationLabel,
@@ -650,6 +650,19 @@ describe('voices and replays', () => {
             ['llama', ['llama/Qwen3-TTS']]
         ]);
         expect(modelGroups(view).map((group) => group.engine)).toEqual(['llama']);
+    });
+
+    it('leaves the models of an engine turned off out of every picker, and marks a choice of one', () => {
+        const off = { ...engineView('basalt', 'stopped', [['flash', 'chat', null]]), enabled: false };
+        const view = {
+            engines: [engineView('llama', 'running', [['qwen', 'chat', 'loaded']]), off, { ...engineView('audio', 'stopped', [['Qwen3-TTS', 'tts' as 'chat', null]]), enabled: false }]
+        } as unknown as EngineListView;
+        expect(modelGroups(view).map((group) => group.engine)).toEqual(['llama']);
+        expect(modelGroups(view, 'tts')).toEqual([]);
+        expect(disabledEngines(view)).toEqual(['basalt', 'audio']);
+        expect(engineOff('basalt/flash', disabledEngines(view))).toBe(true);
+        expect(engineOff('llama/qwen', disabledEngines(view))).toBe(false);
+        expect(engineOff(null, disabledEngines(view))).toBe(false);
     });
 
     it('offers the speeds, the current one among them, and names a message to the reader', () => {

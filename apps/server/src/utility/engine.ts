@@ -126,12 +126,18 @@ function issueMessage(issue: z.core.$ZodIssue): string {
     return issue.code === 'unrecognized_keys' ? `Unknown ${issue.keys.length === 1 ? 'key' : 'keys'}: ${issue.keys.join(', ')}` : issue.message;
 }
 
-/** The warnings in valid settings: references to engines that aren't there, a port in `url` that `args` doesn't mention. */
+/**
+ * The warnings in valid settings: references to engines that aren't there or are turned off, a port in `url` that `args`
+ * doesn't mention.
+ */
 export function checkAi(ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines'>): EngineFileIssue[] {
     const issues: EngineFileIssue[] = [];
-    const ids = new Set(ai.engines.map((engine) => engine.id));
     const checkRef = (ref: string | undefined, where: string) => {
-        if (ref !== undefined && !ids.has(splitModelRef(ref).engine)) issues.push({ path: where, message: `No engine "${splitModelRef(ref).engine}" in ai.engines`, level: 'warning' });
+        if (ref === undefined) return;
+        const id = splitModelRef(ref).engine;
+        const engine = ai.engines.find((item) => item.id === id);
+        if (!engine) issues.push({ path: where, message: `No engine "${id}" in ai.engines`, level: 'warning' });
+        else if (!engine.enabled) issues.push({ path: where, message: `The engine "${id}" is disabled: its models can't be used until it is turned on`, level: 'warning' });
     };
     checkRef(ai.defaultModel, 'ai.defaultModel');
     checkRef(ai.voice.stt, 'ai.voice.stt');

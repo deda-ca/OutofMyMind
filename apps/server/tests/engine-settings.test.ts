@@ -119,7 +119,8 @@ describe('engines on the screen', () => {
             ['/test', 'POST'],
             ['/lab/settings', 'GET'],
             ['/lab', 'PUT'],
-            ['/lab', 'DELETE']
+            ['/lab', 'DELETE'],
+            ['/lab/enabled', 'POST']
         ] as const) {
             expect((await call(route, { method, token: false })).status).toBe(401);
         }
@@ -223,6 +224,33 @@ describe('engines on the screen', () => {
         const list = (await (await call('')).json()) as { engines: { id: string }[] };
         expect(list.engines.map((engine) => engine.id)).toEqual(['lab']);
         expect((await call('/claude', { method: 'DELETE' })).status).toBe(404);
+    });
+
+    it('turns an engine off and on with its switch: written to the file (left out when on), applied at once', async () => {
+        await setup();
+        const off = await call('/lab/enabled', { method: 'POST', body: { enabled: false } });
+        expect(off.status).toBe(200);
+        expect(await off.json()).toMatchObject({ success: true });
+        let text = fs.readFileSync(t.configFile, 'utf8');
+        expect(text).toContain('"enabled": false');
+        expect(text).toContain('// My engines.');
+        let list = (await (await call('')).json()) as { engines: { id: string; enabled: boolean; status: string }[] };
+        expect(list.engines[0]).toMatchObject({ id: 'lab', enabled: false, status: 'stopped' });
+        expect(((await (await call('/lab/settings')).json()) as { settings: { enabled?: boolean } }).settings.enabled).toBe(false);
+
+        // Start is refused while it is off.
+        const refused = await call('/lab/start', { method: 'POST' });
+        expect(refused.status).toBe(409);
+        expect(((await refused.json()) as { key: string }).key).toBe('api.engine.disabled');
+
+        expect((await call('/lab/enabled', { method: 'POST', body: { enabled: true } })).status).toBe(200);
+        text = fs.readFileSync(t.configFile, 'utf8');
+        expect(text).not.toContain('"enabled"');
+        list = (await (await call('')).json()) as { engines: { id: string; enabled: boolean; status: string }[] };
+        expect(list.engines[0]).toMatchObject({ id: 'lab', enabled: true });
+
+        expect((await call('/nope/enabled', { method: 'POST', body: { enabled: false } })).status).toBe(404);
+        expect((await call('/lab/enabled', { method: 'POST', body: { enabled: 'off' } })).status).toBe(400);
     });
 
     it('refuses a duplicate id, invalid settings, and a key field in the settings', async () => {

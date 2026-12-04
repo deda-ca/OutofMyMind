@@ -119,7 +119,7 @@ function typeId(event: Event): void {
     form.value.id = (event.target as HTMLInputElement).value;
 }
 
-function setFlag(name: 'preset' | 'autoStart' | 'gateway', event: Event): void {
+function setFlag(name: 'enabled' | 'preset' | 'autoStart' | 'gateway', event: Event): void {
     form.value[name] = (event.target as HTMLInputElement).checked;
 }
 
@@ -275,6 +275,16 @@ defineExpose({ open });
                     />
                     <div class="form-text text-xs">
                         {{ t('ai.engine.keyHint') }}<template v-if="keyOptional"> {{ t('ai.engine.keyOptional') }}</template>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="d-flex align-items-center gap-2 text-sm m-0">
+                        <span class="switch"><input type="checkbox" role="switch" :checked="form.enabled === true" :disabled="loading" @change="setFlag('enabled', $event)" /></span
+                        >{{ t('ai.engine.enabledField') }}
+                    </label>
+                    <div class="form-text text-xs">
+                        {{ t('ai.engine.enabledFieldHint') }}<template v-if="typeof form.enabled === 'string'"> {{ t('ai.engine.fromEnv', { value: form.enabled }) }}</template>
                     </div>
                 </div>
 

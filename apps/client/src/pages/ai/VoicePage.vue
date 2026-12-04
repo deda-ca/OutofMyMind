@@ -6,7 +6,7 @@ import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import { modelGroups, speedChoices, speedLabel } from '../assistant/common/conversation.ts';
+import { disabledEngines, engineOff, modelGroups, speedChoices, speedLabel } from '../assistant/common/conversation.ts';
 import { useVoicePlayback } from './common/voice-playback.ts';
 import VoiceDialog from './VoiceDialog.vue';
 
@@ -24,6 +24,13 @@ const ttsGroups = computed(() => (engines.value ? modelGroups(engines.value, 'tt
 const listed = computed(() => ttsGroups.value.some((group) => group.models.some((model) => model.ref === view.value?.model)));
 const sttGroups = computed(() => (engines.value ? modelGroups(engines.value, 'stt') : []));
 const sttListed = computed(() => sttGroups.value.some((group) => group.models.some((model) => model.ref === view.value?.stt)));
+/** The engines turned off: a model chosen on one is kept, and marked. */
+const offEngines = computed(() => (engines.value ? disabledEngines(engines.value) : []));
+
+/** A model in a picker's first options: marked when its engine is turned off. */
+function refLabel(ref: string): string {
+    return engineOff(ref, offEngines.value) ? t('ai.voice.modelDisabled', { name: ref }) : ref;
+}
 
 async function load(): Promise<void> {
     try {
@@ -96,8 +103,8 @@ async function deleted(): Promise<void> {
                 <div>
                     <label class="form-label text-sm" for="voice-model">{{ t('ai.voice.model') }}</label>
                     <select id="voice-model" class="form-control" :value="view.model ?? ''" @change="chooseModel">
-                        <option value="">{{ view.defaultModel ? t('ai.voice.modelDefault', { name: view.defaultModel }) : t('ai.voice.modelNoDefault') }}</option>
-                        <option v-if="view.model && !listed" :value="view.model">{{ view.model }}</option>
+                        <option value="">{{ view.defaultModel ? t('ai.voice.modelDefault', { name: refLabel(view.defaultModel) }) : t('ai.voice.modelNoDefault') }}</option>
+                        <option v-if="view.model && !listed" :value="view.model">{{ refLabel(view.model) }}</option>
                         <optgroup v-for="group in ttsGroups" :key="group.engine" :label="group.name">
                             <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
                         </optgroup>
@@ -132,8 +139,8 @@ async function deleted(): Promise<void> {
                 <div>
                     <label class="form-label text-sm" for="voice-stt">{{ t('ai.voice.stt') }}</label>
                     <select id="voice-stt" class="form-control" :value="view.stt ?? ''" @change="chooseStt">
-                        <option value="">{{ view.sttDefault ? t('ai.voice.modelDefault', { name: view.sttDefault }) : t('ai.voice.sttNoDefault') }}</option>
-                        <option v-if="view.stt && !sttListed" :value="view.stt">{{ view.stt }}</option>
+                        <option value="">{{ view.sttDefault ? t('ai.voice.modelDefault', { name: refLabel(view.sttDefault) }) : t('ai.voice.sttNoDefault') }}</option>
+                        <option v-if="view.stt && !sttListed" :value="view.stt">{{ refLabel(view.stt) }}</option>
                         <optgroup v-for="group in sttGroups" :key="group.engine" :label="group.name">
                             <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
                         </optgroup>

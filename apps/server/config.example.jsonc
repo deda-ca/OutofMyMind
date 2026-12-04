@@ -197,6 +197,7 @@
             //         "openai",
             //         "anthropic"
             //     ],
+            //     "enabled": true,
             //     "gateway": true,
             //     "preset": false,
             //     "autoStart": false,

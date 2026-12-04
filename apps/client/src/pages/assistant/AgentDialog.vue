@@ -3,7 +3,7 @@ import { computed, ref, useTemplateRef } from 'vue';
 import type { Agent, Id, Skill, ToolListView } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
 import { agentDraft, type AgentDraft, type AgentStore } from './common/agent.ts';
-import type { ModelGroup } from './common/conversation.ts';
+import { engineOff, type ModelGroup } from './common/conversation.ts';
 import { modelName } from './common/conversation-format.ts';
 import { missingTools } from './common/tools.ts';
 import ToolPicker from './ToolPicker.vue';
@@ -14,7 +14,7 @@ import { TEMPERATURE_MAX, TEMPERATURE_MIN } from '@jarvis/api';
  * Adds or edits an agent (docs/agents.md): its icon, name, description, model, tools, skills and prompt. Delete is here
  * too, except for the built-in agent and the default one.
  */
-const props = defineProps<{ store: AgentStore; models: ModelGroup[]; defaultModel: string | null; tools: ToolListView | null; skills: Skill[] }>();
+const props = defineProps<{ store: AgentStore; models: ModelGroup[]; disabledEngines?: string[]; defaultModel: string | null; tools: ToolListView | null; skills: Skill[] }>();
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
 /** The agent being edited; null: a new one. */
@@ -31,6 +31,9 @@ const canSave = computed(() => draft.value.name.trim() !== '' && changed.value &
 const canDelete = computed(() => editing.value !== null && !editing.value.builtIn && !editing.value.isDefault);
 /** The agent's model, when no engine lists it now: still offered, so it isn't lost. */
 const unlisted = computed(() => draft.value.model !== '' && !props.models.some((group) => group.models.some((model) => model.ref === draft.value.model)));
+/** The agent's model, or the default it falls back to, is on an engine that is turned off. */
+const modelOff = computed(() => engineOff(draft.value.model, props.disabledEngines ?? []));
+const defaultOff = computed(() => engineOff(props.defaultModel, props.disabledEngines ?? []));
 
 function toggleSkill(id: Id, on: boolean): void {
     const list = draft.value.skills.filter((item) => item !== id);
@@ -105,8 +108,16 @@ defineExpose({ open });
             <div>
                 <label class="form-label text-sm" for="agent-model">{{ t('assistant.agent.model') }}</label>
                 <select id="agent-model" v-model="draft.model" class="form-control">
-                    <option value="">{{ defaultModel ? t('assistant.agent.modelDefaultNamed', { name: modelName(defaultModel) }) : t('assistant.agent.modelDefault') }}</option>
-                    <option v-if="unlisted" :value="draft.model">{{ t('assistant.conversation.modelUnlisted', { name: modelName(draft.model) }) }}</option>
+                    <option value="">
+                        {{
+                            defaultModel
+                                ? t('assistant.agent.modelDefaultNamed', { name: defaultOff ? t('assistant.conversation.modelDisabled', { name: modelName(defaultModel) }) : modelName(defaultModel) })
+                                : t('assistant.agent.modelDefault')
+                        }}
+                    </option>
+                    <option v-if="unlisted" :value="draft.model">
+                        {{ modelOff ? t('assistant.conversation.modelDisabled', { name: modelName(draft.model) }) : t('assistant.conversation.modelUnlisted', { name: modelName(draft.model) }) }}
+                    </option>
                     <optgroup v-for="group in models" :key="group.engine" :label="group.name">
                         <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
                     </optgroup>

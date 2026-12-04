@@ -95,6 +95,17 @@ describe('setEngineBlock', () => {
         expect(engineBlocks(fresh)).toEqual([{ id: 'gpt', name: 'OpenAI', kind: 'openai', url: 'https://api.openai.com' }]);
     });
 
+    it('writes enabled: false, and removes it when turned back on (on is the default)', () => {
+        const off = setEngineBlock(FILE, 1, { enabled: false }, ['enabled']);
+        expect(engineBlocks(off)![1]).toEqual({ id: 'lab', name: 'Lab box', kind: 'openai', url: 'http://192.168.1.50:8080', enabled: false });
+        expect(off).toContain('// Where it listens.');
+        const on = setEngineBlock(off, 1, { enabled: true }, ['enabled']);
+        expect(engineBlocks(on)![1]).not.toHaveProperty('enabled');
+        // A save from the dialog with the switch on writes nothing either.
+        const saved = setEngineBlock(FILE, 1, { id: 'lab', name: 'Lab box', kind: 'openai', url: 'http://192.168.1.50:8080', enabled: true });
+        expect(engineBlocks(saved)![1]).not.toHaveProperty('enabled');
+    });
+
     it('removes a block, keeping the rest', () => {
         const next = removeEngineBlock(FILE, 0);
         expect(engineBlocks(next)!.map((block) => block.id)).toEqual(['lab']);

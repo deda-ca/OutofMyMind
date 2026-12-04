@@ -10,7 +10,7 @@ import { isEngineCollapsed, toggleEngineCollapsed } from './common/engine-collap
 import { engineBaseUrl, engineErrorText } from './common/engine-form.ts';
 import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, STATE_ICONS, TASK_ICONS, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
 
-// One engine on AI → Engines (docs/engines.md): its status, Start and Stop (or Test, for one Jarvis doesn't run), Edit and
+// One engine on AI → Engines (docs/engines.md): its On/Off switch (off: dimmed, "Disabled"), its status, Start and Stop (or Test, for one Jarvis doesn't run), Edit and
 // Delete, the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or
 // Off, and a llama.cpp one set to load at startup, here), and its log. It collapses to its header line, remembered here.
 
@@ -35,6 +35,8 @@ const testing = ref(false);
 const testResult = ref<{ ok: boolean; text: string } | null>(null);
 
 const busy = ref<'start' | 'stop' | null>(null);
+/** The On/Off switch was pressed, until the answer. */
+const switching = ref(false);
 const modelsDialog = ref<InstanceType<typeof LlamaModelsDialog> | InstanceType<typeof AudioModelsDialog> | null>(null);
 /** The model whose On/Off or Startup button was just pressed, until the answer. */
 const modelBusy = ref<string | null>(null);
@@ -76,6 +78,20 @@ async function act(action: 'start' | 'stop') {
         error.value = errorMessage(e);
     } finally {
         busy.value = null;
+        emit('changed');
+    }
+}
+
+/** Turns the engine on or off, as the switch says. Off stops it if it runs; on doesn't start it. */
+async function setEnabled() {
+    switching.value = true;
+    error.value = '';
+    try {
+        await api.engine.setEnabled(props.engine.id, !props.engine.enabled);
+    } catch (e) {
+        error.value = errorMessage(e);
+    } finally {
+        switching.value = false;
         emit('changed');
     }
 }
@@ -207,7 +223,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <section class="card" :aria-labelledby="`engine-${engine.id}`">
+    <section class="card" :class="{ 'engine-off': !engine.enabled }" :aria-labelledby="`engine-${engine.id}`">
         <div class="card-header flex-row align-items-center flex-wrap gap-2">
             <button
                 type="button"
@@ -220,11 +236,12 @@ onUnmounted(() => {
             >
                 <i class="fa-solid" :class="collapsed ? 'fa-chevron-right' : 'fa-chevron-down'" aria-hidden="true"></i>
             </button>
-            <h2 :id="`engine-${engine.id}`" class="h6 fw-semibold mb-0 engine-name" @click="toggleEngineCollapsed(engine.id)">{{ engine.name }}</h2>
-            <span class="badge theme-secondary font-monospace">{{ engine.kind }}</span>
-            <span v-if="engine.cloud" class="badge theme-warning" :title="cloudTitle"><span aria-hidden="true">☁️ </span>{{ engine.cloud }}</span>
-            <span class="badge" :class="STATUS_THEMES[engine.status]">{{ t(statusLabel) }}</span>
-            <span v-if="collapsed" class="fg-2 text-sm">{{ t('ai.engine.modelCount', { count: engine.models.length }) }}</span>
+            <h2 :id="`engine-${engine.id}`" class="h6 fw-semibold mb-0 engine-name engine-dim" @click="toggleEngineCollapsed(engine.id)">{{ engine.name }}</h2>
+            <span class="badge theme-secondary font-monospace engine-dim">{{ engine.kind }}</span>
+            <span v-if="engine.cloud" class="badge theme-warning engine-dim" :title="cloudTitle"><span aria-hidden="true">☁️ </span>{{ engine.cloud }}</span>
+            <span v-if="!engine.enabled" class="badge theme-secondary" :title="t('ai.engine.disabledHint')">{{ t('ai.engine.disabled') }}</span>
+            <span v-else class="badge" :class="STATUS_THEMES[engine.status]">{{ t(statusLabel) }}</span>
+            <span v-if="collapsed" class="fg-2 text-sm engine-dim">{{ t('ai.engine.modelCount', { count: engine.models.length }) }}</span>
             <span v-if="engine.key === 'missing'" class="badge theme-danger" :title="t('ai.engine.keyMissing')"><i class="fa-solid fa-key" aria-hidden="true"></i></span>
             <template v-if="!collapsed">
                 <span v-if="engine.key === 'vault'" class="fg-2 text-sm" :title="t('ai.engine.keyVault')"
@@ -232,12 +249,24 @@ onUnmounted(() => {
                 >
                 <span v-if="engine.elsewhere" class="badge theme-warning" :title="t('ai.engine.elsewhereHint')">{{ t('ai.engine.elsewhere') }}</span>
                 <span v-if="engine.outdated" class="badge theme-warning" :title="t('ai.engine.outdatedHint')">{{ t('ai.engine.outdated') }}</span>
-                <span v-if="engine.autoStart" class="badge theme-info">{{ t('ai.engine.autoStart') }}</span>
+                <span v-if="engine.autoStart" class="badge theme-info engine-dim">{{ t('ai.engine.autoStart') }}</span>
                 <span v-if="!engine.managed && !engine.cloud" class="badge theme-secondary" :title="t('ai.engine.notManagedHint')">{{ t('ai.engine.notManaged') }}</span>
             </template>
             <span v-else-if="engine.outdated" class="badge theme-warning" :title="t('ai.engine.outdatedHint')">{{ t('ai.engine.outdated') }}</span>
             <div class="ms-auto d-flex align-items-center gap-2">
                 <span v-if="testResult" class="text-sm" :class="testResult.ok ? 'fg-success' : 'fg-danger'" role="status">{{ testResult.text }}</span>
+                <!-- On/Off, as a preset model's button: off keeps the engine and its settings, but it is never started and its models can't be chosen. -->
+                <button
+                    type="button"
+                    class="btn-outline btn-sm text-nowrap"
+                    :class="engine.enabled ? 'theme-success' : 'theme-secondary'"
+                    :aria-pressed="engine.enabled"
+                    :disabled="switching"
+                    :title="engine.enabled ? t('ai.engine.enabledOnHint') : t('ai.engine.enabledOffHint')"
+                    @click="setEnabled"
+                >
+                    <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ engine.enabled ? t('ai.engine.enabledOn') : t('ai.engine.enabledOff') }}
+                </button>
                 <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :title="t('ai.engine.editTitle')" @click="emit('edit', engine)">
                     <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('ai.engine.edit') }}
                 </button>
@@ -255,7 +284,14 @@ onUnmounted(() => {
                 >
                     <i class="fa-solid me-1" :class="powerButton.action === 'start' ? 'fa-play' : 'fa-stop'" aria-hidden="true"></i>{{ t(powerButton.label) }}
                 </button>
-                <button v-else-if="!engine.managed" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="testing" :title="t('ai.engine.testTitle')" @click="test">
+                <button
+                    v-else-if="!engine.managed && engine.enabled"
+                    type="button"
+                    class="btn-outline theme-secondary btn-sm text-nowrap"
+                    :disabled="testing"
+                    :title="t('ai.engine.testTitle')"
+                    @click="test"
+                >
                     <i class="fa-solid fa-plug me-1" :class="{ 'fa-fade': testing }" aria-hidden="true"></i>{{ testing ? t('ai.engine.testRunning') : t('ai.engine.test') }}
                 </button>
                 <div>
@@ -281,7 +317,7 @@ onUnmounted(() => {
             </div>
             <div v-if="collapsed && error" class="w-100 fg-danger text-sm" role="alert">{{ error }}</div>
         </div>
-        <div v-if="!collapsed" :id="`engine-body-${engine.id}`" class="card-body">
+        <div v-if="!collapsed" :id="`engine-body-${engine.id}`" class="card-body engine-dim">
             <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
             <div v-if="statusError" class="alert" :class="engine.status === 'failed' ? 'theme-danger' : 'theme-warning'" role="alert">
                 {{ statusError }}<span v-if="engine.exitCode !== null"> ({{ t('ai.engine.exitCode', { code: engine.exitCode }) }})</span>
@@ -436,6 +472,10 @@ onUnmounted(() => {
 /* The name opens and closes the card, as its caret does. */
 .engine-name {
     cursor: pointer;
+}
+/* An engine that is turned off: its name, badges and body faded; the switch and the buttons stay as they are. */
+.engine-off .engine-dim {
+    opacity: 0.5;
 }
 /* A model that is Off: the whole row faded, still there to turn on or to open. */
 .engine-model-off {

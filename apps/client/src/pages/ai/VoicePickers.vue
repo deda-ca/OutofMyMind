@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { t } from '../../i18n/index.ts';
-import { speedChoices, speedLabel } from '../assistant/common/conversation.ts';
+import { engineOff, speedChoices, speedLabel } from '../assistant/common/conversation.ts';
 import { engineGroupLabel, ttsCount, type VoicePickerState } from './common/voice-settings.ts';
 
 /**
@@ -18,6 +18,11 @@ const sttListed = computed(() => props.settings.sttModels.some((group) => group.
 const showStt = computed(() => ttsCount(props.settings.sttModels) > 0 || props.settings.sttChoice !== null || props.settings.sttDefault !== null);
 
 const picked = (event: Event): string => (event.target as HTMLSelectElement).value;
+
+/** A model chosen or defaulted to, marked when its engine is turned off. */
+function refLabel(ref: string): string {
+    return engineOff(ref, props.settings.disabledEngines) ? t('ai.voice.modelDisabled', { name: ref }) : ref;
+}
 </script>
 
 <template>
@@ -35,8 +40,8 @@ const picked = (event: Event): string => (event.target as HTMLSelectElement).val
     <template v-if="showTts">
         <label :for="`${idPrefix}-tts`" class="text-sm fg-2">{{ t('ai.voicePicker.ttsLabel') }}</label>
         <select :id="`${idPrefix}-tts`" class="form-control form-control-sm" :value="settings.ttsChoice ?? ''" :title="t('ai.voicePicker.ttsTitle')" @change="emit('tts', picked($event) || null)">
-            <option value="">{{ t('ai.voicePicker.ttsDefault', { name: settings.ttsDefault ?? '' }) }}</option>
-            <option v-if="settings.ttsChoice && !ttsListed" :value="settings.ttsChoice">{{ settings.ttsChoice }}</option>
+            <option value="">{{ t('ai.voicePicker.ttsDefault', { name: settings.ttsDefault ? refLabel(settings.ttsDefault) : '' }) }}</option>
+            <option v-if="settings.ttsChoice && !ttsListed" :value="settings.ttsChoice">{{ refLabel(settings.ttsChoice) }}</option>
             <optgroup v-for="group in settings.ttsModels" :key="group.engine" :label="engineGroupLabel(group)">
                 <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
             </optgroup>
@@ -45,8 +50,8 @@ const picked = (event: Event): string => (event.target as HTMLSelectElement).val
     <template v-if="showStt">
         <label :for="`${idPrefix}-stt`" class="text-sm fg-2">{{ t('ai.voicePicker.sttLabel') }}</label>
         <select :id="`${idPrefix}-stt`" class="form-control form-control-sm" :value="settings.sttChoice ?? ''" :title="t('ai.voicePicker.sttTitle')" @change="emit('stt', picked($event) || null)">
-            <option value="">{{ settings.sttDefault ? t('ai.voicePicker.sttDefault', { name: settings.sttDefault }) : t('ai.voicePicker.sttNone') }}</option>
-            <option v-if="settings.sttChoice && !sttListed" :value="settings.sttChoice">{{ settings.sttChoice }}</option>
+            <option value="">{{ settings.sttDefault ? t('ai.voicePicker.sttDefault', { name: refLabel(settings.sttDefault) }) : t('ai.voicePicker.sttNone') }}</option>
+            <option v-if="settings.sttChoice && !sttListed" :value="settings.sttChoice">{{ refLabel(settings.sttChoice) }}</option>
             <optgroup v-for="group in settings.sttModels" :key="group.engine" :label="engineGroupLabel(group)">
                 <option v-for="model in group.models" :key="model.ref" :value="model.ref">{{ model.name }}</option>
             </optgroup>

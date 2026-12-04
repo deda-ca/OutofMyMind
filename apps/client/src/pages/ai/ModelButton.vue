@@ -4,7 +4,7 @@ import type { Effort } from '@jarvis/api';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import { STATUS_LABELS } from './common/engine.ts';
-import type { ModelGroup, Tuning, TuningSource } from '../assistant/common/conversation.ts';
+import { engineOff, type ModelGroup, type Tuning, type TuningSource } from '../assistant/common/conversation.ts';
 import { modelName } from '../assistant/common/conversation-format.ts';
 import { EFFORTS, effortKey, formatTemperature, isEffort, temperatureChoices } from '../assistant/common/tuning.ts';
 
@@ -19,6 +19,8 @@ const props = defineProps<{
     idPrefix: string;
     /** The chat models, by engine. */
     models: ModelGroup[];
+    /** The engines turned off: their models aren't in `models`, and one chosen anyway is marked. */
+    disabledEngines?: string[];
     /** The model chosen (or the one it comes to), null for none. */
     model: string | null;
     effort: Tuning<Effort>;
@@ -43,6 +45,8 @@ const emit = defineEmits<{
 }>();
 
 const listed = computed(() => props.models.some((group) => group.models.some((model) => model.ref === props.model)));
+/** The model chosen is on an engine that is turned off: kept, marked, and sending to it fails until the engine is on. */
+const off = computed(() => engineOff(props.model, props.disabledEngines ?? []));
 
 /** Where a default comes from: the agent's name, or "model". */
 function fromLabel(from: TuningSource): string {
@@ -70,7 +74,9 @@ const temperatureDefaultLabel = computed(() =>
 const temperatureSteps = computed(() => temperatureChoices(props.temperature.from === 'conversation' ? props.temperature.value : null));
 
 /** On the button: the model's name, then, muted, the effort the next reply gets, whatever it comes from. */
-const modelLabel = computed(() => (props.model ? modelName(props.model) : t('assistant.conversation.modelNone')));
+const modelLabel = computed(() =>
+    props.model ? (off.value ? t('assistant.conversation.modelDisabled', { name: modelName(props.model) }) : modelName(props.model)) : t('assistant.conversation.modelNone')
+);
 const effortLabel = computed(() => (props.effort.value ? t(effortKey(props.effort.value)) : t('ai.modelButton.effortDefault')));
 /** The tooltip: all three. */
 const summary = computed(() =>
@@ -111,7 +117,8 @@ function chooseTemperature(event: Event): void {
             :aria-label="title"
             @click="emit('open')"
         >
-            <i :class="ICONS.engine" aria-hidden="true"></i><span v-if="cloud" class="ms-1" aria-hidden="true">☁️</span><span class="ms-1 text-truncate">{{ modelLabel }}</span
+            <i :class="off ? 'fa-solid fa-ban fg-warning' : ICONS.engine" aria-hidden="true"></i><span v-if="cloud" class="ms-1" aria-hidden="true">☁️</span
+            ><span class="ms-1 text-truncate">{{ modelLabel }}</span
             ><span class="ms-1 fg-3 text-nowrap">· {{ effortLabel }}</span
             ><i class="fa-solid fa-caret-up ms-1 text-xs" aria-hidden="true"></i>
         </button>
@@ -126,7 +133,9 @@ function chooseTemperature(event: Event): void {
                     @change="emit('model', picked($event))"
                 >
                     <option v-if="!props.model" value="" disabled>{{ t('assistant.conversation.modelNone') }}</option>
-                    <option v-else-if="!listed" :value="props.model">{{ t('assistant.conversation.modelUnlisted', { name: modelName(props.model) }) }}</option>
+                    <option v-else-if="!listed" :value="props.model">
+                        {{ off ? t('assistant.conversation.modelDisabled', { name: modelName(props.model) }) : t('assistant.conversation.modelUnlisted', { name: modelName(props.model) }) }}
+                    </option>
                     <optgroup v-for="group in props.models" :key="group.engine" :label="groupLabel(group)">
                         <option v-for="model in group.models" :key="model.ref" :value="model.ref">
                             {{ model.state === 'loaded' ? t('assistant.conversation.modelLoaded', { name: model.name }) : model.name }}

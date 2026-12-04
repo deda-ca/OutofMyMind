@@ -641,6 +641,7 @@ function onKeydown(event: KeyboardEvent): void {
                 <ModelButton
                     id-prefix="conversation"
                     :models="state.models"
+                    :disabled-engines="state.disabledEngines"
                     :model="currentModel"
                     :effort="store.currentEffort()"
                     :temperature="store.currentTemperature()"
