@@ -13,6 +13,8 @@ export default defineModule({
         'Your address books over CardDAV, from the accounts on System → Vault with Contacts ticked (Google, iCloud, Fastmail, any server): finding a contact by name, email or number, reading one, and adding, changing and deleting contacts, each asked first (docs/contacts.md).',
     enabledByDefault: false,
     settings: ContactsSettingsSchema,
+    // Its accounts, and a password or a Google token for them (docs/vault.md).
+    vault: { uses: ['contacts'], scopes: ['contacts'] },
     async create(host) {
         const { ContactsAccounts } = await import('./src/accounts.ts');
         const { AddressBooks } = await import('./src/books.ts');

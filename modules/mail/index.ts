@@ -13,6 +13,8 @@ export default defineModule({
         'Your email accounts through IMAP and SMTP, added on System → Vault (an app password, your server’s password, or Sign in with Google): search, read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into notifications (docs/mail.md).',
     enabledByDefault: false,
     settings: MailSettingsSchema,
+    // Its accounts, and a password or a Google token for them (docs/vault.md).
+    vault: { uses: ['mail'], scopes: ['mail'] },
     async create(host) {
         const { MailProvider } = await import('./src/provider.ts');
         const { tryMail, mailAccountOf } = await import('./src/try.ts');
