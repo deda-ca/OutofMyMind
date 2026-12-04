@@ -1,6 +1,6 @@
 # Ledger DB: one file, written a record at a time, every version kept
 
-> **Status: step 1 built (2026-12-04): the database itself, the package `@jarvis/ledger-db` ([The package](#the-package)), with its tests. Jarvis doesn't use it yet: that is step 2 ([Order of work](#order-of-work)).** Designed 2026-12-02; the format (JSON lines), collection 0, purge and the undo rule decided by the owner on 2026-12-04. Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on the owner's **Vault DB** project (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db). In Jarvis it is **Ledger DB** (renamed 2026-12-03, so that "Vault" names the [password manager](vault.md)): written in order, never erased, every change a version. Below, "Vault DB" always means that project.
+> **Status: step 1 built (2026-12-04): the database itself, the package `@jarvis/ledger-db` ([The package](#the-package)), with its tests. Jarvis doesn't use it yet: that is step 2 ([Order of work](#order-of-work)).** **Reworked on 2026-12-04, and built the same day (step 1b): each block a header line and a body after it, so the start reads headers only and a body can be bytes ([Blocks](#blocks)); each change's time in its change record, as seconds since the file's base time; zod in the package, and a collection with no schema takes anything, dates and other values JSON can't hold kept as they were ([Schemas](#schemas), [Values JSON can't hold](#values-json-cant-hold)); the package laid out as `src/` and `test/` ([The package](#the-package)).** It is meant for other projects too, so it is built to hold large data sets, not only Jarvis's few MB. Designed 2026-12-02; the format (JSON lines), collection 0, purge and the undo rule decided by the owner on 2026-12-04. Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on the owner's **Vault DB** project (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db). In Jarvis it is **Ledger DB** (renamed 2026-12-03, so that "Vault" names the [password manager](vault.md)): written in order, never erased, every change a version. Below, "Vault DB" always means that project.
 
 ## Why
 
@@ -16,7 +16,7 @@ Not another general database: there are plenty, and the storage underneath here 
 2. **What happened, and taking it back.** Every change kept, with who made it (you, Jarvis, the server), when, and in which conversation; undo and redo by change. An agent that acts for you will sometimes act wrongly, and this makes every action reversible and accountable.
 3. **Finding it again.** One search across every kind of thing (records, messages, transcripts, workspace files, skills), by words and by meaning together, so the agent can find what it is looking for without knowing where it was kept.
 
-It is built for Jarvis first, and only what Jarvis uses, in two layers: the **database**, a package of its own with no dependencies ([The package](#the-package)): lines, versions, changes, codecs, undo, purge, compaction, plain and small; and **Jarvis's layer** on it, in `apps/server/src/db/` (the queries, the schemas, who made a change, search), where its value is.
+It is built for Jarvis first, and only what Jarvis uses, in two layers: the **database**, a package of its own whose one dependency is zod ([The package](#the-package)): blocks, versions, changes, schemas, undo, purge, compaction, plain and small; and **Jarvis's layer** on it, in `apps/server/src/db/` (the queries, the schemas, who made a change, search), where its value is.
 
 ## Goals
 
@@ -25,9 +25,10 @@ It is built for Jarvis first, and only what Jarvis uses, in two layers: the **da
 3. **One file for all of Jarvis's records**, `db.ledger`. The data folder holds four things: the settings, the database, the workspace and the cache ([What lives where](#what-lives-where)).
 4. **Nothing is lost to a crash.** A crash at any moment leaves each change done whole or not at all.
 5. **The rules of today hold**: a record is checked by its schema before it is written; a query returns a copy; a damaged record is never overwritten; the queries are async and grouped `db.<area>.<entity>`.
-6. **Readable.** The file is JSON lines: every line one JSON object, a record and its header fields together, so it reads with `less` and `grep`. A command prints the current records as plain JSON, and loads plain JSON back.
-7. **Jarvis can keep records in it too**: collections it makes when you ask it to keep track of something ([Collections Jarvis keeps](#collections-jarvis-keeps)).
-8. **Search is built on it, not into it.** The database tells whoever listens that a record changed; the word index and the embeddings listen ([Search](#search)). They are a design of their own, [Search](search.md), and a release of their own.
+6. **Readable.** Every block is a JSON header line, then its body: a JSON record is a line of its own under its header, so the file reads with `less` and `grep`. A command prints the current records as plain JSON, and loads plain JSON back.
+7. **Large data sets.** The start reads the headers and jumps over the bodies; a body is read when asked for; a body can be bytes as well as JSON. So the file can grow to many GB, binary data included, without the start reading it all ([Blocks](#blocks), [Segments](#segments)).
+8. **Jarvis can keep records in it too**: collections it makes when you ask it to keep track of something ([Collections Jarvis keeps](#collections-jarvis-keeps)).
+9. **Search is built on it, not into it.** The database tells whoever listens that a record changed; the word index and the embeddings listen ([Search](#search)). They are a design of their own, [Search](search.md), and a release of their own.
 
 ## What lives where
 
@@ -120,124 +121,264 @@ No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transc
 
 ## The idea: a log
 
-The file is a **log**: a row of **blocks**, one per version of a record, each a line of JSON: the header fields and the record together ([Lines](#lines)). Nothing in it is ever written over. A change adds its lines at the end, and that is the only place the file is written.
+The file is a **log**: a row of **blocks**, one per version of a record, each a header line of JSON and then the record, its body ([Blocks](#blocks)). Nothing in it is ever written over. A change adds its blocks at the end, and that is the only place the file is written.
 
 ```
-{"c":3,"id":223633158776834,"v":1,"p":223633158770001,"ch":223633158780003,"s":1,"r":{"title":"Buy milk","done":false, ...},"crc":"bf848fad"}
-{"c":1,"id":223633158780003,"v":1,"ch":223633158780003,"r":{"by":"jarvis","action":"todo.create", ...},"crc":"25af7d16"}
-{"c":3,"id":223633158776834,"v":2,"p":223633158770001,"ch":223633158780004,"s":1,"r":{"title":"Buy milk","done":true, ...},"crc":"b4b9d4b0"}   ← a later version of the same record
-{"c":1,"id":223633158780004,"v":1,"ch":223633158780004,"r":{"by":"owner","action":"todo.complete", ...},"crc":"6a1844b3"}
+{"c":3,"i":223633158776834,"p":223633158770001,"n":58,"b":"…","k":"…"}
+{"listId":223633158770001,"title":"Buy milk","done":false}
+{"c":1,"i":223633158780003,"a":191,"n":95,"b":"…","k":"…"}
+{"meta":{"by":"jarvis","action":"todo.create"},"records":[{"c":3,"i":223633158776834,"v":1}]}
+{"c":3,"i":223633158776834,"v":2,"p":223633158770001,"n":57,"b":"…","k":"…"}   ← a later version of the same record
+{"listId":223633158770001,"title":"Buy milk","done":true}
 ...
 ```
 
-- **At start**, the file is read through once: the lines' header fields become the index (where each version is, its record, its collection and its version). The records of the small collections are kept in memory; the rest stay on disk and are read when asked for ([In memory](#in-memory)).
+- **At start**, the headers are read and the bodies jumped over: the headers, and what the file's order says, become the index (where each version is, its record, its collection, its version, its change and when it was written). The records of the small collections are then read and kept in memory; the rest stay on disk and are read when asked for ([In memory](#in-memory)).
 - **The record as it is now** is its last version in the file. Nothing marks a block "current" or "old": a version is old when a later one of the same record follows it.
 - **A new version** goes at the end of the file, always.
 - **An old version that is let go** stays in the file until [compaction](#compaction) rewrites it without what is no longer wanted. That is the one place space is taken back.
 
 Vault DB reused the space of freed blocks in place (a free list, best fit, padding after each record so the next version might fit). That is left out, on purpose: once a version is never written over the one before, and the index is in memory, reusing holes saves only disk space between compactions (a few MB a day at most), and it costs the hard parts: writes in the middle of the file, a state to flip in every header, three syncs a change, and a crash that can leave a half-written block anywhere. (It is also why the header could become text: with no state to flip in place, nothing needs a binary field at a fixed byte.) With a log, a crash can only damage the end ([Writing safely](#writing-safely)). Bitcask, the store behind Riak, is this same shape.
 
-**One file, not a file per collection.** A folder with a log per collection (as MongoDB keeps a file per collection) was considered and left out. A change often spans collections: a conversation deleted with its messages, a memory changed with its agents. In one log that is one write and one sync, whole or not at all. Across several files it needs a journal of its own to tie them together, a sync per file, and a start that checks each file against the others; and a backup is no longer one file but a set that must be taken at one moment. What a file per collection would give is a compaction that doesn't rewrite a gigabyte of transcript lines that never change; cutting the one log into segments by age gives the same ([Later](#later)), and keeps a change in one place.
+**One log, not a file per collection.** A folder with a log per collection (as MongoDB keeps a file per collection) was considered and left out. A change often spans collections: a conversation deleted with its messages, a memory changed with its agents. In one log that is one write and one sync, whole or not at all. Across several files it needs a journal of its own to tie them together, a sync per file, and a start that checks each file against the others; and a backup is no longer one file but a set that must be taken at one moment. What a file per collection would give is a compaction that doesn't rewrite a gigabyte of transcript lines that never change; cutting the one log into [segments](#segments) by size gives the same, and keeps a change in one place.
+
+### Segments
+
+> Later ([Later](#later)), designed now so that nothing in the format or the index has to change for it.
+
+The log can be cut into several files, `db.ledger.0001`, `db.ledger.0002`, and so on. Only the newest is written; when it reaches a size (256 MB, say) it is **sealed** and a new one begun. A sealed segment's bytes never change again.
+
+- **A change is still written in one place**: in the newest segment, whole. Nothing ties segments together but the order of their numbers.
+- **What is left alive in each segment is counted.** A sealed segment's bytes don't change, but what they hold can go out of date: a to-do written in segment 1 and changed in segment 5 leaves a version in segment 1 that a `none` history no longer wants. The index knows, for each segment, its bytes still wanted and its bytes in all.
+- **A segment is compacted only when it is worth it**: over a third of it no longer wanted, or a purge touched it (purged bytes must leave the file). The others are left alone. Years of transcript lines, never changed, are never rewritten. Compacting a sealed segment writes it again beside itself and renames it over, while writes go on in the newest, so nothing waits.
+- **A sealed segment's index is saved beside it once** (`db.ledger.0001.index`), since what is in it never moves. At start, the saved indexes are read and only the newest segment's headers; a saved index that is missing or doesn't match its segment (its size and CRC are in it) is made again from the segment's headers. The log stays the only truth: an index file can always be thrown away.
+- **History by age** ([Versions](#versions)) lets go of whole old segments' worth of versions, found by the time in their headers.
+- **What the index needs now**: every version's place is a segment and an offset (segment 0 while there is one file), so segments add files and code, not a new format.
 
 ## Decided in this design
 
-| Topic             | Decision                                                                                                                                                                                                          |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives    | A package of its own, `@jarvis/ledger-db`: `apps/ledger-db/` (`format.ts` and `ledger-db.ts`), no dependencies, nothing from Jarvis ([The package](#the-package)). The server is its one user.                    |
-| The file          | `<data>/system/data/db.ledger`, mode `600` (it holds the password hash and the signing key).                                                                                                                      |
-| The shape         | An append-only log: every write goes at the end, nothing is written over, compaction takes space back. No free list, no padding, no state in the header.                                                          |
-| Lines             | JSON lines: a block is one line, its header fields and its record in one JSON object, a CRC-32 its last field ([Lines](#lines)). Decided 2026-12-04 over a 44-byte binary header: start-up time can wait.         |
-| Ids               | Jarvis's own ids (`generateId()`), passed in. The package makes no record id; it asks the caller's id maker for a change's.                                                                                       |
-| Records           | Every collection has a codec (a zod schema): `encode` on write, `decode` on read, migrations when it changes ([Schemas](#schemas)). Vault DB's TypedJson is dropped.                                              |
-| The file's own    | Collection 0 describes every collection (name, history rule, how it loads, parent, JSON Schema); collection 1 holds the changes. The file can be read with nothing but the package ([Collections](#collections)). |
-| Changes           | Every write belongs to a **change**: one or more records, done whole or not at all, with who, when and why. One write and one sync. The change is the unit of undo.                                               |
-| Workspace history | Git, local, in the workspace: a commit for each change, with who made it ([The workspace's history](#the-workspaces-history-git)).                                                                                |
-| History           | Kept per collection by a rule written in collection 0 by the code that declares it: for ever, or none, at first ([Versions](#versions)).                                                                          |
-| Undo              | "Undo" takes back the latest change by you or Jarvis, never the server's (`system`) ([Changes](#changes-undo-and-redo)).                                                                                          |
-| Purge             | A record can be forgotten for real: every version gone from the file at once ([Purge](#purge)).                                                                                                                   |
-| Memory            | The index of every version is in memory. Small collections are held decoded; old versions, messages and transcript lines stay on disk, read when asked for ([In memory](#in-memory)).                             |
-| Damaged record    | Logged, left out, never overwritten. The server stops only when the user, the keys or the sessions can't be read (a `strict` collection).                                                                         |
-| Binary data       | Not in the ledger (files, named by their record's id), except search's vectors later, which are small and kept as bytes.                                                                                          |
-| Search            | Not in this design: [Search](search.md) listens to the database's changes ([Search](#search)).                                                                                                                    |
-| Settings          | Everything set on a screen is a record, with history and undo; `config.jsonc` keeps only how Jarvis starts ([Settings](#settings)). Decided 2026-12-04.                                                           |
+| Topic             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where it lives    | A package of its own, `@jarvis/ledger-db`: `apps/ledger-db/`, laid out as a package (`src/`, `test/`), zod its one dependency, nothing from Jarvis ([The package](#the-package)). The server is its first user; other projects are meant to be.                                                                                                                                                                                                                                |
+| The file          | `<data>/system/data/db.ledger`, mode `600` (it holds the password hash and the signing key).                                                                                                                                                                                                                                                                                                                                                                                   |
+| The shape         | An append-only log: every write goes at the end, nothing is written over, compaction takes space back. No free list, no padding, no state in the header.                                                                                                                                                                                                                                                                                                                       |
+| Blocks            | A JSON header line (with the body's length, the body's CRC-32 and its own), then the body: JSON or bytes ([Blocks](#blocks)). The start reads headers and jumps over bodies. Decided 2026-12-04, replacing JSON lines (a block one line), so the file holds large data sets and binary.                                                                                                                                                                                        |
+| Time              | A change record's header has `a`, seconds since the file's base time in its first line; every block of the change has that time, so the index knows every version's age without reading a body ([Blocks](#blocks)). Decided 2026-12-04.                                                                                                                                                                                                                                        |
+| The header        | As small as it can be: one-letter keys, a field left out at its usual value (`v` of 1, `t` of JSON), `_id` taken out of the body, and what the file's order says (a block's change, its schema version) not written ([Blocks](#blocks)). Decided 2026-12-04.                                                                                                                                                                                                                   |
+| Ids               | A number that sorts by when it was made, from the id maker (`newId`): the package has one, and Jarvis passes its `generateId`, the same scheme. The id is the document's `_id`, as in MongoDB, kept in the header's `i` and not in the body. Decided 2026-12-04.                                                                                                                                                                                                               |
+| Calls             | MongoDB's shape and names: a database of collections, collections of documents (`insertOne`, `find`, `updateOne`, `deleteMany`, `renameCollection`, ...), plus history, undo and purge. Filters only as they are needed. A change's meta (who and why) is the caller's, any shape, and optional ([Its calls](#its-calls)). Decided 2026-12-04.                                                                                                                                 |
+| Records           | zod is in the package. A collection with a schema has every record checked and converted by it, with migrations when it changes; a collection with none takes any JSON, or bytes, as MongoDB does ([Schemas](#schemas)). Decided 2026-12-04. Vault DB's TypedJson comes back, as readable tags. Every JSON body is written as typed JSON, so a `Date`, a `bigint`, bytes, a `Map` come back as they went in, schema or not ([Values JSON can't hold](#values-json-cant-hold)). |
+| The file's own    | Collection 0 describes every collection (name, history rule, how it loads, parent, JSON Schema); collection 1 holds the changes. The file can be read with nothing but the package ([Collections](#collections)).                                                                                                                                                                                                                                                              |
+| Changes           | Every write belongs to a **change**: one or more records, done whole or not at all, with who, when and why. One write and one sync. The change is the unit of undo.                                                                                                                                                                                                                                                                                                            |
+| Workspace history | Git, local, in the workspace: a commit for each change, with who made it ([The workspace's history](#the-workspaces-history-git)).                                                                                                                                                                                                                                                                                                                                             |
+| History           | Kept per collection by a rule written in collection 0 by the code that declares it: for ever, or none, at first ([Versions](#versions)).                                                                                                                                                                                                                                                                                                                                       |
+| Undo              | "Undo" takes back the latest change by you or Jarvis, never the server's (`system`) ([Changes](#changes-undo-and-redo)).                                                                                                                                                                                                                                                                                                                                                       |
+| Purge             | A record can be forgotten for real: every version gone from the file at once ([Purge](#purge)).                                                                                                                                                                                                                                                                                                                                                                                |
+| Memory            | The index of every version is in memory. Small collections are held decoded; old versions, messages and transcript lines stay on disk, read when asked for ([In memory](#in-memory)).                                                                                                                                                                                                                                                                                          |
+| Damaged record    | Logged, left out, never overwritten. The server stops only when the user, the keys or the sessions can't be read (a `strict` collection).                                                                                                                                                                                                                                                                                                                                      |
+| Binary data       | The format takes it: a body can be bytes, stored as they are. Which of Jarvis's files move in (voice clips, attachments) is decided per collection, after [segments](#segments), so that compaction doesn't copy them. Today: none, except search's vectors later.                                                                                                                                                                                                             |
+| Search            | Not in this design: [Search](search.md) listens to the database's changes ([Search](#search)).                                                                                                                                                                                                                                                                                                                                                                                 |
+| Settings          | Everything set on a screen is a record, with history and undo; `config.jsonc` keeps only how Jarvis starts ([Settings](#settings)). Decided 2026-12-04.                                                                                                                                                                                                                                                                                                                        |
 
 ## The format
 
-### Lines
+### Blocks
 
-The file is UTF-8 text, one JSON object a line. The first line names the format and its version; every other line is a block, one version of one record:
+> Decided 2026-12-04, replacing JSON lines (each block one line, header fields and record in one object), which built step 1 still writes. Why: with the record inside the line, the start had to read and parse every byte of the file to find the headers, and a body could only be JSON (bytes as base64). With the header apart, the start reads headers only, and a body can be anything. The header is kept **as small as it can be**, since a million records means a million headers: its keys are one letter (this table says what they mean), a field is left out when it has its usual value, and what the file's order already says isn't written at all ([What the order says](#what-the-order-says)).
+
+The file begins with a line naming the format, its version, and its **base time** (seconds since 1970, when the file was made). Every block after it is **a header line, then the body, then a newline**:
 
 ```
-{"format":"ledger-db","version":1,"crc":"55889243"}
-{"c":0,"id":3,"v":1,"ch":223633158780001,"s":1,"r":{"name":"assistant.todo","history":"forever","load":"start","parent":{"field":"listId","collection":"assistant.todoList"},"version":1,"schema":{"type":"object"}},"crc":"53682265"}
-{"c":1,"id":223633158780001,"v":1,"ch":223633158780001,"r":{"at":"2026-12-04T14:03:11.000Z","by":"system","action":"ledger.collections","records":[{"c":0,"id":2,"from":0,"to":1},{"c":0,"id":3,"from":0,"to":1}]},"crc":"49851ef0"}
-{"c":3,"id":223633158776834,"v":2,"p":223633158770001,"ch":223633158780004,"s":1,"r":{"_id":223633158776834,"listId":223633158770001,"title":"Buy milk","done":true},"crc":"b4b9d4b0"}
-{"c":1,"id":223633158780004,"v":1,"ch":223633158780004,"r":{"at":"2026-12-04T14:03:11.000Z","by":"owner","action":"todo.complete","records":[{"c":3,"id":223633158776834,"from":1,"to":2}]},"crc":"6a1844b3"}
+{"format":"ledger-db","version":2,"base":1796220000,"k":"1992387f"}
+{"c":0,"i":3,"n":161,"b":"77a1998f","k":"d26cb55f"}
+{"name":"assistant.todo","history":"forever","load":"start","parent":{"field":"listId","collection":"assistant.todoList"},"version":1,"schema":{"type":"object"}}
+{"c":1,"i":223633158780001,"a":191,"n":106,"b":"73110634","k":"c097d59a"}
+{"meta":{"by":"system","action":"ledger.collections"},"records":[{"c":0,"i":2,"v":1},{"c":0,"i":3,"v":1}]}
+{"c":3,"i":223633158776834,"v":2,"p":223633158770001,"n":57,"b":"f90c51d9","k":"cabdd834"}
+{"listId":223633158770001,"title":"Buy milk","done":true}
+{"c":1,"i":223633158780004,"a":260,"n":94,"b":"df0aa76b","k":"d6879820"}
+{"meta":{"by":"owner","action":"todo.complete"},"records":[{"c":3,"i":223633158776834,"v":2}]}
 ```
 
-(Real lines, written by the package: a collection, the change that made it, a to-do's second version, and the change that made that.)
+(A collection, the change that made it, a to-do's second version, and the change that made that; the CRCs are real.) **A change record is a block like any other**, in collection 1: its header, then its body, which holds the change's meta and the versions it wrote ([Changes](#changes-undo-and-redo)). A block whose body is bytes has `"t":"bytes"` in its header and its bytes, as they are, where the JSON would be.
 
-| Field | Meaning                                                                                                                                     |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `c`   | The collection's number: 0 the collections, 1 the changes, 2 and up the data ([Collections](#collections)).                                 |
-| `id`  | The record's id. All versions of a record share it. A collection's id is its number; a change's, its own id.                                |
-| `v`   | The version: 1 when the record is made, +1 on each change.                                                                                  |
-| `p`   | The parent's id, when the collection has a parent and the record names one: a message's conversation, a to-do's list. Left out otherwise.   |
-| `ch`  | The change it was written in ([Changes](#changes-undo-and-redo)). A change record carries its own id here.                                  |
-| `s`   | The version of the collection's schema the record was written with ([Changing a schema](#changing-a-schema)). Left out of a change record.  |
-| `r`   | The record, as its codec encoded it. `null`: the record was deleted in this version.                                                        |
-| `crc` | Always last: a CRC-32 (`zlib.crc32`), 8 hex digits, of every byte of the line before `,"crc"`. A half-written or hand-edited line fails it. |
+The header's fields, in this order:
 
-- **The CRC is the last field**, so the line stays valid JSON and the check needs no parsing: every line ends with 18 bytes of one shape, `,"crc":"xxxxxxxx"}`, and the CRC is of the bytes before them. A line is checked before it is parsed.
-- **A record never holds a raw newline**: it is JSON, and JSON writes a newline in a string as `\n`. So a line is a block, and the next block starts after the next newline, which is also how a reader finds its way past a damaged line.
-- **Room for later**, as fields that are left out until they are used: `"draft":true` for a streamed reply's drafts (step 4), a body of bytes for search's vectors (`"b"`, base64, in place of `r`), and anything else a block needs. A field an older reader must not ignore raises the format's version, in the first line, and a reader refuses a version newer than it knows.
-- **What text costs.** A line is ~100 bytes of header where the binary one was 44, and the start parses every line (about a second a million lines). The owner chose readable over fast: start-up time doesn't matter, and the file greps.
+| Key | Meaning                                                                                                                                           | Written                                                   |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `c` | The collection's number: 0 the collections, 1 the changes, 2 and up the data ([Collections](#collections)).                                       | Always                                                    |
+| `i` | The record's id: the document's `_id`, which is taken out of the body and put back on read. A collection's id is its number; a change's, its own. | Always                                                    |
+| `v` | The version: 1 when the record is made, +1 on each change.                                                                                        | Left out when 1, and on a change record                   |
+| `p` | The parent's id: a message's conversation, a transcript line's transcript ([Parents](#parents)).                                                  | When the collection has a parent and the record names one |
+| `t` | The body's type: `"bytes"`, stored as they are. Room for more.                                                                                    | Left out for [typed JSON](#values-json-cant-hold)         |
+| `a` | When the change was made: seconds since the file's base time (8 digits for a year, 9 for ten).                                                    | On a change record only                                   |
+| `x` | This change purged records ([Purge](#purge)).                                                                                                     | On a purge's change record only                           |
+| `d` | A draft, belonging to no change ([Versions](#versions)). [Later](#later): the key is kept for it, not built.                                      | Not yet                                                   |
+| `m` | Fields of the caller's, kept in the index so they can be filtered on without reading a body. [Later](#later): the key is kept for it, not built.  | Not yet                                                   |
+| `n` | The body's length in bytes, not counting the newline after it.                                                                                    | Always                                                    |
+| `b` | The body's CRC-32 (`zlib.crc32`), 8 hex digits.                                                                                                   | Always                                                    |
+| `k` | The header's own CRC-32, of every byte of the line before `,"k"`, so it covers `n` and `b` too.                                                   | Always, last                                              |
+
+The body is the record as its collection's [schema](#schemas) encoded it (or as it was given, in a collection with none), as [typed JSON](#values-json-cant-hold), without its `_id`. A deleted record's version has no body: `n` is 0, and the newline follows the header.
+
+**What it comes to**: a to-do's second version, with a parent, is a 91-byte header; a message's first version is ~65; a change record's ~75. The first design's headers were ~145, with `_id` written again in the body.
+
+#### What the order says
+
+**The file's order means something, and nothing ever changes it**: a change appends, and compaction, segments, `load` and a snapshot all keep blocks in the order they were written. Two things are read from it rather than written in every header:
+
+- **Which change a block belongs to: the next change record after it.** A change's blocks are always written together, directly before its change record ([Writing safely](#writing-safely)), so a block's change is the first block of collection 1 that follows it. An exception would say so in its own header: a draft (`d`, [Later](#later)) would belong to no change. A change record names the versions it wrote in its body (`records`) too, which `check` compares with what the order says.
+- **Which schema a body was written with: the one in force at its place.** A collection's schema changes by a new version of its record in collection 0, written in the file before the records migrated to it ([Changing a schema](#changing-a-schema)). So a body was written with the version of the collection's record last written before it: after schema 2's record and before schema 3's, it is at schema 2. Collection 0 keeps its history for ever, so this can always be found.
+- **When a block was written: its change's time.** `a` is on the change record, and every block of the change has it.
+
+The index keeps all three for each version, worked out once as the headers are read at start.
+
+#### Reading the blocks
+
+- **The start reads headers only.** It reads a header line, checks its CRC, parses it, and jumps `n + 1` bytes to the next. No body is read or parsed, except the records held in memory ([In memory](#in-memory)), the last change in the file ([Writing safely](#writing-safely)), and a purge's change record (`x`). So the start costs the number of versions, not the size of the file: a gigabyte of audio is a few thousand headers.
+- **Two CRCs, for two reasons.** The header's own (`k`) is checked before `n` is trusted: a damaged length would send the reader into the middle of a body, and everything after would be read wrong. The body's (`b`) is checked whenever the body is read: at start for what is read then, when asked for, by `check`, and by compaction.
+- **What the start needs is in the header or in the order**, never only in a body. A new field the start must know goes in the header.
+- **No header is ever written again.** A flag is written once, on a new block, at the end: `x` on the purge's own change record (and `d` on each draft, when built), each a block of its own. Nothing goes back to set or clear a flag.
+- **JSON bodies still read as lines.** A JSON body never holds a raw newline (JSON writes one in a string as `\n`), so each JSON record is a line under its header: `less` reads the file, and `grep -B1` finds a record with its header. Bytes are bytes: `grep -a` passes over them, and [`dump`](#reading-and-fixing-it-by-hand) shows them as base64.
+- **Finding the next block past a damaged header.** A header whose CRC fails can't give its length, and a newline can't be trusted either, since a body of bytes may hold any byte. So the reader looks forward for the next place where a line parses as a header, its CRC matches, and the `n` bytes after it match its `b`. Two CRCs agreeing by chance is not a thing to plan for. The tests damage a header at every byte and check what is found after it.
+- **A damaged change record** leaves the blocks before it without a change the order can name: they stand, as versions of a change that can't be undone or shown until it is fixed, and `check` lists them.
+- **Room for later**: a new key, left out until it is used. A key an older reader must not ignore raises the format's version, in the first line, and a reader refuses a version newer than it knows.
+- **What it costs.** A JSON record and its header are two lines, not one, so `grep` alone finds the record without its header; the keys need this table to be read. Bytes in the file make it less of a text file; that is why [which binary moves in](#decided-in-this-design) is decided per collection.
+
+### Values JSON can't hold
+
+> Decided 2026-12-04, for this version: a collection with no schema must read back what it was given, nothing lost.
+
+JSON has strings, numbers, true and false, null, arrays and objects. A record can hold more, and without a schema to convert it, a `Date` would come back a string and a `bigint` couldn't be written at all. So **every JSON body is written as typed JSON**: plain JSON, with the values it can't hold written as an object of one tagged field, as MongoDB's Extended JSON does:
+
+| Value                                                                                        | Written as                                                                                                         |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `Date`                                                                                       | `{"$date":"2026-12-04T14:03:11.000Z"}` (an invalid date: `{"$date":null}`)                                         |
+| `bigint`                                                                                     | `{"$bigint":"123456789012345678901234567890"}`                                                                     |
+| `Uint8Array`, `Buffer` inside a record                                                       | `{"$bytes":"<base64>"}`. A record that is bytes, whole, is a [body of bytes](#blocks) instead, stored as they are. |
+| `RegExp`                                                                                     | `{"$regex":["^buy","i"]}`                                                                                          |
+| `Map`                                                                                        | `{"$map":[[key, value], ...]}`, keys of any kind                                                                   |
+| `Set`                                                                                        | `{"$set":[value, ...]}`                                                                                            |
+| `NaN`, `Infinity`, `-Infinity`, `-0`                                                         | `{"$number":"NaN"}`, and so on                                                                                     |
+| `undefined` in an array                                                                      | `{"$undefined":true}`                                                                                              |
+| An object of the record's own that looks like a tag (`{"$date": …}`, one field starting `$`) | `{"$literal":{...}}`, so it comes back as it was, not as a date                                                    |
+
+- **Nothing is lost, or nothing is written.** A value typed JSON can't carry is refused on write, with the field's path, never changed on the way: a function, a symbol, an object that refers to itself, an instance of a class of the caller's (its prototype would be lost; it comes back a plain object only if the caller makes it one). A field set to `undefined` is left out, as JSON does, and reads back `undefined`.
+- **Reads as JSON.** The tags are ordinary JSON, so the file still reads with `less`, `grep` and `jq` (`{"due":{"$date":"2026-12-05T09:00:00.000Z"}}`), and `dump` prints them as they are.
+- **For every collection, not only those with no schema.** A schema's `encode` runs first (a zod codec may turn a `Date` into a string; a plain `z.date()` leaves it a `Date`); whatever is left that JSON can't hold is tagged the same way. So the same record round-trips whatever kind of collection it is in.
+- **Equal on the way back.** The tests write every type above, nested in objects, arrays, maps and sets, with and without a schema, and check that what is read equals what was written; and that an object of the caller's shaped like a tag comes back as an object.
 
 ### Collections
 
 Two collections are the system's, with fixed numbers, so the file can be read before anything else is known:
 
-| Number | Collection          | A record is                                                                                                                                                                                                                |
-| ------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0      | `system.collection` | A collection, its id its number: `{ "name": "assistant.todo", "history": "forever", "load": "start", "parent": { "field": "listId", "collection": "assistant.todoList" }, "version": 1, "schema": { ...JSON Schema... } }` |
-| 1      | `system.change`     | A change ([Changes](#changes-undo-and-redo)).                                                                                                                                                                              |
+| Number | Collection          | A record is                                                                                                                                                                                                                                |
+| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0      | `system.collection` | A collection, its id its number: `{ "name": "assistant.todo", "kind": "code", "history": "forever", "load": "start", "parent": { "field": "listId", "collection": "assistant.todoList" }, "version": 1, "schema": { ...JSON Schema... } }` |
+| 1      | `system.change`     | A change ([Changes](#changes-undo-and-redo)).                                                                                                                                                                                              |
 
-- **Collection 0 says what each collection is**: its name, its **history rule** (`forever` or `none` now; the rule's shape leaves room for `{ "days": 90 }`, built when a collection needs it), how it **loads** (`start` or `demand`), its **parent** (the field, and the collection the parent is in), its schema's **version**, and its **schema as JSON Schema**, made by the code that declares the collection (`z.toJSONSchema`).
-- **The code declares; the file follows.** At open, each collection the code declares is compared with its record in collection 0; a new collection, or one whose rule, load, parent, version or schema changed, is a new version of that record, all in one change by `system` (`ledger.collections`). A schema's change is a new version of the collection's record, so **the schema's history is the record's history**. Nothing is set in the config.
-- **The file describes itself.** Moved anywhere, it can be opened, read, dumped and compacted with nothing but the package: a collection nobody declares is read through a codec that returns its JSON as it is.
-- They are records like any other (a line each, appended, read at start), so a collection added or a schema's new version is one small write, not a catalog rewritten whole.
+- **Collection 0 says what each collection is**: its name, its **kind** of schema (`code`, `file` or `none`: [Schemas](#schemas)), its **history rule** (`forever` or `none` now; the rule's shape leaves room for `{ "days": 90 }`, built when a collection needs it), how it **loads** (`start` or `demand`), its **parent** (the field, and the collection the parent is in), its schema's **version**, and its **schema as JSON Schema**, made by the package from the collection's zod schema (`z.toJSONSchema`). A collection with no schema has `"schema": null` and version 0.
+- **The code declares; the file follows.** At open, each collection the code declares is compared with its record in collection 0; a new collection, or one whose rule, load, parent, version or schema changed, is a new version of that record, all in one change, with the meta the caller gives the package for its own changes (`systemMeta`; Jarvis's is `{ by: 'system', action: 'ledger.collections' }`, so "undo" passes over it). A schema's change is a new version of the collection's record, so **the schema's history is the record's history**. Nothing is set in the config.
+- **A collection can also be made while running**, without the code declaring it ([Schemas](#schemas)): with no schema (written to for the first time, as MongoDB makes one on its first insert), or with a schema kept only in the file (the [collections Jarvis keeps](#the-collections-jarvis-keeps)). Its record in collection 0 is written in the change that first uses it.
+- **The file describes itself.** Moved anywhere, it can be opened, read, dumped and compacted with nothing but the package. A collection whose code isn't there is returned as its stored JSON, checked against the JSON Schema in its record (made back into zod, `z.fromJSONSchema`) when it has one.
+- They are records like any other (a block each, appended, read at start), so a collection added or a schema's new version is one small write, not a catalog rewritten whole.
 
 Names follow the queries: `auth.session`, `ai.voiceClip`, `assistant.todo`, `assistant.conversation`, `assistant.message`, `assistant.transcriptLine`. A setting with one value (`voiceChoice`, `toolEffects`, `sharedPrompt`, `scribe`, `toolProvidersOff`) is a record in `settings`, with its key in the record and its own schema, versioned like any record (so "put the voice back as it was" works). Records with a string key today (an engine run by its name, a preset by its engine) get an id like every other record, and their query finds them by the field, in memory. A name starting `system.` is the package's.
 
+### Parents
+
+> Decided 2026-12-04: `p` is the one field the index can find records by without reading their bodies, kept for owners whose children grow without end.
+
+**A parent is an owner whose children are many, keep growing, are read by their owner, and are too many or too large to live inside its document.** A conversation and its messages are the case that made this design: one document, rewritten whole on every message, was 345 KB. As children, a new message is one small block.
+
+| Parent         | Children              | Why not one document                                                                |
+| -------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| A conversation | Its messages          | Hundreds, one added at a time; the conversation was a 345 KB file rewritten on each |
+| A transcript   | Its lines             | Thousands a day, each written once                                                  |
+| A mail thread  | Its emails            | Tens of thousands in all, opened a thread at a time                                 |
+| A document     | Its pieces for search | A long PDF is hundreds of embedded pieces                                           |
+| A large binary | Its bytes in pieces   | A 2 GB recording as 4 MB blocks, read a piece at a time, never whole in memory      |
+| A person       | Their voice clips     | Clips are bytes, which don't belong in the person's document                        |
+
+What it gives:
+
+- **Finding the children without reading anything.** Children like these are usually [read when asked for](#in-memory): their bodies stay on disk. Their parent's id is in their header, so the index knows a conversation's 500 messages, and opening it reads those 500 bodies and no others. Without `p`, the conversation's id would be only inside each body, and finding its messages would mean reading every message ever written. MongoDB does this with an index on `conversationId`; `p` is that index, built in, for this one case.
+- **No orphans.** A record whose parent isn't there is refused, as a failed schema is.
+- **Cascades.** A parent with children can't be deleted or purged unless they go in the same change, and `deleteOne` and `purge` on a parent take its children with them, so nothing is left pointing at nothing, and undo brings them back together.
+
+A collection declares it: `parent: { field: 'conversationId', collection: 'assistant.conversation' }`. The field stays in the document, as the caller wrote it, and is copied into the header on write. Small collections held in memory don't need a parent to be found (a filter on a field is a loop in memory), so they declare one only for the no-orphans and cascade rules, if they want them. Whether Jarvis's to-dos are records of a list or items inside the list's document is Jarvis's choice, for step 2.
+
+`p` is the first of what may become several: a collection declaring other fields to copy into the header, so the index can find records by them too ([`m`](#blocks), [Later](#later)). It waits until a project needs to find records by a second field without reading them.
+
 ## Schemas
 
-**Every collection has a codec, and no record gets in or out without passing it.** All the records of a collection have the same shape, so code can rely on it, a screen can show it, and a bug can't write something the next start can't read.
+> Decided 2026-12-04: zod moves into the package, and a schema is optional. Before, the package had no dependencies and every declared collection needed a codec (any object with `encode` and `decode`); that interface goes, since zod was the only one used and two ways to give a shape is one too many.
+
+**A collection with a schema lets no record in or out without passing it; a collection with none takes anything**, as MongoDB does. Three kinds:
+
+| Kind                 | Its schema                                                                            | Checked                               | For                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Declared by code** | A zod schema (or zod codec) in its declaration                                        | On write and on read, with migrations | The apps' collections: to-dos, sessions, messages                                      |
+| **Kept in the file** | JSON Schema in its record in collection 0, made into zod at open (`z.fromJSONSchema`) | The same                              | Collections made while running: [the ones Jarvis keeps](#the-collections-jarvis-keeps) |
+| **No schema**        | None                                                                                  | Not at all: any JSON, or bytes        | Another project's loose data; anything not worth a shape yet                           |
 
 A collection is declared once, in `db/`, with everything the database needs to know about it, and passed to `LedgerDB.open`:
 
 ```ts
-const todos: CollectionDeclaration<Todo> = {
+const todos = defineCollection({
     name: 'assistant.todo',
-    codec: TodoSchema, // from types/todo.ts: the record's only definition; any object with encode and decode
-    schema: z.toJSONSchema(TodoSchema, { io: 'output' }), // its shape as JSON Schema, kept in collection 0 (the suggestion for step 2)
+    schema: TodoSchema, // from types/todo.ts: the record's only definition; the package writes it into collection 0 as JSON Schema
     version: 1, // the schema's version (Changing a schema, below)
     migrations: {}, // { 2: (json) => json' }, one per version step
     history: 'forever', // or 'none' (Versions, below)
     load: 'start', // 'start' (the default): held in memory; 'demand': read from disk when asked for (In memory, below)
-    parent: { field: 'listId', collection: 'assistant.todoList' }, // the field that is the line's parent, and must name a record that exists
     strict: false // true: a record that can't be read stops the open (the user, the keys, the sessions)
-};
+});
+
+const messages = defineCollection({
+    name: 'assistant.message',
+    schema: MessageSchema,
+    load: 'demand', // many, and growing: only their index is in memory
+    parent: { field: 'conversationId', collection: 'assistant.conversation' } // copied into the header as `p` (Parents, above)
+});
+
+const db = await LedgerDB.open({ storage, collections: [todos, messages], newId, log, onChange });
 ```
 
-All of it but the codec and the migrations is written into the collection's record in collection 0 ([Collections](#collections)). What [Search](search.md) reads (`search: ['title', 'notes']`, and how a record is cut into pieces) will be declared here too, when Search is built.
+All of it but the zod schema itself and the migrations is written into the collection's record in collection 0, and the schema as JSON Schema ([Collections](#collections)). What [Search](search.md) reads (`search: ['title', 'notes']`, and how a record is cut into pieces) will be declared here too, when Search is built.
 
-- **On write: `encode`.** It checks the record and converts it for the file (a `Date` becomes an ISO string). A record that doesn't pass throws, and nothing is written, in memory or on disk. In a change of several records, one that fails stops them all. The JSON written is decoded again at once, so what is held in memory is what the next start will read.
-- **On read: `decode`.** It checks again and converts back (an ISO string becomes a `Date`). The current records of the collections loaded at start are decoded at start; the rest (messages, lines, old versions) when they are read. So a query always returns the type in `types/`, never raw JSON.
-- **A record that fails on read** was written by a bug or damaged on disk: it is logged, left out, and never overwritten (as a line whose checksum fails), and `check` lists it. The server stops only for a `strict` collection: the user, the keys and the sessions.
-- **The parent exists.** A record whose parent field names a record that isn't there (a to-do in a deleted list) is refused, as a failed codec is. And a record with children can't be deleted or purged unless they go in the same change (a list with its to-dos), so no child is left pointing at nothing.
-- **Where the checking is.** In the package, through the codecs it is given: it never imports zod. A codec is any object with `encode(value)` and `decode(json)` that throw when invalid, so zod's schemas and codecs fit as they are, and another project brings its own. The JSON Schema in collection 0 describes; the package doesn't check against it.
-- **There is no way round.** Every write goes through a change, and every change through the codecs. `load` checks every record the same way before it writes a file.
-- **Cheap.** zod 4 decodes thousands of records in milliseconds; at start, parsing the lines and decoding the current records is most of the time taken (a few seconds at a gigabyte).
+**A collection is used through a handle**, typed by its schema, with MongoDB's names ([The package](#the-package) has every call):
+
+```ts
+const todos = db.collection(TodoCollection); // Collection<Todo>, its type inferred from TodoSchema
+await todos.get(id);
+await todos.find({ listId, done: false });
+await todos.insertOne({ listId, title: 'Buy milk', done: false }); // its own change; returns the new _id
+
+const jarvis = db.as({ by: 'jarvis', action: 'todo.complete', conversationId }); // every write through it carries this meta
+await jarvis.collection(TodoCollection).updateOne(id, { done: true });
+
+await db.change({ by: 'owner', action: 'todoList.delete' }, async (tx) => {
+    // several writes, one change: whole or not at all, undone together
+    await tx.collection(TodoCollection).deleteMany({ listId });
+    await tx.collection(TodoListCollection).deleteOne(listId);
+});
+
+const notes = db.collection('scratch.notes'); // no schema: Collection<unknown>, made by its first write
+await notes.insertOne({ text: 'anything', at: new Date() }); // the Date comes back a Date
+```
+
+Every write is a change, whole or not at all, and can be undone; a write on its own is a change of one record. Who made it and why is the change's [meta](#changes-undo-and-redo), when the project wants one.
+
+- **On write: `encode`.** zod checks the record and converts it for the file (a `Date` becomes an ISO string). A record that doesn't pass throws, and nothing is written, in memory or on disk. In a change of several records, one that fails stops them all. The JSON written is decoded again at once, so what is held in memory is what the next start will read.
+- **On read: `decode`.** zod checks again and converts back (an ISO string becomes a `Date`). The current records of the collections loaded at start are decoded at start; the rest (messages, lines, old versions) when they are read. So a query always returns the type in `types/`, never raw JSON.
+- **With no schema**, a record is stored as given and returned as given: a `Date` comes back a `Date`, a `bigint` a `bigint`, bytes as bytes ([Values JSON can't hold](#values-json-cant-hold)). A value that can't be carried is refused, never changed. There is no schema version, so no migration: a record stays as it was written.
+- **A schema added to a collection that had none** is a change of schema like any other: its version starts at 1, and the records already there are checked at open; one that fails stops the open, naming it, until a migration carries it.
+- **A record that fails on read** was written by a bug or damaged on disk: it is logged, left out, and never overwritten (as a block whose checksum fails), and `check` lists it. The server stops only for a `strict` collection: the user, the keys and the sessions.
+- **The parent exists** ([Parents](#parents)). A record whose parent field names a record that isn't there (a message in a deleted conversation) is refused, as a failed schema is. A collection with no schema can still declare a parent; its field is read from the record as it is.
+- **Where the checking is.** In the package. zod is a **peer dependency**: the app and the package share one zod, so a schema made in the app is the one the package checks with. The JSON Schema in collection 0 is what a collection kept in the file is checked with; for a collection declared by code, it describes, and the zod schema checks.
+- **There is no way round.** Every write goes through a change, and every change through the schemas. `load` checks every record the same way before it writes a file.
+- **Cheap.** zod 4 decodes thousands of records in milliseconds; at start, reading the headers and decoding the current records of the collections held in memory is most of the time taken.
 
 ### Changing a schema
 
@@ -246,7 +387,7 @@ Schemas change as Jarvis grows. A record written last year must still be read.
 - **Adding a field** needs nothing but a default: `pinned: z.boolean().default(false)`, and the version raised (so the [schema copy](#where-the-schemas-live) matches), with no migration. An older record decodes with the default (as `db.json`'s `.default(...)`s do today).
 - **Any other change** (a field renamed, split, its type changed) raises the collection's `version` and adds a **migration**, a plain function on the stored JSON from one version to the next: `migrations: { 2: (todo) => ({ ...todo, due: todo.dueAt ?? null }) }`.
 - **The current records are migrated at open**: each becomes a new version at the new schema version, in the same change by `system` as the collection's new record in collection 0, so the schema and the records move together, the migration is in the history, and it can be looked at, or undone by going back to a version.
-- **Old versions are migrated when read**, never rewritten: each line says the version it was written with (`s`), and the migrations from there to now run on its JSON, which is then decoded by today's codec. So history always reads as today's type.
+- **Old versions are migrated when read**, never rewritten: the file's order says the schema version its body was written with ([What the order says](#what-the-order-says)), and the migrations from there to now run on its JSON, which is then decoded by today's schema. So history always reads as today's type.
 - **So every migration is kept, for as long as a version written before it is.** What stays in the code is the chain of small functions (1 → 2, 2 → 3, ...), not the old zod schemas: an old record is never checked against its old shape again, only carried forward. The old shapes themselves are in the file, as the earlier versions of the collection's record ([below](#where-the-schemas-live)), for reading history as it was. If the chain ever grows long, compaction can rewrite history at today's schema and the old functions can go ([Later](#later)).
 - **A schema newer than the code** (a collection at version 3, the code knowing 2: an older release started on newer data) stops the open before it writes anything, naming the collection. Otherwise the older schema would drop the fields it doesn't know on the next write. Deploy the newer release, or restore the backup made before it.
 
@@ -255,7 +396,7 @@ Schemas change as Jarvis grows. A record written last year must still be read.
 - **The apps' collections: in the code**, in `types/`, as now. A zod schema is partly code (the date codecs, defaults, checks across fields, migrations are functions) and the TypeScript types are made from it, so the code holds the one that checks.
 - **The collections Jarvis keeps: in the file**, since they have no code ([below](#the-collections-jarvis-keeps)).
 - **A copy of every schema in the file, too**, in the collection's record in collection 0 (`z.toJSONSchema`, of the record as it is stored: a date is its ISO string). Each schema version is a version of that record, so the schema's history is kept like any other. It checks nothing; it describes. **The database is one file that says what is in it**: moved or backed up, its shapes go with it, and nothing beside it is needed to read it. It gives:
-    - **The file described by itself.** `dump` prints each collection's shape with its records, without Jarvis's code: a backup can be looked at on its own. (`check` decodes the records through codecs when it is given them; checking against the JSON Schema itself is left for when something needs it.)
+    - **The file described by itself.** `dump` prints each collection's shape with its records, without Jarvis's code: a backup can be looked at on its own. (`check` decodes the records through their zod schemas when the code gives them, and through the JSON Schema for a collection kept in the file.)
     - **History reads with its shape.** An old version can be shown with the fields it had then.
 - **A schema changed without its version raised is caught by a test, not at start.** The code's repository keeps the same JSON Schema for each collection and version (`tests/schemas/assistant.todo.1.json`), and a test compares each schema in the code with its file: "`assistant.todo` changed shape at version 1: raise its version and add a migration." (Adding a field with a default is a change too: it raises the version, with no migration needed.) So the mistake stops `npm test`, on the machine of whoever made it. Those files are the code's, for that test only: they are not data, are not in the data folder, and no backup needs them. (Built in step 2.)
 - **A zod release that writes JSON Schema differently** adds one small version of each collection's record in collection 0 at the next open (decided 2026-12-04): accepted, with no code to compare schemas, and it never stops a start.
@@ -263,21 +404,21 @@ Schemas change as Jarvis grows. A record written last year must still be read.
 
 ### The collections Jarvis keeps
 
-Their schema can't be in code, since Jarvis makes them while it runs. Their fields are kept in their record in collection 0 as JSON Schema, like every other collection's, and made into a zod schema at start (`z.fromJSONSchema`, in zod 4.1 and later: to check against the version installed before step 8); from there they are checked like any other. `records__change_collection` is a change of schema: it raises the collection's version, and its migration is the change asked for (a field added with an empty value, renamed, or dropped; a dropped field's values stay in the history). That migration is kept in the collection's record, as data (`{ "rename": ["km", "odometer"] }`), so these collections are read, and carried forward, from the file alone.
+Their schema can't be in code, since Jarvis makes them while it runs. Their fields are kept in their record in collection 0 as JSON Schema, like every other collection's, and made into a zod schema at open by the package (`z.fromJSONSchema`, in the zod installed today, 4.6); from there they are checked like any other ([Schemas](#schemas): a collection kept in the file). `records__change_collection` is a change of schema: it raises the collection's version, and its migration is the change asked for (a field added with an empty value, renamed, or dropped; a dropped field's values stay in the history). That migration is kept in the collection's record, as data (`{ "rename": ["km", "odometer"] }`), so these collections are read, and carried forward, from the file alone.
 
 ## Writing safely
 
 A change is **one write at the end of the file, and one sync**:
 
-1. **Every record is checked first**, encoded through its collection's [codec](#schemas), and its parent checked; an invalid one throws and changes nothing, in memory or on disk.
-2. **The change's lines are written together, at the end**: each new version, then the change record last. Then `fdatasync`.
+1. **Every record is checked first**, encoded through its collection's [schema](#schemas) if it has one, and its parent checked; an invalid one throws and changes nothing, in memory or on disk.
+2. **The change's blocks are written together, at the end**: each new version, then the change record last. Then `fdatasync`.
 3. **Memory is updated, and the query resolves.** Now the change has happened.
 
-The change record is what makes the change real: it is written last, and it names every version in the change. At open, the file is read through from the first line to the last, and each line's checksum is checked as it passes; what isn't [held in memory](#in-memory) is let go again once checked. A body read from disk later is checked again when it is read. Then:
+The change record is what makes the change real: it is written last, and it names every version in the change. At open, every header is read from the first to the last, its CRC checked, and the bodies jumped over ([Blocks](#blocks)). A version belongs to the next change record after it ([What the order says](#what-the-order-says)), so which changes finished is known from the headers alone. Bodies are read, and their CRCs checked, for the records [held in memory](#in-memory), for the last change in the file, and when asked for later. Then:
 
-- **A change whose record is there** happened, with every line it names that is whole.
-- **Lines at the end with no change record after them, or a last line cut short or failing its checksum,** are a change that never finished (a crash during 2): the file is cut back to the end of the last whole change, and the versions before it stand. Since changes are written one at a time, an unfinished one can only be the last. The tests cut a change at every byte and check what loads.
-- **A line that fails its checksum with a change record after it** is not a crash but damage (a bad sector, a hand edit): it is logged and left out, the next line starts after the next newline, and nothing is cut. The file is only ever cut at its end. A damaged change record leaves out the lines it named (logged as lines no change names).
+- **A change whose record is there** happened, with every version whose header is whole.
+- **Blocks at the end with no change record after them, or a last block cut short, or failing either CRC,** are a change that never finished (a crash during 2): the file is cut back to the end of the last whole change, and the versions before it stand. The last whole change is read in full, bodies too, so a crash is always found at open. Since changes are written one at a time, an unfinished one can only be the last. The tests cut a change at every byte and check what loads. A damaged header inside the last change, with its change record whole after it, is damage, not a crash: a crash never gets as far as the change record.
+- **Damage with a change record after it** is not a crash but damage (a bad sector, a hand edit), and nothing is cut: the file is only ever cut at its end. A header that fails its CRC is logged and left out with its block, and the reader finds the next block ([Blocks](#blocks)). A body that fails its CRC is found when it is read: at open for the records held in memory, otherwise when asked for, by `check`, or by compaction. It is logged, and that version left out, as a record that fails its schema is. A damaged change record leaves its versions standing, as versions of a change that can't be named (the order names none), and a compaction gives them a change of their own, marked `recovered`.
 - **A write that fails part-way while running** (a full disk) is cut back at once, and the query throws; if even that fails, the database refuses writes until it is opened again, which cuts it back.
 
 Other rules:
@@ -289,37 +430,36 @@ Other rules:
 
 ## Changes: undo and redo
 
-Every write is part of a change, and the change is kept as a record (collection 1, `system.change`); its id is in the line's `id`:
+Every write is part of a change, and the change is kept as a record (collection 1, `system.change`); its id is in its header's `i`, and when it was made in its header's `a`, which every block of the change shares. Its body:
 
 ```json
 {
-    "at": "2026-12-04T14:03:11.000Z",
-    "by": "jarvis",
-    "action": "todo.complete",
-    "conversationId": 223633158776833,
-    "records": [{ "c": 3, "id": 223633158776834, "from": 1, "to": 2 }],
+    "meta": { "by": "jarvis", "action": "todo.complete", "conversationId": 223633158776833 },
+    "records": [{ "c": 3, "i": 223633158776834, "v": 2 }],
     "undoes": 223633158780002
 }
 ```
 
-- **`by`**: `owner` (you, on a screen or by voice), `jarvis` (a tool call), or `system` (the server itself: a session expiring, an engine starting, a migration). **`conversationId`** when it came from one. **`action`** names what was done (an i18n key, so a history list reads "Marked 'Buy milk' done"). **`undoes`** only on an undo; **`purged`** only on a [purge](#purge). **`records`**: each record's version before (0: it was made) and after.
+- **`records`** (the package's): each version the change wrote, by its collection, id and version; the one before it is always the version less one (none, for a version 1). **`undoes`** only on an undo; **`purged`** only on a [purge](#purge).
+- **`meta`** (the caller's, decided 2026-12-04): who made the change and why, in whatever shape the project wants: any object, written as [typed JSON](#values-json-cant-hold), never read by the package. **Optional**: a project that doesn't care writes without it, and its changes have none. It can grow without the package changing. `undo` and `latestUndoable` take the caller's test of it where a rule needs one.
+- **Jarvis's meta** is `{ by, action, conversationId? }`, checked by Jarvis's layer, which also requires it on every write. **`by`**: `owner` (you, on a screen or by voice), `jarvis` (a tool call), or `system` (the server itself: a session expiring, an engine starting, a migration). **`conversationId`** when it came from one. **`action`** names what was done (an i18n key, so a history list reads "Marked 'Buy milk' done"). In the package, `by` is no more than a field of the caller's.
 - **One change, many records.** Deleting a to-do list deletes its to-dos in the same change; a memory changed with its agents is one change. Undo takes the change back whole.
-- **Undo** writes, for each record, its version from before the change, as a new version, in a new change that `undoes` the first. The old version is found by the index and read from the file (old versions aren't held in memory); its record is appended at the end as it was, under the next version number. Nothing is rewritten and nothing is lost by undoing: the undo is itself a change, and **redo** is undoing the undo.
-- **Undo is refused when a record has changed since** (its version now isn't the change's `to`), naming what changed it, rather than undoing over a later change. Undo that change first, or go back to a version by hand. It is refused too for a change to collection 0, and for a purge.
+- **Undo** writes, for each record, its version from before the change, as a new version, in a new change that `undoes` the first. The old version is found by the index and read from the file (old versions aren't held in memory); its body is appended at the end as it was, under the next version number. Nothing is rewritten and nothing is lost by undoing: the undo is itself a change, and **redo** is undoing the undo.
+- **Undo is refused when a record has changed since** (its version now isn't the one the change wrote), naming what changed it, rather than undoing over a later change. Undo that change first, or go back to a version by hand. It is refused too for a change to collection 0, and for a purge.
 - **Records in a collection that keeps no history are skipped** (decided 2026-12-04): a session or key written in the same change as yours is left as it is, and never blocks the undo. A change of nothing but such records can't be undone, and `latestUndoable()` passes over it.
-- **"Undo" means the latest change by you or Jarvis** (decided 2026-12-04): `latestUndoable()` skips the server's changes, skips undos (so saying "undo" twice goes two changes back), and counts a redo as the change it brought back. The server's changes stay in the history, and a record can still be put back to a version from before one, by hand. The example that decided it: at 3:00 you say "remind me at 3:10 to call Zoe" (Jarvis); at 3:05 you mark "Buy milk" done (you); at 3:10 the reminder fires (the server); at 3:11 "undo" means the milk, not the reminder.
+- **"Undo" means the latest change by you or Jarvis** (decided 2026-12-04): Jarvis calls `latestUndoable((meta) => meta.by !== 'system')`, so the server's changes are skipped; the package itself skips undos (so saying "undo" twice goes two changes back), and counts a redo as the change it brought back. The server's changes stay in the history, and a record can still be put back to a version from before one, by hand. The example that decided it: at 3:00 you say "remind me at 3:10 to call Zoe" (Jarvis); at 3:05 you mark "Buy milk" done (you); at 3:10 the reminder fires (the server); at 3:11 "undo" means the milk, not the reminder.
 - **Going back to a version** of one record ("the to-do as it was on Monday") is the same thing for one record: its old version, written as the new one.
-- **A delete is a version too** (the record `null`), so it is undone like any change. A record whose latest version is `null` is gone from every query but its history.
+- **A delete is a version too** (one with no body), so it is undone like any change. A record whose latest version is a delete is gone from every query but its history, where its value is `null`.
 
-Queries make changes without saying so: `db.assistant.todo.replaceMany(todos)` is one change. Who made it comes from the request's context (the `by` and conversation the route or tool loop already knows), passed in once rather than through every query. What undo looks like on screen, in the bubble ("no, wait, undo that") and as a tool, is a design of its own; the database gives it the changes to work with.
+Queries make changes without saying so: `db.assistant.todo.replaceMany(todos)` is one change. Who made it comes from the request's context (the `by` and conversation the route or tool loop already knows), passed in once rather than through every query (`ledger.as(meta)`, [The package](#the-package)). What undo looks like on screen, in the bubble ("no, wait, undo that") and as a tool, is a design of its own; the database gives it the changes to work with.
 
 ## Purge
 
 Some things must be forgotten for real, not kept as history: a password pasted into the wrong note, something said that shouldn't have been recorded. Deleting keeps every version (that is what makes undo work); **purging** removes the record and all its versions from the file.
 
-- **A change of its own.** `purge(meta, [{ collection, id }])` writes a change with `purged: [{ "c": 3, "id": ... }]` and no record lines, so the history shows that something was purged, when and by whom, with no content.
+- **A change of its own.** `purge([{ collection, id }])` (with its meta, as any write) writes a change with `purged: [{ "c": 3, "i": ... }]` in its body, `x` on its header, and no other blocks, so the history shows that something was purged, when and by whom, with no content.
 - **Gone at once** from every query, its history, `children`, and undo: an earlier change that touched it can't be undone (its versions are gone), and the purge itself can't be undone.
-- **Gone from the file** by a [compaction](#compaction) that runs before the purge resolves. A change left with no record by it goes too. A crash between the purge's line and the compaction is finished at the next open, which compacts whenever a purge left lines behind. The tests check that the purged text can't be found in the file's bytes afterwards.
+- **Gone from the file** by a [compaction](#compaction) that runs before the purge resolves. A change left with no record by it goes too. A crash between the purge's block and the compaction is finished at the next open: the header's `x` tells it to read that change's body, and it compacts whenever a purge left blocks behind. With [segments](#segments), only the segments holding the purged blocks are rewritten. The tests check that the purged text can't be found in the file's bytes afterwards. The purge's change record stays afterwards, `x` and all, as the history of what was purged; at each open its body is read, nothing purged is found left, and nothing is done.
 - **Children first.** A record with children is purged only with them, in the same purge.
 - **Not in the backups already made.** A snapshot taken before the purge still holds it; those are the backups' to age out.
 
@@ -334,22 +474,24 @@ Each collection has a **history rule**, set by the code that declares it (`histo
 
 Why only two: history is small. A to-do changed 50 times a day for a year is ~9 MB. A rule that trims by age or by count is code that can let go of the wrong thing, for space nobody is short of, so it waits until `check` shows a collection that needs it ([Later](#later)).
 
+**The rule is the collection's; the age is the version's.** Every version has its change's time (`a` on the change record, [Blocks](#blocks)), so the index knows every version's age without reading a body, and a rule by age (`{ "days": 90 }`) is a look at the index: compaction leaves out what is older, and with [segments](#segments) a segment that holds nothing young enough is let go whole.
+
 - **Letting go** is [compaction](#compaction)'s work: it leaves out the old versions of a `none` collection (and a deleted one's last), and a change record when none of its versions is left; a change record that keeps some is written again naming only those.
-- **A streamed reply** (step 4, not built) is written as it grows, every couple of seconds, not at every token. Those writes are drafts (a `"draft": true` field on the line): a draft stands on its own checksum, belongs to no change, and is replaced by any later line of the same record; the finished reply is one version, in a change. A crash mid-reply leaves the last draft as the message. Compaction drops the drafts that were replaced.
-- **Space.** A to-do changed 50 times is 50 lines of ~550 bytes. `check` shows what history takes, by collection.
+- **A streamed reply** is written once, finished, as one version in a change. Saving it as it grows, so a crash mid-reply keeps what was already said, is [Later](#later) (drafts), and need not be the database's: the client or the server can hold the text so far in memory while it streams (decided 2026-12-04).
+- **Space.** A to-do changed 50 times is 50 blocks of ~550 bytes. `check` shows what history takes, by collection.
 - **Memories** keep their history in an array inside each memory today. They move to versions: the same who, when and why, from the change records, and Restore becomes going back to a version.
 
 ## In memory
 
 **The index of every version is in memory; a record's body is in memory only if its collection is searched by its fields.** That is Vault DB's way (headers at start, bodies when asked for), kept, with one addition: the small collections are held whole.
 
-- **The index: every version of every record.** Its id, collection, version, parent, change and place in the file, read from the lines at start. Built now as a small object a version in a `Map` per collection (~150 bytes a version: a million versions is ~150 MB); typed arrays outside the heap (~50 bytes) are the way to shrink it if it ever matters ([Later](#later)). Finding a record by its id, a parent's records (a conversation's messages), or a record's history is a lookup here, and costs no disk.
-- **Collections loaded at start** (`load: 'start'`, the default): the current version of each record, decoded, as objects in a `Map`. These are the collections queried by their fields (to-dos by list and date, people by name, settings, schedules, memories): a read is a lookup and a copy, a query a loop. They are small: all of them together are ~2 MB today.
-- **Collections read when asked for** (`load: 'demand'`): messages, transcript lines, texts read aloud, and whatever else grows without end and is only ever fetched by its id or its parent. Only their index is in memory. Opening a conversation reads its messages from the file (the index says where each is) and decodes them; nothing is kept after. There is no cache of our own: the operating system keeps recently read parts of the file in memory, and does it better.
+- **The index: every version of every record.** Its id, collection, version, parent, change and time (from the order and the change's `a`), and place: the segment, the offset and the body's length and type, read from the headers at start ([Blocks](#blocks)). Built now as a small object a version in a `Map` per collection (~170 bytes a version: a million versions is ~170 MB); typed arrays outside the heap (~60 bytes) are the way to shrink it if it ever matters ([Later](#later)). Finding a record by its id, a parent's records (a conversation's messages), a record's history, or what changed since a time is a lookup here, and costs no disk.
+- **Collections loaded at start** (`load: 'start'`, the default): the current version of each record, its body read, checked and decoded, as objects in a `Map`. These are the collections queried by their fields (to-dos by list and date, people by name, settings, schedules, memories): a read is a lookup and a copy, a query a loop. They are small: all of them together are ~2 MB today.
+- **Collections read when asked for** (`load: 'demand'`): messages, transcript lines, texts read aloud, bytes, and whatever else grows without end and is only ever fetched by its id or its parent. Only their index is in memory. Opening a conversation reads its messages' bodies from the file (the index says where each is and how long) and decodes them; nothing is kept after. There is no cache of our own yet: the operating system keeps recently read parts of the file in memory. A cache of decoded bodies, let go by when each was last used, is [Later](#later), and the index is where its "last used" would be kept: in memory only, since a read must never become a write.
 - **Old versions are never loaded**, whatever their collection: history that is never asked for is never read. A version is read from the file when a history screen, an undo or "as it was on Monday" asks for it, then migrated and decoded.
 - **Search's vectors** are loaded at start as bytes, side by side, since every search passes over all of them ([Search](search.md#where-the-vectors-are-kept)).
 
-**What this needs of the file**: that a line never moves while the server runs. In a log none does; compaction is the one thing that moves them, and it builds the index again, with reads from the file waiting while it does.
+**What this needs of the file**: that a block never moves while the server runs. In a log none does; compaction is the one thing that moves them, and it builds the index again, with reads from the file waiting while it does.
 
 **Why not everything in memory**, when memory isn't short: a JavaScript object takes 3–5 times its JSON, and the garbage collector walks every object on the heap, so a gigabyte of JSON decoded would be over Node's heap limit, with pauses of a second or more in the middle of a spoken reply. And most of a gigabyte would be transcript lines and old versions that are read once in a great while. So memory grows with the number of records (the index) and with the small collections, not with the size of the file.
 
@@ -365,8 +507,8 @@ Finding things is most of what Jarvis does, and it is a design of its own: [Sear
 
 - **Events** (built: `onChange`). The database tells whoever listens, after each change, for each record: its collection, its id, the version before and the version now, whether it was deleted or purged, and the change. The word index and the vectors are classes of their own in `db/` that listen; so would an index on a field. The database knows nothing of words.
 - **What to read** (with Search). A collection's declaration says which fields are text (`search: ['title', 'notes']`) and how a record is cut into pieces to embed.
-- **Bytes as a body** (with Search). A line whose body is bytes, not JSON (a `"b"` field, base64, in place of `r`), for the vectors.
-- **A search of the file**: it is text, so `grep` does it, and `buffer.indexOf` in code, for history, `check` and debugging.
+- **Bytes as a body** (in the format: `"t":"bytes"`, [Blocks](#blocks)), for the vectors.
+- **A search of the file**: its JSON bodies are lines of text, so `grep` does it, and `buffer.indexOf` in code, for history, `check` and debugging.
 
 A record is found by its id at once (the index), and by a field with a loop over its collection in memory. Until [Search](search.md) is built, `memory__recall` and `transcript__search` work as they do now, on the same queries.
 
@@ -421,30 +563,30 @@ No. For one user and one process it holds up at a scale Jarvis will take years t
 
 **How big it gets.** Today, every record Jarvis has is ~2 MB. Transcripts are the fastest-growing: a day of talk is roughly 50,000 words, ~300 KB as lines, so ~100 MB a year; conversations perhaps as much again; history adds a share. A gigabyte is years away. At a gigabyte:
 
-|            | At 1 GB                                                                                                                                                                                                                                                                                                          |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Memory     | The index (~150 bytes a version: a few hundred MB at millions of versions; less with typed arrays), the small collections decoded (tens of MB), and search's vectors and word index. Not the gigabyte: messages, lines and history stay on disk.                                                                 |
-| Start      | Reading through the file, checking and parsing each line: several seconds (start-up time doesn't matter to the owner). Decoding the small collections: milliseconds. Nothing else is decoded. The word index is the slow part of a start as the text grows, so it is saved ([Search](search.md#the-word-index)). |
-| A query    | By id or parent: a lookup in the index, and a read from the file for a collection kept on disk (a conversation of 500 messages: a few ms). By a field: a loop over a `Map`.                                                                                                                                      |
-| A change   | One write at the end and one sync: a few ms, however large the file.                                                                                                                                                                                                                                             |
-| Compaction | Rewrites the file: seconds, while writes wait. Done at start or at night.                                                                                                                                                                                                                                        |
-| Backup     | A snapshot of the file each day, zipped.                                                                                                                                                                                                                                                                         |
+|            | At 1 GB                                                                                                                                                                                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory     | The index (~170 bytes a version: a few hundred MB at millions of versions; less with typed arrays), the small collections decoded (tens of MB), and search's vectors and word index. Not the gigabyte: messages, lines and history stay on disk.                                                                                                                     |
+| Start      | Reading the headers and jumping over the bodies: a time that grows with the number of versions, not the bytes. Decoding the small collections: milliseconds. Nothing else is read. With [segments](#segments), only the newest segment's headers. The word index is the slow part of a start as the text grows, so it is saved ([Search](search.md#the-word-index)). |
+| A query    | By id or parent: a lookup in the index, and a read from the file for a collection kept on disk (a conversation of 500 messages: a few ms). By a field: a loop over a `Map`.                                                                                                                                                                                          |
+| A change   | One write at the end and one sync: a few ms, however large the file.                                                                                                                                                                                                                                                                                                 |
+| Compaction | Rewrites the file: seconds, while writes wait. Done at start or at night.                                                                                                                                                                                                                                                                                            |
+| Backup     | A snapshot of the file each day, zipped.                                                                                                                                                                                                                                                                                                                             |
 
 **Where it stops, and what then:**
 
 - **One writer.** Only the server writes (`server.lock` makes sure). The `db` command refuses while it runs, except `dump` and `check`, which only read.
 - **No query planner.** A query is code over a `Map`, and a search goes through the [word index](search.md#the-word-index). A lookup by a field that gets slow gets a `Map` of its own, built at start and kept in step like the word index ([Later](#later)); in memory that is cheap.
-- **Not for bytes.** Audio and images stay files; the database holds their details.
-- **One file to lose.** Every line has its checksum, so damage stays with the records it touched, and the next line starts after the next newline; backups take a clean copy daily.
-- **Beyond many GB**, reading through the whole file at start becomes the slow part. The fix then is to read it in pieces, and later only the header fields ([Later](#later)).
+- **Bytes: the format takes them; Jarvis waits.** A body can be bytes, but audio and images stay files until [segments](#segments) keep compaction from copying them, and then move in by collection, as decided.
+- **One file to lose.** Every header and body has its checksum, so damage stays with the records it touched, and the reader finds the next block; backups take a clean copy daily.
+- **Beyond many GB**, the start already reads only headers. Past that, it is the number of versions that counts: segments with their saved indexes ([Segments](#segments)) and a smaller index ([Later](#later)).
 
 ## Compaction
 
-The file only grows: old versions that were let go, purged records, drafts that were replaced and changes that never finished all stay in it until compaction. Compaction writes what is still wanted (current versions, the old versions their collection's rule keeps, and the change records with a version left, or a purge), in the file's order, to `db.ledger.compact`, syncs it, and renames it over `db.ledger` (atomic). Lines are copied as they are; only a change record that lost some of its versions is written again, naming those it kept. It is the one place the file gets smaller, and the one place history is let go.
+The file only grows: old versions that were let go, purged records and changes that never finished all stay in it until compaction. Compaction writes what is still wanted (current versions, the old versions their collection's rule keeps, and the change records with a version left, or a purge), in the file's order, to `db.ledger.compact`, syncs it, and renames it over `db.ledger` (atomic). Blocks are copied as they are, each body's CRC checked on the way; only a change record that lost some of its versions is written again, naming those it kept, and blocks whose change record was damaged get a new one, `{ "records": [...], "recovered": true }`, so the order names a change for every block again. It is the one place the file gets smaller, and the one place history is let go.
 
-It runs at open, before the server takes requests, when over a third of the file is no longer wanted and the file is over 1 MB, or when a purge left lines behind; after every [purge](#purge); and on demand (`compact()`: each night on the same test, from the Maintenance page and the command line, in step 2). Writes wait while it runs (seconds at a gigabyte), and so do reads from the file. A crash during it leaves `db.ledger` as it was; a leftover `db.ledger.compact` is deleted at the next open.
+It runs at open, before the server takes requests, when over a third of the file is no longer wanted and the file is over 1 MB, or when a purge left blocks behind; after every [purge](#purge); and on demand (`compact()`: each night on the same test, from the Maintenance page and the command line, in step 2). Writes wait while it runs (seconds at a gigabyte), and so do reads from the file; with [segments](#segments), only a sealed segment is rewritten, and writes don't wait. A crash during it leaves `db.ledger` as it was; a leftover `db.ledger.compact` is deleted at the next open.
 
-**Damage is never compacted away on its own.** A file with a damaged line isn't compacted at open, so the line stays for `check` and for fixing by hand; a compaction asked for (or a purge's) drops it, and says so in the log.
+**Damage is never compacted away on its own.** A file with a damaged block isn't compacted at open, so the block stays for `check` and for fixing by hand; a compaction asked for (or a purge's) drops it, and says so in the log. A compaction that finds a body failing its CRC stops and leaves the file as it was, unless asked to drop it (`compact({ dropDamaged: true })`); a purge's compaction always drops it, since the purge must finish.
 
 ## Backups
 
@@ -452,11 +594,11 @@ A backup can no longer zip the file as it is: a write could be under way. Instea
 
 ## Reading and fixing it by hand
 
-The file is text: `less`, `grep` and `jq` read it as it is (`grep '"c":3,' db.ledger | jq .r`). But each line's CRC means a hand edit makes that line damaged, so a fix goes through JSON:
+The file is mostly text: `less`, `grep` and `jq` read its headers and JSON bodies as they are (`grep -A1 '"c":3,' db.ledger`: each to-do's header and record). Bodies of bytes are not text. And each block's CRCs mean a hand edit makes that block damaged, so a fix goes through JSON:
 
-- **`dump`** prints the current records as JSON, by collection, each collection with its rule and schema; with history, every change in order with the versions it wrote (collection 0's among them).
-- **`load`** builds a new file from such a dump, every record through its collection's codec and migrations first: one that fails stops the load, and nothing is written. A dump with history loads back with every version and change as they were; a plain dump loads as one change by `system`, and **the history is gone**.
-- **`check`** reads every line and reports damaged ones (line number, offset, why), an unfinished change at the end, lines no change names, the space history and unwanted lines take, by collection, and, given the codecs, the current records they refuse.
+- **`dump`** prints the current records as JSON, by collection, each collection with its rule and schema, bytes as base64; with history, every change in order with the versions it wrote (collection 0's among them).
+- **`load`** builds a new file from such a dump, every record through its collection's schema and migrations first: one that fails stops the load, and nothing is written. A dump with history loads back with every version and change as they were; a plain dump loads as one change by `system`, and **the history is gone**.
+- **`check`** reads every block, bodies included, and reports damaged ones (offset, which CRC, why), an unfinished change at the end, blocks no change names, the space history and unwanted blocks take, by collection, and the current records their schemas refuse.
 
 They are plain functions of the package, reading the file only (`load` writes a new one). The `npm run db -- dump | load | check` command around them is step 2's; it refuses to load while the server runs.
 
@@ -474,63 +616,132 @@ The conversion is removed once it has run; nothing at start knows the old files.
 
 ## The package
 
-`@jarvis/ledger-db`, in `apps/ledger-db/`, in two files (split 2026-12-04, as one was too long to read in one go), its tests beside them in `ledger-db.test.ts`:
+`@jarvis/ledger-db`, in `apps/ledger-db/`, laid out as a package that stands on its own (decided 2026-12-04), so that it can be read, tested and taken to another project as one thing:
 
-- **`format.ts`** (~480 lines): the format and storage. The lines, their CRC, reading a file into blocks (with the cut-back point of an unfinished change and the damaged lines), `FileStorage` and `MemoryStorage`.
-- **`ledger-db.ts`** (~1,100 lines), the package's entry: the database on it. Collections, the index, changes, versions, undo, purge, compaction, snapshot, and `dump`, `load` and `check`. It re-exports what the format's callers need.
+```text
+apps/ledger-db/
+├── index.ts            what the package exports, and nothing else
+├── package.json        zod a peer dependency
+├── README.md           the database's own design, its calls and its reasoning, for any project that uses it
+├── tsconfig.json
+├── src/
+│   ├── ledger-db.ts    the database: open, the index, changes, versions, undo, purge, compaction, snapshot
+│   ├── collection.ts   defineCollection, the three kinds of schema, encoding and decoding a record, migrations, filters, the id maker
+│   ├── block.ts        the format: the first line, a header and its CRCs
+│   ├── log.ts          reading a file into the index: the order, the last change read in full, finding the next block past damage
+│   ├── storage.ts      FileStorage and MemoryStorage
+│   ├── tools.ts        dump, load and check: plain functions over a file
+│   ├── typed-json.ts   the values JSON can't hold
+│   └── errors.ts       LedgerError and its codes
+└── test/
+    ├── helpers.ts           the test collections, a clock, ids, meta
+    ├── block.test.ts        the format, the start reading headers only, damage at every byte of a header
+    ├── typed-json.test.ts   the values JSON can't hold, in a collection with no schema
+    ├── crash.test.ts        a change cut at every byte, failed writes
+    ├── changes.test.ts      versions, changes, undo and redo, purge
+    ├── collections.test.ts  MongoDB's calls, parents and children, collections made while running
+    ├── schema.test.ts       zod schemas, migrations, strict collections, the parent check
+    ├── compaction.test.ts   compaction and snapshot
+    └── tools.test.ts        dump, load, check, and that it stands alone
+```
 
-- **Standalone.** No npm dependencies, only Node's built-ins (`fs`, `path`, `zlib`); nothing imported from Jarvis, and a test checks it. What it needs is injected: an id maker for changes (Jarvis's `generateId`), a logger (optional `info`, `warn`, `error` callbacks), a clock, and each collection's codec.
-- **Why.** The file must outlive the code that wrote it: moved anywhere, it is opened, dumped and compacted with these two files. And it keeps the engine plain and small enough to read in a sitting, with Jarvis's rules (its types, its queries `db.<area>.<entity>`) on top, in `apps/server/src/db/`. It could leave for a project of its own, or go back into Vault DB, without change.
+Each file small enough to read in one go; the names are where to look, not a rule, and may change as it is built.
 
-What it gives:
+- **Standalone.** One npm dependency, zod, as a peer: the app brings it, so the app's schemas are the ones the package checks with. Otherwise only Node's built-ins (`fs`, `path`, `zlib`); nothing imported from Jarvis, and a test checks it. What it needs is injected: an id maker for changes (Jarvis's `generateId`), a logger (optional `info`, `warn`, `error` callbacks), and a clock.
+- **Why.** The file must outlive the code that wrote it: moved anywhere, it is opened, dumped and compacted with this package. And it keeps the engine plain and small enough to read in a sitting, with Jarvis's rules (its types, its queries `db.<area>.<entity>`) on top, in `apps/server/src/db/`. It is meant for other projects as well, and could leave for a repository of its own without change.
 
-| Call                                                             | Does                                                                                                                            |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `LedgerDB.open({ storage, collections, newId, log, onChange })`  | Opens (creates) the file, cuts back an unfinished end, loads, brings collection 0 in step and migrates, compacts when worth it. |
-| `get`, `all`, `ids`, `children(collection, parentId)`            | The current records, as copies. On demand: read from the file and decoded each time.                                            |
-| `history(collection, id)`, `version(collection, id, v)`          | Every version with the change that made it; one version.                                                                        |
-| `change(meta, async (tx) => { tx.get; tx.put; tx.delete })`      | A change of several records, whole or not at all, inside the write queue. `meta` is `{ by, action, conversationId? }`.          |
-| `undo(changeId, meta)`, `latestUndoable()`                       | Takes a change back (redo: undo the undo); the change "undo" means.                                                             |
-| `purge(meta, [{ collection, id }])`                              | Forgets records, every version, from the file at once.                                                                          |
-| `compact()`, `snapshot(path)`, `dump()`, `close()`               | As above.                                                                                                                       |
-| `getChange`, `listChanges`, `collections`, `damage`, `stats`     | What is in it.                                                                                                                  |
-| `dump(file)`, `load(dump, file, { collections })`, `check(file)` | Plain functions over a file, with nothing open.                                                                                 |
-| `FileStorage`, `MemoryStorage`                                   | Where the bytes are. `MemoryStorage` can stop part-way through a write, as a crash would, and fail a rewrite: the tests use it. |
+### Its calls
+
+> Decided 2026-12-04: MongoDB's shape and names (a database of collections, collections of documents), kept small; filters only as they are needed; `_id` in the document; the change's meta the caller's, and optional.
+
+Every call is async. **Writes** take the change's meta from where they are called: `db.as(meta)` for writes of their own, `db.change(meta, …)` for several in one change, and none at all for a project that keeps no meta.
+
+**The database**
+
+| Call                                                                                | Does                                                                                                                                                              | MongoDB                   |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `LedgerDB.open({ storage, collections?, newId?, clock?, log?, systemMeta? })`       | Opens (creates) the file, cuts back an unfinished end, reads the headers, brings collection 0 in step with the declarations and migrates, compacts when worth it. | `MongoClient.connect`     |
+| `close()`                                                                           | Waits for the writes queued, and closes.                                                                                                                          | `client.close()`          |
+| `as(meta)`                                                                          | The same database, every write through it a change carrying `meta`.                                                                                               | (none)                    |
+| `change(meta?, async (tx) => …)`                                                    | Several writes, one change: whole or not at all, in the write queue. `tx` has every call below.                                                                   | `session.withTransaction` |
+| `undo(changeId)`, `latestUndoable(test?)`                                           | Takes a change back (redo: undo the undo); the latest change that can be, of those whose meta passes `test`.                                                      | (none)                    |
+| `getChange(id)`, `listChanges({ since?, until?, collection?, id?, test?, limit? })` | A change; the changes, newest first, by time, by a collection or record they touched, by their meta.                                                              | the oplog                 |
+| `watch(listener)`                                                                   | Called after each change, for each record: its collection, id, the versions before and after, deleted or purged, and the change. Returns the call that stops it.  | `watch()`                 |
+| `compact({ dropDamaged? })`, `snapshot(path)`, `stats()`, `damage()`                | [Compaction](#compaction); a consistent copy for a backup; space and counts by collection; the damaged blocks found.                                              | `compact`, `stats`        |
+
+**Collections**
+
+| Call                                                                                            | Does                                                                                                                                                                                                                                                                                                                                                                       | MongoDB            |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `defineCollection({ name, schema?, version?, migrations?, history?, load?, parent?, strict? })` | A collection declared by the code, typed by its zod schema ([Schemas](#schemas)). Passed to `open`.                                                                                                                                                                                                                                                                        | (none)             |
+| `collection(declaration \| name)`                                                               | Its handle (below). A name nobody declared: a collection kept in the file, or one with no schema, made by its first write.                                                                                                                                                                                                                                                 | `db.collection`    |
+| `listCollections()`                                                                             | Each collection: its name, kind of schema, history rule, how it loads, parent, and how many documents.                                                                                                                                                                                                                                                                     | `listCollections`  |
+| `createCollection(name, { schema?, history?, load?, parent? })`                                 | Makes a collection while running; `schema` is zod or JSON Schema, kept in the file as JSON Schema.                                                                                                                                                                                                                                                                         | `createCollection` |
+| `renameCollection(from, to)`                                                                    | A new version of its record in collection 0. Its number stays, so no block is touched.                                                                                                                                                                                                                                                                                     | `renameCollection` |
+| `updateCollection(name, { schema?, migrate?, history?, load?, parent? })`                       | A new version of its record: a schema set (its version raised, `migrate` the steps as data: `{ rename: ['km', 'odometer'] }`, `{ add: { field, value } }`, `{ drop: 'field' }`), removed (`schema: null`), or a history rule (`'forever'`, `'none'`, `{ days: 90 }` when built). A collection declared by code is changed in its declaration instead, and this refuses it. | `collMod`          |
+| `dropCollection(name)`                                                                          | Every document deleted and the collection with them, in one change, undone like any.                                                                                                                                                                                                                                                                                       | `drop`             |
+| `purgeCollection(name)`                                                                         | The collection and every version of every document gone from the file ([Purge](#purge)).                                                                                                                                                                                                                                                                                   | (none)             |
+
+**Documents**, on a collection's handle
+
+| Call                                                                      | Does                                                                                                         | MongoDB                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `insertOne(doc)`, `insertMany(docs)`                                      | Adds them; returns the new `_id`s. A document with an `_id` already in the collection is refused (`exists`). | the same                          |
+| `get(id)`                                                                 | The document, or `undefined`.                                                                                | `findOne({ _id })`                |
+| `find(filter?, { sort?, skip?, limit? })`, `findOne(filter)`              | The documents that match, as copies.                                                                         | the same                          |
+| `count(filter?)`                                                          | How many match.                                                                                              | `countDocuments`                  |
+| `children(parentId)`                                                      | The documents whose parent is this one (a conversation's messages), found by the index.                      | (none)                            |
+| `updateOne(id, patch \| (doc) => doc)`, `updateMany(filter, patch \| fn)` | A patch's fields replace the document's (`undefined` removes one); a function returns the new document.      | `updateOne`, `updateMany`         |
+| `replaceOne(id, doc)`                                                     | The whole document replaced.                                                                                 | `replaceOne`                      |
+| `upsert(doc)`                                                             | Replaced if its `_id` is there, added if not.                                                                | `replaceOne(…, { upsert: true })` |
+| `deleteOne(id)`, `deleteMany(filter)`                                     | Deleted: a version with no body, undone like any change.                                                     | the same                          |
+| `history(id)`, `version(id, v)`, `revert(id, v)`                          | Every version, with its change and time; one version; that version written again as the newest.              | (none)                            |
+| `purge(ids)`                                                              | Forgotten: every version gone from the file.                                                                 | (none)                            |
+
+**Plain functions** over a file, with nothing open: `dump(file)`, `load(dump, file, { collections })`, `check(file)` (MongoDB's `mongodump`, `mongorestore`, `validate`; [Reading and fixing it by hand](#reading-and-fixing-it-by-hand)). And `FileStorage`, `MemoryStorage`: where the bytes are; `MemoryStorage` can stop part-way through a write, as a crash would, and fail a rewrite, for the tests.
+
+- **Filters, kept small.** A filter is an object of fields that must be equal (`{ listId, done: false }`; a `Date` equal by its time, a nested object by its JSON), or a function of the document (`(todo) => todo.due < now`). `sort` is `{ field: 1 | -1 }`. MongoDB's operators (`$lt`, `$in`, `$inc`, `$push`) are added one at a time, when something needs them ([Later](#later)).
+- **`_id` is in the document**, as in MongoDB, and is the header's `i`: the package takes it out of the body on write and puts it back on read, so it isn't written twice. `insertOne` sets it when it is missing, with the id maker; an `_id` given is kept (a safe integer). An update or a replace can't change it. A document that is bytes, whole, has its id in its header only.
+- **The id maker** is `newId`, a number that sorts by when it was made (milliseconds and a counter, below 2^53). The package has one, so a project needs none of its own; Jarvis passes `generateId`, the same scheme.
+- **Meta is the caller's.** The package stores it with the change and gives it back; it never reads it. `latestUndoable`, `listChanges` and the like take a test of it, so a rule like Jarvis's "the server's changes aren't undone" is the caller's, in one line.
 
 Errors it means are a `LedgerError` with a `code` (`invalid`, `parent`, `children`, `conflict`, `not-undoable`, `not-found`, `newer`, ...), for step 2 to turn into `AppError` keys.
 
 ## What changes from Vault DB
 
-Kept: a header in front of each record, the index built from the headers at start, headers at start and bodies when asked for, collections kept as records, the rename-over commit for a rewrite, the load-time checks, a storage that can be swapped for memory in tests.
+Kept: a header in front of each record with the body's length, so the start reads headers and jumps over bodies; the index built from the headers at start; bodies when asked for; binary bodies; collections kept as records; the rename-over commit for a rewrite, the load-time checks, a storage that can be swapped for memory in tests.
 
-| Vault DB                                                    | In Jarvis                                                                                  | Why                                                                                    |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Update in place when it fits                                | Never in place: a new version at the end, the one before kept                              | A crash mid-overwrite loses the record; and the one before is the undo.                |
-| Freed blocks reused: a free list, first, worst and best fit | A log: every write at the end, space taken back by compaction                              | Nothing written in the middle, so a crash can only damage the end.                     |
-| Padding after each record                                   | None                                                                                       | It was there so an update might fit in place; nothing is updated in place.             |
-| A state in each header (used, free)                         | None: the last version in the file is the record                                           | A line is written once, and a change is one write and one sync.                        |
-| One catalog record                                          | Collection 0: a record per collection, its rule and JSON Schema; a schema change a version | Adding one is a small write; the file describes itself, its schemas' history included. |
-| One version of a record                                     | Versions, kept by a rule per collection                                                    | Undo, redo and history for every app.                                                  |
-| No transactions                                             | Changes: several records whole, with who, when and why                                     | Undo takes back what one action did.                                                   |
-| No checksum                                                 | A CRC-32 as each line's last field                                                         | Finds a half-written or hand-edited line (review item 7).                              |
-| 128-byte JSON header, then the record                       | One JSON line: short header fields (`c`, `id`, `v`, `p`, `ch`, `s`), the record, the CRC   | Reads with `less` and `grep`; a newline finds the next line, so no lengths or magic.   |
-| Headers at start, bodies by LRU                             | Index at start; small collections held decoded, the rest read when asked for               | Queries by a field need the records; the rest is found by id or parent.                |
-| TypedJson (dates, binary, regex, bigint)                    | The caller's codecs (zod's) `encode`/`decode`                                              | Jarvis's types already do it, and are checked.                                         |
-| Binary blocks                                               | None now; bytes in a field for search's vectors, later                                     | Recordings and images stay in files; a vector is small and searched in memory.         |
-| Ids made by the engine, per collection                      | The caller's ids; a change's from the injected id maker                                    | One id scheme, no reserved range below 10000.                                          |
-| `_id` and `_rev` written into the record                    | The record is the caller's (Jarvis's keeps `_id`); the version is in the line's `v`        | The types don't change.                                                                |
-| Memory storage                                              | A memory storage that can fail mid-write                                                   | To test the crash rules.                                                               |
-| The LRU cache                                               | Gone                                                                                       | The operating system's file cache does it.                                             |
-| Delete is final                                             | Delete is a version (undone like any change); purge forgets for real                       | Undo needs the version; some things must be gone from the file.                        |
+| Vault DB                                                                            | In Jarvis                                                                                                                        | Why                                                                                                         |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Update in place when it fits                                                        | Never in place: a new version at the end, the one before kept                                                                    | A crash mid-overwrite loses the record; and the one before is the undo.                                     |
+| Freed blocks reused: a free list, first, worst and best fit                         | A log: every write at the end, space taken back by compaction                                                                    | Nothing written in the middle, so a crash can only damage the end.                                          |
+| Padding after each record                                                           | None                                                                                                                             | It was there so an update might fit in place; nothing is updated in place.                                  |
+| A state in each header (used, free)                                                 | None: the last version in the file is the record                                                                                 | A block is written once, and a change is one write and one sync.                                            |
+| One catalog record                                                                  | Collection 0: a record per collection, its rule and JSON Schema; a schema change a version                                       | Adding one is a small write; the file describes itself, its schemas' history included.                      |
+| One version of a record                                                             | Versions, kept by a rule per collection                                                                                          | Undo, redo and history for every app.                                                                       |
+| No transactions                                                                     | Changes: several records whole, with who, when and why                                                                           | Undo takes back what one action did.                                                                        |
+| No checksum                                                                         | Two CRC-32s: the header's own, and the body's in the header                                                                      | Finds a half-written or hand-edited block (review item 7); a length is trusted only once its header checks. |
+| 128-byte JSON header, padded, then the record                                       | A JSON header line of its own length (one-letter keys: `c`, `i`, `v`, `p`, `t`, `a`, `n`, the CRCs), then the body and a newline | Reads with `less`; a JSON record is a line under its header.                                                |
+| Headers at start, bodies by LRU                                                     | Index at start; small collections held decoded, the rest read when asked for; an LRU of bodies later                             | Queries by a field need the records; the rest is found by id or parent.                                     |
+| TypedJson (dates, binary, regex, bigint), as private-use characters before a string | Typed JSON as readable tags (`{"$date": …}`, MongoDB's Extended JSON), for every body; zod schemas on top                        | Nothing lost with or without a schema, and the file still reads as JSON.                                    |
+| Binary blocks                                                                       | Bodies of bytes (`"t":"bytes"`), stored as they are                                                                              | What moves in is decided by collection, after segments.                                                     |
+| Ids made by the engine, per collection                                              | The caller's ids; a change's from the injected id maker                                                                          | One id scheme, no reserved range below 10000.                                                               |
+| `_id` and `_rev` written into the record                                            | The record is the caller's (Jarvis's keeps `_id`); the version is in the header's `v`                                            | The types don't change.                                                                                     |
+| Memory storage                                                                      | A memory storage that can fail mid-write                                                                                         | To test the crash rules.                                                                                    |
+| The LRU cache                                                                       | Not now; a cache of decoded bodies by last use is Later                                                                          | The operating system's file cache does it until there is more than memory holds.                            |
+| Delete is final                                                                     | Delete is a version (undone like any change); purge forgets for real                                                             | Undo needs the version; some things must be gone from the file.                                             |
 
-The review's open items either go with the code they were in (the update's rollback (2), padding on a moved record (1), the free list's scan (14), the dead `isCompacting` (10)) or are fixed on the way: a line's end is found by its newline, not a length read from the file (9), the caller's object is never changed (3), the version is the line's, never the record's (13), and `write` checks the bytes written (7).
+The review's open items either go with the code they were in (the update's rollback (2), padding on a moved record (1), the free list's scan (14), the dead `isCompacting` (10)) or are fixed on the way: a length read from the file is trusted only after its header's CRC checks (9), the caller's object is never changed (3), the version is the line's, never the record's (13), and `write` checks the bytes written (7).
 
 ## Order of work
 
 1. **The database** (built, 2026-12-04): `@jarvis/ledger-db`, standalone ([The package](#the-package)): the JSON-lines log, the CRC, the cut-back of an unfinished change, damage skipped, versions, changes, the two history rules, collection 0 and the schema's history, migrations, the parent check, loading at start or on demand, undo and the latest undoable change, purge, compaction, snapshot, `dump`, `load` and `check`, the `onChange` callback, with tests that crash it at every byte of a write (the memory storage) and check what loads.
-2. **`db.json`'s data into the ledger**: collections declared with their codecs, JSON Schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the one-off conversion ([Moving to the ledger](#moving-to-the-ledger)), the `db` command, compaction each night. `tests/db.test.ts` passes unchanged.
+
+    **1b. The rework** (decided and built 2026-12-04, before anything uses the package): the package laid out as `src/` and `test/`; blocks as a header line and a body, the one-letter header, the two CRCs, the base time and `a`, `x`, what the file's order says (a block's change and schema version), `_id` out of the body, bodies of bytes, the start reading headers only, finding the next block past a damaged header (tested at every byte); the index holding each version's offset; zod in the package as a peer, `defineCollection`, the typed handle with MongoDB's calls ([Its calls](#its-calls)), `_id` in the document and the package's id maker, meta optional and the caller's, collections with no schema, and those kept in the file (`z.fromJSONSchema`); typed JSON for every JSON body. The `Codec` interface goes. No file written by step 1 is kept: nothing uses it yet.
+
+2. **`db.json`'s data into the ledger**: collections declared with their zod schemas, JSON Schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the one-off conversion ([Moving to the ledger](#moving-to-the-ledger)), the `db` command, compaction each night. `tests/db.test.ts` passes unchanged.
 3. **Backups** take a snapshot.
-4. **Conversations, readings and transcripts** into the ledger: messages and lines as records, drafts for a streamed reply, their conversion.
+4. **Conversations, readings and transcripts** into the ledger: messages and lines as records, their conversion.
 5. **[Search](search.md)**, its own design: the word index and the vectors, `db.search`, the `search__find` tool, the workspace's files in it; `memory__recall` and `transcript__search` moved onto it.
 6. **Memories on versions**: their history array becomes versions.
 7. **Undo**: its own design (the screens, the bubble, a tool), on the changes.
@@ -547,19 +758,22 @@ Each step is its own release; after step 2, Jarvis runs on the ledger.
 None open. Both are answered (2026-12-04):
 
 1. **How far undo reaches**: "undo" takes back the latest change by you or Jarvis, and skips the server's ([Changes](#changes-undo-and-redo)).
-2. **A text header**: yes, and more: the whole file is JSON lines, each line its header fields and record together ([Lines](#lines)).
+2. **A text header**: yes: a JSON header line for each block, its body after it ([Blocks](#blocks)). (First decided as JSON lines, a block one line; reworked the same day so the start can jump over bodies.)
 
-Decided since: the file is an append-only log, with no free list, padding or state, and a change is one write and one sync; it is JSON lines with a CRC-32 last on each line; collection 0 describes the collections, their history rules and their schemas as JSON Schema, so the file describes itself and is read with nothing but the package; history rules are set by the code, `forever` or `none` at first (to-dos and schedules for ever); a record can be purged; the move from `db.json` is a one-off conversion run by hand; the index is in memory, small collections are held decoded, and messages, lines and old versions are read from disk when asked for; one file, not a file per collection; what is used is a signal the caller sends, counted by a listener; search is [a design of its own](search.md), listening to the database's changes; a schema changed without its version is caught by a test.
+Decided since: the file is an append-only log, with no free list, padding or state, and a change is one write and one sync; a block is a JSON header line (its body's length, the body's CRC and its own, the time) and then its body, JSON or bytes, so the start reads headers only (2026-12-04, replacing JSON lines); zod is in the package, a schema is optional, and a collection with none takes anything; the calls are MongoDB's shape and names, `_id` in the document, the change's meta the caller's and optional; the header is as small as it can be: one-letter keys, fields left out at their usual value, `_id` out of the body, a block's change and schema version read from the file's order, the time only on a change record, in seconds since the file's base time; a flag is never written again, only on a new block (`x` a purge); drafts of a streamed reply are Later, their key `d` kept; every JSON body is typed JSON, so dates and other values JSON can't hold come back as they went in; the package is laid out as `src/` and `test/`; segments, saved indexes and a cache of bodies by last use are designed but Later; collection 0 describes the collections, their history rules and their schemas as JSON Schema, so the file describes itself and is read with nothing but the package; history rules are set by the code, `forever` or `none` at first (to-dos and schedules for ever); a record can be purged; the move from `db.json` is a one-off conversion run by hand; the index is in memory, small collections are held decoded, and messages, lines and old versions are read from disk when asked for; one file, not a file per collection; what is used is a signal the caller sends, counted by a listener; search is [a design of its own](search.md), listening to the database's changes; a schema changed without its version is caught by a test.
 
 ## Later
 
 - **History rules that trim**: `{ "days": 90 }` (and always the last version before the current), `{ "versions": 10 }`, when `check` shows a collection whose history is worth trimming. The rule's place in collection 0 takes either; compaction already is where versions are let go.
-- **Drafts** of a streamed reply (`"draft": true`, step 4), **bytes** as a body for search's vectors (Search), the **access signal** (Search or Memory), and **events** beyond `onChange`: each has its room in the format or the API, and is built with what needs it.
-- **Segments**: the log as several files (`db.ledger.0001`, ...), cut by age, so that compaction rewrites the old ones while writes go on in the newest, and leaves alone those where nothing changed (years of transcript lines). A change is still written in one place. For when writes waiting on a compaction is felt.
-- **Indexes on a field** (to-dos by list, records by date), if a scan in memory ever shows up as slow. The parent (`p`) covers the one case needed now.
+- **Drafts** of a streamed reply (`d`): saved every couple of seconds as it streams, each a whole block with no change record, the newest block of the record read as it, kept at the end of the file by a crash rather than cut back as an unfinished change, and dropped by compaction once the finished version is written. Adding them raises the format's version; files written before have none, so nothing is rewritten. Only if holding the text in the client or the server's memory proves not enough.
+- **Fields of the caller's in the header** (`m`, kept in the index to filter on without reading a body, when a project needs it), **bytes** as a body for search's vectors (Search), the **access signal** (Search or Memory), and **events** beyond `onChange`: each has its room in the format or the API, and is built with what needs it.
+- **Segments**, with a saved index for each sealed one ([Segments](#segments)): for when writes waiting on a compaction, or reading every header at start, is felt; and before large binary moves in.
+- **A cache of decoded bodies**, let go by when each was last used (kept in the index, in memory only), with a limit on its size: for when what is read often is more than the operating system's cache keeps. A collection queried by its fields stays held whole, since a query by a field passes over every record.
+- **Binary collections in Jarvis**: voice clips, attachments, recordings as bodies of bytes, decided one collection at a time, after segments.
+- **MongoDB's operators**, one at a time as something needs them: in filters (`$lt`, `$gt`, `$in`, `$exists`) and in updates (`$inc`, `$push`, `$unset`).
+- **Indexes on a field** (records by date, people by name), if a scan in memory ever shows up as slow; and **fields in the header** (`m`) for a collection read when asked for that must be found by a field other than its parent. The parent (`p`, [Parents](#parents)) covers the one case needed now.
 - **Unique fields** (`unique: ['email']`), kept with a `Map`, when a collection needs one (contacts).
 - **A smaller index**: typed arrays outside the heap, ~50 bytes a version, if millions of versions make it felt.
-- **Reading the file in pieces** at start, not whole into memory, and later only the header fields, checking a body when it is read, if reading through the file gets slow (many GB).
-- **Checking against the JSON Schema** in collection 0 (for `check` without the code, or the collections Jarvis keeps), when something needs it.
+- **`check` against the JSON Schema** in collection 0 for collections declared by code, when the code isn't there, if something needs it (the collections kept in the file are already checked by theirs).
 - **History rewritten at today's schema** by compaction, if the chain of migrations grows long: the old functions can then be deleted.
 - Search's own: [Search → Later](search.md#later).

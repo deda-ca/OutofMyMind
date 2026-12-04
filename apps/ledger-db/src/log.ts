@@ -1,0 +1,388 @@
+/**
+ * Reading the file into an index (docs/ledger-db.md, "Reading the blocks" and "What the order says").
+ *
+ * The headers are read and the bodies jumped over. A block belongs to the next change record after it; a body was
+ * written at the schema version its collection's record had at that place; its time is its change's. Read in full: the
+ * collections' records (collection 0), a purge's change record, and the last change, so a crash is always found.
+ */
+import { CHANGES, COLLECTIONS, MAX_HEADER, NEWLINE, crc, isDeleted, isId, readFirstLine, readHeader, type BodyType, type Header } from './block.ts';
+import { LedgerError, message } from './errors.ts';
+import type { LedgerStorage } from './storage.ts';
+import { isPlain, parseTyped } from './typed-json.ts';
+
+export type HistoryRule = 'forever' | 'none';
+export type LoadRule = 'start' | 'demand';
+/** Where a collection's schema is: in the code's declaration, in the file (JSON Schema), or nowhere. */
+export type SchemaKind = 'code' | 'file' | 'none';
+
+/** The field holding a record's parent, and the collection the parent is in. */
+export interface ParentRule {
+    field: string;
+    collection: string;
+}
+
+/** A step of a migration kept in the file, for a collection kept in the file. */
+export type MigrationStep = { rename: [string, string] } | { add: { field: string; value: unknown } } | { drop: string };
+
+/** A record of collection 0: one collection, as the file describes it. Its id is the collection's number. */
+export interface CollectionRecord {
+    name: string;
+    kind: SchemaKind;
+    history: HistoryRule;
+    load: LoadRule;
+    parent: ParentRule | null;
+    /** The schema's version; 0 with no schema. */
+    version: number;
+    /** The stored record's shape as JSON Schema; `null` with no schema. */
+    schema: unknown;
+    /** A collection kept in the file: the steps to each version, by version. */
+    migrations?: Record<string, MigrationStep[]>;
+}
+
+/** One version a change wrote. */
+export interface ChangeRecordEntry {
+    c: number;
+    i: number;
+    v: number;
+}
+
+/** The body of a change record (collection 1). */
+export interface ChangeBody {
+    meta?: unknown;
+    records: ChangeRecordEntry[];
+    undoes?: number;
+    purged?: { c: number; i: number }[];
+    /** Made by a compaction for blocks whose change record was damaged. */
+    recovered?: true;
+}
+
+/** Where a version is, from the index. */
+export interface Version {
+    v: number;
+    /** Its change's id; 0 when the change can't be named (its change record was damaged). */
+    ch: number;
+    /** The schema version its body was written at (0: no schema). */
+    s: number;
+    p: number | null;
+    t: BodyType;
+    offset: number;
+    bodyAt: number;
+    n: number;
+    b: number;
+}
+
+export interface ChangeEntry {
+    id: number;
+    /** Seconds since the file's base. */
+    a: number;
+    x: boolean;
+    offset: number;
+    bodyAt: number;
+    n: number;
+    b: number;
+    /** The blocks it was written with. */
+    count: number;
+}
+
+export interface Damage {
+    offset: number;
+    reason: string;
+}
+
+export interface Parsed {
+    /** `null`: an empty file (or one cut before its first line was whole). */
+    base: number | null;
+    size: number;
+    /** The end of the last whole change: past it is an unfinished change, cut back at open. */
+    end: number;
+    blocks: number;
+    records: Map<number, Map<number, Version[]>>;
+    collections: Map<number, CollectionRecord>;
+    changes: Map<number, ChangeEntry>;
+    order: number[];
+    damaged: Damage[];
+    /** Versions whose change can't be named. */
+    orphans: number;
+    /** Bytes of records purged but still in the file (a crash before the purge's compaction). */
+    purgedBytes: number;
+}
+
+const CHUNK = MAX_HEADER + 1;
+const SMALL = 8 * 1024;
+
+/** Reads lines and bodies through a buffer, so headers close together cost one read. */
+export class Reader {
+    private buffer: Buffer = Buffer.alloc(0);
+    private at = 0;
+    private readonly storage: LedgerStorage;
+    readonly size: number;
+
+    constructor(storage: LedgerStorage, size = storage.size()) {
+        this.storage = storage;
+        this.size = size;
+    }
+
+    /** The bytes from `offset` to the next newline (without it), or `null` when there is none within a header's length. */
+    async line(offset: number): Promise<Buffer | null> {
+        // A small read first, so a header next to a large body costs little; a long header gets a second, larger one.
+        for (const length of [SMALL, CHUNK]) {
+            const start = offset - this.at;
+            if (start < 0 || start >= this.buffer.length || (this.buffer.indexOf(NEWLINE, start) === -1 && this.at + this.buffer.length < this.size && this.buffer.length - start < length)) {
+                this.buffer = await this.storage.readAt(offset, length);
+                this.at = offset;
+            }
+            const from = offset - this.at;
+            const newline = this.buffer.indexOf(NEWLINE, from);
+            if (newline !== -1) return this.buffer.subarray(from, newline);
+            if (this.at + this.buffer.length >= this.size) return null;
+        }
+        return null;
+    }
+
+    async bytes(offset: number, length: number): Promise<Buffer> {
+        const start = offset - this.at;
+        if (start >= 0 && start + length <= this.buffer.length) return this.buffer.subarray(start, start + length);
+        return this.storage.readAt(offset, length);
+    }
+
+    /** The next offset at or after `from` where a line starting `{"c":` begins, or -1. */
+    async nextCandidate(from: number): Promise<number> {
+        const pattern = Buffer.from('\n{"c":');
+        for (let at = Math.max(0, from - 1); at < this.size; at += CHUNK - pattern.length) {
+            const chunk = await this.storage.readAt(at, CHUNK);
+            const found = chunk.indexOf(pattern);
+            if (found !== -1) return at + found + 1;
+            if (chunk.length < CHUNK) return -1;
+        }
+        return -1;
+    }
+}
+
+/** A block read: its header, where it is, and where the next begins. */
+export interface ReadBlock {
+    h: Header;
+    offset: number;
+    bodyAt: number;
+    end: number;
+}
+
+/** The block at `offset`, or why there is none: `cut` when the file ends inside it. */
+export async function blockAt(reader: Reader, offset: number): Promise<ReadBlock | { reason: string; cut?: true }> {
+    const line = await reader.line(offset);
+    if (!line) return reader.size - offset < CHUNK ? { reason: 'cut short', cut: true } : { reason: 'no header' };
+    const h = readHeader(line);
+    if (typeof h === 'string') return { reason: h };
+    const bodyAt = offset + line.length + 1;
+    const end = bodyAt + h.n + 1;
+    if (end > reader.size) return { reason: 'cut short', cut: true };
+    return { h, offset, bodyAt, end };
+}
+
+/** A body, its CRC and its newline checked. Throws `damaged`. */
+export async function bodyOf(read: (offset: number, length: number) => Promise<Buffer>, at: { bodyAt: number; n: number; b: number }): Promise<Buffer> {
+    const bytes = await read(at.bodyAt, at.n + 1);
+    if (bytes.length !== at.n + 1 || bytes[at.n] !== NEWLINE) throw new LedgerError('damaged', 'its body is cut short');
+    const body = bytes.subarray(0, at.n);
+    if (crc(body) !== at.b) throw new LedgerError('damaged', "its body's checksum does not match");
+    return body;
+}
+
+/** A JSON body as a value (typed JSON), or bytes. */
+export function bodyValue(t: BodyType, body: Buffer): unknown {
+    return t === 'bytes' ? new Uint8Array(body) : parseTyped(body);
+}
+
+/** The next block past damage at `from`: a header whose CRC matches, and a body that matches its own. */
+async function resync(reader: Reader, from: number): Promise<number> {
+    let at = from + 1;
+    for (;;) {
+        const candidate = await reader.nextCandidate(at);
+        if (candidate === -1) return -1;
+        const found = await blockAt(reader, candidate);
+        if ('h' in found) {
+            try {
+                await bodyOf((offset, length) => reader.bytes(offset, length), { bodyAt: found.bodyAt, n: found.h.n, b: found.h.b });
+                return candidate;
+            } catch {
+                // not a block: a header's look-alike inside a body
+            }
+        }
+        at = candidate + 1;
+    }
+}
+
+interface Group {
+    blocks: { block: ReadBlock; s: number; collection?: CollectionRecord }[];
+    bad: Damage[];
+    change: ReadBlock | null;
+}
+
+/** Reads the file into an index. */
+export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
+    const size = storage.size();
+    const parsed: Parsed = { base: null, size, end: 0, blocks: 0, records: new Map(), collections: new Map(), changes: new Map(), order: [], damaged: [], orphans: 0, purgedBytes: 0 };
+    if (size === 0) return parsed;
+    const reader = new Reader(storage, size);
+    const first = await reader.line(0);
+    if (!first) {
+        if (size < CHUNK) return parsed; // a crash while the file was made: its first line never finished
+        throw new LedgerError('format', 'Not a Ledger DB file');
+    }
+    parsed.base = readFirstLine(first);
+    parsed.end = first.length + 1;
+
+    /** The schema version each collection is at, at the place being read. */
+    const schemaAt = new Map<number, number>();
+    let group: Group = { blocks: [], bad: [], change: null };
+    let last: Group | null = null;
+    let offset = parsed.end;
+
+    while (offset < size) {
+        const found = await blockAt(reader, offset);
+        if (!('h' in found)) {
+            if (found.cut) break; // the end, cut short: an unfinished change
+            group.bad.push({ offset, reason: found.reason });
+            const next = await resync(reader, offset);
+            if (next === -1) break;
+            offset = next;
+            continue;
+        }
+        parsed.blocks++;
+        offset = found.end;
+        const { h } = found;
+        if (h.c === CHANGES) {
+            group.change = found;
+            if (last) await apply(parsed, storage, last);
+            last = group;
+            group = { blocks: [], bad: [], change: null };
+            continue;
+        }
+        if (h.c === COLLECTIONS) {
+            let collection: CollectionRecord | undefined;
+            if (!isDeleted(h)) {
+                try {
+                    const checked = toCollection(bodyValue('json', await bodyOf((at, length) => reader.bytes(at, length), { bodyAt: found.bodyAt, n: h.n, b: h.b })));
+                    if (typeof checked === 'string') throw new Error(checked);
+                    collection = checked;
+                } catch (error) {
+                    group.bad.push({ offset: found.offset, reason: `collection ${h.i}: ${message(error)}` });
+                    continue;
+                }
+                schemaAt.set(h.i, collection.version);
+            }
+            group.blocks.push({ block: found, s: 1, collection });
+            continue;
+        }
+        group.blocks.push({ block: found, s: schemaAt.get(h.c) ?? 0 });
+    }
+
+    // The last change is read in full: a body that fails is a crash during its write. (Damage among its blocks, with its
+    // change record whole, is damage, not a crash: a crash never gets as far as the change record.)
+    if (last) {
+        if (await wholeBodies(storage, last)) await apply(parsed, storage, last);
+        else parsed.end = previousEnd(parsed);
+    }
+    return parsed;
+}
+
+function previousEnd(parsed: Parsed): number {
+    const id = parsed.order.at(-1);
+    if (id === undefined) return parsed.end;
+    const change = parsed.changes.get(id)!;
+    return change.bodyAt + change.n + 1;
+}
+
+async function wholeBodies(storage: LedgerStorage, group: Group): Promise<boolean> {
+    try {
+        for (const { block } of group.blocks) await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: block.bodyAt, n: block.h.n, b: block.h.b });
+        const change = group.change!;
+        await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: change.bodyAt, n: change.h.n, b: change.h.b });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function readChangeBody(storage: LedgerStorage, change: { bodyAt: number; n: number; b: number }): Promise<ChangeBody> {
+    const body = toChangeBody(parseTyped(await bodyOf((at, length) => storage.readAt(at, length), change)));
+    if (typeof body === 'string') throw new LedgerError('damaged', body);
+    return body;
+}
+
+/** A change and the blocks before it, into the index. */
+async function apply(parsed: Parsed, storage: LedgerStorage, group: Group): Promise<void> {
+    const change = group.change!;
+    const id = change.h.i;
+    let named: Set<string> | null = null;
+    if (group.bad.length) {
+        // Damage among its blocks: what the order says can't be trusted, so the change record says which are its own.
+        parsed.damaged.push(...group.bad);
+        try {
+            named = new Set((await readChangeBody(storage, { bodyAt: change.bodyAt, n: change.h.n, b: change.h.b })).records.map((entry) => `${entry.c}:${entry.i}:${entry.v}`));
+        } catch {
+            named = new Set();
+        }
+    }
+    let count = 0;
+    for (const { block, s, collection } of group.blocks) {
+        const { h } = block;
+        const own = !named || named.has(`${h.c}:${h.i}:${h.v}`);
+        if (own) count++;
+        else parsed.orphans++;
+        const versions = versionsOf(parsed.records, h.c, h.i);
+        const history = h.c === COLLECTIONS ? 'forever' : (parsed.collections.get(h.c)?.history ?? 'forever');
+        if (history === 'none') versions.length = 0;
+        versions.push({ v: h.v, ch: own ? id : 0, s, p: h.p, t: h.t, offset: block.offset, bodyAt: block.bodyAt, n: h.n, b: h.b });
+        if (h.c === COLLECTIONS) {
+            if (collection) parsed.collections.set(h.i, collection);
+            else parsed.collections.delete(h.i);
+        }
+    }
+    parsed.changes.set(id, { id, a: change.h.a!, x: change.h.x, offset: change.offset, bodyAt: change.bodyAt, n: change.h.n, b: change.h.b, count });
+    parsed.order.push(id);
+    parsed.end = change.end;
+    if (!change.h.x) return;
+    let purged: ChangeBody['purged'] = [];
+    try {
+        purged = (await readChangeBody(storage, { bodyAt: change.bodyAt, n: change.h.n, b: change.h.b })).purged ?? [];
+    } catch (error) {
+        parsed.damaged.push({ offset: change.offset, reason: `a purge's change record: ${message(error)}` });
+    }
+    for (const { c, i } of purged) {
+        const versions = parsed.records.get(c)?.get(i);
+        if (!versions) continue;
+        for (const version of versions) parsed.purgedBytes += version.bodyAt + version.n + 1 - version.offset;
+        parsed.records.get(c)!.delete(i);
+        if (c === COLLECTIONS) parsed.collections.delete(i);
+    }
+}
+
+export function versionsOf(records: Map<number, Map<number, Version[]>>, c: number, id: number): Version[] {
+    let collection = records.get(c);
+    if (!collection) records.set(c, (collection = new Map()));
+    let versions = collection.get(id);
+    if (!versions) collection.set(id, (versions = []));
+    return versions;
+}
+
+export function toCollection(json: unknown): CollectionRecord | string {
+    if (!isPlain(json) || typeof json.name !== 'string' || !json.name) return 'not a collection: no name';
+    const { name, kind, history, load, parent, version, schema, migrations } = json;
+    if (kind !== 'code' && kind !== 'file' && kind !== 'none') return 'not a collection: kind';
+    if (history !== 'forever' && history !== 'none') return `not a collection: history rule ${JSON.stringify(history)} isn't known`;
+    if (load !== 'start' && load !== 'demand') return 'not a collection: load is start or demand';
+    if (parent !== null && !(isPlain(parent) && typeof parent.field === 'string' && typeof parent.collection === 'string')) return 'not a collection: parent';
+    if (!Number.isSafeInteger(version) || version < 0 || (kind === 'none') !== (version === 0)) return 'not a collection: version';
+    if (migrations !== undefined && !isPlain(migrations)) return 'not a collection: migrations';
+    const out: CollectionRecord = { name, kind, history, load, parent: parent === null ? null : { field: parent.field, collection: parent.collection }, version, schema: schema ?? null };
+    if (migrations) out.migrations = migrations as CollectionRecord['migrations'];
+    return out;
+}
+
+export function toChangeBody(json: unknown): ChangeBody | string {
+    if (!isPlain(json) || !Array.isArray(json.records)) return 'not a change record';
+    if (!json.records.every((e: unknown) => isPlain(e) && isId(e.c) && isId(e.i) && Number.isSafeInteger(e.v) && e.v >= 1)) return 'not a change record: a record entry is invalid';
+    if (json.undoes !== undefined && !isId(json.undoes)) return 'not a change record: undoes';
+    if (json.purged !== undefined && !(Array.isArray(json.purged) && json.purged.every((e: unknown) => isPlain(e) && isId(e.c) && isId(e.i)))) return 'not a change record: purged';
+    return json as unknown as ChangeBody;
+}

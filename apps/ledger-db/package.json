@@ -1,10 +1,10 @@
 {
     "name": "@jarvis/ledger-db",
     "version": "2.0.0",
-    "description": "Ledger DB: one file of JSON lines, written a change at a time, every version kept (docs/ledger-db.md). Standalone: no dependencies, nothing from Jarvis",
-    "main": "ledger-db.ts",
+    "description": "Ledger DB: one file, written a change at a time, every version kept, with MongoDB's calls (README.md). Standalone: zod its one dependency, nothing from Jarvis",
+    "main": "index.ts",
     "exports": {
-        ".": "./ledger-db.ts"
+        ".": "./index.ts"
     },
     "type": "module",
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
@@ -14,9 +14,13 @@
         "test:run": "vitest run",
         "typecheck": "tsc -p tsconfig.json"
     },
+    "peerDependencies": {
+        "zod": "^4.6.7"
+    },
     "devDependencies": {
         "@types/node": "^26.6.5",
         "typescript": "^7.0.2",
-        "vitest": "*"
+        "vitest": "*",
+        "zod": "^4.6.7"
     }
 }

@@ -1,0 +1,321 @@
+/**
+ * Collections (docs/ledger-db.md, "Schemas"): a declaration, and a collection at run time with its kind of schema.
+ * A collection declared with a zod schema checks every record in and out, with migrations; one kept in the file is
+ * checked by its JSON Schema; one with none takes any plain object, or bytes, as MongoDB does.
+ */
+import { z } from 'zod';
+
+import { LedgerError, message } from './errors.ts';
+import type { CollectionRecord, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './log.ts';
+import { fromTyped, isPlain, parseTyped, toTyped, typedBytes } from './typed-json.ts';
+import type { BodyType } from './block.ts';
+import { isCount } from './block.ts';
+
+/** A document as a collection with no schema holds it. */
+export type Document = { _id: number } & Record<string, unknown>;
+
+/** A collection as the code declares it. The file's record of it follows this at open. */
+export interface CollectionDeclaration<T = Document> {
+    name: string;
+    /** The record's zod schema (or zod codec): every record is encoded by it on write and decoded on read. None: anything. */
+    schema?: z.ZodType;
+    /** The schema's version (1 when left out): raised when its shape changes, with a migration. */
+    version?: number;
+    /** `{ 2: (json) => json' }`: the stored JSON of version 1 carried to version 2, and so on. */
+    migrations?: Record<number, (json: any) => unknown>;
+    history?: HistoryRule;
+    load?: LoadRule;
+    parent?: ParentRule;
+    /** A record that can't be decoded at open stops the open (the user, the keys), rather than being left out. */
+    strict?: boolean;
+    /** The document's type, for the handle. Never set. */
+    readonly __type?: T;
+}
+
+type DeclarationFields = Omit<CollectionDeclaration, 'schema' | '__type'>;
+
+/** A collection declared by the code, typed by its zod schema. */
+export function defineCollection<S extends z.ZodType>(declaration: DeclarationFields & { schema: S }): CollectionDeclaration<z.output<S>>;
+export function defineCollection<T = Document>(declaration: DeclarationFields): CollectionDeclaration<T>;
+export function defineCollection(declaration: CollectionDeclaration): CollectionDeclaration {
+    if (!declaration.name || declaration.name.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(declaration.name)}`);
+    if (declaration.version !== undefined && (!isCount(declaration.version) || !declaration.schema)) throw new LedgerError('invalid', `${declaration.name}: a version is a count, and needs a schema`);
+    return declaration;
+}
+
+/** A collection at run time. */
+export interface Col {
+    n: number;
+    name: string;
+    /** As the file has it. */
+    stored: CollectionRecord;
+    kind: SchemaKind;
+    declared: boolean;
+    /** What checks a record: the declaration's zod schema, or one made from the file's JSON Schema. */
+    schema: z.ZodType | null;
+    /** The schema version records are written and read at. */
+    version: number;
+    migrations: Record<number, (json: any) => unknown>;
+    /** False for a collection declared by code whose code isn't here: old versions are read as they were stored. */
+    migrates: boolean;
+    history: HistoryRule;
+    load: LoadRule;
+    parent: ParentRule | null;
+    strict: boolean;
+    /** The current records, decoded, for a collection loaded at start; `null` for one loaded on demand. */
+    current: Map<number, unknown> | null;
+}
+
+/** The record collection 0 keeps for a declaration. */
+export function recordOf(declaration: CollectionDeclaration): CollectionRecord {
+    const schema = declaration.schema;
+    return {
+        name: declaration.name,
+        kind: schema ? 'code' : 'none',
+        history: declaration.history ?? 'forever',
+        load: declaration.load ?? 'start',
+        parent: declaration.parent ?? null,
+        version: schema ? (declaration.version ?? 1) : 0,
+        schema: schema ? jsonSchemaOf(schema) : null
+    };
+}
+
+/** A schema's stored shape as JSON Schema: what `encode` gives (a codec's date is its ISO string). */
+export function jsonSchemaOf(schema: z.ZodType): unknown {
+    try {
+        return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
+    } catch {
+        return {};
+    }
+}
+
+/** A zod schema from JSON Schema: for a collection kept in the file. */
+export function schemaFromJson(json: unknown, name: string): z.ZodType {
+    try {
+        return z.fromJSONSchema(json as Parameters<typeof z.fromJSONSchema>[0]);
+    } catch (error) {
+        throw new LedgerError('invalid', `${name}: its JSON Schema can't be used: ${message(error)}`, { cause: error });
+    }
+}
+
+/** A collection at run time, from its record in the file and the code's declaration of it, if any. */
+export function colOf(n: number, stored: CollectionRecord, declaration: CollectionDeclaration | undefined): Col {
+    if (declaration) {
+        const wanted = recordOf(declaration);
+        if (stored.kind === 'code' && wanted.kind === 'code' && stored.version > wanted.version)
+            throw new LedgerError(
+                'newer',
+                `${stored.name} is at schema version ${stored.version}, newer than this code's ${wanted.version}: run the newer release, or restore the backup made before it`
+            );
+        return {
+            n,
+            name: stored.name,
+            stored,
+            kind: wanted.kind,
+            declared: true,
+            schema: declaration.schema ?? null,
+            version: wanted.version,
+            migrations: declaration.migrations ?? {},
+            migrates: true,
+            history: wanted.history,
+            load: wanted.load,
+            parent: wanted.parent,
+            strict: declaration.strict ?? false,
+            current: wanted.load === 'start' ? new Map() : null
+        };
+    }
+    const kept = stored.kind === 'file';
+    return {
+        n,
+        name: stored.name,
+        stored,
+        kind: stored.kind,
+        declared: false,
+        schema: kept ? schemaFromJson(stored.schema, stored.name) : null,
+        version: stored.version,
+        migrations: kept ? stepsOf(stored.migrations ?? {}) : {},
+        migrates: kept,
+        history: stored.history,
+        load: stored.load,
+        parent: stored.parent,
+        strict: false,
+        current: stored.load === 'start' ? new Map() : null
+    };
+}
+
+/** A file's migration steps as functions. */
+function stepsOf(migrations: Record<string, MigrationStep[]>): Record<number, (json: any) => unknown> {
+    const out: Record<number, (json: any) => unknown> = {};
+    for (const [version, steps] of Object.entries(migrations)) out[Number(version)] = (json) => applySteps(json, steps);
+    return out;
+}
+
+export function applySteps(json: Record<string, unknown>, steps: MigrationStep[]): Record<string, unknown> {
+    const out = { ...json };
+    for (const step of steps) {
+        if ('rename' in step) {
+            const [from, to] = step.rename;
+            if (from in out) {
+                out[to] = out[from];
+                delete out[from];
+            }
+        } else if ('add' in step) {
+            if (!(step.add.field in out)) out[step.add.field] = fromTyped(step.add.value);
+        } else delete out[step.drop];
+    }
+    return out;
+}
+
+export function checkSteps(steps: unknown): MigrationStep[] {
+    const ok =
+        Array.isArray(steps) &&
+        steps.every(
+            (step) =>
+                isPlain(step) &&
+                Object.keys(step).length === 1 &&
+                ((Array.isArray(step.rename) && step.rename.length === 2 && step.rename.every((field: unknown) => typeof field === 'string')) ||
+                    (isPlain(step.add) && typeof step.add.field === 'string') ||
+                    typeof step.drop === 'string')
+        );
+    if (!ok) throw new LedgerError('invalid', 'A migration is a list of steps: { rename: [from, to] }, { add: { field, value } } or { drop: field }');
+    return (steps as MigrationStep[]).map((step) => ('add' in step ? { add: { field: step.add.field, value: toTyped(step.add.value) } } : step));
+}
+
+// ─── Records in and out ──────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface Encoded {
+    t: BodyType;
+    body: Buffer;
+    /** As the next start will read it. */
+    held: unknown;
+    p: number | null;
+}
+
+/** A document for the file: checked, encoded, its `_id` taken out, as typed JSON (or bytes). Throws `invalid`. */
+export function encodeDoc(col: Col, id: number, value: unknown): Encoded {
+    if (value instanceof Uint8Array) {
+        if (col.schema) throw new LedgerError('invalid', `${col.name} ${id}: bytes go only in a collection with no schema`);
+        if (col.parent) throw new LedgerError('invalid', `${col.name} ${id}: bytes can't name a parent`);
+        return { t: 'bytes', body: Buffer.from(value), held: new Uint8Array(value), p: null };
+    }
+    if (!isPlain(value)) throw new LedgerError('invalid', `${col.name} ${id}: a document is a plain object`);
+    if (value._id !== undefined && value._id !== id) throw new LedgerError('invalid', `${col.name} ${id}: its _id can't be changed (${String(value._id)})`);
+    let stored: Record<string, unknown>;
+    if (col.schema) {
+        let encoded: unknown;
+        try {
+            encoded = col.schema.encode({ ...value, _id: id });
+        } catch (error) {
+            throw new LedgerError('invalid', `${col.name} ${id} is not valid: ${issues(error)}`, { cause: error });
+        }
+        if (!isPlain(encoded)) throw new LedgerError('invalid', `${col.name} ${id}: its schema doesn't encode it to an object`);
+        stored = { ...encoded };
+    } else stored = { ...value };
+    delete stored._id;
+    let body: Buffer;
+    try {
+        body = typedBytes(stored);
+    } catch (error) {
+        throw new LedgerError('invalid', `${col.name} ${id}: ${message(error)}`, { cause: error });
+    }
+    const held = decodeDoc(col, id, parseTyped(body), col.version);
+    return { t: 'json', body, held, p: parentOf(col, id, held) };
+}
+
+/** Stored JSON (typed, without `_id`) at schema version `s`, migrated to the collection's version and decoded. */
+export function decodeDoc(col: Col, id: number, json: unknown, s: number): unknown {
+    if (json instanceof Uint8Array) return json;
+    if (!isPlain(json)) throw new LedgerError('invalid', `${col.name} ${id}: not a document`);
+    let doc: Record<string, unknown> = { _id: id, ...json };
+    if (s > col.version && col.migrates) throw new LedgerError('newer', `${col.name}: written at schema version ${s}, newer than ${col.version}`);
+    if (col.migrates)
+        for (let v = s + 1; v <= col.version; v++) {
+            const step = col.migrations[v];
+            if (!step && v === 1) continue; // from no schema to the first: a step only when one was given
+            if (!step) throw new LedgerError('invalid', `${col.name}: no migration to version ${v}`);
+            doc = step(doc) as Record<string, unknown>;
+        }
+    if (!col.schema) return doc;
+    try {
+        return col.schema.decode(doc);
+    } catch (error) {
+        throw new LedgerError('invalid', issues(error), { cause: error });
+    }
+}
+
+export function parentOf(col: Col, id: number, doc: unknown): number | null {
+    if (!col.parent || !isPlain(doc)) return null;
+    const parent = doc[col.parent.field];
+    if (parent === undefined || parent === null) return null;
+    if (!isCount(parent)) throw new LedgerError('parent', `${col.name} ${id}: ${col.parent.field} is not an id`);
+    return parent;
+}
+
+function issues(error: unknown): string {
+    if (error instanceof z.ZodError) return error.issues.map((issue) => `${issue.path.join('.') || 'the record'}: ${issue.message}`).join('; ');
+    return message(error);
+}
+
+// ─── Filters ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Fields that must be equal (a `Date` by its time, an object by its JSON), or a function of the document. */
+export type Filter<T> = Partial<Record<keyof T & string, unknown>> | ((doc: T) => boolean);
+export type Sort<T> = Partial<Record<keyof T & string, 1 | -1>>;
+
+export function matches<T>(doc: T, filter: Filter<T> | undefined): boolean {
+    if (!filter) return true;
+    if (typeof filter === 'function') return filter(doc);
+    if (!isPlain(doc)) return false;
+    return Object.entries(filter).every(([field, value]) => same(doc[field], value));
+}
+
+export function same(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    try {
+        return JSON.stringify(toTyped(a)) === JSON.stringify(toTyped(b));
+    } catch {
+        return false;
+    }
+}
+
+export function sorter<T>(sort: Sort<T>): (a: T, b: T) => number {
+    const fields = Object.entries(sort) as [string, 1 | -1][];
+    return (a, b) => {
+        for (const [field, direction] of fields) {
+            const order = compare((a as any)?.[field], (b as any)?.[field]);
+            if (order) return order * direction;
+        }
+        return 0;
+    };
+}
+
+function compare(a: unknown, b: unknown): number {
+    if (a === b) return 0;
+    if (a === undefined || a === null) return -1;
+    if (b === undefined || b === null) return 1;
+    const x = a instanceof Date ? a.getTime() : a;
+    const y = b instanceof Date ? b.getTime() : b;
+    if (typeof x === typeof y && (typeof x === 'number' || typeof x === 'bigint' || typeof x === 'string' || typeof x === 'boolean')) return x < (y as typeof x) ? -1 : x > (y as typeof x) ? 1 : 0;
+    return String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
+}
+
+// ─── Ids ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const ID_EPOCH = Date.UTC(2020, 0, 1);
+
+/** The package's id maker: milliseconds since 2020 and a 10-bit counter, so ids sort by when they were made, below 2^53. */
+export function idMaker(): () => number {
+    let lastMs = 0;
+    let counter = 0;
+    return () => {
+        const ms = Math.max(Date.now() - ID_EPOCH, lastMs);
+        if (ms !== lastMs) {
+            lastMs = ms;
+            counter = 0;
+        } else if (++counter > 1023) {
+            lastMs = ms + 1;
+            counter = 0;
+        }
+        return lastMs * 1024 + counter;
+    };
+}
