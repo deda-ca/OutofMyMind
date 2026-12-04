@@ -8,7 +8,7 @@ import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import AgentDialog from './AgentDialog.vue';
 import { createAgentStore } from './common/agent.ts';
-import { modelGroups, type ModelGroup } from './common/conversation.ts';
+import { disabledEngines, modelGroups, type ModelGroup } from './common/conversation.ts';
 import { modelName } from './common/conversation-format.ts';
 
 /**
@@ -22,6 +22,8 @@ const dialog = useTemplateRef<InstanceType<typeof AgentDialog>>('dialog');
 // The chat models, for the dialog's model list; and the tools and skills, for its choices.
 const models = ref<ModelGroup[]>([]);
 const defaultModel = ref<string | null>(null);
+/** The engines turned off: an agent's model on one is marked in the dialog. */
+const offEngines = ref<string[]>([]);
 const tools = ref<ToolListView | null>(null);
 const skills = ref<Skill[]>([]);
 
@@ -31,6 +33,7 @@ onMounted(async () => {
     try {
         const [view, toolView, skillList] = await Promise.all([api.engine.list(), api.tool.list(), api.skill.list()]);
         models.value = modelGroups(view);
+        offEngines.value = disabledEngines(view);
         defaultModel.value = view.defaultModel;
         tools.value = toolView;
         skills.value = skillList.skills;
@@ -117,7 +120,7 @@ function edit(agent: Agent | null): void {
         </li>
     </ul>
 
-    <AgentDialog ref="dialog" :store="store" :models="models" :default-model="defaultModel" :tools="tools" :skills="skills" />
+    <AgentDialog ref="dialog" :store="store" :models="models" :disabled-engines="offEngines" :default-model="defaultModel" :tools="tools" :skills="skills" />
 </template>
 
 <style scoped>

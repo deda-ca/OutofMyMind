@@ -61,7 +61,7 @@ describe('readAiSettings', () => {
         const read = readAiSettings(file, { KEY: 'secret' });
         expect(read.issues).toEqual([]);
         const engine = read.data!.engines[0]!;
-        expect(engine).toMatchObject({ url: 'http://127.0.0.1:7001', apiKey: 'secret', autoStart: false, gateway: true, preset: false, env: {}, startTimeout: 300_000 });
+        expect(engine).toMatchObject({ url: 'http://127.0.0.1:7001', apiKey: 'secret', enabled: true, autoStart: false, gateway: true, preset: false, env: {}, startTimeout: 300_000 });
         expect(read.data!.defaultModel).toBe('llama/qwen3-8b');
     });
 
@@ -153,6 +153,20 @@ describe('the engine helpers', () => {
             ]
         };
         expect(checkAi(ai)).toEqual([]);
+    });
+
+    it('is on by default, and warns about a default or voice model on an engine turned off', () => {
+        expect(engine({}).enabled).toBe(true);
+        expect(engine({ enabled: 'no' }).enabled).toBe(false);
+        const ai = {
+            defaultModel: 'off/qwen',
+            voice: { stt: 'on/asr', tts: 'off/tts', ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) },
+            engines: [engine({ id: 'on' }), engine({ id: 'off', enabled: false })]
+        };
+        expect(checkAi(ai)).toEqual([
+            { path: 'ai.defaultModel', message: expect.stringContaining('"off" is disabled'), level: 'warning' },
+            { path: 'ai.voice.tts', message: expect.stringContaining('"off" is disabled'), level: 'warning' }
+        ]);
     });
 
     it('adds --models-preset after the arguments of a preset engine only, and a different preset text is a different hash', () => {

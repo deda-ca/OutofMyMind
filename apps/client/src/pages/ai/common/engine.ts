@@ -56,9 +56,9 @@ export const TASK_ICONS: Record<NonNullable<EngineModelInfo['task']>, string> = 
     tts: 'fa-solid fa-volume-high'
 };
 
-/** Whether Start applies: Jarvis runs it, and it isn't up or on its way. */
-export function canStart(engine: Pick<EngineView, 'managed' | 'status'>): boolean {
-    return engine.managed && (engine.status === 'stopped' || engine.status === 'failed');
+/** Whether Start applies: Jarvis runs it, it is on, and it isn't up or on its way. */
+export function canStart(engine: Pick<EngineView, 'managed' | 'status' | 'enabled'>): boolean {
+    return engine.managed && engine.enabled && (engine.status === 'stopped' || engine.status === 'failed');
 }
 
 /** Whether Stop applies. */

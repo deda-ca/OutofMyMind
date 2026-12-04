@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import type { ApiClient, VoiceInfo, VoiceWait } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t } from '../../../i18n/index.ts';
-import { modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
+import { disabledEngines, modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
 import { STATUS_LABELS } from './engine.ts';
 import { DEFAULT_WAIT } from '../../../components/waiting-lines.ts';
 
@@ -25,6 +25,8 @@ export interface VoicePickerState {
     sttDefault: string | null;
     /** The models that can be dictated to. */
     sttModels: ModelGroup[];
+    /** The engines turned off: a model of theirs chosen here is marked, not offered. */
+    disabledEngines: string[];
 }
 
 /** The calls it makes: `api.voice.list` and `choose`, and `api.engine.list` for the speech models. */
@@ -54,6 +56,7 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
         sttChoice: null as string | null,
         sttDefault: null as string | null,
         sttModels: [] as ModelGroup[],
+        disabledEngines: [] as string[],
         /** When the waiting lines are said (`ai.voice.wait`). */
         wait: DEFAULT_WAIT as VoiceWait,
         /** Loaded at least once. */
@@ -83,6 +86,7 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
             state.sttChoice = view.stt;
             state.sttDefault = view.sttDefault;
             state.sttModels = modelGroups(engines, 'stt');
+            state.disabledEngines = disabledEngines(engines);
             state.wait = view.wait;
             state.error = '';
         } catch (error) {

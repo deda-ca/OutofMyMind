@@ -172,6 +172,9 @@ export const EngineEntrySchema = z
                 description: 'The API dialects it serves (openai, anthropic). Default: what its kind serves. Only changes which URLs are shown.',
                 example: ['openai', 'anthropic']
             }),
+        enabled: Bool.default(true).meta({
+            description: 'On. false turns it off without deleting it: it is never started (a running one is stopped), its models can’t be chosen, and the gateway doesn’t offer it. Its settings stay.'
+        }),
         gateway: Bool.default(true).meta({ description: 'Offer it through the gateway (one entry point by path). false hides it from there.' }),
         preset: Bool.default(false).meta({
             description:
@@ -301,6 +304,8 @@ export interface EngineView {
     key: EngineKeyState;
     /** Has a command: Jarvis starts and stops it. */
     managed: boolean;
+    /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
+    enabled: boolean;
     autoStart: boolean;
     /** llama.cpp and audio.cpp: its models are set up on AI → Engines (a file Jarvis writes). */
     preset: boolean;
@@ -613,6 +618,7 @@ export const EngineSettingsSchema = z
         modelDir: z.string().trim().max(1000).optional(),
         env: z.record(z.string().max(200), z.string().max(10_000)).optional(),
         apis: z.array(EngineApiSchema).max(2).optional(),
+        enabled: FormFlag.optional(),
         gateway: FormFlag.optional(),
         preset: FormFlag.optional(),
         autoStart: FormFlag.optional(),
@@ -641,6 +647,10 @@ export const EngineTestSchema = z
     })
     .strict();
 export type EngineTest = z.infer<typeof EngineTestSchema>;
+
+/** `POST /ai/engine/:id/enabled`: turns an engine on or off (the switch on its card). */
+export const EngineEnabledSchema = z.object({ enabled: z.boolean() }).strict();
+export type EngineEnabled = z.infer<typeof EngineEnabledSchema>;
 
 /** How a block's key is kept, for the dialog: in the Vault, named there but missing, a `${NAME}` from .env (`ref`), written out in the file, or none. */
 export interface EngineSettingsKey {

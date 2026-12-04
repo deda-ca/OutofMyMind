@@ -64,16 +64,17 @@ describe('the dialog’s form', () => {
             env: { CUDA_VISIBLE_DEVICES: '0' },
             preset: true,
             autoStart: '${AUTO}',
+            enabled: false,
             gateway: true
         };
         const form = formFromSettings(settings);
-        expect(form).toMatchObject({ local: true, args: '--port\n7001\n--api-key\n${LLAMA_KEY}', env: 'CUDA_VISIBLE_DEVICES=0', autoStart: '${AUTO}' });
+        expect(form).toMatchObject({ local: true, args: '--port\n7001\n--api-key\n${LLAMA_KEY}', env: 'CUDA_VISIBLE_DEVICES=0', autoStart: '${AUTO}', enabled: false });
         expect(settingsFromForm(form)).toEqual(settings);
     });
 
     it('leaves out what only goes with a command for an engine Jarvis doesn’t run', () => {
         const form = { ...formFromSettings({ id: 'lab', name: 'Lab', kind: 'openai', url: 'http://192.168.1.50:8080/ ' }), command: '/bin/x', args: '--port\n1', autoStart: true };
-        expect(settingsFromForm(form)).toEqual({ id: 'lab', name: 'Lab', kind: 'openai', url: 'http://192.168.1.50:8080/', gateway: true });
+        expect(settingsFromForm(form)).toEqual({ id: 'lab', name: 'Lab', kind: 'openai', url: 'http://192.168.1.50:8080/', enabled: true, gateway: true });
     });
 
     it('names what is wrong before it is sent', () => {

@@ -56,6 +56,7 @@ import {
     EngineLogQuerySchema,
     IdParamSchema,
     LlamaModelEnabledSchema,
+    EngineEnabledSchema,
     LlamaModelStartupSchema,
     AudioImportSchema,
     AudioPresetUpdateSchema,
@@ -314,6 +315,7 @@ export class Routes {
         authed.delete('/ai/engine/:id', this.engine.remove);
         authed.post('/ai/engine/:id/start', this.engine.start);
         authed.post('/ai/engine/:id/stop', this.engine.stop);
+        authed.post('/ai/engine/:id/enabled', this.engine.setEnabled);
         authed.get('/ai/engine/:id/log', this.engine.log);
         authed.get('/ai/engine/:id/preset', this.engine.preset);
         authed.put('/ai/engine/:id/preset', this.engine.savePreset);
@@ -500,6 +502,12 @@ export class Routes {
         stop: async (request: Request, response: Response): Promise<void> => {
             await this.model.engine.stopEngine(EngineIdParamSchema.parse(request.params.id));
             response.json({ success: true });
+        },
+
+        /** POST /ai/engine/:id/enabled: `{ enabled }`. Turns the engine on or off in the config file (off: stopped if running). */
+        setEnabled: async (request: Request, response: Response): Promise<void> => {
+            const { enabled } = EngineEnabledSchema.parse(request.body);
+            response.json(await this.model.engine.setEngineEnabled(EngineIdParamSchema.parse(request.params.id), enabled));
         },
 
         /** GET /ai/engine/:id/log?after=<offset>: the engine's output from an offset on (without one, its end). */

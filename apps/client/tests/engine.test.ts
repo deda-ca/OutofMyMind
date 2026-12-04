@@ -5,10 +5,12 @@ import { appendLog, canStart, canStop, logLines, runningFor } from '../src/pages
 
 describe('Start and Stop', () => {
     it('offers Start to a stopped or failed engine Jarvis runs, and Stop to a starting or running one', () => {
-        expect(canStart({ managed: true, status: 'stopped' })).toBe(true);
-        expect(canStart({ managed: true, status: 'failed' })).toBe(true);
-        expect(canStart({ managed: true, status: 'running' })).toBe(false);
-        expect(canStart({ managed: false, status: 'stopped' })).toBe(false);
+        expect(canStart({ managed: true, enabled: true, status: 'stopped' })).toBe(true);
+        expect(canStart({ managed: true, enabled: true, status: 'failed' })).toBe(true);
+        expect(canStart({ managed: true, enabled: true, status: 'running' })).toBe(false);
+        expect(canStart({ managed: false, enabled: true, status: 'stopped' })).toBe(false);
+        // Turned off: no Start, whatever its status (docs/engines.md, Turning an engine off).
+        expect(canStart({ managed: true, enabled: false, status: 'stopped' })).toBe(false);
         expect(canStop({ managed: true, status: 'starting' })).toBe(true);
         expect(canStop({ managed: true, status: 'running' })).toBe(true);
         expect(canStop({ managed: true, status: 'stopping' })).toBe(false);

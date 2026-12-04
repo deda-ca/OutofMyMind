@@ -353,6 +353,89 @@ describe('EngineModel', () => {
         expect(await keyOf(model.stopEngine('lab'))).toBe('api.engine.unmanaged');
     });
 
+    describe('an engine turned off (enabled: false)', () => {
+        /** Every piece of a reply, or the key it failed with. */
+        async function replyKey(model: EngineModel, ref: string): Promise<string | null> {
+            return keyOf(
+                (async () => {
+                    for await (const _piece of model.chat(ref, [{ role: 'user', content: 'Hi' }], new AbortController().signal)) {
+                        // Read to the end.
+                    }
+                })()
+            );
+        }
+
+        it('is never started, not by autoStart nor by Start; its models answer with api.engine.disabled; the gateway has none of it', async () => {
+            const port = await freePort();
+            const lab = await freePort();
+            writeEngines([fake('llama', port, ['--models', 'qwen'], { autoStart: true, enabled: false }), { id: 'lab', name: 'Lab', kind: 'openai', url: `http://127.0.0.1:${lab}`, enabled: false }], {
+                defaultModel: 'llama/qwen',
+                voice: { tts: 'lab/tts' }
+            });
+            const model = newModel();
+            await model.start();
+            const list = await model.list();
+            expect(list.engines.map((item) => [item.id, item.enabled, item.status])).toEqual([
+                ['llama', false, 'stopped'],
+                ['lab', false, 'stopped']
+            ]);
+            // The default and the voice name engines that are off: said, not changed.
+            expect(list.defaultModel).toBe('llama/qwen');
+            expect(list.issues.map((issue) => issue.path)).toEqual(['ai.defaultModel', 'ai.voice.tts']);
+            expect(await db.ai.engine.findAll()).toEqual([]);
+
+            expect(await keyOf(model.startEngine('llama'))).toBe('api.engine.disabled');
+            expect(await keyOf(model.startEngine('lab'))).toBe('api.engine.disabled');
+            expect(await replyKey(model, 'llama/qwen')).toBe('api.engine.disabled');
+            expect(await replyKey(model, 'lab/gpt')).toBe('api.engine.disabled');
+            expect(await keyOf(model.speak('Hi.', new AbortController().signal))).toBe('api.engine.disabled');
+            expect(() => model.listen('lab/asr', { delta: () => undefined, done: () => undefined } as never)).toThrow(AppError);
+            expect(model.gatewayTarget('llama')).toBeNull();
+            expect(model.gatewayEngines()).toEqual([]);
+        });
+
+        it('is stopped when turned off while it runs, and is not started when turned back on', async () => {
+            const port = await freePort();
+            writeEngines([fake('llama', port, [], { autoStart: true })]);
+            const model = newModel();
+            await model.start();
+            const { pid } = await until(model, 'llama', 'running');
+            pids.push(pid!);
+
+            writeEngines([fake('llama', port, [], { autoStart: true, enabled: false })]);
+            expect(await model.reload()).toEqual([]);
+            expect(groupAlive(pid!)).toBe(false);
+            expect(await engine(model, 'llama')).toMatchObject({ enabled: false, status: 'stopped', pid: null });
+            expect(await db.ai.engine.findAll()).toEqual([]);
+
+            // On again: it waits for Start, autoStart or not (that is for when Jarvis starts).
+            writeEngines([fake('llama', port, [], { autoStart: true })]);
+            expect(await model.reload()).toEqual([]);
+            expect(await engine(model, 'llama')).toMatchObject({ enabled: true, status: 'stopped' });
+            await model.startEngine('llama');
+            pids.push((await until(model, 'llama', 'running')).pid!);
+        });
+
+        it('is stopped at start-up when found running from before, not taken back', async () => {
+            const port = await freePort();
+            writeEngines([fake('llama', port)]);
+            const first = newModel(false);
+            await first.start();
+            await first.startEngine('llama');
+            const { pid } = await until(first, 'llama', 'running');
+            pids.push(pid!);
+            await first.stop();
+            expect(groupAlive(pid!)).toBe(true);
+
+            writeEngines([fake('llama', port, [], { enabled: false })]);
+            const second = newModel(false);
+            await second.start();
+            expect(groupAlive(pid!)).toBe(false);
+            expect(await engine(second, 'llama')).toMatchObject({ enabled: false, status: 'stopped', pid: null });
+            expect(await db.ai.engine.findAll()).toEqual([]);
+        });
+    });
+
     it("saves a llama.cpp preset, writes its INI, lists its models, starts with it, and flags a running engine's change", async () => {
         const port = await freePort();
         writeEngines([fake('llama', port, ['--models', 'Qwen3.6'], { preset: true }), fake('plain', await freePort())]);

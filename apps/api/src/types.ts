@@ -1847,6 +1847,8 @@ export interface EngineView {
     key: EngineKeyState;
     /** Jarvis starts and stops it (it has a command). */
     managed: boolean;
+    /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
+    enabled: boolean;
     autoStart: boolean;
     /** llama.cpp: its models are set up on AI → Engines (a preset Jarvis writes). */
     preset: boolean;
@@ -1925,6 +1927,7 @@ export interface EngineSettings {
     modelDir?: string;
     env?: Record<string, string>;
     apis?: ('openai' | 'anthropic')[];
+    enabled?: boolean | string;
     gateway?: boolean | string;
     preset?: boolean | string;
     autoStart?: boolean | string;

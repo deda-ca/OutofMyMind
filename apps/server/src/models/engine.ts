@@ -282,7 +282,7 @@ export class EngineModel {
         await this.loadPresets();
         await this.claimRuns();
         for (const engine of this.ai.engines) {
-            if (!engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
+            if (!engine.enabled || !engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
             await this.startEngine(engine.id).catch((error: unknown) => this.logger.warn({ engine: engine.id, err: error }, 'An autoStart engine did not start.'));
         }
         this.timer = setInterval(() => void this.tick(), TICK_MS);
@@ -343,6 +343,15 @@ export class EngineModel {
             }
             this.runtimes.delete(id);
         }
+        // An engine turned off while it runs is stopped, as one removed from the file is (docs/engines.md, Turning an engine off).
+        for (const engine of this.ai.engines) {
+            if (engine.enabled) continue;
+            const runtime = this.runtimes.get(engine.id);
+            if (runtime?.pid != null && (runtime.status === 'starting' || runtime.status === 'running')) {
+                this.logger.info({ engine: engine.id }, 'The engine was disabled; stopping it.');
+                await this.stopRuntime(engine.id, runtime);
+            }
+        }
         await this.loadPresets();
         await this.claimRuns();
         this.logger.info({ engines: this.ai.engines.length, issues: this.issues.length }, 'Engine settings reloaded.');
@@ -352,6 +361,7 @@ export class EngineModel {
     /** Starts an engine. Returns once its process is running; it is `starting` until its health check answers. */
     public async startEngine(id: string): Promise<void> {
         const engine = this.entry(id);
+        if (!engine.enabled) throw new AppError(StatusCode.Conflict, 'api.engine.disabled', { params: { name: engine.name } });
         if (!engine.command) throw new AppError(StatusCode.Conflict, 'api.engine.unmanaged', { params: { name: engine.name } });
         const runtime = this.runtime(id);
         if (runtime.status === 'starting' || runtime.status === 'running' || runtime.status === 'stopping') {
@@ -744,11 +754,12 @@ export class EngineModel {
         return { transcription, engineName: engine.name };
     }
 
-    /** The engine and model id of a reference, when the engine can answer: throws `notFound`, `starting` or `notRunning` otherwise. */
+    /** The engine and model id of a reference, when the engine can answer: throws `notFound`, `disabled`, `starting` or `notRunning` otherwise. */
     private ready(ref: string): { engine: EngineEntry; model: string } {
         const { engine: id, model } = splitModelRef(ref);
         const engine = this.ai.engines.find((entry) => entry.id === id);
         if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        if (!engine.enabled) throw new AppError(StatusCode.Conflict, 'api.engine.disabled', { params: { name: engine.name } });
         const runtime = this.runtime(id);
         if (engine.command && !runtime.elsewhere) {
             if (runtime.status === 'starting') throw new AppError(StatusCode.Conflict, 'api.engine.starting', { params: { name: engine.name } });
@@ -859,7 +870,8 @@ export class EngineModel {
      * process is gone is forgotten. A live one whose engine isn't in the settings (or has no command) is **left running**
      * with its record kept, and a warning says so: it may be a settings file that moved or has a typo, and stopping a
      * loaded model for that would lose it. It is taken back as soon as its engine is in the settings again. (An engine
-     * removed from the settings while Jarvis runs is stopped by `reload()`: that was asked for.)
+     * removed from the settings while Jarvis runs is stopped by `reload()`: that was asked for.) A live one whose engine
+     * is turned off (`enabled: false`) is stopped, not taken back: off was asked for.
      */
     private async claimRuns(): Promise<void> {
         for (const run of await this.db.ai.engine.findAll()) {
@@ -871,6 +883,13 @@ export class EngineModel {
             const engine = this.ai.engines.find((item) => item.id === run.id);
             if (!engine?.command) {
                 this.logger.warn({ engine: run.id, pid: run.pid }, 'A running engine is not in the settings (ai.engines). Left running: add it back to manage it, or stop its process.');
+                continue;
+            }
+            if (!engine.enabled) {
+                this.logger.info({ engine: run.id, pid: run.pid }, 'A running engine is disabled (enabled: false in ai.engines): stopping it, not taking it back.');
+                const runtime = this.runtime(engine.id);
+                Object.assign(runtime, newRuntime(), { status: 'running', pid: run.pid, startTime: run.startTime });
+                await this.stopRuntime(engine.id, runtime);
                 continue;
             }
             this.adopt(engine, run);
@@ -989,6 +1008,12 @@ export class EngineModel {
     private async refresh(engine: EngineEntry): Promise<void> {
         const runtime = this.runtime(engine.id);
         const now = Date.now();
+        // Turned off: never asked anything (a cloud one is not called); its models are only what its preset says.
+        if (!engine.enabled) {
+            if (runtime.pid === null) Object.assign(runtime, { status: 'stopped', error: null, elsewhere: false });
+            runtime.models = null;
+            return;
+        }
         // A cloud engine: no process; whether it answers is its model list, asked at most once a minute (docs/engines.md, Cloud engines).
         if (cloudProvider(engine)) {
             const stale = runtime.models === null ? now - runtime.probedAt > CLOUD_PROBE_TTL_MS : now - runtime.modelsAt > CLOUD_MODELS_TTL_MS;
@@ -1035,6 +1060,7 @@ export class EngineModel {
             cloud,
             key: runtime.key ?? (engine.vaultKey !== undefined ? 'vault' : engine.apiKey !== undefined ? 'config' : 'none'),
             managed: engine.command !== undefined,
+            enabled: engine.enabled,
             autoStart: engine.autoStart,
             preset: engine.preset,
             status: runtime.status,
@@ -1220,6 +1246,22 @@ export class EngineModel {
         const vaultKey = blocks[index]!.vaultKey;
         if (typeof vaultKey === 'string') await this.dropKey(vaultKey);
         this.logger.info({ engine: id }, 'An engine was deleted on AI → Engines.');
+        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+    }
+
+    /**
+     * Turns an engine on or off (the switch on its card): its `enabled` field, written as the dialog writes it (left out
+     * when on). The engines are read again: one turned off is stopped if Jarvis runs it. Turning one on doesn't start it.
+     */
+    public async setEngineEnabled(id: string, enabled: boolean): Promise<EngineSaved> {
+        const file = this.requireSettingsFile();
+        const { text, version } = file.read();
+        const index = engineIndex(this.blocksOf(text), id);
+        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        const next = setEngineBlock(text, index, { enabled }, ['enabled']);
+        checkEngineText(next);
+        file.save(next, version);
+        this.logger.info({ engine: id, enabled }, enabled ? 'An engine was turned on on AI → Engines.' : 'An engine was turned off on AI → Engines.');
         return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
     }
 
@@ -1487,14 +1529,17 @@ export class EngineModel {
         return this.gateway && this.onGateway(engine) ? engineUrls(`${this.gateway.url}/${engine.id}`, engineApis(engine)) : null;
     }
 
-    /** Whether the gateway offers an engine: not when its settings say no, and never a cloud engine, so its key is never lent (docs/engines.md, Cloud engines). */
+    /**
+     * Whether the gateway offers an engine: not when its settings say no or it is turned off, and never a cloud engine, so
+     * its key is never lent (docs/engines.md, Cloud engines).
+     */
     private onGateway(engine: EngineEntry): boolean {
-        return engine.gateway && cloudProvider(engine) === null;
+        return engine.enabled && engine.gateway && cloudProvider(engine) === null;
     }
 
     /**
      * What the gateway forwards `/<id>/…` to: the engine, and its status as far as Jarvis knows (to say why it can't be
-     * reached). Null for an engine that isn't in the settings, or is kept out of the gateway (`gateway: false`).
+     * reached). Null for an engine that isn't in the settings, is kept out of the gateway (`gateway: false`), or is turned off.
      */
     public gatewayTarget(id: string): { engine: EngineEntry; status: EngineStatus } | null {
         const engine = this.ai.engines.find((item) => item.id === id);
@@ -1571,6 +1616,7 @@ function formSettings(block: EngineBlock): EngineSettings {
         modelDir: text('modelDir'),
         env,
         apis,
+        enabled: flag('enabled'),
         gateway: flag('gateway'),
         preset: flag('preset'),
         autoStart: flag('autoStart'),

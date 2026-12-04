@@ -642,6 +642,8 @@ export default class ApiClient {
         test: (settings: { id?: string; kind: EngineKind; url: string }, key?: string): Promise<EngineTestResult> => this.fetch<EngineTestResult>('POST', '/ai/engine/test', { settings, key }),
         /** Starts an engine; it is `starting` until it answers. `409 api.engine.portInUse`, `api.engine.alreadyRunning`, `422 api.engine.missingFiles`, … */
         start: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/start`),
+        /** Turns an engine on or off (`enabled` in its block). Off, a running one is stopped; on, it isn't started. */
+        setEnabled: (id: string, enabled: boolean): Promise<EngineSaved> => this.fetch<EngineSaved>('POST', `/ai/engine/${encodeURIComponent(id)}/enabled`, { enabled }),
         /** Stops an engine; resolves once it has exited. */
         stop: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/stop`),
         /** The engine's output from `after` on; without it, its end. */
