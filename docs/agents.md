@@ -44,7 +44,7 @@ Both may use placeholders, filled in when the reply is asked for:
 
 An unknown `{{…}}` is left as written. Either part may be empty; both empty sends no system message.
 
-The first start writes default shared instructions, similar to v1's (who Jarvis is, that it runs on your own computer, short and direct answers). Editing them takes effect on the next reply.
+The first start writes default shared instructions, similar to v1's (who Jarvis is, that it runs on your own computer, short and direct answers, that a ` ```mermaid ` block is shown as a diagram). Editing them takes effect on the next reply.
 
 The system message is never stored with the conversation: it is built for each reply from the agent as it is then. So editing an agent changes the next reply of every conversation that uses it. Its tokens count in the reply's `inputTokens`, so the [context meter](conversations.md#reply-stats) includes them.
 
