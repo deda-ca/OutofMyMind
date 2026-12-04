@@ -423,7 +423,8 @@ function onDeleted(): void {
 </script>
 
 <template>
-    <div>
+    <!-- The header stays put; only what is under it scrolls. -->
+    <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
         <PageHeader :title="title" :icon="ICONS.todo" truncate>
             <TextSizeButtons :zoom="zoom" @step="setZoom" />
             <template v-if="foldKeys.length">
@@ -462,165 +463,167 @@ function onDeleted(): void {
             </template>
         </PageHeader>
 
-        <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
-        <div v-if="notice && notice.listId === listId" class="alert theme-info" role="status">{{ notice.text }}</div>
-        <p v-if="!lists && !error" class="fg-2">{{ t('assistant.todo.loading') }}</p>
+        <div class="flex-grow-1 min-h-0 overflow-auto">
+            <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
+            <div v-if="notice && notice.listId === listId" class="alert theme-info" role="status">{{ notice.text }}</div>
+            <p v-if="!lists && !error" class="fg-2">{{ t('assistant.todo.loading') }}</p>
 
-        <!-- The master: built from the lists, in parts. The list (not the header) is zoomed to its text size. -->
-        <div v-else-if="listId === null && master" :style="{ zoom: String(zoom) }">
-            <p class="fg-2 text-sm mb-2">{{ t('assistant.todo.masterIntro') }}</p>
-            <div v-if="master.lists.length" class="d-flex flex-wrap align-items-center gap-2 mb-3" role="group" :aria-label="t('assistant.todo.masterLists')">
-                <button
-                    v-for="item in master.lists"
-                    :key="item._id"
-                    type="button"
-                    class="btn-sm"
-                    :class="item.inMaster ? 'btn-solid theme-primary' : 'btn-outline theme-secondary'"
-                    :aria-pressed="item.inMaster"
-                    :title="item.inMaster ? t('assistant.todo.masterListOn', { name: item.name }) : t('assistant.todo.masterListOff', { name: item.name })"
-                    :disabled="busy"
-                    @click="act(() => api.todo.updateList(item._id, { inMaster: !item.inMaster }))"
-                >
-                    <i :class="item.inMaster ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash'" class="me-1" aria-hidden="true"></i>{{ item.icon ? `${item.icon} ` : '' }}{{ item.name }}
-                </button>
-            </div>
-            <p v-if="!master.lists.length" class="fg-2">{{ t('assistant.todo.noLists') }}</p>
-            <p v-else-if="masterOpen === 0 && !kept.size" class="fg-2">{{ t('assistant.todo.masterEmpty') }}</p>
-            <template v-for="part in masterParts" :key="part.part">
-                <section v-if="part.todos.length" class="mb-3">
+            <!-- The master: built from the lists, in parts. The list (not the header) is zoomed to its text size. -->
+            <div v-else-if="listId === null && master" :style="{ zoom: String(zoom) }">
+                <p class="fg-2 text-sm mb-2">{{ t('assistant.todo.masterIntro') }}</p>
+                <div v-if="master.lists.length" class="d-flex flex-wrap align-items-center gap-2 mb-3" role="group" :aria-label="t('assistant.todo.masterLists')">
                     <button
+                        v-for="item in master.lists"
+                        :key="item._id"
                         type="button"
-                        class="section-toggle"
-                        :aria-expanded="!folded.has(`master:${part.part}`)"
-                        :class="{ 'fg-danger': part.part === 'overdue' }"
-                        @click="toggleFold(`master:${part.part}`)"
+                        class="btn-sm"
+                        :class="item.inMaster ? 'btn-solid theme-primary' : 'btn-outline theme-secondary'"
+                        :aria-pressed="item.inMaster"
+                        :title="item.inMaster ? t('assistant.todo.masterListOn', { name: item.name }) : t('assistant.todo.masterListOff', { name: item.name })"
+                        :disabled="busy"
+                        @click="act(() => api.todo.updateList(item._id, { inMaster: !item.inMaster }))"
                     >
-                        <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(`master:${part.part}`) }" aria-hidden="true"></i>
-                        {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ openCount(part.todos) }}</span>
-                    </button>
-                    <ul v-if="!folded.has(`master:${part.part}`)" class="list-group list-group-flush">
-                        <TodoRow
-                            v-for="todo in part.todos"
-                            :key="todo._id"
-                            :todo="todo"
-                            :today="today"
-                            :where="whereOf(todo)"
-                            :busy="busy"
-                            @done="(done) => change(todo, { done })"
-                            @pin="(pinned) => change(todo, { pinned })"
-                            :selected="todo._id === selectedId"
-                            @select="select(todo)"
-                            @open="edit(todo)"
-                        />
-                    </ul>
-                </section>
-            </template>
-        </div>
-
-        <!-- A list: by heading. -->
-        <div v-else-if="detail" :style="{ zoom: String(zoom) }">
-            <p v-if="!detail.todos.length" class="fg-2 text-sm">{{ t('assistant.todo.emptyList', { name: detail.list.name }) }}</p>
-            <input
-                v-if="addOpen === 'top'"
-                v-model="adding.top"
-                v-focus
-                class="form-control form-control-sm add-input mb-3"
-                maxlength="200"
-                :placeholder="t('assistant.todo.addPlaceholder')"
-                :aria-label="t('assistant.todo.addPlaceholder')"
-                :disabled="busy"
-                @keydown.enter.prevent="add(null)"
-                @keydown.esc.stop="addOpen = null"
-                @blur="closeAdd('top', adding.top)"
-            />
-            <section v-for="section in sections(detail.list, detail.todos, keptBefore)" :key="section.headingId ?? 'top'" class="mb-3">
-                <div v-if="section.name" class="section-head">
-                    <button
-                        type="button"
-                        class="section-toggle"
-                        :aria-expanded="!folded.has(sectionKey(section.headingId))"
-                        :title="folded.has(sectionKey(section.headingId)) ? t('assistant.todo.unfold', { name: section.name }) : t('assistant.todo.fold', { name: section.name })"
-                        @click="toggleFold(sectionKey(section.headingId))"
-                    >
-                        <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(sectionKey(section.headingId)) }" aria-hidden="true"></i>
-                        {{ section.name }} <span class="fg-2 fw-normal">{{ openCount(section.open) }}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-text btn-icon btn-sm section-add"
-                        :title="t('assistant.todo.addToButton', { name: section.name })"
-                        :aria-label="t('assistant.todo.addToButton', { name: section.name })"
-                        :aria-expanded="addOpen === String(section.headingId)"
-                        @click="openAdd(String(section.headingId), section.headingId)"
-                    >
-                        <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                        <i :class="item.inMaster ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash'" class="me-1" aria-hidden="true"></i>{{ item.icon ? `${item.icon} ` : '' }}{{ item.name }}
                     </button>
                 </div>
-                <template v-if="!folded.has(sectionKey(section.headingId))">
-                    <ul v-if="section.open.length" class="list-group list-group-flush mb-1">
-                        <TodoRow
-                            v-for="todo in section.open"
-                            :key="todo._id"
-                            :todo="todo"
-                            :today="today"
-                            :busy="busy"
-                            @done="(done) => change(todo, { done })"
-                            @pin="(pinned) => change(todo, { pinned })"
-                            :selected="todo._id === selectedId"
-                            @select="select(todo)"
-                            @open="edit(todo)"
-                        />
-                    </ul>
-                    <input
-                        v-if="section.name && addOpen === String(section.headingId)"
-                        v-model="adding[String(section.headingId)]"
-                        v-focus
-                        class="form-control form-control-sm add-input"
-                        maxlength="200"
-                        :placeholder="t('assistant.todo.addTo', { name: section.name })"
-                        :aria-label="t('assistant.todo.addTo', { name: section.name })"
-                        :disabled="busy"
-                        @keydown.enter.prevent="add(section.headingId)"
-                        @keydown.esc.stop="addOpen = null"
-                        @blur="closeAdd(String(section.headingId), adding[String(section.headingId)])"
-                    />
-                    <template v-if="section.done.length">
-                        <button type="button" class="btn-text btn-sm mt-1 fg-2" :aria-expanded="showDone.has(sectionKey(section.headingId))" @click="toggleDone(sectionKey(section.headingId))">
-                            <i class="fa-solid fa-chevron-down fold-icon me-1" :class="{ 'is-folded': !showDone.has(sectionKey(section.headingId)) }" aria-hidden="true"></i
-                            >{{ t('assistant.todo.doneCount', { count: section.done.length }) }}
+                <p v-if="!master.lists.length" class="fg-2">{{ t('assistant.todo.noLists') }}</p>
+                <p v-else-if="masterOpen === 0 && !kept.size" class="fg-2">{{ t('assistant.todo.masterEmpty') }}</p>
+                <template v-for="part in masterParts" :key="part.part">
+                    <section v-if="part.todos.length" class="mb-3">
+                        <button
+                            type="button"
+                            class="section-toggle"
+                            :aria-expanded="!folded.has(`master:${part.part}`)"
+                            :class="{ 'fg-danger': part.part === 'overdue' }"
+                            @click="toggleFold(`master:${part.part}`)"
+                        >
+                            <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(`master:${part.part}`) }" aria-hidden="true"></i>
+                            {{ t(PART_LABEL[part.part as TodoMasterPart]) }} <span class="fg-2 fw-normal">{{ openCount(part.todos) }}</span>
                         </button>
-                        <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group list-group-flush mt-1">
+                        <ul v-if="!folded.has(`master:${part.part}`)" class="list-group list-group-flush">
                             <TodoRow
-                                v-for="todo in section.done"
+                                v-for="todo in part.todos"
                                 :key="todo._id"
                                 :todo="todo"
                                 :today="today"
+                                :where="whereOf(todo)"
                                 :busy="busy"
-                                :selected="todo._id === selectedId"
                                 @done="(done) => change(todo, { done })"
+                                @pin="(pinned) => change(todo, { pinned })"
+                                :selected="todo._id === selectedId"
                                 @select="select(todo)"
                                 @open="edit(todo)"
                             />
                         </ul>
-                    </template>
+                    </section>
                 </template>
-            </section>
-            <input
-                v-if="addOpen === 'heading'"
-                v-model="newHeading"
-                v-focus
-                class="form-control form-control-sm add-input heading-input"
-                maxlength="80"
-                :placeholder="t('assistant.todo.addHeading')"
-                :aria-label="t('assistant.todo.addHeadingLabel')"
-                :disabled="busy"
-                @keydown.enter.prevent="addHeading"
-                @keydown.esc.stop="addOpen = null"
-                @blur="closeAdd('heading', newHeading)"
-            />
-            <button v-else type="button" class="btn-text btn-sm fg-2 heading-input" @click="openAdd('heading')">
-                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('assistant.todo.newHeading') }}
-            </button>
+            </div>
+
+            <!-- A list: by heading. -->
+            <div v-else-if="detail" :style="{ zoom: String(zoom) }">
+                <p v-if="!detail.todos.length" class="fg-2 text-sm">{{ t('assistant.todo.emptyList', { name: detail.list.name }) }}</p>
+                <input
+                    v-if="addOpen === 'top'"
+                    v-model="adding.top"
+                    v-focus
+                    class="form-control form-control-sm add-input mb-3"
+                    maxlength="200"
+                    :placeholder="t('assistant.todo.addPlaceholder')"
+                    :aria-label="t('assistant.todo.addPlaceholder')"
+                    :disabled="busy"
+                    @keydown.enter.prevent="add(null)"
+                    @keydown.esc.stop="addOpen = null"
+                    @blur="closeAdd('top', adding.top)"
+                />
+                <section v-for="section in sections(detail.list, detail.todos, keptBefore)" :key="section.headingId ?? 'top'" class="mb-3">
+                    <div v-if="section.name" class="section-head">
+                        <button
+                            type="button"
+                            class="section-toggle"
+                            :aria-expanded="!folded.has(sectionKey(section.headingId))"
+                            :title="folded.has(sectionKey(section.headingId)) ? t('assistant.todo.unfold', { name: section.name }) : t('assistant.todo.fold', { name: section.name })"
+                            @click="toggleFold(sectionKey(section.headingId))"
+                        >
+                            <i class="fa-solid fa-chevron-down fold-icon" :class="{ 'is-folded': folded.has(sectionKey(section.headingId)) }" aria-hidden="true"></i>
+                            {{ section.name }} <span class="fg-2 fw-normal">{{ openCount(section.open) }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="btn-text btn-icon btn-sm section-add"
+                            :title="t('assistant.todo.addToButton', { name: section.name })"
+                            :aria-label="t('assistant.todo.addToButton', { name: section.name })"
+                            :aria-expanded="addOpen === String(section.headingId)"
+                            @click="openAdd(String(section.headingId), section.headingId)"
+                        >
+                            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <template v-if="!folded.has(sectionKey(section.headingId))">
+                        <ul v-if="section.open.length" class="list-group list-group-flush mb-1">
+                            <TodoRow
+                                v-for="todo in section.open"
+                                :key="todo._id"
+                                :todo="todo"
+                                :today="today"
+                                :busy="busy"
+                                @done="(done) => change(todo, { done })"
+                                @pin="(pinned) => change(todo, { pinned })"
+                                :selected="todo._id === selectedId"
+                                @select="select(todo)"
+                                @open="edit(todo)"
+                            />
+                        </ul>
+                        <input
+                            v-if="section.name && addOpen === String(section.headingId)"
+                            v-model="adding[String(section.headingId)]"
+                            v-focus
+                            class="form-control form-control-sm add-input"
+                            maxlength="200"
+                            :placeholder="t('assistant.todo.addTo', { name: section.name })"
+                            :aria-label="t('assistant.todo.addTo', { name: section.name })"
+                            :disabled="busy"
+                            @keydown.enter.prevent="add(section.headingId)"
+                            @keydown.esc.stop="addOpen = null"
+                            @blur="closeAdd(String(section.headingId), adding[String(section.headingId)])"
+                        />
+                        <template v-if="section.done.length">
+                            <button type="button" class="btn-text btn-sm mt-1 fg-2" :aria-expanded="showDone.has(sectionKey(section.headingId))" @click="toggleDone(sectionKey(section.headingId))">
+                                <i class="fa-solid fa-chevron-down fold-icon me-1" :class="{ 'is-folded': !showDone.has(sectionKey(section.headingId)) }" aria-hidden="true"></i
+                                >{{ t('assistant.todo.doneCount', { count: section.done.length }) }}
+                            </button>
+                            <ul v-if="showDone.has(sectionKey(section.headingId))" class="list-group list-group-flush mt-1">
+                                <TodoRow
+                                    v-for="todo in section.done"
+                                    :key="todo._id"
+                                    :todo="todo"
+                                    :today="today"
+                                    :busy="busy"
+                                    :selected="todo._id === selectedId"
+                                    @done="(done) => change(todo, { done })"
+                                    @select="select(todo)"
+                                    @open="edit(todo)"
+                                />
+                            </ul>
+                        </template>
+                    </template>
+                </section>
+                <input
+                    v-if="addOpen === 'heading'"
+                    v-model="newHeading"
+                    v-focus
+                    class="form-control form-control-sm add-input heading-input"
+                    maxlength="80"
+                    :placeholder="t('assistant.todo.addHeading')"
+                    :aria-label="t('assistant.todo.addHeadingLabel')"
+                    :disabled="busy"
+                    @keydown.enter.prevent="addHeading"
+                    @keydown.esc.stop="addOpen = null"
+                    @blur="closeAdd('heading', newHeading)"
+                />
+                <button v-else type="button" class="btn-text btn-sm fg-2 heading-input" @click="openAdd('heading')">
+                    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('assistant.todo.newHeading') }}
+                </button>
+            </div>
         </div>
 
         <SidePanel :title="t('assistant.todo.listsTitle')">
