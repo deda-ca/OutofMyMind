@@ -101,7 +101,8 @@ External is separate from the other three because it says something different: f
 ```
 
 - **The effects** at the top: four switches.
-- **A card per provider**: icon, name, Built in or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), and an **On/Off switch for the whole provider** (off: the card is greyed and none of its tools is offered, whatever their own switches say; they keep them). **All on** / **All off** sit in the card, and set every tool's own switch.
+- **A card per provider**: icon, name, Built in, Module or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), and an **On/Off switch for the whole provider** (off: the card is greyed and none of its tools is offered, whatever their own switches say; they keep them). **All on** / **All off** sit in the card, and set every tool's own switch.
+- **Every module has a card, on or off** (built 2026-12-04): one that is off shows its icon, name and description, Off, and no tools. A module's switch is **the module itself**: it writes `modules.<id>.enabled` into the config file and starts or stops it at once (`PUT /api/v1/module/:id`, [Modules → Settings](modules.md#settings)); it has no separate provider switch.
 - **A row per tool**: its name and description, its effect (a plugin tool's can be changed, ✎), **who has it**: the agents that list it and the skills that need it, as icons with their names on hover, and **On/Off**. A tool that is on but whose effect is off is shown as blocked.
 - **Reload** finds the plugins again and restarts the ones that changed or failed; **Settings** opens the config editor at `tools.mcp`.
 
@@ -342,7 +343,8 @@ toolEffects: { read: boolean; write: boolean; destructive: boolean; external: bo
 | --------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/assistant/tool`                              |                                                                           | `{ providers: ToolProviderView[], effects, issues }`                                                                                                                |
 | `PUT /api/v1/assistant/tool/effects`                      | any of `{ read, write, destructive, external }`                           | `{ success }`                                                                                                                                                       |
-| `PUT /api/v1/assistant/tool/provider/:id`                 | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`.                                                                                         |
+| `PUT /api/v1/assistant/tool/provider/:id`                 | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`; `400 api.tool.moduleProvider` for a module (its switch is `PUT /module/:id`).           |
+| `PUT /api/v1/module/:id`                                  | `{ enabled }`                                                             | `{ success }`: a module on or off, written into `config.jsonc` and applied at once ([Modules → Settings](modules.md#settings)). `404 api.module.notFound`.          |
 | `PUT /api/v1/assistant/tool/:name`                        | any of `{ enabled, effect, external, ask }`; `null` resets the last three | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).                                                           |
 | `POST /api/v1/assistant/tool/provider/:id/action/:action` |                                                                           | `{ success }`: one of the provider's `actions` (the browser's Open and Close: buttons on its card). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. |
 | `POST /api/v1/assistant/tool/reload`                      |                                                                           | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed.                                                 |
@@ -353,10 +355,10 @@ interface ToolProviderView {
     name: string;
     icon: string;
     description: string;
-    source: 'builtin' | 'plugin';
+    source: 'builtin' | 'module' | 'plugin';
     /** A plugin's: the folder it is in (`plugins/stocks`), or `config.jsonc`. */
     from: string | null;
-    status: 'ready' | 'starting' | 'failed'; // built in: always ready
+    status: 'ready' | 'starting' | 'failed' | 'off'; // built in: always ready; off: a module turned off (no tools)
     error: string | null;
     tools: ToolView[];
 }

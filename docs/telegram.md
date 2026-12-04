@@ -10,7 +10,7 @@ How it sends and receives (HTML messages, a repeat as a new message, long pollin
 
 All on the screen, nothing in a file (2026-12-04):
 
-1. **Turn Telegram on** (`modules.telegram.enabled`; off by default, as it needs a bot).
+1. **Turn Telegram on** with the switch on its card, Assistant → Tools → ✈️ Telegram (off by default, as it needs a bot). It starts at once, and the card then asks for the token. The switch writes `modules.telegram.enabled` for you ([Modules → Settings](modules.md#settings)).
 2. **Make a bot** with @BotFather in Telegram (`/newbot`), and **paste its token** on Assistant → Tools → ✈️ Telegram. It is kept in the [Vault](vault.md#a-modules-secrets), never shown again: the card says only that it is set, with **Replace** and **Remove**.
 3. **Pair your chat**: the card shows a link (`https://t.me/<bot>?start=<code>`) and a six-digit code. Open the link on your phone and press **Start**, or send the bot the code. That chat becomes the owner's, the bot answers "✓ Connected", and the card shows no more link.
 4. **Send a test** on Assistant → Notifications.
@@ -33,7 +33,7 @@ With a passphrase on the Vault, a locked Vault means **no Telegram**, as Mail st
 
 | Path                        | Default | Description                                                                                                                       |
 | --------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `modules.telegram.enabled`  | `false` | Off by default: it needs a bot first.                                                                                             |
+| `modules.telegram.enabled`  | `false` | Off by default: it needs a bot first. Set by the switch on its card on Assistant → Tools.                                         |
 | `modules.telegram.botToken` | `""`    | No longer used. One written here (before 2026-12-04, as `${JARVIS_TELEGRAM_BOT_TOKEN}` from `.env`) is moved into the Vault once. |
 | `modules.telegram.chatId`   | `""`    | No longer used. One written here is moved into the module's store once (unless a chat was paired or forgotten since).             |
 
