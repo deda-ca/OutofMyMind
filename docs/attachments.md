@@ -1,6 +1,6 @@
 # Files in conversations
 
-> **Status: built.** Files dropped on the message box (or pasted, or chosen with the paperclip) are kept on the server and sent to the model with the message. The model saves one into the files folder with `files__save_attachment`, by its `id` ([Tools → Built-in tools](tools.md#built-in-tools)).
+> **Status: built.** Files dropped on the message box (or pasted, or chosen with the paperclip) are kept on the server and sent to the model with the message. The model saves one into the workspace with `workspace__save_attachment`, by its `id` ([Tools → Built-in tools](tools.md#built-in-tools)).
 
 A message to Jarvis can carry files: up to **10 per message**, up to **20 MB each**. The domain name is **attachment** (`Attachment`, `AttachmentModel`, `/assistant/attachment`, `api.attachment.*`, `api.attachment`): `File` is the browser's own type.
 
@@ -12,7 +12,7 @@ sequenceDiagram
     participant S as Server
     participant E as Engine
     C->>S: POST /assistant/attachment?name=notes.md (the file's bytes)
-    S-->>C: 201 { attachment }  (kept in <data>/attachments/<id>/)
+    S-->>C: 201 { attachment }  (kept in <data>/system/media/attachments/<id>/)
     C->>S: POST /assistant/conversation/:id/message { text, attachments: [id] }
     S->>E: chat: the files as <file> blocks (and images as image parts), then the text
     E-->>C: the reply, streamed
@@ -49,12 +49,12 @@ Summarize this.
 - **A PDF with no text** (a scan) or one that can't be read (damaged, encrypted) says so instead. There is no OCR.
 - **An image** needs a vision model: on llama.cpp, a model with its `mmproj` set ([Engines](engines.md)). Another model refuses the request, and the engine's reason shows under the message, with Retry.
 - **Encoding an image takes GPU memory** on top of the model and its context. If there isn't enough, llama.cpp's model process crashes (`CUDA error: out of memory` in `mtmd_encode`, in its log) and the reply stream stops with no ending. Jarvis reports any stream that ends without `[DONE]` or a `finish_reason` as `api.engine.replyCut`, never as an empty reply. Remedies are llama.cpp settings: a smaller `ctx-size`, `image-max-tokens`, or `no-mmproj-offload` (the image encoder on the CPU).
-- **The `id`** is how the model names a file to a tool: `files__save_attachment` copies it into the files folder ([Files → Images and links](files.md#images-and-links)).
+- **The `id`** is how the model names a file to a tool: `workspace__save_attachment` copies it into the workspace ([Files → Images and links](workspace.md#images-and-links)).
 - With any image, the message's content is a list of parts (the text first, then the images); otherwise it is plain text, as before.
 
 ## Storage
 
-Each file is a folder, `<data>/attachments/<id>/` (mode 700, files 600), written to `<id>.tmp` and renamed, so a half-written file is never found:
+Each file is a folder, `<data>/system/media/attachments/<id>/` (mode 700, files 600), written to `<id>.tmp` and renamed, so a half-written file is never found:
 
 | File              | What                                                             |
 | ----------------- | ---------------------------------------------------------------- |
@@ -85,7 +85,7 @@ All on the `authed` router.
 
 ## Later
 
-- **More tools that use the files**: moving or renaming one, by its `id` (saving one into the files folder is built: `files__save_attachment`).
+- **More tools that use the files**: moving or renaming one, by its `id` (saving one into the workspace is built: `workspace__save_attachment`).
 - **Cleaning up** files uploaded but never sent (the tab closed with chips on the box).
 - **Image previews** in the transcript, and the document viewer.
 - **OCR** for scanned PDFs; Word and spreadsheet files read as text.

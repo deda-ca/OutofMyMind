@@ -4,7 +4,7 @@
 
 A **skill** tells the model **how** to do something: the rules to follow, the templates to fill, and the tools it needs. "Shopping list": where the list is kept, how it is grouped, never to add an item twice. "Meeting notes": the template, what goes in each part, where the file goes.
 
-A skill is **not** a tool, and doesn't run anything. [Tools](tools.md) are what the model can do (write a file); a skill is the know-how for using them on one task (how the shopping list is written). A skill can use the Files tool and still need its rules to know how to format the list.
+A skill is **not** a tool, and doesn't run anything. [Tools](tools.md) are what the model can do (write a file); a skill is the know-how for using them on one task (how the shopping list is written). A skill can use the Workspace tool and still need its rules to know how to format the list.
 
 Skills live under **AI → Skills**. An agent has the skills it lists ([Agents](agents.md#tools-and-skills)).
 
@@ -16,13 +16,13 @@ Skills live under **AI → Skills**. An agent has the skills it lists ([Agents](
 | `icon`         | An emoji.                                                                                                                                                                                                   |
 | `description`  | One line: what it is for. **The model sees this to decide when to load the skill**, so say when it applies ("Use for the shopping list").                                                                   |
 | `instructions` | The rules, in Markdown: how to do the task, step by step, with any [templates](#templates). Up to 20,000 characters. `{{user}}`, `{{date}}` and the other [placeholders](agents.md#the-system-prompt) work. |
-| `tools`        | The tools it needs (full names: `files__read`, `files__write`).                                                                                                                                             |
+| `tools`        | The tools it needs (full names: `workspace__read`, `workspace__write`).                                                                                                                                     |
 | `alwaysLoad`   | Off: the model loads it when it needs it. On: its whole text is in the system prompt from the start.                                                                                                        |
 
 ```markdown
 Shopping list 🛒
 Use for anything about the shopping list: adding, removing, reading it out.
-Tools: files__read, files__write
+Tools: workspace__read, workspace__write
 
 The list is the file `shopping.md`. Read it before changing it.
 Group items under these headings, in this order: Produce, Dairy, Pantry, Other.
@@ -55,13 +55,13 @@ Templates were a separate list until they were merged into the instructions: the
 
 A skill lists the tools it **needs**; its **agent** decides which it **has**. A skill never adds a tool to an agent: it works with the tools its agent has, as they are allowed then (on, their effect on, [Tools](tools.md#effects)).
 
-When a skill needs a tool its agent doesn't have, the skill is still offered: with only `files__read`, "Shopping list" can still read the list out. When the model loads it, the text ends with the tools it can't use here, so the model says it can't rather than claiming it did:
+When a skill needs a tool its agent doesn't have, the skill is still offered: with only `workspace__read`, "Shopping list" can still read the list out. When the model loads it, the text ends with the tools it can't use here, so the model says it can't rather than claiming it did:
 
 ```
-You can't use these tools here: files__write. If the task needs them, tell Ada it can't be done in this conversation.
+You can't use these tools here: workspace__write. If the task needs them, tell Ada it can't be done in this conversation.
 ```
 
-The Agents dialog warns about the same thing beside the skill ("Needs files__write, which this agent doesn't have").
+The Agents dialog warns about the same thing beside the skill ("Needs workspace__write, which this agent doesn't have").
 
 ## How the model gets a skill
 

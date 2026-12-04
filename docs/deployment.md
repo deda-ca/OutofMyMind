@@ -29,7 +29,7 @@ scripts/deploy.sh uat --skip-tests   # uat only: without typecheck and tests
 scripts/deploy.sh prod v2.1.0        # prod: only a release tag that is on main (or master), with every test
 ```
 
-A release is built from the tag, not the working tree: `git archive` into a temporary folder, then `npm ci`. The voiceprint model isn't part of a deploy: it lives in the host's data folder (`<data>/models/`, [Hands-free → Voiceprints](hands-free.md#voiceprints)). On a new host, copy it there once (`npm run fetch-models -- --from <file>` on the host, or restore a backup, which includes it).
+A release is built from the tag, not the working tree: `git archive` into a temporary folder, then `npm ci`. The voiceprint model isn't part of a deploy: it lives in the host's data folder (`<data>/system/models/`, [Hands-free → Voiceprints](hands-free.md#voiceprints)). On a new host, copy it there once (`npm run fetch-models -- --from <file>` on the host, or restore a backup, which includes it).
 
 Steps:
 

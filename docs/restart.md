@@ -15,11 +15,11 @@
 
 ## The modes
 
-| Mode | When (`restart: "auto"`) | How the server comes back |
-| --- | --- | --- |
-| `watch` | Run by `node --watch` (`npm run dev`): `WATCH_REPORT_DEPENDENCIES` is set. | The server touches its entry file (`src/main.ts`). The watcher stops it (SIGTERM, a clean shutdown) and starts it again, still in your terminal, with its output and Ctrl+C. |
-| `exit` | Run by **pm2** (`pm_id` is set) or LiteSpeed/Passenger (`LSNODE_ROOT`, `PASSENGER_APP_ENV`). | The server shuts down cleanly and exits with code 0. The process manager starts it again: pm2 restarts any app that exits (its default `autorestart`), and LiteSpeed starts one on the next request. |
-| `relaunch` | Anything else: plain `node src/main.ts`, `npm start`. | A **helper** process, started detached just before the shutdown, waits for this process to exit, starts the same command again, and exits ([below](#the-relaunch-helper)). |
+| Mode       | When (`restart: "auto"`)                                                                     | How the server comes back                                                                                                                                                                            |
+| ---------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `watch`    | Run by `node --watch` (`npm run dev`): `WATCH_REPORT_DEPENDENCIES` is set.                   | The server touches its entry file (`src/main.ts`). The watcher stops it (SIGTERM, a clean shutdown) and starts it again, still in your terminal, with its output and Ctrl+C.                         |
+| `exit`     | Run by **pm2** (`pm_id` is set) or LiteSpeed/Passenger (`LSNODE_ROOT`, `PASSENGER_APP_ENV`). | The server shuts down cleanly and exits with code 0. The process manager starts it again: pm2 restarts any app that exits (its default `autorestart`), and LiteSpeed starts one on the next request. |
+| `relaunch` | Anything else: plain `node src/main.ts`, `npm start`.                                        | A **helper** process, started detached just before the shutdown, waits for this process to exit, starts the same command again, and exits ([below](#the-relaunch-helper)).                           |
 
 **systemd is not detected.** A desktop session runs under systemd, so a server started from a terminal inherits systemd's variables (`INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `JOURNAL_STREAM`) and can't be told apart from a systemd service. Taking those as systemd would mean exiting with nothing to start the server again. Under systemd, set `"restart": "exit"` and give the unit `Restart=always` (the default `on-failure` doesn't restart after exit code 0). A detached helper would not work there: systemd stops every process left in the service once its main process exits.
 
@@ -35,7 +35,7 @@ The Maintenance page's Server card shows the mode and what runs the server (**Re
     - `watch`: touches `src/main.ts`.
     - `exit`: sends itself SIGTERM.
     - `relaunch`: starts the helper, then sends itself SIGTERM.
-   SIGTERM runs the usual clean shutdown (`handleShutdownSignals` in `main.ts`, see [Server → Shutdown](server.md#shutdown)): requests in progress finish, a backup in progress finishes, the database's writes finish, the lock is released, the log is flushed, exit 0.
+      SIGTERM runs the usual clean shutdown (`handleShutdownSignals` in `main.ts`, see [Server → Shutdown](server.md#shutdown)): requests in progress finish, a backup in progress finishes, the database's writes finish, the lock is released, the log is flushed, exit 0.
 6. The page asks `GET /health` every second until `startedAt` differs from the one it was given: the new server is answering. Sessions are kept in `db.json`, so you stay signed in. After 60 seconds without a new server, the page says so and points at the logs.
 
 ## The start check
@@ -55,7 +55,7 @@ Starting from `START_ENV` matters: `.env`'s variables are already in the running
     2. Waits the delay.
     3. Starts the same command, detached too, with `START_ENV`.
     4. Waits until the new server's PID is in `server.lock` (up to 60 seconds), then exits. If the new server exits first, it logs its exit code and exits 1.
-- **Output**: `<dataDir>/logs/restart.log`, replaced at each restart. The helper writes a line per step (`relaunch[pid]: …`), and the **new server's console output goes there too**, for as long as it runs. With the defaults (`log.output` is `["console", "file"]`) that is a copy of the log file: for a server you run with plain `node`, consider `"output": ["file"]`.
+- **Output**: `<dataDir>/system/logs/restart.log`, replaced at each restart. The helper writes a line per step (`relaunch[pid]: …`), and the **new server's console output goes there too**, for as long as it runs. With the defaults (`log.output` is `["console", "file"]`) that is a copy of the log file: for a server you run with plain `node`, consider `"output": ["file"]`.
 
 The relaunched server is no longer attached to the terminal it was first started from: stop it with `kill <pid>` (the PID is the first line of `server.lock`). Under `npm run dev` this never happens: watch mode is used.
 
@@ -63,11 +63,11 @@ The relaunched server is no longer attached to the terminal it was first started
 
 The top-level `restart` setting in the config file ([Configuration](config.md)):
 
-| Value | Mode |
-| --- | --- |
-| `auto` (default) | `watch`, `exit` or `relaunch`, as in [the table](#the-modes). |
-| `exit` | Always `exit`. Use it under systemd, or any manager `auto` doesn't recognise. |
-| `relaunch` | Always `relaunch`. |
+| Value            | Mode                                                                          |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `auto` (default) | `watch`, `exit` or `relaunch`, as in [the table](#the-modes).                 |
+| `exit`           | Always `exit`. Use it under systemd, or any manager `auto` doesn't recognise. |
+| `relaunch`       | Always `relaunch`.                                                            |
 
 ## The page
 
@@ -76,14 +76,14 @@ The top-level `restart` setting in the config file ([Configuration](config.md)):
 
 ## Files
 
-| File | What |
-| --- | --- |
-| `apps/server/src/utility/restart.ts` | `START_ENV`, `detectRunner`, `restartMode`, `checkStart`, `spawnRelauncher`, `restartProcess`. |
-| `apps/server/src/cli/relaunch.ts` | The relaunch helper. |
-| `apps/server/src/models/maintenance.ts` | `restart()`: the check, the delay, one at a time. The mode on the page. |
-| `apps/server/src/router.ts` | `POST /system/maintenance/restart`; `startedAt` in `GET /health`. |
-| `apps/client/src/pages/system/common/restart.ts` | `waitForRestart` (polls `/health`), `useRestart` (the button's state). |
-| `apps/client/src/pages/system/RestartStatus.vue` | The state under a page's header. |
+| File                                             | What                                                                                           |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `apps/server/src/utility/restart.ts`             | `START_ENV`, `detectRunner`, `restartMode`, `checkStart`, `spawnRelauncher`, `restartProcess`. |
+| `apps/server/src/cli/relaunch.ts`                | The relaunch helper.                                                                           |
+| `apps/server/src/models/maintenance.ts`          | `restart()`: the check, the delay, one at a time. The mode on the page.                        |
+| `apps/server/src/router.ts`                      | `POST /system/maintenance/restart`; `startedAt` in `GET /health`.                              |
+| `apps/client/src/pages/system/common/restart.ts` | `waitForRestart` (polls `/health`), `useRestart` (the button's state).                         |
+| `apps/client/src/pages/system/RestartStatus.vue` | The state under a page's header.                                                               |
 
 ## Tests
 

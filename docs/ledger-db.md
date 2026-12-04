@@ -31,12 +31,38 @@ It is built for Jarvis first, and only what Jarvis uses. Kept in two layers, it 
 
 ## What lives where
 
-| Part                                                                | What                                                                                                                                                                                                                                 | Changed by                                    |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| **Settings**: `config.jsonc`, `.env`, `.key-encryption.key`, `tls/` | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.      |
-| **Database**: `db.ledger`                                           | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
-| **Workspace**: `workspace/` (`files/` today, renamed)               | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Files.                                                                                                           | You and Jarvis, as files.                     |
-| **Cache**: `cache/`                                                 | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. A folder for each module (`cache/web/`). Files, not records.                                                | Jarvis. **Safe to delete**, whole or in part. |
+The data folder's layout ([Configuration → The data folder](config.md#the-data-folder)), with the ledger in it:
+
+```text
+<dataDir>/
+├── workspace/      your files, shown on Assistant → Workspace
+├── system/         everything Jarvis needs to run
+├── .env
+└── config.jsonc
+```
+
+```text
+system/
+├── data/        db.ledger (today db.json, conversations/, readings/, transcripts/)
+├── media/       attachments/, dictations/, people/, voices/
+├── modules/     one folder per module: browser/, calendar/, contacts/, mail/, weather/, web/ (and each one's cache/)
+├── scripts/     runs/, state/, undo/, versions/
+├── models/
+├── engines/     files generated for the engines
+├── secrets/     .key-encryption.key, .admin-password, tls/
+├── logs/        Jarvis's logs and logs/engines/
+├── backups/     the backup zips, and the config editor's copies
+└── server.lock
+```
+
+A module's data always goes in `system/modules/<id>/`, and a new feature picks one of these groups rather than adding a folder at the top.
+
+| Part                                                                                   | What                                                                                                                                                                                                                                 | Changed by                                    |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| **Settings**: `config.jsonc`, `.env`, `system/secrets/`                                | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.      |
+| **Database**: `system/data/db.ledger`                                                  | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
+| **Workspace**: `workspace/`                                                            | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Workspace.                                                                                                       | You and Jarvis, as files.                     |
+| **Cache**: `system/modules/<id>/cache/` (the module's that fetched it: `…/web/cache/`) | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. Files, not records.                                                                                         | Jarvis. **Safe to delete**, whole or in part. |
 
 The rule: **a record goes in the database; a document goes in the workspace; what can be fetched or made again goes in the cache.** A contact, a to-do or an oil change is a record (fields you look up, sort and filter). A note or a meal plan is a document (text you read and edit whole). A web page Jarvis read for a question is cache: kept for reference, and nothing breaks without it.
 
@@ -52,12 +78,12 @@ The workspace and the cache are the two kinds of folder you see:
 
 A record may point into the cache (a research report's sources), but must still make sense when the file is gone.
 
-Two kinds of folder stay beside these, because they hold bytes, not records:
+The rest of `system/` holds bytes, not records:
 
-- **Binary files** the database points to: recordings (`dictations/`), voiceprints (`people/`), voices, attachments, models. Their details (who, when, length) are records; the audio stays a file, named by the record's id.
-- **The server's own**: `logs/` (rotated text, read with `tail`), `backups/`, `engines/` (files the engines read: generated from records, not edited).
+- **Binary files** the database points to, in `system/media/` and `system/models/`: recordings (`dictations/`), voiceprints (`people/`), voices, attachments, models. Their details (who, when, length) are records; the audio stays a file, named by the record's id.
+- **The server's own**: `system/logs/` (rotated text, read with `tail`), `system/backups/`, `system/engines/` (files the engines read: generated from records, not edited), `system/scripts/`.
 
-No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transcripts/` all move into `db.ledger`.
+No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transcripts/` in `system/data/` all move into `db.ledger`.
 
 ## The idea: a log
 
@@ -307,11 +333,11 @@ Built with whichever needs it first, [Search](search.md) or Memory; until then n
 The database versions records; the workspace's files are versioned by **Git**, a repository in the workspace itself (`workspace/.git`). It is the right tool for this one job: the files are mostly text, Git keeps every version of them small (it stores changes compactly and never twice), shows what changed line by line, and is something you can use yourself (`git log notes/house.md`). It is the safety net Memory's design set aside for later ([Memory → Undo and history](memory.md#undo-and-history)), but for the workspace only: `db.json` was a poor fit for Git (one file holding everything, no who or why), the workspace's files are a good one.
 
 - **Local only.** Never pushed, no remote. Git is a program on the machine (as on any Linux server), run by the server; the repository is made when there is none.
-- **A commit for every change, with who made it.** A file saved by Jarvis (a tool) is committed at once, its author `Jarvis`, its message the action and the conversation; one saved on Assistant → Files, its author you. A file changed outside Jarvis (your editor) is committed when the folder has been quiet for 30 seconds, as "Changed outside Jarvis". Commits queue, one at a time, through the server, so two never collide.
+- **A commit for every change, with who made it.** A file saved by Jarvis (a tool) is committed at once, its author `Jarvis`, its message the action and the conversation; one saved on Assistant → Workspace, its author you. A file changed outside Jarvis (your editor) is committed when the folder has been quiet for 30 seconds, as "Changed outside Jarvis". Commits queue, one at a time, through the server, so two never collide.
 - **Tied to the database's changes.** A change record notes the commits it made (`files: [{ path, commit }]`). So when one action changes records and files ("add milk to the shopping list and the to-do"), undo takes both back, the files by writing their version from before the change and committing that, as the database does: an undo is itself a commit, and nothing is lost.
-- **History on screen.** Assistant → Files gets a file's history (its commits, newest first, who and when), each version to see, compare with the current one, and restore. Jarvis gets the same through its file tools: what changed, and going back.
+- **History on screen.** Assistant → Workspace gets a file's history (its commits, newest first, who and when), each version to see, compare with the current one, and restore. Jarvis gets the same through its file tools: what changed, and going back.
 - **What isn't kept.** Git keeps every version for ever, and can't let one go without rewriting its history, so large files that change are left out: files over 5 MB (`.gitignore`, written by the server) are not versioned. Text, and small images and PDFs (a receipt, a recipe's photo), are.
-- **Out of sight.** `.git` is hidden from Assistant → Files, the folder watcher and search.
+- **Out of sight.** `.git` is hidden from Assistant → Workspace, the folder watcher and search.
 - **Backed up** with the workspace, so the zips hold its history.
 
 Why not the database's own versions: the files' history would be a copy of every version of every file inside `db.ledger`, Git's work done again and less well (no line diffs, no compact storage), and the files would no longer be plain files you can use with anything. The database already notes which commit a change made, which is all undo needs.
@@ -418,7 +444,7 @@ The review's open items either go with the code they were in (the update's rollb
 ## Order of work
 
 1. **The engine**, `db/ledger/`: the log's format, load and the cut-back of an unfinished change, versions, changes, the two history rules, compaction, the CRC, the system collections, loading at start or when asked for, the events, with tests that crash it mid-write (the failing storage) and check what loads.
-2. **`db.json`'s data into the ledger**, and `files/` renamed `workspace/`: collections declared with their schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the move from `db.json`, the `db` command. `tests/db.test.ts` passes unchanged.
+2. **`db.json`'s data into the ledger**, collections declared with their schemas, versions and migrations, the schema files and their test, the queries rewritten on it with the same signatures, who made a change passed from the routes and the tool loop, the move from `db.json`, the `db` command. `tests/db.test.ts` passes unchanged.
 3. **Backups** take a snapshot.
 4. **Conversations, readings and transcripts** into the ledger: messages and lines as records, drafts for a streamed reply, the move from their folders.
 5. **[Search](search.md)**, its own design: the word index and the vectors, `db.search`, the `search__find` tool, the workspace's files in it; `memory__recall` and `transcript__search` moved onto it.
@@ -426,7 +452,7 @@ The review's open items either go with the code they were in (the update's rollb
 7. **Undo**: its own design (the screens, the bubble, a tool), on the changes.
 8. **Collections Jarvis keeps**: the Records tool.
 9. **Contacts**: its own design, on People.
-10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Files.
+10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Workspace.
 
 Each step is its own release; after step 2, Jarvis runs on the ledger.
 
@@ -435,7 +461,7 @@ Each step is its own release; after step 2, Jarvis runs on the ledger.
 1. **How far undo reaches.** Who can be undone: you, Jarvis, and the server (`system`)? An example of why it matters: at 3:00 you say "remind me at 3:10 to call Zoe" (a change by Jarvis). At 3:05 you mark "Buy milk" done (yours). At 3:10 the reminder fires: the server marks it done and sends the notification (a change by `system`). At 3:11 you say "undo", meaning the milk. If the server's changes can be undone, the last change is the reminder firing, so "undo" puts it back to waiting and it fires again. **Proposed:** "undo" takes back the latest change by you or Jarvis and skips the server's; the server's changes stay in the history, and a record can still be put back to a version from before one, by hand. Collections with history `none` (sessions, keys) are never undone.
 2. **A text header.** The header was made binary so that a block's state could be flipped as one byte at a known place. The log has no state to flip, so that reason is gone, and a header could be a line of text (`VB 874 3 223633158776833 0 223633158780001 4 1 a3f2c1d9`): the whole file then reads with `less` and `grep`, with no `dump`. Against it: every header is parsed at start (about a second a million blocks, against tens of milliseconds), and it is ~70 bytes, not 44. **Proposed:** stay binary, since `dump` is the readable view and start-up time is what grows; decide before step 1, since it is the format.
 
-Decided since: the file is an append-only log, with no free list, padding or state, and a change is one write and one sync; the header is binary, 44 bytes; history rules are in the config, per collection, `forever` or `none` at first (to-dos and schedules for ever); the index is in memory, small collections are held decoded, and messages, lines and old versions are read from disk when asked for; each schema version is a record in the file, so the file describes itself; one file, not a file per collection; what is used is a signal the caller sends, counted by a listener; `files/` becomes `workspace/`; search is [a design of its own](search.md), listening to the database's changes; a schema changed without its version is caught by a test, and only warned of at start.
+Decided since: the file is an append-only log, with no free list, padding or state, and a change is one write and one sync; the header is binary, 44 bytes; history rules are in the config, per collection, `forever` or `none` at first (to-dos and schedules for ever); the index is in memory, small collections are held decoded, and messages, lines and old versions are read from disk when asked for; each schema version is a record in the file, so the file describes itself; one file, not a file per collection; what is used is a signal the caller sends, counted by a listener; search is [a design of its own](search.md), listening to the database's changes; a schema changed without its version is caught by a test, and only warned of at start.
 
 ## Later
 

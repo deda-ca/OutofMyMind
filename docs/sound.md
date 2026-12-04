@@ -107,7 +107,7 @@ the app  ──►  pw-record --target <node>  ──►  ffmpeg (Opus)  ──�
 - **One recorder per source**, shared by every device listening to it, and **one encoder per listener** (Opus is light; each listener then gets a stream with its own start, which an Ogg file needs). The recorder starts with the first listener and stops a few seconds after the last one leaves.
 - **An `<audio>` element**, not Web Audio, because that is what keeps playing in the background on Android, with the lock screen's play and pause (Media Session, showing the app's name). The cost is about **1 to 3 seconds of delay**. Fine for music and a game's sound, not for playing a game from away ([Later](#later)).
 - **Opus in Ogg at 128 kbit/s** (`audio/ogg`), which Android Chrome plays; Ogg suits a stream with no end (no length, no index). Over WireGuard that is about 0.13 Mbit/s of the house's upload per listener.
-- **A link token** in the URL, as Files does for its videos ([Authentication → Link tokens](auth.md#link-tokens)): an `<audio src>` can't send the access token. It is for that one source, lasts 6 hours, and ends at sign-out. If refused after a long pause, the player gets a new link and carries on.
+- **A link token** in the URL, as the Workspace does for its videos ([Authentication → Link tokens](auth.md#link-tokens)): an `<audio src>` can't send the access token. It is for that one source, lasts 6 hours, and ends at sign-out. If refused after a long pause, the player gets a new link and carries on.
 - **Silence keeps it alive**: when the app pauses, PipeWire stops sending, so the encoder is fed silence and the phone doesn't time out. It picks up when the sound comes back.
 - **The source going away** (the app closed) ends the stream. The player says so and offers what is playing now.
 
@@ -159,7 +159,7 @@ Everything Sound changes on the computer is recorded before it is made and put b
 Things modules don't have yet ([Modules → Its screen](modules.md#its-screen): "Not yet: routes of its own"):
 
 1. **A route of its own** for the stream. The socket can't do it: Android's background playback needs a plain `<audio src>`. The module answers `get(path)` with a body; the host serves it.
-2. **Link tokens** for that route, kept in the host as Files has them: the screen asks for a link to one path (signed in), the route checks it. The module never sees a token.
+2. **Link tokens** for that route, kept in the host as the Workspace has them: the screen asks for a link to one path (signed in), the route checks it. The module never sees a token.
 3. **The asking device in a tool call's context** (`context.device`), from the message, so `sound__listen` knows where "here" is.
 4. **A client hook for the speech player**: the Sound socket hears when the speech player starts and stops. The speech player is in the client, not the module, so the client sends `speaking` while the module is on.
 

@@ -47,7 +47,7 @@ A link can open the page at one setting: `/system/config?focus=<path>`, for exam
 1. **Errors refuse it**: `422 api.config.invalid` (with the count). Warnings don't.
 2. **A file changed since it was opened refuses it**: `version` is the SHA-256 of the text `GET /system/config` returned. If the file on disk no longer matches (edited by hand, or saved from another tab), the answer is `409 api.config.changed` and nothing is written. Reload, then make the changes again.
 3. **The same text** writes nothing and keeps no copy (`backup: null`).
-4. **The copy**: the file as it was is copied to `config-<YYYYMMDD>-<HHMMSS>.jsonc` (UTC) in the config backup folder, mode `600`, in a `700` folder. The folder is the `backup.configDir` setting; by default it is the `config` folder inside the backups folder (`<dataDir>/backups/config/`, or `<backup.dir>/config/` when `backup.dir` is set). A second save in the same second gets `-2`, `-3`, … The **20** newest copies are kept; older ones are deleted. Other files in the folder are left alone.
+4. **The copy**: the file as it was is copied to `config-<YYYYMMDD>-<HHMMSS>.jsonc` (UTC) in the config backup folder, mode `600`, in a `700` folder. The folder is the `backup.configDir` setting; by default it is the `config` folder inside the backups folder (`<dataDir>/system/backups/config/`, or `<backup.dir>/config/` when `backup.dir` is set). A second save in the same second gets `-2`, `-3`, … The **20** newest copies are kept; older ones are deleted. Other files in the folder are left alone.
 5. **The write**: the new text goes to `<file>.<pid>.tmp` with the file's own mode, which is then renamed over the file, so the file is never half written.
 6. The answer is `{ version, backup, issues }`: the new version (the page keeps editing from it), the copy's name, and the warnings left. The save is logged (module `Config`) with the copy's name, never the text.
 
@@ -57,21 +57,21 @@ Saving changes nothing in the running server except the AI engines: it read its 
 
 ## Server
 
-| File | What |
-| --- | --- |
-| `src/config.ts` | `describeSettings()`: walks `ConfigFileSchema` into a tree of settings (key, path, kind, description, default as written in the file, example, options, min, max, fields) from each setting's `.meta()`. `hasReference()`. The `file` the configuration was read from (`Config.file`; null when built in code). |
-| `src/utility/config-editor.ts` | `checkConfigText(text)`, `writeConfigExample()`, `MAX_CONFIG_TEXT` (100,000 characters). Pure. |
-| `src/models/config.ts` | `ConfigModel`: `get()`, `validate(text)`, `save({ text, version })`, the copies and their pruning. Logs as `Config`. |
-| `src/types/config.ts` | `ConfigValidateSchema`, `ConfigSaveSchema` (zod), `ConfigView`, `ConfigSaved`. |
-| `src/cli/config-example.ts` | Writes `config.example.jsonc` (below). |
+| File                           | What                                                                                                                                                                                                                                                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/config.ts`                | `describeSettings()`: walks `ConfigFileSchema` into a tree of settings (key, path, kind, description, default as written in the file, example, options, min, max, fields) from each setting's `.meta()`. `hasReference()`. The `file` the configuration was read from (`Config.file`; null when built in code). |
+| `src/utility/config-editor.ts` | `checkConfigText(text)`, `writeConfigExample()`, `MAX_CONFIG_TEXT` (100,000 characters). Pure.                                                                                                                                                                                                                  |
+| `src/models/config.ts`         | `ConfigModel`: `get()`, `validate(text)`, `save({ text, version })`, the copies and their pruning. Logs as `Config`.                                                                                                                                                                                            |
+| `src/types/config.ts`          | `ConfigValidateSchema`, `ConfigSaveSchema` (zod), `ConfigView`, `ConfigSaved`.                                                                                                                                                                                                                                  |
+| `src/cli/config-example.ts`    | Writes `config.example.jsonc` (below).                                                                                                                                                                                                                                                                          |
 
 Routes, all on the `authed` router (they need the access token):
 
-| Route | Body | Answer |
-| --- | --- | --- |
-| `GET /api/v1/system/config` | | `{ file, text, version, settings, example }` |
-| `POST /api/v1/system/config/validate` | `{ text }` | `{ issues: [{ path, message, level }] }` |
-| `PUT /api/v1/system/config` | `{ text, version }` | `{ version, backup, issues }`; `422 api.config.invalid`, `409 api.config.changed` |
+| Route                                 | Body                | Answer                                                                            |
+| ------------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `GET /api/v1/system/config`           |                     | `{ file, text, version, settings, example }`                                      |
+| `POST /api/v1/system/config/validate` | `{ text }`          | `{ issues: [{ path, message, level }] }`                                          |
+| `PUT /api/v1/system/config`           | `{ text, version }` | `{ version, backup, issues }`; `422 api.config.invalid`, `409 api.config.changed` |
 
 - A server with no config file (built in code, as in some tests) answers `404 api.config.noFile`.
 - `/api/v1/system/config` has its own JSON body limit (512 KB) so a whole file fits; the text itself is limited to 100,000 characters.
@@ -79,14 +79,14 @@ Routes, all on the `authed` router (they need the access token):
 
 ## Client
 
-| File | What |
-| --- | --- |
-| `pages/system/ConfigPage.vue` | The page: buttons, the check, the tabs, save. |
-| `pages/system/ConfigFields.vue` | The form, recursive for sections and list items. |
-| `pages/system/ChangedBadge.vue` | The `N changed` mark on a card or section title. |
-| `pages/system/common/config-editor.ts` | Pure: parse, set a setting with `modify`, inputs to values and back, the cleanups. Tested. |
-| `pages/system/common/config-collapse.ts` | Which cards and sections are collapsed, remembered in this browser. |
-| `pages/system/common/restart.ts`, `RestartStatus.vue` | Restart server, shared with Maintenance ([Restart](restart.md)). |
+| File                                                  | What                                                                                       |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pages/system/ConfigPage.vue`                         | The page: buttons, the check, the tabs, save.                                              |
+| `pages/system/ConfigFields.vue`                       | The form, recursive for sections and list items.                                           |
+| `pages/system/ChangedBadge.vue`                       | The `N changed` mark on a card or section title.                                           |
+| `pages/system/common/config-editor.ts`                | Pure: parse, set a setting with `modify`, inputs to values and back, the cleanups. Tested. |
+| `pages/system/common/config-collapse.ts`              | Which cards and sections are collapsed, remembered in this browser.                        |
+| `pages/system/common/restart.ts`, `RestartStatus.vue` | Restart server, shared with Maintenance ([Restart](restart.md)).                           |
 
 API client: `api.config.get()`, `api.config.validate(text)`, `api.config.save(text, version)`. (`ApiClient`'s own settings are `api.options`, so that `api.config` is the config editor.)
 

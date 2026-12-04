@@ -13,7 +13,7 @@ The design docs are in [`docs/`](docs/index.md). Before adding a feature, read [
 
 ## Commands (from the root)
 
-- `npm run dev`: server and client together. The data folder is `.data/` (`.env`, `config.jsonc`, `tls/`; not committed).
+- `npm run dev`: server and client together. The data folder is `.data/` (not committed): `.env` and `config.jsonc` at the top, the user's files in `workspace/`, everything Jarvis keeps in `system/` (grouped: `data/`, `media/`, `modules/<id>/`, `scripts/`, `secrets/`, `logs/`, `backups/`…). A module's data goes in `system/modules/<id>/`; a new feature picks one of `system/`'s groups, never a new top-level folder. See [Configuration → The data folder](docs/config.md#the-data-folder).
 - `npm run typecheck`, `npm test`, `npm run build`: run all three before calling a change done.
 - `scripts/release.sh` cuts a release (version, changelog, tag); `scripts/deploy.sh <target> [vX.Y.Z]` deploys to a target in `scripts/deploy.jsonc`. Commits must be Conventional Commits (`feat:`, `fix:`, ...) since the release notes read them. See [Deployment](docs/deployment.md).
 

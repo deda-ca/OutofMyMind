@@ -10,24 +10,25 @@ Code: `src/utility/backup.ts` (the run, the retention, the due time, the status 
 
 `data-<date>.zip` for a scheduled run; `data-<date>-<HHMMSS>.zip` for a manual one ("Back up now", the command line), so several on one day never replace each other or the scheduled one. `<date>` and the time are UTC. A second scheduled run on the same day replaces that day's zip.
 
-Built from `dataDir` (see [Configuration → Data directory](config.md#data-directory)):
+Built from `dataDir` (see [Configuration → The data folder](config.md#the-data-folder)):
 
-| Path                                    | In the zip     | Why                                                                                                                                                                                                                                                                                       |
-| --------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.jsonc`                          | yes            | The settings. Secrets are `${NAME}` references.                                                                                                                                                                                                                                           |
-| `.env`                                  | yes            | The secrets the config refers to. Without it the config can't start.                                                                                                                                                                                                                      |
-| `.key-encryption.key`                   | yes            | Without it the signing keys in `db.json` can't be read.                                                                                                                                                                                                                                   |
-| `tls/`                                  | yes            | The certificate and key, so a restored server keeps the same certificate.                                                                                                                                                                                                                 |
-| `db.json`                               | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not.                                                                                                                                           |
-| `db.json.tmp`                           | **no**         | A write in progress.                                                                                                                                                                                                                                                                      |
-| `.admin-password`                       | **no**         | Meant to be deleted after the first sign-in.                                                                                                                                                                                                                                              |
-| `logs/`                                 | **no**         | Logs are big, and the log viewer covers the recent part.                                                                                                                                                                                                                                  |
-| `backups/`                              | **no**         | Would copy the backups into themselves. The backup folder is always left out, wherever it is.                                                                                                                                                                                             |
-| `server.lock`                           | **no**         | A running process's lock.                                                                                                                                                                                                                                                                 |
-| `browser/chromium/`, `browser/profile/` | **no**         | The [browser](browser.md#backups-the-sign-ins-not-the-profile)'s downloaded Chromium (downloaded again) and its profile (mostly caches). Left out by the module itself (`backupExclude`), so `backup.exclude` needn't say so. Its `sign-ins.json` is in, written just before each backup. |
-| `manifest.json`                         | **replaced**   | Each zip gets its own (below). One at the data folder's root is an older backup's, left by a restore: it's left out.                                                                                                                                                                      |
+| Path                                                       | In the zip     | Why                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.jsonc`                                             | yes            | The settings. Secrets are `${NAME}` references.                                                                                                                                                                                                                                           |
+| `.env`                                                     | yes            | The secrets the config refers to. Without it the config can't start.                                                                                                                                                                                                                      |
+| `system/secrets/.key-encryption.key`                       | yes            | Without it the signing keys in `db.json` can't be read.                                                                                                                                                                                                                                   |
+| `system/secrets/tls/`                                      | yes            | The certificate and key, so a restored server keeps the same certificate.                                                                                                                                                                                                                 |
+| `system/data/db.json`                                      | yes, read once | `JsonDB` only ever replaces it by renaming a complete file over it, so a read is always a whole, consistent file, while the server runs or not.                                                                                                                                           |
+| `system/data/db.json.tmp`                                  | **no**         | A write in progress.                                                                                                                                                                                                                                                                      |
+| `system/secrets/.admin-password`                           | **no**         | Meant to be deleted after the first sign-in.                                                                                                                                                                                                                                              |
+| `system/logs/`                                             | **no**         | Logs are big, and the log viewer covers the recent part.                                                                                                                                                                                                                                  |
+| `system/backups/`                                          | **no**         | Would copy the backups into themselves. The backup folder is always left out, wherever it is.                                                                                                                                                                                             |
+| `system/server.lock`                                       | **no**         | A running process's lock.                                                                                                                                                                                                                                                                 |
+| `system/modules/browser/chromium/`, `profile/`, `cdp.json` | **no**         | The [browser](browser.md#backups-the-sign-ins-not-the-profile)'s downloaded Chromium (downloaded again) and its profile (mostly caches). Left out by the module itself (`backupExclude`), so `backup.exclude` needn't say so. Its `sign-ins.json` is in, written just before each backup. |
+| `workspace/`, the rest of `system/`                        | yes            | Your files, the conversations, the media, the modules' folders, the scripts (but their `runs/` and `undo/`): everything Jarvis keeps.                                                                                                                                                     |
+| `manifest.json`                                            | **replaced**   | Each zip gets its own (below). One at the data folder's root is an older backup's, left by a restore: it's left out.                                                                                                                                                                      |
 
-The **no** rows are `backup.exclude`'s defaults. Symbolic links are not followed or included. A file removed while the backup runs is left out, not a failed backup. The zip is written with mode `600`, in a `700` folder.
+The **no** rows are `backup.exclude`'s defaults (the browser's are the module's own, and the scripts' `runs/` and `undo/` the scripts' own). The zip's paths are the data folder's, so a zip unzipped into an empty data folder is a whole install. Symbolic links are not followed or included. A file removed while the backup runs is left out, not a failed backup. The zip is written with mode `600`, in a `700` folder.
 
 **The manifest.** Each zip has a `manifest.json` at its root saying what wrote it, so a backup can be matched to a release before it's restored:
 
@@ -50,7 +51,7 @@ The **no** rows are `backup.exclude`'s defaults. Symbolic links are not followed
 
 ## Where and how often
 
-- **Folder:** `backup.dir`, default `<dataDir>/backups`, created with mode `700`.
+- **Folder:** `backup.dir`, default `<dataDir>/system/backups`, created with mode `700`.
 - **Frequency:** `backup.interval`, default `1d`; **time:** `backup.time`, default `03:30`, in the server's time zone. A daily backup is due at that time each day.
 - **Missed runs:** if the server was down at the due time, a run starts at start-up. A server that restarts often still gets one copy a day, not one per restart. With no run yet, the first run is the next due time.
 - **Other intervals:** `backup.interval` after the last success (or after start-up, with none). Overdue is due now.
@@ -81,7 +82,7 @@ The `backup` section of the config file (see [Configuration](config.md)):
     "time": "03:30",
     // "dir": "./backups",
     "keep": { "daily": 14, "weekly": 8, "monthly": 12 },
-    "exclude": ["logs", "backups", "server.lock", ".admin-password", "db.json.tmp"]
+    "exclude": ["system/logs", "system/backups", "system/server.lock", "system/secrets/.admin-password", "system/data/db.json.tmp"]
 }
 ```
 
@@ -130,7 +131,7 @@ Manual; there is no restore tool.
 1. Check `manifest.json` (`unzip -p data-<date>.zip manifest.json`). A `dbVersion` newer than the running code knows means the backup is from a newer release: deploy that release (its `appVersion` or `commit`) first.
 2. Stop the server.
 3. Move the current data folder aside. Don't delete it yet.
-4. Unzip `data-<date>.zip` into an empty data folder. For the database only, extract `db.json` and `.key-encryption.key` from the same zip: one doesn't work without the other.
+4. Unzip `data-<date>.zip` into an empty data folder. For the database only, extract `system/data/db.json` and `system/secrets/.key-encryption.key` from the same zip: one doesn't work without the other.
 5. Start the server.
 
 ## Tests

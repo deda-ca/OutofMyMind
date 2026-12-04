@@ -249,7 +249,7 @@ v3 makes each feature a module the user adds or not. The Web is built to lift ou
 
 - **Started** by a tool, `research__start` (`question`, `depth?`), or a button. The conversation answers at once ("I'm on it; I'll message you when it's done") and goes on.
 - **Runs** a loop of its own in the background, with a budget of its own (rounds, pages, time), using `web__search` and `web__fetch` with `question`. It keeps a **list of findings** (each a fact, its quote and its source) rather than the pages, so the context stays small however long it runs.
-- **Ends** with a report in Markdown, its sources numbered: saved in Files (`research/<date>-<slug>.md`), so it is read, read aloud and edited like any file. You get a notification ([Notify](notifications.md)) with a link, and the conversation gets the link, for follow-up questions against the report.
+- **Ends** with a report in Markdown, its sources numbered: saved in the workspace (`research/<date>-<slug>.md`), so it is read, read aloud and edited like any file. You get a notification ([Notify](notifications.md)) with a link, and the conversation gets the link, for follow-up questions against the report.
 - **Read-only, except its report**: it writes nothing but that one file.
 - **Seen while it runs**: the searches and pages so far, and Stop.
 - With [Ledger DB](ledger-db.md), the report is a record with history and undo like the rest.

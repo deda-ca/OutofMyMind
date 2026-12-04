@@ -232,7 +232,7 @@ As v1, held where Ubuntu's SDK packages stop: Gradle 9.8.2 (the wrapper, its che
 
 Android installs an update only when it is signed with the same key as the app already there, so the key is made once and never lost:
 
-- **A release key**, `jarvis-release.jks`, made once with `keytool` and kept in the data folder (`.data/android/`, not committed, and in [Jarvis's backups](backup.md)), its password in `.data/.env` (`ANDROID_KEYSTORE_PASSWORD`). The build reads both; without them it makes a debug build only.
+- **A release key**, made once with `keytool` and kept in the data folder as `system/secrets/android-release.jks` (`.data/system/secrets/android-release.jks` in development, not committed, and in [Jarvis's backups](backup.md)), its password in `.data/.env` (`ANDROID_KEYSTORE_PASSWORD`). The build reads both; without them it makes a debug build only.
 - v1's app was signed with the debug key (`~/.android/debug.keystore`), so the first install of this one **removes v1's** (`adb uninstall dev.jarvis.phone`) once. From then on every build, by hand or from the release, is signed with the release key, and Update from Jarvis just works.
 
 ### The phone, once

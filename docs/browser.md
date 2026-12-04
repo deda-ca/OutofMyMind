@@ -36,7 +36,7 @@ So Jarvis doesn't need Playwright MCP, or a second process, to have the same abi
 ### Its own Chromium, downloaded
 
 - **`playwright-core`, pinned**, is the module's one dependency (a few MB, no browser).
-- **Chromium is downloaded when the module is first turned on**, not with `npm install`: `playwright-core`'s installer, run by Jarvis with `PLAYWRIGHT_BROWSERS_PATH=<dataDir>/browser/chromium`. A few hundred MB, once. The Tools screen shows the download ("Downloading Chromium… 40%") and any failure.
+- **Chromium is downloaded when the module is first turned on**, not with `npm install`: `playwright-core`'s installer, run by Jarvis with `PLAYWRIGHT_BROWSERS_PATH=<dataDir>/system/modules/browser/chromium`. A few hundred MB, once. The Tools screen shows the download ("Downloading Chromium… 40%") and any failure.
 - **Only the full build** (`--no-shell`): headed and headless both use it (headless with `channel: 'chromium'`, Chrome's new headless mode), so there is one download and the same browser either way.
 - **Updates come with `playwright-core`**: a Jarvis release that moves `playwright-core` downloads the matching Chromium on its next start; Playwright removes the version no one uses any more.
 - **Linux system libraries.** A bare server can lack some (`libnss3` and others). Jarvis never runs `sudo`: the first start that fails says what is missing and the command to run (`npx playwright install-deps chromium`). Your desktop has them already.
@@ -45,7 +45,7 @@ Not Google Chrome, not the Chrome you have: the same version everywhere, nothing
 
 ### One browser, started by Jarvis, on a pipe
 
-- **Launched by the server** with `launchPersistentContext(<dataDir>/browser/profile)`. Playwright talks to it over a **pipe**, not a port, so **no other program on the machine can drive it** and its signed-in accounts. This settles web.md's open question.
+- **Launched by the server** with `launchPersistentContext(<dataDir>/system/modules/browser/profile)`. Playwright talks to it over a **pipe**, not a port, so **no other program on the machine can drive it** and its signed-in accounts. This settles web.md's open question.
 - **Started on the first browser tool call**, or with **Open** on the Tools screen (to sign in to your accounts, or to use it yourself). It stays open until Jarvis stops, or **Close**.
 - **By default it closes when Jarvis stops or restarts**, unlike v1's. The profile is kept, so sign-ins, cookies and history survive; the open tabs don't (reopening them is [Later](#later)).
 - **`keepOpen`, off by default, keeps it open without Jarvis**, as v1's was. Jarvis then starts Chromium itself, detached, with remote control on a port on `127.0.0.1`, and attaches to it (`chromium.connectOverCDP`); after a restart it attaches again to the one still running. The price is v1's: **any program on this machine can drive it** through that port, with your signed-in accounts. So it is a setting you choose, and the Tools screen says it is on. (The live view over an attached browser is checked when built.)
@@ -142,7 +142,7 @@ The module's own section, `modules.browser`:
 ### Its folder
 
 ```
-<dataDir>/browser/
+<dataDir>/system/modules/browser/
   chromium/     the downloaded browser (not backed up: downloaded again)
   profile/      its profile: sign-ins, cookies, history, and Chromium's caches (not backed up)
   sign-ins.json your sign-ins only (backed up)

@@ -109,7 +109,7 @@ export const ConversationMessageCreateSchema = z.object({ text: z.string().trim(
 
 ### Storage: one JSON file per conversation
 
-Each conversation is one JSON file, `<data>/conversations/<id>.json`: the whole `Conversation` record (its title, pin, times and messages), encoded with `ConversationSchema` (dates as ISO strings, as in `db.json`). **Every change rewrites that conversation's file in full.** That is simple, and a conversation stays small enough for it. Only that one conversation's file is rewritten, never the others, and never `db.json`.
+Each conversation is one JSON file, `<data>/system/data/conversations/<id>.json`: the whole `Conversation` record (its title, pin, times and messages), encoded with `ConversationSchema` (dates as ISO strings, as in `db.json`). **Every change rewrites that conversation's file in full.** That is simple, and a conversation stays small enough for it. Only that one conversation's file is rewritten, never the others, and never `db.json`.
 
 - **Deleting** a conversation deletes its file. Deleting or editing a single message later is just a change to the record, written in full like any other change.
 - **Each write is safe** the way `db.json`'s is: the record is checked by its schema first (an invalid one throws and changes nothing), written to `<id>.json.tmp`, then renamed over `<id>.json`. A crash mid-write can't leave half a file. Mode `600`.

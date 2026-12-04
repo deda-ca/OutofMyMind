@@ -4,14 +4,14 @@
 
 A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
 
-|              | Built-in tools           | Module                                  | Plugin                                    |
-| ------------ | ------------------------ | --------------------------------------- | ----------------------------------------- |
-| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own | `<dataDir>/plugins/<id>/`, or `tools.mcp` |
-| Imports      | the server               | `@jarvis/module` only                   | nothing of Jarvis                         |
-| Runs         | in Jarvis                | in Jarvis                               | its own process                           |
-| Effects      | declared in code         | declared in code                        | hints, which you can change               |
-| On or off    | always there             | `modules.<id>.enabled`                  | its folder, or the config entry           |
-| Its packages | the server's             | its own `package.json`                  | its own                                   |
+|              | Built-in tools           | Module                                  | Plugin                                           |
+| ------------ | ------------------------ | --------------------------------------- | ------------------------------------------------ |
+| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own | `<dataDir>/system/plugins/<id>/`, or `tools.mcp` |
+| Imports      | the server               | `@jarvis/module` only                   | nothing of Jarvis                                |
+| Runs         | in Jarvis                | in Jarvis                               | its own process                                  |
+| Effects      | declared in code         | declared in code                        | hints, which you can change                      |
+| On or off    | always there             | `modules.<id>.enabled`                  | its folder, or the config entry                  |
+| Its packages | the server's             | its own `package.json`                  | its own                                          |
 
 ## The pieces
 
@@ -64,7 +64,7 @@ export default defineModule({
 - **`accounts`**, returned from `create` beside the provider, for a module that uses the [Vault](vault.md)'s accounts: `try(account, secrets, signal)` signs in to the account's servers before it is saved and says what it found (`AccountCheck`s, i18n keys with params; Mail counts the inbox, Calendar lists the calendars, nothing changed); `choices(account)` and `choose(account, values)`, the module's own choices for one account (Mail's watch; Calendar's calendars and remind), shown on the account's page and kept in the module's store by the account's id.
 - **`reload()`**, returned from `create` beside the provider: its section changed when the config file was saved, and `host.settings()` gives the new one now. For a module that keeps something running from its settings (Mail watches the accounts with `watch` on); the others just read `settings()` on each use.
 - **`signInPage(url)`**, returned from `create` beside the provider: opens a page for the owner to sign in on (the Browser's Sign in window, with Jarvis's own profile), or null when it can't (no screen). The host uses the first module offering it to open Google's consent page ([Sign in with Google](accounts.md)).
-- **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`), on the definition so the `npm run backup` command knows it too.
+- **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`, from `system/modules/<id>/`), on the definition so the `npm run backup` command knows it too.
 
 ## The host
 
@@ -77,7 +77,7 @@ What Jarvis gives a module, and all it gets. Built only from what the modules us
 | `store`                            | Its own data: `get(key)` and `set(key, value)`, JSON, kept in `db.json` under `modules.<id>`. A copy each way; a set that changes nothing writes nothing. The module checks what it reads with its own schema.                                                                                                                                                                                                                                |
 | `ask(model, system, user, signal)` | Asks a model once, without tools, and returns the text. The model replying is in each tool call's `context.model`.                                                                                                                                                                                                                                                                                                                            |
 | `model()`                          | The model for work no reply waits on (Mail's triage of new mail): the one a scheduled task with no agent uses, the default agent's model, else `ai.defaultModel`; null when none is set up. Asked each time.                                                                                                                                                                                                                                  |
-| `dataDir`                          | Its own folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`.                                                                                                                                                                                                                                                                                                                                                  |
+| `dataDir`                          | Its own folder, `<dataDir>/system/modules/<id>/`, made before `create`; a module's data always goes there ([The data folder](config.md#the-data-folder)). Backed up, but for `backupExclude`.                                                                                                                                                                                                                                                 |
 | `notify(text, title?)`             | A notification to the owner (the screens, Telegram), as `notify__send` sends. The browser's handoff.                                                                                                                                                                                                                                                                                                                                          |
 | `publish(name, data?)`             | Tells the open Jarvis screens something: a `module` event (`{ module, name, data }`). The browser's `handoff`, which opens its panel.                                                                                                                                                                                                                                                                                                         |
 | `changed()`                        | Its state changed: the Tools screens load the list again (a `tool` event), to show a download's progress or the browser opened.                                                                                                                                                                                                                                                                                                               |

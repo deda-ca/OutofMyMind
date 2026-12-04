@@ -1,6 +1,6 @@
 # Database
 
-How the server stores data: one JSON file, `db.json`, in the data folder, behind one class, `JsonDB` (`apps/server/src/db/json-db.ts`). That's the whole database layer.
+How the server stores data: one JSON file, `db.json`, in the data folder's `system/data/` (beside `conversations/`, `readings/` and `transcripts/`; [The data folder](config.md#the-data-folder)), behind one class, `JsonDB` (`apps/server/src/db/json-db.ts`). That's the whole database layer.
 
 ```mermaid
 flowchart LR
@@ -47,11 +47,11 @@ All in `json-db.ts`:
 
 ## Conversations: one file each
 
-(Transcripts are kept apart too, differently: a JSON-lines file each, appended and never rewritten, and their list in `<data>/transcripts/index.json`, written a few seconds after a line: [Scribe → Storage](scribe.md#storage).)
+(Transcripts are kept apart too, differently: a JSON-lines file each, appended and never rewritten, and their list in `<data>/system/data/transcripts/index.json`, written a few seconds after a line: [Scribe → Storage](scribe.md#storage).)
 
-(Texts to read aloud are kept the same way, in `<data>/readings/`, as `db.app.reading.*`: [Read aloud](reading.md#storage). Both go through `FileCollection`, `db/file-collection.ts`, which holds the summaries in memory and one `JsonFile` per record.)
+(Texts to read aloud are kept the same way, in `<data>/system/data/readings/`, as `db.app.reading.*`: [Read aloud](reading.md#storage). Both go through `FileCollection`, `db/file-collection.ts`, which holds the summaries in memory and one `JsonFile` per record.)
 
-Conversations grow, so they are not in `db.json`: each is its own file, `<data>/conversations/<id>.json` (`conversationDir` in the config), behind the same kind of queries, `db.assistant.conversation.*` ([Conversations → Storage](conversations.md#storage-one-json-file-per-conversation)).
+Conversations grow, so they are not in `db.json`: each is its own file, `<data>/system/data/conversations/<id>.json` (`conversationDir` in the config), behind the same kind of queries, `db.assistant.conversation.*` ([Conversations → Storage](conversations.md#storage-one-json-file-per-conversation)).
 
 - **`JsonFile`** (`db/json-file.ts`) holds the file rules both use: read through the schema (a damaged or invalid file throws, and is never overwritten by it), write checked first, to `<file>.tmp`, renamed into place, mode `600`, writes queued; and `update`, which reads, changes and writes in the queue, so two changes to one conversation both apply. `JsonDB` writes `db.json` through one, and each conversation through another.
 - **Only the summaries are in memory** (the list), built when `connect()` reads every file once. A conversation's messages are read from its file when asked for. Every change rewrites that conversation's file whole, and only that one; a file over 1 MB logs a warning.

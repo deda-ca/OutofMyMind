@@ -84,7 +84,7 @@ Tried on audio.cpp here with Qwen3-ASR 1.7B in streaming mode, on 22 seconds of 
 
 ### Recordings
 
-Every dictation is saved, sent or not: `<data>/dictations/<id>.wav`, 16 kHz mono 16-bit, written as the audio arrives (the header's sizes are filled in at the end), so it is there even if Jarvis stops mid-way. An empty one (no audio) is deleted. The id is the dictation's (`generateId()`, which sorts by time).
+Every dictation is saved, sent or not: `<data>/system/media/dictations/<id>.wav`, 16 kHz mono 16-bit, written as the audio arrives (the header's sizes are filled in at the end), so it is there even if Jarvis stops mid-way. An empty one (no audio) is deleted. The id is the dictation's (`generateId()`, which sorts by time).
 
 - **A message lists its recordings**: `dictations: [id, …]` on the user's message (sent with it: `POST …/message { text, dictations }`). Several when the microphone was started more than once for one message. That is also what marks it as spoken.
 - `GET /api/v1/assistant/dictation/:id/audio` gives one back, as a WAV.

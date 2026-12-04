@@ -9,7 +9,7 @@ A dependency-free logger with a pino-compatible API. It writes readable lines to
 ```typescript
 import { createLogger } from './utility/index.ts';
 
-const logger = createLogger({ level: 'info', file: './.data/logs/app.log' });
+const logger = createLogger({ level: 'info', file: './.data/system/logs/app.log' });
 logger.info('Server started');
 logger.info({ port: 6080 }, 'Listening');
 logger.error(error, 'Unable to start');
@@ -37,16 +37,16 @@ The list is also what the [log viewer](#log-viewer) offers in its Module filter 
 
 `createLogger(options)`, all optional. The config's `log` section has the same names, except that the config's `output` (`["console", "file"]`) picks `console` and whether `file` is used, and its defaults are the app's: `info`, console and file on, `./logs/logs.log` (see [Configuration](config.md)). The table is the logger's own defaults.
 
-| Option       | Default   | Description                                                              |
-| ------------ | --------- | ------------------------------------------------------------------------ |
-| `level`      | `'debug'` | Minimum level written.                                                   |
-| `base`       | `{}`      | Fields added to every record.                                            |
-| `console`    | `true`    | Write to stdout/stderr.                                                  |
-| `file`       | none      | Log file path; no file output when omitted.                              |
-| `fileSize`   | `'10m'`   | Size that triggers a rotation (`500k`, `10m`, `1g`).                     |
-| `frequency`  | `'daily'` | `'daily'` or `'hourly'`.                                                 |
-| `fileLimit`  | `14`      | Files kept.                                                              |
-| `bufferSize` | `5000`    | Latest records kept in memory for `recent()`; `0` turns it off.          |
+| Option       | Default   | Description                                                                             |
+| ------------ | --------- | --------------------------------------------------------------------------------------- |
+| `level`      | `'debug'` | Minimum level written.                                                                  |
+| `base`       | `{}`      | Fields added to every record.                                                           |
+| `console`    | `true`    | Write to stdout/stderr.                                                                 |
+| `file`       | none      | Log file path; no file output when omitted.                                             |
+| `fileSize`   | `'10m'`   | Size that triggers a rotation (`500k`, `10m`, `1g`).                                    |
+| `frequency`  | `'daily'` | `'daily'` or `'hourly'`.                                                                |
+| `fileLimit`  | `14`      | Files kept.                                                                             |
+| `bufferSize` | `5000`    | Latest records kept in memory for `recent()`; `0` turns it off.                         |
 | `redact`     | none      | Field names written as `"***"` at any depth, everywhere. Use it for tokens and secrets. |
 
 ## Levels
@@ -64,14 +64,14 @@ A call below the logger's level is dropped before its arguments are built (`logg
 
 ## Call signatures
 
-| Call                          | Message            | Fields |
-| ----------------------------- | ------------------ | ------ |
-| `info('text')`                | `text`             | none   |
-| `info({ a: 1 })`              | empty              | `a`    |
-| `info({ a: 1 }, 'text')`      | `text`             | `a`    |
-| `info('text', 'more', 42)`    | `text more 42`     | none   |
-| `error(err)`                  | `err.message`      | `err`  |
-| `error({ err, id }, 'text')`  | `text`             | `err`, `id` |
+| Call                         | Message        | Fields      |
+| ---------------------------- | -------------- | ----------- |
+| `info('text')`               | `text`         | none        |
+| `info({ a: 1 })`             | empty          | `a`         |
+| `info({ a: 1 }, 'text')`     | `text`         | `a`         |
+| `info('text', 'more', 42)`   | `text more 42` | none        |
+| `error(err)`                 | `err.message`  | `err`       |
+| `error({ err, id }, 'text')` | `text`         | `err`, `id` |
 
 Put the error in a field named **`err`**: it is serialized with its type, message, stack and `cause`. Never string-concatenate fields into the message; pass them as an object so they stay searchable.
 
@@ -102,12 +102,12 @@ Serialization never throws: BigInt becomes a string, a circular reference `"[Cir
 
 **System → Logs** shows the server's records live, with older ones on request. It is the `log` domain:
 
-| Layer      | Where                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------- |
-| Types      | `apps/server/src/types/log.ts` (`LogQuerySchema`, `LogStreamQuerySchema`, `LogRecord`, `LogView`)          |
-| Model      | `apps/server/src/models/log.ts` (`LogModel`): reads the logger's buffer, files and streams; shapes records |
-| Routes     | `GET /system/log`, `GET /system/log/stream` on the `authed` router (`this.log.list`, `this.log.stream`)                 |
-| API client | `api.log.list(query)`, `api.log.stream(query, handlers, signal)`                                          |
+| Layer      | Where                                                                                                             |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| Types      | `apps/server/src/types/log.ts` (`LogQuerySchema`, `LogStreamQuerySchema`, `LogRecord`, `LogView`)                 |
+| Model      | `apps/server/src/models/log.ts` (`LogModel`): reads the logger's buffer, files and streams; shapes records        |
+| Routes     | `GET /system/log`, `GET /system/log/stream` on the `authed` router (`this.log.list`, `this.log.stream`)           |
+| API client | `api.log.list(query)`, `api.log.stream(query, handlers, signal)`                                                  |
 | Client     | `pages/system/LogPage.vue`; the logic in `common/log-viewer.ts` (filters) and `common/log-stream.ts` (the stream) |
 
 - **`GET /system/log`**: no query, the memory buffer (`bufferSize` records), newest first, once the start-up refill from the files is done. `?before=<ISO>&skip=<n>`: the page before that, read from the files, leaving out the `n` records at exactly `before` already shown. `more` says whether older records may be in the files.

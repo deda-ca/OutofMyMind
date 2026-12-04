@@ -17,7 +17,7 @@ Sound is a **module**. Nothing here is new architecture. Where the host needs mo
 | [Architecture](architecture.md)                     | The apps, the request flow, one domain name through every layer                                                                        |
 | [Tools](tools.md)                                   | Providers, `defineTool`, effects, `ToolContext`                                                                                        |
 | [Authentication → Link tokens](auth.md#link-tokens) | How an `<audio src>` is let in without the access token                                                                                |
-| [Files](files.md)                                   | The one route that streams media today (`mediaLink`, `media` in `apps/server/src/router.ts`): the model for the module's route         |
+| [Workspace](workspace.md)                           | The one route that streams media today (`mediaLink`, `media` in `apps/server/src/router.ts`): the model for the module's route         |
 | [Read aloud](reading.md), [Client](client.md)       | The floating player, Bootstrap 6's class names, adding a screen                                                                        |
 
 Where the code goes:
@@ -235,9 +235,9 @@ The rules ([Ducking](sound.md#ducking-the-rest-turned-down-while-jarvis-speaks))
 **Owns:** the module routes in `apps/server/src/router.ts` (beside the module list), what `apps/server/src/modules/index.ts` needs to reach an instance's `get`, `api.module.link`/`url` in `apps/api/src/api.ts`, the error keys and their text, `apps/server/tests/modules.test.ts` additions, and `docs/modules.md`'s "Its route" section.
 
 - `GET /api/v1/module/:id/link?path=` (the **authed** router): `{ token, expireAt }` from `auth.linkToken(ctx, 'module:<id>:<path>')`. `404 api.module.notFound` when the module is off or has no `get`.
-- `GET /api/v1/module/:id/get/*path?token=&…` (public): `auth.checkLink(token, 'module:<id>:<path>')`, then the instance's `get(path, query without token, signal)`; null is `404 api.module.notFound`. The body is piped as it comes, with the type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store`, no length. The signal is aborted when the request closes. A client going away is not an error (as Files' `media`).
-- `api.module.link(id, path)` and `api.module.url(id, path, token, query?)`, as `api.file.mediaUrl`.
-- The token isn't logged (as Files' isn't).
+- `GET /api/v1/module/:id/get/*path?token=&…` (public): `auth.checkLink(token, 'module:<id>:<path>')`, then the instance's `get(path, query without token, signal)`; null is `404 api.module.notFound`. The body is piped as it comes, with the type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store`, no length. The signal is aborted when the request closes. A client going away is not an error (as the Workspace's `media`).
+- `api.module.link(id, path)` and `api.module.url(id, path, token, query?)`, as `api.workspace.mediaUrl`.
+- The token isn't logged (as the Workspace's isn't).
 
 **Done when:** with a test module (in the test, not `modules/`): off is 404, a bad token is 401, a good one streams, a request closing aborts the signal.
 

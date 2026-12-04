@@ -25,7 +25,7 @@ A restart does **not** sign anyone out: the sessions are loaded back from `db.js
 
 On start, `AuthModel.ensureUser()`:
 
-1. **No user yet, and `auth.user.email` set:** creates one with a random 24-character password. The email and password are written to `<dataDir>/.admin-password` (mode `600`) **before** the user is saved, so the password is never lost. The log says where it is.
+1. **No user yet, and `auth.user.email` set:** creates one with a random 24-character password. The email and password are written to `<dataDir>/system/secrets/.admin-password` (mode `600`) **before** the user is saved, so the password is never lost. The log says where it is.
 2. **No user and no email:** logs a warning; nobody can sign in. Set the email and restart.
 3. **A user exists:** the email and names in the config are applied to it, so the config is where they change. The password is only ever changed through the API.
 
@@ -57,25 +57,25 @@ sequenceDiagram
 
 A `<video src>` or `<audio src>` can't send `Authorization`, and the browser asks for the file in many pieces as it plays, so a fetch with the header can't stand in. For those, an authed route hands out a **link token** for one thing, and the URL carries it (`?token=`):
 
-- An RS256 JWT of its own type, **`typ: link`**, with a **`res`** claim naming the one resource (`file:clips/talk.mp4`), for the caller's `sub` and `sid`, lasting **6 hours** (`LINK_TOKEN_TTL`: a film with a pause or two). `AuthModel.linkToken` makes it; `AuthModel.checkLink(token, resource)` checks it as `authenticate` checks an access token (same key, issuer and live-session checks, `verify`), plus `typ` and `res`.
+- An RS256 JWT of its own type, **`typ: link`**, with a **`res`** claim naming the one resource (`workspace:clips/talk.mp4`), for the caller's `sub` and `sid`, lasting **6 hours** (`LINK_TOKEN_TTL`: a film with a pause or two). `AuthModel.linkToken` makes it; `AuthModel.checkLink(token, resource)` checks it as `authenticate` checks an access token (same key, issuer and live-session checks, `verify`), plus `typ` and `res`.
 - A link token is never taken as an access token, nor an access token as a link token, and it opens nothing but its resource. Signing out ends it at once, like an access token.
 - The URL is logged nowhere: the error log writes `token=…` in its place.
-- Used by the Files screen's audio and video ([Files → Audio and video](files.md#audio-and-video)): `GET /assistant/file/media-link` (authed) answers the token, `GET /assistant/file/media` (public, checks the token itself) sends the file.
+- Used by the Workspace screen's audio and video ([Workspace → Audio and video](workspace.md#audio-and-video)): `GET /assistant/workspace/media-link` (authed) answers the token, `GET /assistant/workspace/media` (public, checks the token itself) sends the file.
 
 ## Routes
 
 Under `/api/v1`:
 
-| Route                       | Auth                 | Action                                                                                                                                            |
-| --------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`               | none                 | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout).                                             |
-| `POST /auth/sign-in`        | none, rate limited   | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.                                                                         |
-| `DELETE /auth/sign-out`     | none                 | Ends the session, clears the cookie.                                                                                                              |
-| `GET /auth/profile`         | cookie               | The signed-in user. `401 api.auth.notSignedIn` without a session.                                                                                 |
-| `GET /auth/refresh`         | cookie, rate limited | `{ jwt }`. `401 api.auth.invalidSession` when the session is gone.                                                                                |
-| `PUT /auth/password`        | bearer               | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
-| `GET /assistant/file/media` | link token           | An audio or video file, `?path=&token=`: see [Link tokens](#link-tokens).                                                                         |
-| everything else             | bearer               | Needs a valid access token.                                                                                                                       |
+| Route                            | Auth                 | Action                                                                                                                                            |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                    | none                 | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout).                                             |
+| `POST /auth/sign-in`             | none, rate limited   | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.                                                                         |
+| `DELETE /auth/sign-out`          | none                 | Ends the session, clears the cookie.                                                                                                              |
+| `GET /auth/profile`              | cookie               | The signed-in user. `401 api.auth.notSignedIn` without a session.                                                                                 |
+| `GET /auth/refresh`              | cookie, rate limited | `{ jwt }`. `401 api.auth.invalidSession` when the session is gone.                                                                                |
+| `PUT /auth/password`             | bearer               | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
+| `GET /assistant/workspace/media` | link token           | An audio or video file, `?path=&token=`: see [Link tokens](#link-tokens).                                                                         |
+| everything else                  | bearer               | Needs a valid access token.                                                                                                                       |
 
 `Routes.getRouter()` registers the public routes first, then mounts one `authed` router with `authenticate` on it. **A new route goes on `authed` unless it must be public**, so it can't forget the check. `authenticate` sets `request.ctx = { userId, sessionId }`.
 

@@ -11,7 +11,7 @@ Measured on the setup here (Qwen3-TTS 1.7B Base, a 4-second sentence): audio.cpp
 ## The library: a folder per voice
 
 ```
-.data/voices/
+.data/system/media/voices/
   jarvis/
     reference.wav      the recording: a 16-bit PCM WAV, up to 5 MB (5 to 20 seconds is plenty)
     transcript.txt     exactly what it says
@@ -56,7 +56,6 @@ How fast Jarvis speaks (`ai.voiceChoice.speed`, 0.5 to 2, default 1) is chosen b
 The **speech-to-text model** that [dictation](dictation.md) streams to is chosen the same way, beside the voice: `ai.voiceChoice.stt` in `db.json`, null for the default (`ai.voice.stt` in the configuration). `PUT /ai/voice/choice { stt }` sets it, `GET /ai/voice` gives it (`stt`, and the default as `sttDefault`), and the voice button's bubble and AI → Voices have a **Listens with** picker.
 
 The **speaker** Jarvis speaks on is chosen in the browser, not on the server: Conversations' speaker button has a caret whose menu lists the browser's audio outputs (`components/speakers.ts`, like the microphones; `pages/assistant/SpeakerButton.vue`). The choice is remembered in this browser (`jarvis.speaker`) and `SpeechPlayer` sends its audio context to it with `setSinkId`, so it applies to the next sentence. Chrome and Edge can do this; a browser without `setSinkId` plays on the system's default, and the menu says so.
-
 
 - The picker lists the models that can listen live, from every engine, by engine: an engine's model has `listens: true` when it is audio.cpp's `asr` model in `streaming` mode, or a llama.cpp model with audio input (which may still turn out not to stream: [Dictation → The engines](dictation.md#the-engines-one-connector-per-kind)). Any other engine's model listens when it reports the `stt` task.
 - Adding a model is adding it to its engine (AI → Engines → Models); it shows in the picker once the engine reports it. Nothing in Jarvis names a model.

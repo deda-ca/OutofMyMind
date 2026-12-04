@@ -10,17 +10,17 @@ Agents live under **AI → Agents**.
 
 This first version keeps only what a reply needs today:
 
-| Field         | Now | Meaning                                                                                                  |
-| ------------- | --- | -------------------------------------------------------------------------------------------------------- |
-| `name`        | ✅  | Shown in the picker, the list, and under its replies. Unique.                                            |
-| `icon`        | ✅  | An emoji (one or two characters): shown with its name. Text only, so nothing is loaded from elsewhere.   |
-| `description` | ✅  | One line, shown in the list and the picker's tooltip.                                                    |
-| `prompt`      | ✅  | Its instructions: added to the system prompt after the [shared instructions](#the-system-prompt).        |
-| `model`       | ✅  | Optional (`<engine>/<model>`): the model it replies with. Empty: `ai.defaultModel`.                      |
-| `voice`       |     | Later, with [Jarvis speaks](engines.md#order-of-work): its text-to-speech model and voice.               |
-| `tools`       | ✅  | The tools it has (full names, `files__write`): exactly these. See [Tools and skills](#tools-and-skills). |
-| `skills`      | ✅  | The skills it has (by id). See [Tools and skills](#tools-and-skills).                                    |
-| `temperature` |     | Later, if needed: sampling settings. The engine's own settings apply until then.                         |
+| Field         | Now | Meaning                                                                                                      |
+| ------------- | --- | ------------------------------------------------------------------------------------------------------------ |
+| `name`        | ✅  | Shown in the picker, the list, and under its replies. Unique.                                                |
+| `icon`        | ✅  | An emoji (one or two characters): shown with its name. Text only, so nothing is loaded from elsewhere.       |
+| `description` | ✅  | One line, shown in the list and the picker's tooltip.                                                        |
+| `prompt`      | ✅  | Its instructions: added to the system prompt after the [shared instructions](#the-system-prompt).            |
+| `model`       | ✅  | Optional (`<engine>/<model>`): the model it replies with. Empty: `ai.defaultModel`.                          |
+| `voice`       |     | Later, with [Jarvis speaks](engines.md#order-of-work): its text-to-speech model and voice.                   |
+| `tools`       | ✅  | The tools it has (full names, `workspace__write`): exactly these. See [Tools and skills](#tools-and-skills). |
+| `skills`      | ✅  | The skills it has (by id). See [Tools and skills](#tools-and-skills).                                        |
+| `temperature` |     | Later, if needed: sampling settings. The engine's own settings apply until then.                             |
 
 The fields marked "later" are added when the feature they belong to is built, as optional fields, so agents saved before still load.
 
