@@ -2,17 +2,37 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import AndroidPage from '../src/pages/android/AndroidPage.vue';
-import { applyMessage, connect, initialView, phaseOf, tapMessage, WARNING_LIMIT } from '../src/pages/android/android-view.ts';
-import { fakeBridge, parseMessage, shellBridge } from '../src/pages/android/bridge.ts';
+import { applyMessage, connect, initialView, phaseOf, problemText, tapMessage, wordsOf } from '../src/pages/android/android-view.ts';
+import { fakeBridge, parseMessage, shellBridge, type ShellState } from '../src/pages/android/bridge.ts';
 
-// The `/android` page (docs/android.md, The screen and the bridge): its state from the shell's messages, what its
-// buttons send, the note without a shell, and its route open without signing in.
+// The `/android` page (docs/android.md, The page as built): its state from the shell's messages, what its buttons send,
+// the note without a shell, and its route open without signing in.
 
 function started() {
     const bridge = fakeBridge();
     const view = initialView(true);
     connect(view, bridge);
     return { bridge, view };
+}
+
+/** A whole `shell` message, as the shell sends it: every field, every time. */
+function shell(fields: Partial<ShellState> = {}): ShellState {
+    return {
+        type: 'shell',
+        connection: 'connected',
+        awake: false,
+        activity: 'idle',
+        hearing: '',
+        heard: '',
+        reply: '',
+        conversation: null,
+        ask: null,
+        problem: null,
+        update: null,
+        version: '2.1.0',
+        ringing: null,
+        ...fields
+    };
 }
 
 const conversation = { id: 4, title: 'Groceries' };
@@ -25,154 +45,162 @@ describe('the page and the shell', () => {
         expect(phaseOf(view)).toBe('connecting');
     });
 
-    it('goes asleep → awake → hearing → heard → reply written → done', () => {
+    it('goes asleep → awake → hearing → heard → reply written → done, from the shell’s state', () => {
         const { bridge, view } = started();
-        bridge.receive({ type: 'shell', connection: 'connected', awake: false, activity: 'idle', version: '2.1.0' });
-        bridge.receive({ type: 'welcome', device: { id: 1, name: 'Pixel 6' }, mode: 'button', awake: false, appVersion: null, conversation, messages: [{ id: 1, role: 'user', text: 'Hi' }] });
+        const said = { id: 1, role: 'user' as const, text: 'Hi', device: null };
+        bridge.receive(shell({ conversation: { ...conversation, messages: [said] } }));
         expect(view.shell).toBe('here');
         expect(phaseOf(view)).toBe('asleep');
-        expect(view.title).toBe('Groceries');
-        expect(view.messages).toHaveLength(1);
-        expect(view.device).toBe('Pixel 6');
+        expect(view.conversation?.title).toBe('Groceries');
         expect(view.version).toBe('2.1.0');
 
-        // A tap wakes it (the shell decides); the server's state follows.
+        // A tap is the press, whatever Jarvis is doing: the shell wakes, sleeps or stops it speaking.
         expect(tapMessage(view)).toEqual({ type: 'press' });
-        bridge.receive({ type: 'state', state: 'conversation', nameOnly: false, followUpEndsAt: null, mode: 'button', awake: true, key: '' });
+        bridge.receive(shell({ awake: true, activity: 'listening', conversation: { ...conversation, messages: [said] } }));
         expect(phaseOf(view)).toBe('listening');
 
         bridge.receive({ type: 'speech', on: true });
-        bridge.receive({ type: 'hearing', text: 'add eggs' });
+        bridge.receive(shell({ awake: true, activity: 'listening', hearing: 'add eggs', conversation: { ...conversation, messages: [said] } }));
         expect(view.speech).toBe(true);
-        expect(view.hearing).toBe('add eggs');
+        expect(wordsOf(view).hearing).toBe('add eggs');
 
-        bridge.receive({ type: 'heard', text: 'add eggs to the list', use: 'request', recording: 9, speaker: null });
-        expect(view.hearing).toBe('');
-        expect(view.heard).toBe('add eggs to the list');
+        bridge.receive(shell({ awake: true, activity: 'thinking', heard: 'add eggs to the list', conversation: { ...conversation, messages: [said] } }));
+        expect(wordsOf(view)).toEqual({ hearing: '', heard: 'add eggs to the list', reply: '' });
         expect(phaseOf(view)).toBe('thinking');
 
-        bridge.receive({ type: 'reply', conversation: 4, text: 'Added', done: false });
-        bridge.receive({ type: 'reply', conversation: 4, text: 'Added **eggs**.', done: false });
-        expect(view.reply).toBe('Added **eggs**.');
-        expect(phaseOf(view)).toBe('thinking');
+        bridge.receive(shell({ awake: true, activity: 'thinking', heard: 'add eggs to the list', reply: 'Added **eggs**.', conversation: { ...conversation, messages: [said] } }));
+        expect(wordsOf(view).reply).toBe('Added **eggs**.');
 
-        bridge.receive({ type: 'say', begin: { seq: 1, text: 'Added eggs.' } });
+        bridge.receive(shell({ awake: true, activity: 'speaking', heard: 'add eggs to the list', reply: 'Added **eggs**.', conversation: { ...conversation, messages: [said] } }));
         expect(phaseOf(view)).toBe('speaking');
-        // A tap while it speaks stops it.
-        expect(tapMessage(view)).toEqual({ type: 'control', action: 'stop' });
+        expect(tapMessage(view)).toEqual({ type: 'press' });
 
-        bridge.receive({ type: 'reply', conversation: 4, text: 'Added **eggs**.', done: true });
-        expect(view.replyDone).toBe(true);
-        bridge.receive({ type: 'shell', activity: 'listening' });
+        // Done: the conversation has the request and the reply, so the words under the button give way to them.
+        const messages = [
+            said,
+            { id: 2, role: 'user' as const, text: 'add eggs to the list', device: { name: 'Pixel 6' } },
+            { id: 3, role: 'assistant' as const, text: 'Added **eggs**.', device: null }
+        ];
+        bridge.receive(shell({ awake: true, activity: 'listening', heard: 'add eggs to the list', reply: 'Added **eggs**.', conversation: { ...conversation, messages } }));
         expect(phaseOf(view)).toBe('listening');
-
-        // The next conversation has the reply: the words heard and the reply give way to it.
-        bridge.receive({
-            type: 'conversation',
-            conversation,
-            messages: [
-                { id: 1, role: 'user', text: 'Hi' },
-                { id: 2, role: 'user', text: 'add eggs to the list' },
-                { id: 3, role: 'assistant', text: 'Added **eggs**.' }
-            ]
-        });
-        expect(view.messages).toHaveLength(3);
-        expect(view.reply).toBe('');
-        expect(view.heard).toBe('');
+        expect(view.conversation?.messages).toHaveLength(3);
+        expect(wordsOf(view)).toEqual({ hearing: '', heard: '', reply: '' });
 
         bridge.receive({ type: 'asleep', why: 'dismissed' });
+        bridge.receive(shell({ conversation: { ...conversation, messages } }));
         expect(phaseOf(view)).toBe('asleep');
         expect(view.speech).toBe(false);
     });
 
-    it('settles to listening when the reply is done without being said', () => {
+    it('replaces the state whole with each shell message', () => {
         const { bridge, view } = started();
-        bridge.receive({ type: 'shell', connection: 'connected', awake: true, activity: 'listening' });
-        bridge.receive({ type: 'heard', text: 'what time is it', use: 'request', recording: null, speaker: null });
-        bridge.receive({ type: 'reply', conversation: 4, text: 'Noon.', done: true });
+        bridge.receive(shell({ awake: true, activity: 'thinking', reply: 'Half', ask: { id: 'call_1', text: 'Send it' }, update: '2.2.0', ringing: { id: 's:1:2', kind: 'timer', title: 'Tea' } }));
+        expect(view.ask?.id).toBe('call_1');
+        expect(view.update).toBe('2.2.0');
+        bridge.receive(shell());
+        expect(view.awake).toBe(false);
+        expect(view.activity).toBe('idle');
+        expect(view.reply).toBe('');
+        expect(view.ask).toBeNull();
+        expect(view.update).toBeNull();
+        expect(view.ringing).toBeNull();
+    });
+
+    it('lets the shell win over the socket’s messages once it has spoken', () => {
+        const { bridge, view } = started();
+        bridge.receive(shell({ awake: true, activity: 'listening' }));
+        // The socket's copies of what `shell` carries are left to it.
+        bridge.receive({ type: 'reply', conversation: 4, text: 'Hello', done: false });
+        bridge.receive({ type: 'say', begin: { seq: 1, text: 'Hello' } });
+        bridge.receive({ type: 'ask', id: 'call_9', text: 'Delete it' });
+        expect(view.reply).toBe('');
+        expect(view.activity).toBe('listening');
+        expect(view.ask).toBeNull();
+        // What it doesn't carry is still taken.
+        bridge.receive({ type: 'speech', on: true });
+        bridge.receive({ type: 'welcome', device: { id: 1, name: 'Pixel 6' }, mode: 'button', awake: false, appVersion: null, conversation: null, messages: [] });
+        expect(view.speech).toBe(true);
+        expect(view.device).toBe('Pixel 6');
+    });
+
+    it('builds the state from the socket alone before the shell’s state comes', () => {
+        const { bridge, view } = started();
+        bridge.receive({ type: 'welcome', device: { id: 1, name: 'Pixel 6' }, mode: 'button', awake: false, appVersion: null, conversation, messages: [{ id: 1, role: 'user', text: 'Hi' }] });
+        expect(phaseOf(view)).toBe('asleep');
+        expect(view.conversation?.messages).toHaveLength(1);
+        bridge.receive({ type: 'state', state: 'conversation', nameOnly: false, followUpEndsAt: null, mode: 'button', awake: true, key: '' });
         expect(phaseOf(view)).toBe('listening');
-    });
-
-    it('keeps the words of a command out of the request', () => {
-        const { bridge, view } = started();
-        bridge.receive({ type: 'shell', connection: 'connected', awake: true });
-        bridge.receive({ type: 'hearing', text: 'stop' });
-        bridge.receive({ type: 'heard', text: 'stop', use: 'command', recording: null, speaker: null });
+        bridge.receive({ type: 'hearing', text: 'add eggs' });
+        bridge.receive({ type: 'heard', text: 'add eggs', use: 'request', recording: 9, speaker: null });
         expect(view.hearing).toBe('');
-        expect(view.heard).toBe('');
-    });
-
-    it('shows a question until it is answered, and sends the answer', () => {
-        const { bridge, view } = started();
+        expect(phaseOf(view)).toBe('thinking');
+        bridge.receive({ type: 'reply', conversation: 4, text: 'Added.', done: false });
+        bridge.receive({ type: 'say', begin: { seq: 1, text: 'Added.' } });
+        expect(phaseOf(view)).toBe('speaking');
+        bridge.receive({ type: 'reply', conversation: 4, text: 'Added.', done: true });
+        bridge.receive({ type: 'playback', action: 'stop' });
+        expect(phaseOf(view)).toBe('listening');
         bridge.receive({ type: 'ask', id: 'call_1', text: 'Send the mail to Bob' });
-        expect(view.ask).toEqual({ id: 'call_1', text: 'Send the mail to Bob' });
-        // Another question's answer doesn't take it down.
         bridge.receive({ type: 'answered', id: 'call_0', yes: true });
         expect(view.ask).not.toBeNull();
         bridge.receive({ type: 'answered', id: 'call_1', yes: true });
+        expect(view.ask).toBeNull();
+        bridge.receive({ type: 'warning', key: 'api.listen.phraseFailed', params: {} });
+        expect(view.problem).toBe('api.listen.phraseFailed');
+    });
+
+    it('shows a question until it is answered', () => {
+        const { bridge, view } = started();
+        bridge.receive(shell({ ask: { id: 'call_1', text: 'Send the mail to Bob' } }));
+        expect(view.ask).toEqual({ id: 'call_1', text: 'Send the mail to Bob' });
+        bridge.receive(shell());
         expect(view.ask).toBeNull();
     });
 
     it('follows the shell’s connection', () => {
         const { bridge, view } = started();
-        bridge.receive({ type: 'shell', connection: 'connecting', awake: false });
+        bridge.receive(shell({ connection: 'connecting' }));
         expect(phaseOf(view)).toBe('connecting');
         expect(tapMessage(view)).toEqual({ type: 'press' });
-        bridge.receive({ type: 'shell', connection: 'connected' });
+        bridge.receive(shell({ connection: 'connected' }));
         expect(phaseOf(view)).toBe('asleep');
-        bridge.receive({ type: 'shell', connection: 'removed' });
+        bridge.receive(shell({ connection: 'removed', problem: 'This phone was removed from Jarvis: pair again' }));
         expect(phaseOf(view)).toBe('removed');
         expect(tapMessage(view)).toBeNull();
     });
 
-    it('takes the shell’s update, version, ringing and conversation', () => {
-        const { bridge, view } = started();
-        bridge.receive({
-            type: 'shell',
-            update: '2.2.0',
-            ringing: { id: 'a1', kind: 'alarm', title: 'Wake up' },
-            conversation: { name: 'Plans', messages: [{ id: 5, role: 'assistant', text: 'Hello' }] }
-        });
-        expect(view.update).toBe('2.2.0');
-        expect(view.ringing?.title).toBe('Wake up');
-        expect(view.title).toBe('Plans');
-        expect(view.messages).toHaveLength(1);
-        bridge.receive({ type: 'shell', update: true, ringing: null });
-        expect(view.update).toBe('');
-        expect(view.ringing).toBeNull();
-        bridge.receive({ type: 'shell', update: null });
-        expect(view.update).toBeNull();
-    });
-
-    it('keeps the last few warnings', () => {
-        const view = initialView(true);
-        for (let index = 0; index < 5; index++) applyMessage(view, { type: 'warning', key: 'api.listen.phraseFailed', params: { reason: String(index) } });
-        expect(view.warnings).toHaveLength(WARNING_LIMIT);
-        expect(view.warnings.at(-1)?.params).toEqual({ reason: '4' });
+    it('shows a problem by its key, or the shell’s words as they are', () => {
+        expect(problemText('api.listen.phraseFailed')).not.toBe('api.listen.phraseFailed');
+        expect(problemText('api.listen.phraseFailed')).toContain('couldn’t be made out');
+        expect(problemText('The microphone was refused')).toBe('The microphone was refused');
+        expect(problemText('api.no.suchKey')).toBe('api.no.suchKey');
     });
 
     it('ignores what isn’t a message', () => {
         expect(parseMessage('nonsense')).toBeNull();
         expect(parseMessage('{"no":"type"}')).toBeNull();
         expect(parseMessage('{"type":"hearing","text":"hi"}')).toEqual({ type: 'hearing', text: 'hi' });
+        const view = initialView(true);
+        applyMessage(view, { type: 'something-new' } as never);
+        expect(view.shell).toBe('here');
     });
 });
 
 describe('the bridge', () => {
     it('posts JSON to the shell and reads its messages', () => {
         const posted: string[] = [];
-        const shell = { postMessage: (data: string) => void posted.push(data), onmessage: null as ((event: { data: unknown }) => void) | null };
-        const bridge = shellBridge({ jarvis: shell });
+        const jarvis = { postMessage: (data: string) => void posted.push(data), onmessage: null as ((event: { data: unknown }) => void) | null };
+        const bridge = shellBridge({ jarvis });
         expect(bridge).not.toBeNull();
         const received: unknown[] = [];
         const stop = bridge!.listen((message) => received.push(message));
         bridge!.send({ type: 'answer', id: 'call_1', yes: false });
         expect(posted).toEqual(['{"type":"answer","id":"call_1","yes":false}']);
-        shell.onmessage?.({ data: '{"type":"speech","on":true}' });
-        shell.onmessage?.({ data: 'garbage' });
+        jarvis.onmessage?.({ data: '{"type":"speech","on":true}' });
+        jarvis.onmessage?.({ data: 'garbage' });
         expect(received).toEqual([{ type: 'speech', on: true }]);
         stop();
-        expect(shell.onmessage).toBeNull();
+        expect(jarvis.onmessage).toBeNull();
     });
 
     it('is none in a normal browser', () => {
@@ -202,6 +230,19 @@ describe('the page', () => {
         return host;
     }
 
+    function inApp() {
+        const posted: string[] = [];
+        const jarvis = { postMessage: (data: string) => void posted.push(data), onmessage: null as ((event: { data: unknown }) => void) | null };
+        (window as { jarvis?: unknown }).jarvis = jarvis;
+        const root = mount();
+        const receive = async (message: unknown) => {
+            jarvis.onmessage?.({ data: JSON.stringify(message) });
+            await nextTick();
+        };
+        const button = (text: string) => [...root.querySelectorAll('button')].find((each) => each.textContent?.trim() === text);
+        return { posted, root, receive, button };
+    }
+
     it('says to open it in the app without a shell', () => {
         const root = mount();
         expect(root.textContent).toContain('Open this page in the Jarvis app on your phone.');
@@ -209,21 +250,41 @@ describe('the page', () => {
     });
 
     it('shows the button and sends what it is pressed for, in the app', async () => {
-        const posted: string[] = [];
-        const shell = { postMessage: (data: string) => void posted.push(data), onmessage: null as ((event: { data: unknown }) => void) | null };
-        (window as { jarvis?: unknown }).jarvis = shell;
-        const root = mount();
+        const { posted, root, receive, button } = inApp();
         expect(posted).toEqual(['{"type":"state?"}']);
-        shell.onmessage?.({ data: JSON.stringify({ type: 'shell', connection: 'connected', awake: false, activity: 'idle' }) });
-        await nextTick();
+        await receive(shell());
         expect(root.textContent).toContain('Asleep: tap or double-press your headset');
         root.querySelector<HTMLButtonElement>('.android-button')!.click();
         expect(posted.at(-1)).toBe('{"type":"press"}');
-        shell.onmessage?.({ data: JSON.stringify({ type: 'ask', id: 'call_2', text: 'Delete the list' }) });
-        await nextTick();
-        const yes = [...root.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Yes');
-        yes!.click();
+        await receive(shell({ ask: { id: 'call_2', text: 'Delete the list' } }));
+        button('Yes')!.click();
         expect(posted.at(-1)).toBe('{"type":"answer","id":"call_2","yes":true}');
+    });
+
+    it('stops and snoozes a ringing alarm', async () => {
+        const { posted, root, receive, button } = inApp();
+        await receive(shell({ ringing: { id: 's:7:1700000000000', kind: 'alarm', title: 'Wake up' } }));
+        expect(root.textContent).toContain('Wake up');
+        button('Snooze')!.click();
+        expect(posted.at(-1)).toBe('{"type":"alert","id":"s:7:1700000000000","action":"snooze"}');
+        button('Stop')!.click();
+        expect(posted.at(-1)).toBe('{"type":"alert","id":"s:7:1700000000000","action":"stop"}');
+        await receive(shell());
+        expect(button('Snooze')).toBeUndefined();
+    });
+
+    it('shows the phone a message was said on, and a problem', async () => {
+        const { root, receive } = inApp();
+        const messages = [
+            { id: 1, role: 'user' as const, text: 'From the desk', device: null },
+            { id: 2, role: 'user' as const, text: 'From the phone', device: { name: 'Pixel 6' } }
+        ];
+        await receive(shell({ conversation: { ...conversation, messages }, problem: 'The microphone was refused' }));
+        expect(root.querySelectorAll('.android-device')).toHaveLength(1);
+        expect(root.querySelector('.android-device')?.textContent).toContain('📱 Pixel 6');
+        expect(root.textContent).toContain('The microphone was refused');
+        await receive(shell({ problem: 'api.listen.phraseFailed' }));
+        expect(root.textContent).not.toContain('api.listen.phraseFailed');
     });
 });
 
