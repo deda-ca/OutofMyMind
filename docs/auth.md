@@ -15,7 +15,7 @@ Jarvis has **one user, who is also the admin**. There are no roles, permissions,
 | The key's encryption secret  | `.key-encryption.key` (a separate file)                                | Forever. **Back it up.**                       |
 | Sessions                     | `db.json` (the hash of the session id, never the id), and memory       | Until sign-out or expiry; a restart keeps them |
 | When a session was last used | Memory only (writing it would rewrite the file on every token refresh) | Until restart                                  |
-| Failed-sign-in counts        | Memory only                                                            | `lockTimeout`                                  |
+| Failed-sign-in counts        | Memory only, by address and for all addresses together                 | `lockTimeout`                                  |
 
 Everything is under the data folder (`dataDir`, `.data/` in development), and everything in it is read from paths relative to the config file. The database, the key file and the password file are mode `600`.
 
@@ -45,13 +45,24 @@ sequenceDiagram
     S-->>C: 200
 ```
 
-- **Sign-in** checks the password in constant time and always hashes, so a wrong email takes as long as a wrong password, and both get `401 api.auth.invalidCredentials`. `auth.password.maxTries` (5) wrong passwords lock sign-in for `lockTimeout` (15 min): `429 api.auth.accountLocked`. A locked sign-in isn't checked at all, so guessing can't continue.
+- **Sign-in** checks the password in constant time and always hashes, so a wrong email takes as long as a wrong password, and both get `401 api.auth.invalidCredentials`. Each address is also limited to 30 sign-in requests per 15 minutes (`rateLimit.auth`). See [The lock](#the-lock) for what too many wrong passwords do.
 - **Session id** (the cookie): a random value and an expiry, signed with HMAC-SHA256 (a secret derived from the key encryption secret), so a forged or expired id is refused before any lookup. The server keeps only its SHA-256, so neither the file nor a memory dump can be replayed.
 - **At most 20 sessions** (`MAX_SESSIONS`): signing in past that ends the oldest, so the file can't grow.
 - **Cookie:** `JARVIS_SID`, `HttpOnly`, `SameSite=Strict`, `Secure` when the browser sees HTTPS (the server's own TLS, or a proxy in front), path `/api/v1/auth/` so it is only sent to the auth routes. With `rememberMe` it lasts until the session expires (`refreshTokenExpiresIn`, 30 days, not extended); without, until the browser closes.
 - **Access token:** an RS256 JWT (`typ: access`) signed by the newest key, valid for `accessTokenExpiresIn` (10 min). Claims: `sub` (the user), `sid` (the session), `jti`, `iss`, `iat`, `exp`. The client keeps it in memory, renews it a minute before it expires, and sends it as `Authorization: Bearer <jwt>`.
 - **A used session from another user agent is ended**: a stolen cookie rarely comes with the same one.
 - **Sign-out** deletes the session. The token it issued is refused at once too, because `authenticate` also checks that the token's session still exists (a token otherwise lives its ten minutes).
+
+### The lock
+
+Jarvis is reachable from the internet, so the lock is on **the address that guessed**, not on the one user: anyone could otherwise keep the owner from signing in by sending a few wrong passwords now and then.
+
+- **Per address:** `auth.password.maxTries` (5) wrong passwords from one address within `lockTimeout` (15 min) lock that address for `lockTimeout`: `429 api.auth.accountLocked`. Other addresses still sign in. A locked address's sign-in isn't checked at all, so guessing can't continue there. A sign-in that succeeds clears its address's count. An IPv6 address is counted by its /56, as the rate limiter does, since one machine often has many.
+- **Backstop, for all addresses together:** `auth.password.maxTriesAll` (50) wrong passwords from any addresses within `lockTimeout` lock sign-in for **every** address, for `lockTimeout`. Guessing spread over many addresses is still limited to `maxTriesAll` tries per `lockTimeout`, at the cost of the owner waiting it out too during such an attack. It also bounds the memory the counts take.
+- **Signed-in sessions are never affected:** a locked sign-in doesn't end a session, and the cookie's refresh and every token keep working.
+- A wrong current password on `PUT /auth/password` counts as a wrong password from the caller's address, toward both.
+- Each lock is logged at `warn` with the address. The counts are in memory: a restart clears them.
+- **The address** is `request.ip`: with `trustProxy` (`1` behind one proxy) the visitor's address that the proxy appends to `X-Forwarded-For`, otherwise the socket's peer. With `trustProxy` off behind a proxy, every visitor would be the proxy, one address for the whole internet; set higher than the proxies there are, anyone could claim any address. The rate limiter goes by the same address. Tested both ways in `apps/server/tests/auth.test.ts`.
 
 ### Link tokens
 
@@ -68,7 +79,7 @@ Under `/api/v1`:
 
 | Route                            | Auth                 | Action                                                                                                                                            |
 | -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                    | none                 | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout).                                             |
+| `GET /health`                    | none                 | `{ status }`; the versions, the deployed commit and the start time only to the machine itself or a signed-in caller: see [Health](#health).       |
 | `POST /auth/sign-in`             | none, rate limited   | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.                                                                         |
 | `DELETE /auth/sign-out`          | none                 | Ends the session, clears the cookie.                                                                                                              |
 | `GET /auth/profile`              | cookie               | The signed-in user. `401 api.auth.notSignedIn` without a session.                                                                                 |
@@ -76,6 +87,15 @@ Under `/api/v1`:
 | `PUT /auth/password`             | bearer               | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
 | `GET /assistant/workspace/media` | link token           | An audio or video file, `?path=&token=`: see [Link tokens](#link-tokens).                                                                         |
 | everything else                  | bearer               | Needs a valid access token.                                                                                                                       |
+
+### Health
+
+`GET /health` is public, but tells the internet only `{ status: "ok" }`: the version and the commit would tell an attacker which bugs to try. It answers everything (`version`, `repoVersion`, `commit`, `builtAt`, `startedAt`) when either:
+
+- **the caller is the machine itself**: `request.ip` is loopback (`127.0.0.0/8`, `::1`, or `::ffff:127.x`). Behind the proxy with `trustProxy: 1`, `request.ip` is the visitor's address taken from `X-Forwarded-For`, **not** the proxy's own (loopback) address, so a visitor through the proxy is never taken for the machine. A program on the machine that calls the server's port directly (no proxy, so no `X-Forwarded-For` needed) is. This holds only if the proxy adds the visitor's address to `X-Forwarded-For` (HAProxy: `option forwardfor`): otherwise a visitor could send `X-Forwarded-For: 127.0.0.1` themselves.
+- **or it sends a valid access token** (`Authorization: Bearer <jwt>`, checked as on every authed route). A missing or refused token isn't an error here: the answer is just `{ status }`.
+
+The client sends its token with the health check when signed in (`api.health()`), so **Restart server** still sees `startedAt` change ([Restart](restart.md)). The deploy script asks on the host, from loopback, over SSH ([Deployment](deployment.md)).
 
 `Routes.getRouter()` registers the public routes first, then mounts one `authed` router with `authenticate` on it. **A new route goes on `authed` unless it must be public**, so it can't forget the check. `authenticate` sets `request.ctx = { userId, sessionId }`.
 
@@ -88,7 +108,7 @@ Models never touch the file: they call `JsonDB`'s queries (`db.auth.user`, `db.a
 
 ## Not done yet
 
-- **⚠️ Important: a second factor at sign-in** (decided 2026-12-04, for a later release). Jarvis is on the internet (`jarvis.deda.ca`, behind a proxy), and the password opens everything. A six-digit code from an authenticator app (TOTP), asked after the password, set up on the Account page from a QR code, with recovery codes. See [Jarvis for Android → Reached from the internet](android.md#reached-from-the-internet), which also lists what to harden in this release (the lock per address, `trustProxy`, `/health`).
+- **⚠️ Important: a second factor at sign-in** (decided 2026-12-04, for a later release). Jarvis is on the internet (`jarvis.deda.ca`, behind a proxy), and the password opens everything. A six-digit code from an authenticator app (TOTP), asked after the password, set up on the Account page from a QR code, with recovery codes. See [Jarvis for Android → Reached from the internet](android.md#reached-from-the-internet), which lists what was hardened in this release (the lock per address with its backstop, `trustProxy`, `/health`) and what is left.
 - **Key rotation.** One key signs, forever. `AuthKeys` already holds a list and tokens carry the key id (`kid`), so rotation is: create a new key, keep the old ones verifying until their tokens expire, delete them after.
 - **Session list and "sign out everywhere".** Only a password change ends other sessions. (The stored sessions already have the IP address and user agent for it.)
 - **A set-password flow** to replace the `.admin-password` file (needs email).

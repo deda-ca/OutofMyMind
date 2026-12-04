@@ -11,7 +11,8 @@
     // Serve HTTPS directly (true), or plain HTTP behind a proxy that terminates TLS (false).
     "tls": true,
     // Express's trust proxy: how many proxies sit in front of the server, or true/false. Sets request.ip to the
-    // visitor's address. Off: the direct peer.
+    // visitor's address, which the sign-in limit and lock and /health go by. Off: the direct peer. Behind one proxy
+    // that adds X-Forwarded-For (HAProxy: option forwardfor): 1.
     "trustProxy": false,
     // The data folder: the workspace (your files) and everything Jarvis keeps to run (system/). Back it up. Relative
     // paths are from the config file's folder, and "." (the default) is that folder.
@@ -41,8 +42,12 @@
         "password": {
             // Minimum length of a new password.
             "minLength": 8,
-            // Wrong passwords before sign-in is locked.
+            // Wrong passwords from one address before sign-in is locked for that address (other addresses still sign
+            // in).
             "maxTries": 5,
+            // Wrong passwords from all addresses together before sign-in is locked for every address: a backstop for
+            // guessing spread over many addresses. Well above maxTries.
+            "maxTriesAll": 50,
             // How long sign-in stays locked, and how long a wrong password counts.
             "lockTimeout": "15min"
         },

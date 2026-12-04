@@ -1,4 +1,4 @@
-/** Failed sign-ins for one email. */
+/** Failures for one key. */
 interface Failures {
     /** Failures since the first one, while that one is within the lock timeout. */
     count: number;
@@ -9,11 +9,11 @@ interface Failures {
 }
 
 /**
- * Locks an email after too many wrong passwords (`auth.password.maxTries` within `lockTimeout`) for `lockTimeout`.
- * Kept in memory by email, whether or not an account has it, so a lock can't reveal an account. A restart clears it.
+ * Locks a key after `maxTries` failures within `lockTimeout`, for `lockTimeout`. Sign-in keys it by address, plus one key
+ * for all addresses together (docs/auth.md); the Vault's passphrase by one key. Kept in memory: a restart clears it.
  */
 export class AuthLockout {
-    private failures = new Map<string /*email*/, Failures>();
+    private failures = new Map<string /*key*/, Failures>();
     private readonly maxTries: number;
     private readonly lockTimeout: number;
 
@@ -22,24 +22,24 @@ export class AuthLockout {
         this.lockTimeout = lockTimeout;
     }
 
-    /** Whether the email is locked now. */
-    public isLocked(email: string, now: number = Date.now()): boolean {
-        const entry = this.failures.get(email);
+    /** Whether the key is locked now. */
+    public isLocked(key: string, now: number = Date.now()): boolean {
+        const entry = this.failures.get(key);
         return entry?.lockedUntil != null && entry.lockedUntil > now;
     }
 
     /** When the lock ends (ms), or null when it isn't locked now. */
-    public lockedUntil(email: string, now: number = Date.now()): number | null {
-        return this.isLocked(email, now) ? this.failures.get(email)!.lockedUntil : null;
+    public lockedUntil(key: string, now: number = Date.now()): number | null {
+        return this.isLocked(key, now) ? this.failures.get(key)!.lockedUntil : null;
     }
 
-    /** Counts a wrong password. Returns true when it locks the email. */
-    public fail(email: string, now: number = Date.now()): boolean {
-        let entry = this.failures.get(email);
+    /** Counts a wrong password. Returns true when it locks the key. */
+    public fail(key: string, now: number = Date.now()): boolean {
+        let entry = this.failures.get(key);
         // Failures older than the timeout, or an expired lock, start a new count.
         if (!entry || this.isExpired(entry, now)) {
             entry = { count: 0, firstAt: now, lockedUntil: null };
-            this.failures.set(email, entry);
+            this.failures.set(key, entry);
         }
         entry.count++;
         if (entry.count < this.maxTries) return false;
@@ -47,14 +47,14 @@ export class AuthLockout {
         return true;
     }
 
-    /** Clears the email's failures and lock: after a sign-in or a password reset. */
-    public clear(email: string) {
-        this.failures.delete(email);
+    /** Clears the key's failures and lock: after a sign-in or a password reset. */
+    public clear(key: string) {
+        this.failures.delete(key);
     }
 
     /** Drops expired entries. Memory only: an expired entry is ignored anyway. */
     public clean(now: number = Date.now()) {
-        for (const [email, entry] of this.failures) if (this.isExpired(entry, now)) this.failures.delete(email);
+        for (const [key, entry] of this.failures) if (this.isExpired(entry, now)) this.failures.delete(key);
     }
 
     private isExpired(entry: Failures, now: number): boolean {

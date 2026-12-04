@@ -17,7 +17,7 @@ const POLL_MS = 1000;
  * server is down between the two) is just another try. Resolves false after `timeoutMs`.
  */
 export async function waitForRestart(
-    health: () => Promise<{ startedAt: string }>,
+    health: () => Promise<{ startedAt?: string }>,
     previous: string,
     options: { timeoutMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}
 ): Promise<boolean> {
@@ -26,7 +26,9 @@ export async function waitForRestart(
     while (now() < deadline) {
         await sleep(pollMs);
         try {
-            if ((await health()).startedAt !== previous) return true;
+            // No start time: the answer to someone not signed in (the token was refused), so not a sign of the restart.
+            const { startedAt } = await health();
+            if (startedAt != null && startedAt !== previous) return true;
         } catch {
             // Down for the moment: try again.
         }

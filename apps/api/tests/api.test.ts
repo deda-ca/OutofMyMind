@@ -64,6 +64,21 @@ describe('ApiClient', () => {
         expect(seen[0]!.headers.has('authorization')).toBe(false);
     });
 
+    it('sends the token with the health check when signed in, so the server tells the versions', async () => {
+        const token = jwt(10 * 60_000);
+        const seen = install((call) =>
+            call.url.endsWith('/auth/sign-in')
+                ? json({ success: true, profile: PROFILE })
+                : call.url.endsWith('/auth/refresh')
+                  ? json({ success: true, jwt: token })
+                  : json({ status: 'ok', startedAt: 'x' })
+        );
+        const api = client();
+        await api.auth.signIn('jo@test.ca', 'secret');
+        expect(await api.health()).toEqual({ status: 'ok', startedAt: 'x' });
+        expect(seen.at(-1)!.headers.get('authorization')).toBe(`Bearer ${token}`);
+    });
+
     it('sends a JSON body and a query string', async () => {
         const seen = install(() => json({ success: true }));
         await client().fetch('POST', '/thing', { a: 1 }, { query: { page: 2, q: 'a b' }, bearerToken: false });

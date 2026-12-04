@@ -16,7 +16,7 @@ The owner's choices (2026-12-03):
 | **Passwords for new sign-ups**, made up by Jarvis: [Signing up](#signing-up).                               |                                                                                                         |
 | **"Save this login?"** when you sign in yourself in Jarvis's browser: [Save this login?](#save-this-login). |                                                                                                         |
 | **A passphrase**, optional, locking the Vault after each start: [Passphrase](#passphrase).                  |                                                                                                         |
-| **API keys** for cloud AI engines, typed on AI → Engines: [API keys](#api-keys).                             | API keys still in `.env` (`${NAME}`) for other settings: they stay there ([Later](#later)).               |
+| **API keys** for cloud AI engines, typed on AI → Engines: [API keys](#api-keys).                            | API keys still in `.env` (`${NAME}`) for other settings: they stay there ([Later](#later)).             |
 
 ## Two kinds of entry
 
@@ -62,12 +62,12 @@ For sites, typed by the Browser. Kept in `db.json` (`vault.login`):
 
 For an AI engine in the cloud (OpenAI, Anthropic, …; [Engines → Keys in the Vault](engines.md#keys-in-the-vault)). Kept in `db.json` (`vault.apiKeys`):
 
-| Field                                | What                                                                                                   |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `id`                                 | Its name: the engine's id, which the engine's block names as `"vaultKey": "<id>"` in `config.jsonc`.   |
-| `value`                              | The key, **encrypted** (bound to the entry's id, as the other secrets are).                            |
-| `createdAt`, `updatedAt`, `deletedAt` | When. Removing it marks it deleted.                                                                    |
-| `history`                            | The value before each change, encrypted, with when. Never trimmed.                                     |
+| Field                                 | What                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `id`                                  | Its name: the engine's id, which the engine's block names as `"vaultKey": "<id>"` in `config.jsonc`. |
+| `value`                               | The key, **encrypted** (bound to the entry's id, as the other secrets are).                          |
+| `createdAt`, `updatedAt`, `deletedAt` | When. Removing it marks it deleted.                                                                  |
+| `history`                             | The value before each change, encrypted, with when. Never trimmed.                                   |
 
 ## API keys
 
@@ -132,7 +132,7 @@ Optional, off until you set one. With it, **a backup zip or a copied data folder
 - **Set** on the Vault screen: typed twice, 12 characters or more. Before it is set, Jarvis says plainly: **forgotten, the Vault is lost**; nothing in Jarvis can open it, and the only way on is to empty it ([Reset](#reset)). Write it down somewhere safe.
 - **Locked after each start.** The unwrapped vault key is only ever in memory, so after a start or a restart (the Restart button, pm2, an update) the Vault is locked until you **unlock** it on the Vault screen, from any device signed in to Jarvis. Never over Telegram: a passphrase in a chat would stay in its history.
 - **Lock now**, a button, forgets the key at once. **`vault.lockAfter`** (off by default; `8h`, `1d`, …) locks it by itself after that long without use.
-- **Wrong passphrases**: after 5 in a row, unlocking waits 15 minutes, as signing in to Jarvis does (`auth.password.maxTries`, `.lockTimeout`). Each wrong try is logged.
+- **Wrong passphrases**: after 5 in a row, unlocking waits 15 minutes, with the same settings as signing in to Jarvis (`auth.password.maxTries`, `.lockTimeout`; one count for the Vault, not by address). Each wrong try is logged.
 - **Change** asks for the current one and the new one, and wraps the same vault key again. **Remove** asks for it, and the Vault goes back to opening by itself.
 
 ### While it is locked

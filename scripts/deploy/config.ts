@@ -29,8 +29,18 @@ export const TargetSchema = z.strictObject({
     sshPort: z.int().min(1).max(65535).default(22),
     /** The app root, relative to the SSH user's home folder (or absolute): it holds app/ (the code) and data/. */
     appRoot: quotable('appRoot'),
-    /** The site's address, e.g. https://uat.example.com: the deploy waits for <url>/api/v1/health to report the commit. */
+    /** The site's address, e.g. https://uat.example.com: shown, and where the server is used from. */
     url: z.url({ protocol: /^https?$/ }).transform((url) => url.replace(/\/+$/, '')),
+    /**
+     * The server's own address on the host, e.g. https://127.0.0.1:6080 (its port, https unless its tls is off). The deploy
+     * asks <localUrl>/api/v1/health on the host over SSH (curl), from loopback: /health tells the commit only to the
+     * machine itself or a signed-in caller (docs/auth.md).
+     */
+    localUrl: z
+        .url({ protocol: /^https?$/ })
+        .refine((value) => !value.includes("'"), "localUrl can't contain a single quote")
+        .default('https://127.0.0.1:6080')
+        .transform((url) => url.replace(/\/+$/, '')),
     /** Shell commands that put node and npm on the PATH before npm install. {app} and {env} work. */
     nodeSetup: z.string().min(1).default('true'),
     /** Shell commands that restart the server, run in the app root. {app} and {env} work. */

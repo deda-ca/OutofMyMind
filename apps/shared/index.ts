@@ -1,4 +1,7 @@
-/** The response of `GET /api/health`. */
+/** `GET /health` to a caller neither signed in nor on the machine itself (docs/auth.md): the status only. */
+export type HealthStatus = Pick<HealthResponse, 'status'>;
+
+/** `GET /health` to a signed-in caller or the machine itself. */
 export interface HealthResponse {
     status: 'ok';
     /** The server package's version. */

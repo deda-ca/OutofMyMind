@@ -6,6 +6,7 @@ import { buildConfig } from '../src/config.ts';
 import { createLogger, toAppError, StatusCode } from '../src/utility/index.ts';
 import { JsonDB } from '../src/db/index.ts';
 import { createModels } from '../src/models/index.ts';
+import { isLoopbackAddress } from '../src/router.ts';
 import { startTestServer } from './helpers.ts';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
@@ -107,6 +108,49 @@ describe('server', () => {
         expect(res.status).toBe(200);
         expect(await res.json()).toMatchObject({ status: 'ok', commit: null });
         await t.close();
+    });
+
+    it('tells the internet only the status; the machine itself and a signed-in caller get the versions', async () => {
+        // Behind one proxy: the forwarded address is the caller's.
+        const t = await startTestServer({ trustProxy: 1 });
+        const from = (address: string, headers: Record<string, string> = {}) => fetch(`${t.url}/health`, { headers: { 'X-Forwarded-For': address, ...headers } });
+        try {
+            expect(await (await from('203.0.113.9')).json()).toEqual({ status: 'ok' });
+            // A token that isn't valid changes nothing, and isn't refused.
+            const wrong = await from('203.0.113.9', { Authorization: 'Bearer nonsense' });
+            expect(wrong.status).toBe(200);
+            expect(await wrong.json()).toEqual({ status: 'ok' });
+
+            // Forwarded from this machine (a client on it, through the proxy), or not through the proxy at all.
+            const full = { status: 'ok', version: expect.any(String), commit: null, startedAt: expect.any(String) };
+            expect(await (await from('127.0.0.1')).json()).toMatchObject(full);
+            expect(await (await fetch(`${t.url}/health`)).json()).toMatchObject(full);
+
+            // Signed in, from anywhere.
+            const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
+            const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
+            const { jwt } = (await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string };
+            expect(await (await from('203.0.113.9', { Authorization: `Bearer ${jwt}` })).json()).toMatchObject(full);
+        } finally {
+            await t.close();
+        }
+    });
+
+    it('with trustProxy off, goes by the socket: a forwarded address claimed by anyone is ignored', async () => {
+        const t = await startTestServer({ trustProxy: false });
+        try {
+            const res = await fetch(`${t.url}/health`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+            expect(await res.json()).toMatchObject({ status: 'ok', startedAt: expect.any(String) });
+        } finally {
+            await t.close();
+        }
+    });
+});
+
+describe('isLoopbackAddress', () => {
+    it('knows the machine itself', () => {
+        for (const ip of ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1']) expect(isLoopbackAddress(ip)).toBe(true);
+        for (const ip of [undefined, '', '10.0.0.1', '203.0.113.9', '::ffff:203.0.113.9', '2001:db8::1', '::']) expect(isLoopbackAddress(ip)).toBe(false);
     });
 });
 

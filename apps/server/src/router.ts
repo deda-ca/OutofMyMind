@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 import type { ModuleSocket } from '@jarvis/module';
 
-import type { HealthResponse, LogModule } from '@jarvis/shared';
+import type { HealthResponse, HealthStatus, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, type ReplyEnd, type ReplyEvents, LOG_STREAMS } from './models/index.ts';
@@ -366,8 +366,16 @@ export class Routes {
         return router;
     }
 
-    /** GET /health */
-    private healthCheck = (_request: Request, response: Response): void => {
+    /**
+     * GET /health: `{ status }` to anyone; the versions, commit, build and start times too only to the machine itself
+     * (`request.ip` is loopback: behind a proxy and with `trustProxy`, the visitor's forwarded address, not the proxy's)
+     * or to a caller with a valid access token. They would tell someone on the internet which bugs to try (docs/auth.md).
+     */
+    private healthCheck = async (request: Request, response: Response): Promise<void> => {
+        if (!isLoopbackAddress(request.ip) && !(await this.model.auth.isSignedIn(request.headers.authorization))) {
+            response.json({ status: 'ok' } satisfies HealthStatus);
+            return;
+        }
         const body: HealthResponse = { status: 'ok', version, repoVersion: build.repoVersion, commit: build.commit, builtAt: build.builtAt, startedAt: this.model.system.info().startedAt };
         response.json(body);
     };
@@ -448,7 +456,7 @@ export class Routes {
 
         /** PUT /auth/password: `{ currentPassword, newPassword }`. */
         changePassword: async (request: Request, response: Response): Promise<void> => {
-            await this.model.auth.changePassword(request.ctx!, request.body);
+            await this.model.auth.changePassword(request.ctx!, request.body, request.ip ?? '');
             response.json({ success: true });
         }
     };
@@ -1631,6 +1639,13 @@ export class Routes {
             handler: (_request, _response, next) => next(new AppError(StatusCode.TooManyRequests, 'api.error.tooManyRequests'))
         });
     }
+}
+
+/** Whether the address is this machine's own: 127.0.0.0/8 or ::1, also as an IPv4-mapped IPv6 address. */
+export function isLoopbackAddress(ip: string | undefined): boolean {
+    if (!ip) return false;
+    const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+    return v4.startsWith('127.') || ip === '::1';
 }
 
 /** A WebSocket as a module sees it (`ModuleSocket`, @jarvis/module): it never sees `ws` itself. */

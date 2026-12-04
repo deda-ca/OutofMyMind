@@ -269,9 +269,9 @@ export default class ApiClient {
         return this.refreshing;
     }
 
-    /** The server's status and version. Public. */
+    /** The server's status. Public; the versions and start time are told only when signed in, so the token is sent then. */
     health(): Promise<Health> {
-        return this.fetch<Health>('GET', '/health', undefined, { bearerToken: false });
+        return this.fetch<Health>('GET', '/health', undefined, { bearerToken: this.userProfile != null });
     }
 
     auth = {

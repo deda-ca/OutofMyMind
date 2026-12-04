@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
 
+import { ipKeyGenerator } from 'express-rate-limit';
+
 import { type Logger, JWT, JwtError, type JwtToken, AppError, StatusCode, generateId, expiresIn } from '../utility/index.ts';
 import { CredentialSchema, PasswordChangeSchema, type Credential, type PasswordChange, type RequestContext, type Session, type User, type UserProfile } from '../types/index.ts';
 import type { Config } from '../config.ts';
@@ -40,6 +42,12 @@ const CLEAN_INTERVAL_MS = 60 * 60_000;
  */
 const LINK_TOKEN_TTL = '6h';
 
+/** The backstop lock's one key: every address together. */
+const ALL_ADDRESSES = '*';
+
+/** IPv6 addresses are locked by their /56, as the rate limiter counts them: one machine often has many. */
+const IPV6_SUBNET = 56;
+
 /** What gets hashed when the email isn't the user's, so a wrong email takes as long to refuse as a wrong password. */
 const NO_ONE = { passwordSalt: crypto.randomBytes(16).toString('hex'), passwordHash: crypto.randomBytes(32).toString('hex') };
 
@@ -57,7 +65,10 @@ export class AuthModel {
     private readonly db: JsonDB;
     readonly keys: AuthKeys;
     readonly sessions: AuthSessions;
+    /** Wrong passwords by the address that sent them (`maxTries`). */
     private readonly lockout: AuthLockout;
+    /** Wrong passwords from every address together (`maxTriesAll`): guessing spread over many addresses. */
+    private readonly lockoutAll: AuthLockout;
     private timer: NodeJS.Timeout | null = null;
 
     constructor(ctx: AuthContext) {
@@ -67,6 +78,7 @@ export class AuthModel {
         this.keys = new AuthKeys(ctx);
         this.sessions = new AuthSessions(ctx);
         this.lockout = new AuthLockout(ctx.config.password.maxTries, ctx.config.password.lockTimeout);
+        this.lockoutAll = new AuthLockout(ctx.config.password.maxTriesAll, ctx.config.password.lockTimeout);
     }
 
     /** Makes sure the user and the signing key exist, loads the sessions, and starts the hourly clean-up. The database must be connected. */
@@ -87,6 +99,7 @@ export class AuthModel {
     /** Drops expired sessions and old lock counts. */
     private clean(): void {
         this.lockout.clean();
+        this.lockoutAll.clean();
         this.sessions
             .deleteExpired()
             .then((deleted) => deleted > 0 && this.logger.info({ deleted }, 'Deleted expired sessions'))
@@ -129,29 +142,47 @@ export class AuthModel {
 
     /**
      * Signs in with the email and password and creates a session. A wrong email and a wrong password get the same
-     * `401 invalidCredentials` and take as long. `maxTries` wrong passwords lock sign-in for `lockTimeout`
-     * (`429 accountLocked`), and a locked sign-in isn't checked at all, so guessing can't go on.
+     * `401 invalidCredentials` and take as long. `maxTries` wrong passwords from one address lock that address for
+     * `lockTimeout`, and `maxTriesAll` from any addresses lock every address (`429 accountLocked`); a locked sign-in
+     * isn't checked at all, so guessing can't go on. Sessions already signed in are never affected.
      */
     public async signIn(input: unknown, ipAddress: string, userAgent: string): Promise<{ sessionId: string; session: Session; profile: UserProfile }> {
         const credential: Credential = CredentialSchema.parse(input);
         const { email } = credential;
-        if (this.lockout.isLocked(email)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+        if (this.isLocked(ipAddress)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
 
         const user = await this.db.auth.user.findOneByEmail(email);
         // Always hash, so a wrong email takes as long as a wrong password.
         const valid = await AuthModel.verifyPassword(credential.password, user ?? NO_ONE);
         if (!user || !valid) {
-            if (this.lockout.fail(email)) {
-                this.logger.warn({ email, ipAddress }, 'Sign-in locked after too many wrong passwords');
-                throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
-            }
+            if (this.failed(ipAddress)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
             throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidCredentials');
         }
-        this.lockout.clear(email);
+        this.lockout.clear(AuthModel.lockKey(ipAddress));
 
         const result = await this.sessions.create(user._id, ipAddress, userAgent);
         await this.db.auth.user.updateLastLoginAt(user._id, new Date());
         return { ...result, profile: this.profileOf(user) };
+    }
+
+    /** The key an address is locked by: the address, or an IPv6 address's /56. */
+    private static lockKey(ipAddress: string): string {
+        return ipAddress ? ipKeyGenerator(ipAddress, IPV6_SUBNET) : '';
+    }
+
+    /** Whether a password from the address isn't checked now: the address is locked, or every address is. */
+    private isLocked(ipAddress: string): boolean {
+        return this.lockout.isLocked(AuthModel.lockKey(ipAddress)) || this.lockoutAll.isLocked(ALL_ADDRESSES);
+    }
+
+    /** Counts a wrong password from the address, for its lock and the backstop. Returns true when either locks. */
+    private failed(ipAddress: string): boolean {
+        const address = this.lockout.fail(AuthModel.lockKey(ipAddress));
+        const all = this.lockoutAll.fail(ALL_ADDRESSES);
+        const minutes = Math.round(this.config.password.lockTimeout / 60_000);
+        if (address) this.logger.warn({ ipAddress, minutes }, 'Sign-in locked for this address after too many wrong passwords');
+        if (all) this.logger.warn({ ipAddress, minutes }, 'Sign-in locked for every address after too many wrong passwords from all of them');
+        return address || all;
     }
 
     /** Ends the session of the cookie's id. Access tokens already issued stay valid until they expire. */
@@ -189,6 +220,18 @@ export class AuthModel {
         );
         if (token instanceof JwtError) throw new AppError(StatusCode.ServerError, 'api.auth.signingFailed', { cause: token });
         return { jwt: token.jwt };
+    }
+
+    /** Whether the `Authorization` header holds a valid access token: `authenticate` as a yes or no, for a public route that says more to the user. */
+    public async isSignedIn(authHeader: string | undefined | null): Promise<boolean> {
+        if (!authHeader) return false;
+        return this.authenticate(authHeader).then(
+            () => true,
+            (error: unknown) => {
+                if (error instanceof AppError) return false;
+                throw error;
+            }
+        );
     }
 
     /**
@@ -247,18 +290,17 @@ export class AuthModel {
      * Sets a new password: the current one must be right (a wrong one counts toward the lock, like at sign-in). Every
      * other session is ended, so other devices sign in again; the caller's stays.
      */
-    public async changePassword(ctx: RequestContext, input: unknown): Promise<void> {
+    public async changePassword(ctx: RequestContext, input: unknown, ipAddress: string): Promise<void> {
         const { currentPassword, newPassword }: PasswordChange = PasswordChangeSchema(this.config.password.minLength).parse(input);
         const user = await this.db.auth.user.findOne(ctx.userId);
         if (!user) throw new AppError(StatusCode.Unauthorized, 'api.auth.invalidToken');
 
-        const lockKey = user.email.toLowerCase();
-        if (this.lockout.isLocked(lockKey)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+        if (this.isLocked(ipAddress)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
         if (!(await AuthModel.verifyPassword(currentPassword, user))) {
-            if (this.lockout.fail(lockKey)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
+            if (this.failed(ipAddress)) throw new AppError(StatusCode.TooManyRequests, 'api.auth.accountLocked');
             throw new AppError(StatusCode.Forbidden, 'api.auth.wrongPassword');
         }
-        this.lockout.clear(lockKey);
+        this.lockout.clear(AuthModel.lockKey(ipAddress));
 
         const { passwordSalt, passwordHash } = await AuthModel.hashPassword(newPassword);
         await this.db.auth.user.replaceOne({ ...user, passwordSalt, passwordHash, passwordChangedAt: new Date() });

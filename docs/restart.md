@@ -36,7 +36,7 @@ The Maintenance page's Server card shows the mode and what runs the server (**Re
     - `exit`: sends itself SIGTERM.
     - `relaunch`: starts the helper, then sends itself SIGTERM.
       SIGTERM runs the usual clean shutdown (`handleShutdownSignals` in `main.ts`, see [Server → Shutdown](server.md#shutdown)): requests in progress finish, a backup in progress finishes, the database's writes finish, the lock is released, the log is flushed, exit 0.
-6. The page asks `GET /health` every second until `startedAt` differs from the one it was given: the new server is answering. Sessions are kept in `db.json`, so you stay signed in. After 60 seconds without a new server, the page says so and points at the logs.
+6. The page asks `GET /health` every second, with its access token (`startedAt` is only told to a signed-in caller, [Authentication → Health](auth.md#health)), until `startedAt` differs from the one it was given: the new server is answering. Sessions are kept in `db.json`, so you stay signed in. After 60 seconds without a new server, the page says so and points at the logs.
 
 ## The start check
 

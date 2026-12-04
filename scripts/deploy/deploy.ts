@@ -12,7 +12,7 @@
  * A target's tier sets the rules: a prod target always runs every test and deploys a clean release on the main branch.
  * Releases are cut with scripts/release.sh.
  * Steps: check, test (typecheck, then the unit tests), build, stage, upload, install on the host, restart, then wait until /health reports the deployed
- * commit. A release deployed to prod is then tagged prod/<release> and the tag pushed.
+ * commit (asked on the host, from loopback: the internet isn't told it). A release deployed to prod is then tagged prod/<release> and the tag pushed.
  */
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import fs from 'node:fs';
@@ -97,10 +97,17 @@ function pinDependencies(stage: string, repo: string, folder = '.', scripts?: Re
     fs.writeFileSync(file, `${JSON.stringify(pkg, null, 4)}\n`);
 }
 
-async function health(url: string): Promise<{ commit?: unknown } | null> {
+/**
+ * What /health answers on the host itself: asked over SSH with curl at the target's localUrl, so the server sees a
+ * loopback address and tells the commit, which it tells no one else not signed in (docs/auth.md). `-k`: the server's
+ * own certificate may be self-signed. Null when it doesn't answer.
+ */
+function health(target: Target): { commit?: unknown } | null {
+    const command = `curl -fsSk --max-time 10 '${target.localUrl}/api/v1/health'`;
+    const result = spawnSync('ssh', [...sshArgs(target), target.ssh, command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
+    if (result.status !== 0) return null;
     try {
-        const response = await fetch(`${url}/api/v1/health`, { signal: AbortSignal.timeout(10_000) });
-        return response.ok ? ((await response.json()) as { commit?: unknown }) : null;
+        return JSON.parse(result.stdout) as { commit?: unknown };
     } catch {
         return null;
     }
@@ -204,9 +211,9 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
     ssh(target, `cd '${target.appRoot}' && ${target.restart}`);
 
     //// 8. Check ////
-    step(`Wait for ${target.url}/api/v1/health to report ${commit}`);
+    step(`Wait for ${target.localUrl}/api/v1/health on ${target.ssh} to report ${commit}`);
     const deadline = Date.now() + target.healthTimeout * 1000;
-    while ((await health(target.url))?.commit !== commit) {
+    while (health(target)?.commit !== commit) {
         if (Date.now() >= deadline) {
             console.error(`Not running ${commit} after ${target.healthTimeout}s. The last log lines:`);
             spawnSync(

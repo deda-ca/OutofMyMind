@@ -20,6 +20,7 @@ describe('targets', () => {
             appRoot: 'jarvis/uat',
             appDir: 'jarvis/uat/app',
             url: 'https://uat.example.com',
+            localUrl: 'https://127.0.0.1:6080',
             nodeSetup: 'true',
             restart: 'pm2 restart jarvis-uat',
             healthTimeout: 60,

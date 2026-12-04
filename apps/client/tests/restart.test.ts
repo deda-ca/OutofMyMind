@@ -22,6 +22,14 @@ describe('waitForRestart', () => {
         expect(calls).toBe(4);
     });
 
+    test('an answer without a start time (told to someone not signed in) is not the restart', async () => {
+        const answers: { startedAt?: string }[] = [{}, { startedAt: 'old' }, { startedAt: 'new' }];
+        let calls = 0;
+        const health = async () => answers[calls++]!;
+        expect(await waitForRestart(health, 'old', { ...clock(), pollMs: 1000 })).toBe(true);
+        expect(calls).toBe(3);
+    });
+
     test('gives up after the timeout', async () => {
         let calls = 0;
         const health = async () => {

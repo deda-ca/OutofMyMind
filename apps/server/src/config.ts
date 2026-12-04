@@ -105,7 +105,10 @@ const UserSchema = z
 const PasswordSchema = z
     .object({
         minLength: int(1).default(8).meta({ description: 'Minimum length of a new password.' }),
-        maxTries: int(1).default(5).meta({ description: 'Wrong passwords before sign-in is locked.' }),
+        maxTries: int(1).default(5).meta({ description: 'Wrong passwords from one address before sign-in is locked for that address (other addresses still sign in).' }),
+        maxTriesAll: int(1)
+            .default(50)
+            .meta({ description: 'Wrong passwords from all addresses together before sign-in is locked for every address: a backstop for guessing spread over many addresses. Well above maxTries.' }),
         lockTimeout: duration('15min').meta({ description: 'How long sign-in stays locked, and how long a wrong password counts.' })
     })
     .strict();
@@ -574,7 +577,8 @@ export const ConfigFileSchema = z
             .default(false)
             .meta({
                 kind: 'json',
-                description: "Express's trust proxy: how many proxies sit in front of the server, or true/false. Sets request.ip to the visitor's address. Off: the direct peer."
+                description:
+                    "Express's trust proxy: how many proxies sit in front of the server, or true/false. Sets request.ip to the visitor's address, which the sign-in limit and lock and /health go by. Off: the direct peer. Behind one proxy that adds X-Forwarded-For (HAProxy: option forwardfor): 1."
             }),
         dataDir: Text.default('.').meta({
             description:

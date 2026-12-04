@@ -50,19 +50,19 @@ export type AuthEvents = {
     'auth.loggedOut': () => void;
 };
 
-/** `GET /health`. */
+/** `GET /health`. Everything but `status` is only told to a signed-in caller (or on the server's own machine). */
 export interface Health {
     status: 'ok';
     /** The server package's version. */
-    version: string;
+    version?: string;
     /** The repository's release version. */
-    repoVersion: string | null;
+    repoVersion?: string | null;
     /** The deployed commit (`<commit>-dirty` with uncommitted changes), null from a checkout. */
-    commit: string | null;
+    commit?: string | null;
     /** When the deploy was built (ISO), null from a checkout. */
-    builtAt: string | null;
+    builtAt?: string | null;
     /** When this server process started (ISO). A restart is done once it changes. */
-    startedAt: string;
+    startedAt?: string;
 }
 
 /** `GET /system/info`. Dates are ISO strings. */
@@ -426,7 +426,7 @@ export interface ApiErrorBody {
 
 /** Options for `ApiClient.fetch`. */
 export interface FetchOptions {
-    /** When false, the call does not send an access token (the health check and the sign-in routes). Defaults to true. */
+    /** When false, the call does not send an access token (the sign-in routes, and the health check when signed out). Defaults to true. */
     bearerToken?: boolean;
     query?: Record<string, string | number | boolean>;
     /** The answer is a file: resolved as an ArrayBuffer instead of JSON. */

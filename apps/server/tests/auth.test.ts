@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startTestServer, type TestServer } from './helpers.ts';
@@ -14,9 +14,10 @@ afterEach(async () => {
 
 const json = { 'Content-Type': 'application/json' };
 
-/** Signs in and returns the session cookie (`NAME=value`), as a browser would send it back. */
-async function signIn(password = t.password, email = t.email): Promise<{ res: Response; cookie: string }> {
-    const res = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: json, body: JSON.stringify({ email, password }) });
+/** Signs in and returns the session cookie (`NAME=value`), as a browser would send it back. `from`: the address a proxy forwards. */
+async function signIn(password = t.password, email = t.email, from?: string): Promise<{ res: Response; cookie: string }> {
+    const headers = from ? { ...json, 'X-Forwarded-For': from } : json;
+    const res = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers, body: JSON.stringify({ email, password }) });
     const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0]!;
     return { res, cookie };
 }
@@ -67,6 +68,92 @@ describe('sign-in', () => {
         const third = await signIn('bad');
         expect(third.res.status).toBe(429);
         expect((await signIn()).res.status).toBe(429);
+    });
+});
+
+describe('the lock, behind a proxy (trustProxy: 1)', () => {
+    const behindProxy = (password: Record<string, unknown>) => startTestServer({ trustProxy: 1, auth: { user: { email: 'admin@example.com' }, password } });
+
+    it('locks the address that sent the wrong passwords; another still signs in, and a session keeps working', async () => {
+        t = await behindProxy({ maxTries: 2 });
+        const { cookie } = await signIn(t.password, t.email, '198.51.100.7');
+        await signIn('bad', t.email, '203.0.113.1');
+        const second = await signIn('bad', t.email, '203.0.113.1');
+        expect(second.res.status).toBe(429);
+        expect(await second.res.json()).toMatchObject({ key: 'api.auth.accountLocked' });
+        // The right password from the locked address isn't even checked.
+        expect((await signIn(t.password, t.email, '203.0.113.1')).res.status).toBe(429);
+        // Another address signs in, and a session already signed in still gets its tokens.
+        expect((await signIn(t.password, t.email, '203.0.113.2')).res.status).toBe(200);
+        expect((await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).status).toBe(200);
+    });
+
+    it('locks every address after maxTriesAll wrong passwords from all of them', async () => {
+        t = await behindProxy({ maxTries: 3, maxTriesAll: 4 });
+        for (const from of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) expect((await signIn('bad', t.email, from)).res.status).toBe(401);
+        expect((await signIn('bad', t.email, '203.0.113.4')).res.status).toBe(429);
+        expect((await signIn(t.password, t.email, '203.0.113.5')).res.status).toBe(429);
+    });
+
+    it('counts a wrong current password on PUT /auth/password toward the address', async () => {
+        t = await behindProxy({ maxTries: 2 });
+        const jwt = await token((await signIn(t.password, t.email, '203.0.113.1')).cookie);
+        const change = () =>
+            fetch(`${t.url}/auth/password`, {
+                method: 'PUT',
+                headers: { ...json, Authorization: `Bearer ${jwt}`, 'X-Forwarded-For': '203.0.113.1' },
+                body: JSON.stringify({ currentPassword: 'wrong', newPassword: 'a brand new password' })
+            });
+        expect((await change()).status).toBe(403);
+        expect((await change()).status).toBe(429);
+        expect((await signIn(t.password, t.email, '203.0.113.1')).res.status).toBe(429);
+        expect((await signIn(t.password, t.email, '203.0.113.2')).res.status).toBe(200);
+    });
+
+    it('lets the address sign in again once lockTimeout has passed', async () => {
+        t = await behindProxy({ maxTries: 2, lockTimeout: '15min' });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            await signIn('bad', t.email, '203.0.113.1');
+            expect((await signIn('bad', t.email, '203.0.113.1')).res.status).toBe(429);
+            vi.setSystemTime(Date.now() + 15 * 60_000 - 1000);
+            expect((await signIn(t.password, t.email, '203.0.113.1')).res.status).toBe(429);
+            vi.setSystemTime(Date.now() + 1000);
+            expect((await signIn(t.password, t.email, '203.0.113.1')).res.status).toBe(200);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('takes the address from the socket, not X-Forwarded-For, when trustProxy is off', async () => {
+        t = await startTestServer({ trustProxy: false, auth: { user: { email: 'admin@example.com' }, password: { maxTries: 2 } } });
+        await signIn('bad', t.email, '203.0.113.1');
+        await signIn('bad', t.email, '203.0.113.2');
+        // Both came from this machine's address: it is locked, whatever the header claims.
+        expect((await signIn(t.password, t.email, '203.0.113.3')).res.status).toBe(429);
+    });
+});
+
+describe('the sign-in rate limit', () => {
+    const limited = (trustProxy: number | false) => startTestServer({ trustProxy, rateLimit: { auth: { limit: 2, window: '15min' } } });
+
+    it('counts by the forwarded address with trustProxy: 1', async () => {
+        t = await limited(1);
+        await signIn('bad', t.email, '203.0.113.1');
+        await signIn('bad', t.email, '203.0.113.1');
+        const third = await signIn('bad', t.email, '203.0.113.1');
+        expect(third.res.status).toBe(429);
+        expect(await third.res.json()).toMatchObject({ key: 'api.error.tooManyRequests' });
+        expect((await signIn(t.password, t.email, '203.0.113.2')).res.status).toBe(200);
+    });
+
+    it('counts by the socket address with trustProxy off', async () => {
+        t = await limited(false);
+        await signIn('bad', t.email, '203.0.113.1');
+        await signIn('bad', t.email, '203.0.113.2');
+        const third = await signIn(t.password, t.email, '203.0.113.3');
+        expect(third.res.status).toBe(429);
+        expect(await third.res.json()).toMatchObject({ key: 'api.error.tooManyRequests' });
     });
 });
 

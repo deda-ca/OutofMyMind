@@ -10,7 +10,10 @@
 //   sshPort        [22]
 //   appRoot        the app root, relative to the SSH user's home folder (or absolute). It holds app/ (the code, replaced
 //                  by each deploy) and data/ (never touched: .env, config.jsonc, workspace/, system/).
-//   url            the site's address: the deploy waits for <url>/api/v1/health to report the new commit.
+//   url            the site's address.
+//   localUrl       ["https://127.0.0.1:6080"] the server's own address on the host (its port; http:// if its tls is
+//                  off). The deploy waits for <localUrl>/api/v1/health, asked on the host over SSH with curl, to report
+//                  the new commit: /health tells it only to the machine itself or a signed-in caller.
 //   nodeSetup      ["true"] shell commands that put node and npm on the PATH before npm install.
 //   restart        shell commands that restart the server, run in the app root.
 //   healthTimeout  [60] seconds to wait for /health.
