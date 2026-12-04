@@ -1,6 +1,6 @@
 # v3: Plugins
 
-> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has. It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
+> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has, and Telegram with notification channels on the host (built 2026-12-04, step 3 below, under today's names). It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
 
 ## The principle: the core is data, plugins reach the outside
 
@@ -13,7 +13,7 @@ So a plugin is _the only external thing_. Turning every plugin off leaves a Jarv
 
 The rule decides where a feature goes: **does it reach outside Jarvis's own data?** If not, it is core. If it does, the part that reaches out is a plugin, and the part that keeps data stays core when the rest of Jarvis needs it (notifications are core; the Telegram channel that carries them is a plugin).
 
-The existing modules already fit it: all six (Web, Browser, Weather, Mail, Calendar, Contacts) reach the outside, and none of the core does.
+The existing modules already fit it: all seven (Web, Browser, Weather, Mail, Calendar, Contacts, and Telegram since 2026-12-04) reach the outside, and none of the core does.
 
 ## One word, two kinds
 
@@ -56,19 +56,19 @@ Found by going through every tool provider, channel, engine and model in `apps/s
 
 ### Already plugins (only renamed)
 
-🌐 Web, 🧭 Browser, 🌤️ Weather, 📧 Mail, 📅 Calendar, 📇 Contacts, and every MCP server.
+🌐 Web, 🧭 Browser, 🌤️ Weather, 📧 Mail, 📅 Calendar, 📇 Contacts, ✈️ [Telegram](telegram.md) (moved out 2026-12-04), and every MCP server.
 
 ### To move out
 
-| Plugin              | Comes from                                                                                        | What it reaches                                                | Effort | Needs from the host                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------- |
-| **Telegram**        | `channels/telegram.ts`, `utility/telegram.ts` (out of Notify)                                     | the Telegram Bot API                                           | small  | add a notification channel                                                                    |
-| **Google**          | `accounts/google.ts`, Google's parts of `models/vault.ts`, `vault/discover.ts`                    | Google's sign-in and token endpoints                           | medium | add a sign-in provider to the Vault                                                           |
-| **Gateway**         | `models/gateway.ts`                                                                               | other programs, on a port of its own (6082)                    | medium | read the engines (with their keys: a trust question)                                          |
-| **Sound**           | planned ([Sound](sound.md))                                                                       | PipeWire, ffmpeg                                               | medium | routes of its own; the device a request came from                                             |
-| **Scripts**         | `tools/scripts.ts`, `models/script.ts`, `utility/script-sandbox.ts` and the rest                  | programs on the machine, the network                           | large  | collections, the workspace, the Vault's filter, routes, a screen, a runner Schedules can call |
-| **Android**         | `channels/android.ts`, the APK and version routes, `apps/android`                                 | the phone                                                      | large  | a channel, routes, a device kind, reading schedules                                           |
-| **Engine backends** | the `kind ===` branches of `models/engine.ts`, `utility/anthropic.ts`, `utility/transcription.ts` | llama-server, Basalt, audio.cpp, the Anthropic and OpenAI APIs | large  | add an engine kind                                                                            |
+| Plugin                                                                        | Comes from                                                                                        | What it reaches                                                | Effort | Needs from the host                                                                           |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------- |
+| **Telegram** (built 2026-12-04: `modules/telegram/`, [Telegram](telegram.md)) | `channels/telegram.ts`, `utility/telegram.ts` (out of Notify)                                     | the Telegram Bot API                                           | small  | add a notification channel                                                                    |
+| **Google**                                                                    | `accounts/google.ts`, Google's parts of `models/vault.ts`, `vault/discover.ts`                    | Google's sign-in and token endpoints                           | medium | add a sign-in provider to the Vault                                                           |
+| **Gateway**                                                                   | `models/gateway.ts`                                                                               | other programs, on a port of its own (6082)                    | medium | read the engines (with their keys: a trust question)                                          |
+| **Sound**                                                                     | planned ([Sound](sound.md))                                                                       | PipeWire, ffmpeg                                               | medium | routes of its own; the device a request came from                                             |
+| **Scripts**                                                                   | `tools/scripts.ts`, `models/script.ts`, `utility/script-sandbox.ts` and the rest                  | programs on the machine, the network                           | large  | collections, the workspace, the Vault's filter, routes, a screen, a runner Schedules can call |
+| **Android**                                                                   | `channels/android.ts`, the APK and version routes, `apps/android`                                 | the phone                                                      | large  | a channel, routes, a device kind, reading schedules                                           |
+| **Engine backends**                                                           | the `kind ===` branches of `models/engine.ts`, `utility/anthropic.ts`, `utility/transcription.ts` | llama-server, Basalt, audio.cpp, the Anthropic and OpenAI APIs | large  | add an engine kind                                                                            |
 
 ### Stays core, and why
 
@@ -88,7 +88,7 @@ Found by going through every tool provider, channel, engine and model in `apps/s
 
 Today a native plugin gets a logger, its settings, a key-value store, the model, a data folder, notifications, events, the Vault, one socket and actions on the Tools screen ([Modules → The host](modules.md#the-host)). In the order the plugins above need it:
 
-1. **Add a notification channel.** `NotificationChannel` and `ChannelHandlers` move into `@jarvis/plugin`; `create` may return `channels`; the notification model takes channels as plugins start and stop. Unlocks Telegram, then Android.
+1. **Add a notification channel.** `NotificationChannel` and `ChannelHandlers` move into `@jarvis/plugin`; `create` may return `channels`; the notification model takes channels as plugins start and stop. Unlocks Telegram, then Android. **Built 2026-12-04** (in `@jarvis/module` until the rename; [Modules → Its channels](modules.md#its-channels)).
 2. **Collections of its own**, with schemas, instead of one key-value store: what [Ledger DB](ledger-db.md) gives once Jarvis has moved to it. Scripts alone has about 36 queries today. This is why the Ledger DB migration comes before the large moves.
 3. **Routes of its own**: signed in, with a link token, or public and rate-limited, under `/api/v1/plugin/<id>/`. For Sound, Android's APK and pairing, and webhooks.
 4. **A sign-in provider for the Vault**: consent URL, exchange, refresh, revoke, scopes per use. Google comes out of the Vault.
@@ -133,7 +133,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 
 1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
 2. **Vault scoping** and **untrusted MCP text.** Small, and needed before anything is added from outside.
-3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out.
+3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (moved from `notification.channels.telegram` by itself); `notify__send` stays external.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
