@@ -1740,8 +1740,11 @@ export type ListenClientMessage =
 export type ListenMessage =
     /** Listening, with this speech-to-text model. */
     | { type: 'ready'; model: string }
-    /** Where things stand, when the conversation ends unless followed up, the mode, awake or asleep, and the key that is the button. */
-    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean; key: string }
+    /**
+     * Where things stand, when the conversation ends unless followed up, the mode, awake or asleep, and the key that is the
+     * button. To a paired device, also what Jarvis is doing for it (`activity`), sent again whenever that changes.
+     */
+    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean; key: string; activity?: DeviceActivity }
     /** Jarvis went to sleep (`button`, `hold`): the falling chime, and the microphone closed. */
     | { type: 'asleep'; why: AsleepReason }
     /** Someone started or stopped talking. */
@@ -1766,11 +1769,19 @@ export type ListenMessage =
 /** Speech Jarvis sends a paired device on the listen socket (docs/android.md, The socket, for the phone): 24 kHz mono 16-bit PCM, 100 ms a message. */
 export const DEVICE_SPEECH_RATE = 24_000;
 
-/** A message of the conversation, as a device shows it: who, and the text (Markdown), cut for a phone. */
+/**
+ * What Jarvis is doing for a paired device, on its `state` (docs/android.md, The socket, for the phone): asleep with nothing
+ * under way, awake and waiting for words, writing a reply with nothing yet said of it, or saying something until the phone
+ * has played it all.
+ */
+export type DeviceActivity = 'idle' | 'listening' | 'thinking' | 'speaking';
+
+/** A message of the conversation, as a device shows it: who, the text (Markdown), cut for a phone, and the device it was said on, if any ("📱 Pixel 6"). */
 export interface DeviceMessage {
     id: Id;
     role: ConversationRole;
     text: string;
+    device?: MessageDevice;
 }
 
 /** The conversation a device talks into (the last opened): its id and its name (the first message, cut, while it has none). */
@@ -1798,6 +1809,7 @@ export interface DeviceUpcomingAlarm {
 export type DeviceClientMessage =
     | { type: 'hello'; app?: string; firmware?: string; gated?: boolean }
     | { type: 'playback'; state: ListenPlayback }
+    /** `stop`: what is said and the reply being written stop for good (the phrase "stop" holds it instead); `continue`, `repeat`: as "go on", "say that again". */
     | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
     | { type: 'new' }
     | { type: 'answer'; id: string; yes: boolean }

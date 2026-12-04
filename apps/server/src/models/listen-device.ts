@@ -8,6 +8,7 @@ import {
     DEVICE_SPEECH_RATE,
     summarizeConversation,
     type Device,
+    type DeviceActivity,
     type DeviceAlertAction,
     type DeviceConversation,
     type DeviceMessage,
@@ -189,9 +190,12 @@ export class DeviceSpeech {
         this.ctx.changed();
     }
 
-    /** Drops what is left: the sentences waiting, the one being sent, and what the device holds (it is told `stop`). */
-    stop(): void {
-        const sounding = this.state !== 'idle';
+    /**
+     * Drops what is left: the sentences waiting, the one being sent, and what the device holds (it is told `stop` when
+     * something was being said, or always with `tell`).
+     */
+    stop(tell = false): void {
+        const sounding = tell || this.state !== 'idle';
         this.generation++;
         this.controller.abort();
         this.controller = new AbortController();
@@ -235,6 +239,7 @@ export class DeviceSpeech {
                 const seq = this.seq++;
                 this.ctx.saying(sentence.text, sentence.reply);
                 this.ctx.send({ type: 'say', begin: { seq, text: sentence.text } });
+                this.ctx.changed();
                 for (let at = 0; at < pcm.length; at += CHUNK_BYTES) {
                     await this.ready(generation);
                     if (generation !== this.generation) return;
@@ -306,6 +311,8 @@ interface Turn {
     tools: ToolCallView[];
     /** Its text is still being written. */
     writing: boolean;
+    /** It failed (said, and sent as `warning`): no longer thinking. */
+    failed: boolean;
     timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -318,6 +325,8 @@ export interface DeviceSessionContext {
     sendAudio(pcm: Buffer): void;
     /** What Jarvis is doing for the device changed: writing a reply, and saying something (or holding it). */
     activity(writing: boolean, playback: ListenPlayback): void;
+    /** The device's activity (`activityFor`) changed: `state` is sent again. */
+    state(): void;
     /** A sentence about to be said: its echo is known; a reply's is a line of the transcript. */
     saying(text: string, reply: boolean): void;
     /** A tool is asking first on this device, or no longer: a yes or a no by voice answers it. */
@@ -352,8 +361,11 @@ export class DeviceSession {
     private turn: Turn | null = null;
     /** The tool asking first, in which conversation, waiting for an answer. */
     private asked: { conversation: Id; id: string } | null = null;
-    /** The activity last told, and the conversation last sent: each only when it changes. */
+    /** A `say` begin was sent and the device hasn't played it all yet (nor was it stopped): speaking. */
+    private sounding = false;
+    /** The activity last told (the rules', and the device's), and the conversation last sent: each only when it changes. */
     private lastActivity = '';
+    private lastShown = '';
     private lastConversation = '';
     private over = false;
     /** Told to the notification channel (after `welcome`). */
@@ -374,7 +386,11 @@ export class DeviceSession {
             sendAudio: (pcm) => {
                 if (!this.over) ctx.sendAudio(pcm);
             },
-            saying: (text, reply) => ctx.saying(text, reply),
+            saying: (text, reply) => {
+                // Speaking from this sentence's `say` begin (sent next, then `changed`).
+                this.sounding = true;
+                ctx.saying(text, reply);
+            },
             changed: () => this.changed()
         });
     }
@@ -385,6 +401,19 @@ export class DeviceSession {
      */
     get trustsPress(): boolean {
         return !this.device.voiceTrained;
+    }
+
+    /**
+     * What Jarvis is doing for the device, for its `state` (docs/android.md, The socket, for the phone): saying something,
+     * from its first `say` begin until the device has played it all (or it was stopped); writing the reply to a request with
+     * nothing of it sounding, unless it failed or waits on a tool's question (the owner is to answer); else listening while
+     * awake, idle asleep. Speaking and thinking show asleep too: in `hold`, the reply comes after the button is let go.
+     */
+    activityFor(awake: boolean): DeviceActivity {
+        if (this.sounding) return 'speaking';
+        const turn = this.turn;
+        if (turn && !turn.controller.signal.aborted && !turn.failed && !this.asked) return 'thinking';
+        return awake ? 'listening' : 'idle';
     }
 
     /** `hello`: the app's version noted, and `welcome` with where things stand. */
@@ -438,7 +467,7 @@ export class DeviceSession {
     request(request: DeviceRequest): void {
         // The rules stopped what was going on first; a turn still writing is stopped now.
         this.turn?.controller.abort();
-        const turn: Turn = { controller: new AbortController(), conversation: null, text: '', thinking: '', tools: [], writing: true, timer: null };
+        const turn: Turn = { controller: new AbortController(), conversation: null, text: '', thinking: '', tools: [], writing: true, failed: false, timer: null };
         this.turn = turn;
         this.changed();
         void this.run(turn, request)
@@ -446,7 +475,7 @@ export class DeviceSession {
                 if (turn.controller.signal.aborted) return;
                 const failure = error instanceof AppError ? error : new AppError(StatusCode.ServerError, 'api.conversation.replyFailed', { cause: error });
                 this.logger.warn({ err: error, deviceId: this.device._id }, 'A device’s request could not be sent.');
-                this.failed(failure);
+                this.failed(turn, failure);
             })
             .finally(() => {
                 turn.writing = false;
@@ -460,19 +489,30 @@ export class DeviceSession {
     playback(action: PlaybackAction): void {
         if (action === 'pause') this.speech.pause();
         else if (action === 'resume') this.speech.resume();
-        else if (action === 'stop') {
-            this.speech.stop();
-            this.turn?.controller.abort();
-        } else void this.repeat();
+        else if (action === 'stop') this.stop(false);
+        else void this.repeat();
     }
 
-    /** A control from the device (a press while Jarvis speaks, the screen's buttons): as the phrases are. */
+    /**
+     * A control from the device (a press while Jarvis speaks, the page's buttons). `stop` stops for good: what is being said
+     * and queued is dropped, the reply being written stops (saved as it was, as the screens' Stop does), and the device is
+     * told `playback` `stop` whatever it holds; nothing is held, so a `continue` after it has nothing to go on with. Unlike
+     * the phrase "stop", which only holds what is said (docs/hands-free.md, Interrupting).
+     */
     control(action: 'stop' | 'continue' | 'repeat'): void {
         if (action === 'continue') this.playback('resume');
         else if (action === 'repeat') this.playback('repeat');
-        // "Stop" holds what is being said (it can go on), as the phrase does; with nothing said, it stops the reply being written.
-        else if (this.speech.state === 'playing') this.playback('pause');
-        else this.playback('stop');
+        else this.stop(true);
+    }
+
+    /** Stops what is said and the reply being written (`tell`: the device is told `stop` even if nothing seemed to be playing). */
+    private stop(tell: boolean): void {
+        // The device drops what it holds on `stop`: nothing sounds from now on.
+        this.sounding = false;
+        this.reported = 'idle';
+        this.turn?.controller.abort();
+        this.speech.stop(tell);
+        this.changed();
     }
 
     /** One of Jarvis's short answers ("Okay.", "Yes?"), said on the device. */
@@ -530,10 +570,18 @@ export class DeviceSession {
         const writing = this.turn?.writing === true;
         let playback = this.speech.state;
         if (playback === 'idle' && this.reported === 'playing') playback = 'playing';
+        // Played it all: nothing left to send, and the device has said it is idle.
+        if (this.sounding && this.speech.state === 'idle' && this.reported === 'idle') this.sounding = false;
         const key = `${writing}:${playback}`;
-        if (key === this.lastActivity) return;
-        this.lastActivity = key;
-        this.ctx.activity(writing, playback);
+        if (key !== this.lastActivity) {
+            this.lastActivity = key;
+            this.ctx.activity(writing, playback);
+        }
+        const shown = this.activityFor(true);
+        if (shown !== this.lastShown) {
+            this.lastShown = shown;
+            this.ctx.state();
+        }
     }
 
     /** The conversation the device talks into, and its last messages. */
@@ -544,7 +592,9 @@ export class DeviceSession {
         if (!found) return { conversation: null, messages: [] };
         return {
             conversation: { id: found._id, title: found.title || summarizeConversation(found).preview },
-            messages: found.messages.slice(-DEVICE_MESSAGES).map((message) => ({ id: message._id, role: message.role, text: cut(message.text) }))
+            messages: found.messages
+                .slice(-DEVICE_MESSAGES)
+                .map((message) => ({ id: message._id, role: message.role, text: cut(message.text), ...(message.device ? { device: { id: message.device.id, name: message.device.name } } : {}) }))
         };
     }
 
@@ -610,12 +660,14 @@ export class DeviceSession {
         turn.writing = false;
         this.progress(turn, true);
         this.changed();
-        if (end.error && !turn.controller.signal.aborted) this.failed(end.error);
+        if (end.error && !turn.controller.signal.aborted) this.failed(turn, end.error);
         void this.sendConversation();
     }
 
-    /** A reply that failed: said briefly, and sent as `warning` with its key, as the browser shows it. */
-    private failed(error: AppError): void {
+    /** A reply that failed: no longer thinking, said briefly, and sent as `warning` with its key, as the browser shows it. */
+    private failed(turn: Turn, error: AppError): void {
+        turn.failed = true;
+        this.changed();
         this.say(sorry(error), true);
         this.send({ type: 'warning', key: error.key, params: error.params ?? {} });
     }
@@ -625,6 +677,8 @@ export class DeviceSession {
         if (call.status === 'waiting' && call.approval && turn.conversation !== null) {
             this.asked = { conversation: turn.conversation, id: call.id };
             this.ctx.asking(true);
+            // Waiting on the owner's answer: listening, not thinking.
+            this.changed();
             this.say(question(call.approval.summary), false);
             this.send({ type: 'ask', id: call.id, text: call.approval.summary });
             return;
@@ -632,6 +686,8 @@ export class DeviceSession {
         if (this.asked?.id !== call.id || call.status === 'waiting') return;
         this.asked = null;
         this.ctx.asking(false);
+        // Answered: the reply goes on (thinking again while it is written).
+        this.changed();
         const decision = call.approval?.decision;
         this.send({ type: 'answered', id: call.id, yes: decision === 'allowed' ? true : decision === 'denied' ? false : null });
     }

@@ -1,6 +1,6 @@
 import type { Id } from './common.ts';
 import type { SpeakerTag } from './person.ts';
-import type { HeardLine, MessageSpeaker, MessageVoice } from './conversation.ts';
+import type { HeardLine, MessageDevice, MessageSpeaker, MessageVoice } from './conversation.ts';
 
 // Hands-free (docs/hands-free.md): the microphone stays open over a WebSocket, and Jarvis decides what is said to it. The
 // audio is the dictation socket's (16 kHz mono 16-bit PCM, binary); the rest is these messages.
@@ -18,6 +18,13 @@ export type ListenMode = (typeof LISTEN_MODES)[number];
 
 /** Why Jarvis went to sleep: the button, a dismissal ("that's all"), or the safety timer. */
 export type AsleepReason = 'pressed' | 'dismissed' | 'timer';
+
+/**
+ * What Jarvis is doing for a paired device, on its `state` (docs/android.md, The socket, for the phone): asleep with nothing
+ * under way (`idle`), awake and waiting for words (`listening`), writing a reply with nothing yet said of it (`thinking`),
+ * or saying something, from its first `say` begin until the phone has played it all (`speaking`).
+ */
+export type DeviceActivity = 'idle' | 'listening' | 'thinking' | 'speaking';
 
 /** What is being said in the browser: nothing, something, or something held (paused). */
 export type ListenPlayback = 'idle' | 'playing' | 'paused';
@@ -42,11 +49,12 @@ export const DEVICE_SPEECH_CHUNK_MS = 100;
 export const DEVICE_MESSAGES = 10;
 export const DEVICE_MESSAGE_TEXT_MAX = 600;
 
-/** A message of the conversation, as a device shows it: who, and the text (Markdown), cut for a phone. */
+/** A message of the conversation, as a device shows it: who, the text (Markdown), cut for a phone, and the device it was said on, if any. */
 export interface DeviceMessage {
     id: Id;
     role: 'user' | 'assistant';
     text: string;
+    device?: MessageDevice;
 }
 
 /** The conversation a device talks into (the last opened): its id and its name (the first message, cut, while it has none). */
@@ -82,7 +90,10 @@ export type DeviceClientMessage =
     | { type: 'hello'; app?: string; firmware?: string; gated?: boolean }
     /** What its player is doing with the speech it was sent. */
     | { type: 'playback'; state: ListenPlayback }
-    /** A press while Jarvis speaks (`stop`), or a control of the screen's: as the phrases "stop", "go on", "say that again". */
+    /**
+     * A press while Jarvis speaks, or a control of the page's: `stop` stops what is said and the reply being written for good
+     * (unlike the phrase "stop", which holds it); `continue` and `repeat` as the phrases "go on" and "say that again".
+     */
     | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
     /** New: a new conversation, the last opened everywhere. */
     | { type: 'new' }
@@ -122,8 +133,9 @@ export type ListenServerMessage =
     /**
      * Where things stand: idle or in a conversation, follow-ups off, when the conversation ends unless followed up; the
      * mode, awake or asleep (always awake in `wake` mode, where the microphone stays open), and the key that is the button.
+     * To a paired device, also what Jarvis is doing for it (`activity`), sent again whenever that changes.
      */
-    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean; key: string }
+    | { type: 'state'; state: ListenState; nameOnly: boolean; followUpEndsAt: number | null; mode: ListenMode; awake: boolean; key: string; activity?: DeviceActivity }
     /** Jarvis went to sleep (`button`, `hold`): the browser plays the falling chime and closes the microphone. */
     | { type: 'asleep'; why: AsleepReason }
     /** Someone started (true) or stopped (false) talking. */

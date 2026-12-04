@@ -108,6 +108,8 @@ class Responder implements ConversationResponder {
     text = 'It is three. Have a nice day.';
     failWith: Error | null = null;
     asks = false;
+    /** A pause before each word, so a reply can be stopped while it is written. */
+    wordMs = 0;
     seen: Conversation[] = [];
 
     async *reply(conversation: Conversation, signal: AbortSignal, options: ReplyOptions = {}): AsyncIterable<ReplyPiece> {
@@ -122,6 +124,7 @@ class Responder implements ConversationResponder {
             return;
         }
         for (const word of this.text.split(/(?<= )/)) {
+            if (this.wordMs) await new Promise((resolve) => setTimeout(resolve, this.wordMs));
             if (signal.aborted) return;
             yield { text: word };
         }
@@ -135,6 +138,8 @@ interface Setup {
     words: string[];
     /** How long each sentence of a reply sounds: 100 ms by default. */
     speechMs?: number;
+    /** The reply's speech fails: its text goes on, unspoken. */
+    mute?: boolean;
     voiceTrained?: boolean;
     speaker?: SpeakerTag;
     /** The `android` notification channel; absent: it is off. */
@@ -165,6 +170,7 @@ async function setup(options: Setup) {
         responder,
         speaker: {
             speak: async (text) => {
+                if (options.mute) throw new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: 'tts' } });
                 spoken.push(text);
                 return speech(options.speechMs);
             }
@@ -241,6 +247,32 @@ function speechOf(socket: Socket): string[] {
         return ['end'];
     });
 }
+
+/** The activities the device was told on `state`, each once in a row. */
+function activities(socket: Socket): string[] {
+    const told = socket.of('state').map((message) => String(message.activity));
+    return told.filter((activity, at) => activity !== told[at - 1]);
+}
+
+/** The activity last told before the first message of this type. */
+function activityBefore(socket: Socket, type: string): unknown {
+    const at = socket.sent.findIndex((message) => message.type === type);
+    return socket.sent
+        .slice(0, at)
+        .filter((message) => message.type === 'state')
+        .at(-1)?.activity;
+}
+
+/** Waits until the last `state` says this activity, with `also` true. */
+async function settled(socket: Socket, activity: string, also: () => boolean = () => true): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+        if (socket.of('state').at(-1)?.activity === activity && also()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`Not ${activity}: ${JSON.stringify(activities(socket))}`);
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('a device’s voice turn on the server (docs/android.md)', () => {
     it('hello: the app version noted, and welcome with the device, the mode, asleep, the newest app and the conversation', async () => {
@@ -418,6 +450,168 @@ describe('a device’s voice turn on the server (docs/android.md)', () => {
         expect(stopAt).toBeGreaterThan(0);
         const begun = speechOf(socket).filter((line) => line.startsWith('begin'));
         expect(begun).toEqual(['begin Once upon a time.', 'begin It is three.']);
+        socket.close();
+    });
+
+    it('state carries the activity: idle asleep, listening awake, thinking until the first sentence begins, speaking until the phone has played it', async () => {
+        const { socket } = await setup({ words: ['What time is it?'], speechMs: 300 });
+        expect(socket.of('state').at(-1)).toMatchObject({ awake: false, activity: 'idle' });
+        await wake(socket);
+        expect(socket.of('state').at(-1)).toMatchObject({ awake: true, activity: 'listening' });
+        socket.say();
+        await socket.next('state', 1, (message) => message.activity === 'thinking');
+        // Speaking from the first `say` begin: the state that says so comes right after it.
+        await socket.next('say', 1);
+        const begin = socket.sent.findIndex((message) => message.type === 'say');
+        expect(activityBefore(socket, 'say')).toBe('thinking');
+        expect(socket.sent.slice(begin).find((message) => message.type === 'state')).toMatchObject({ activity: 'speaking' });
+        socket.text({ type: 'playback', state: 'playing' });
+        await socket.next('say', 4);
+        // All sent and the server's estimate long over: still speaking while the phone plays.
+        await pause(800);
+        expect(socket.of('state').at(-1)).toMatchObject({ activity: 'speaking' });
+        socket.text({ type: 'playback', state: 'idle' });
+        await settled(socket, 'listening');
+        expect(socket.of('say')).toHaveLength(4);
+        expect(activities(socket)).toEqual(['idle', 'listening', 'thinking', 'speaking', 'listening']);
+        socket.close();
+    });
+
+    it('a reply that ends with no speech goes from thinking back to listening', async () => {
+        const { socket } = await setup({ words: ['Hello.'], mute: true });
+        await wake(socket);
+        socket.say();
+        await socket.next('reply', 1, (message) => message.done === true);
+        await settled(socket, 'listening', () => activities(socket).includes('thinking'));
+        await pause(100);
+        expect(activities(socket)).toEqual(['idle', 'listening', 'thinking', 'listening']);
+        expect(socket.of('say')).toHaveLength(0);
+        socket.close();
+    });
+
+    it('a tool asking first: listening while it waits, speaking its question, thinking again once answered', async () => {
+        const { socket, responder } = await setup({ words: ['Order the shoes.'] });
+        responder.asks = true;
+        await wake(socket);
+        socket.say();
+        await socket.next('ask');
+        expect(activityBefore(socket, 'ask')).toBe('listening');
+        await settled(socket, 'listening', () => socket.of('say').length === 2);
+        socket.text({ type: 'answer', id: 'c1', yes: true });
+        await socket.next('reply', 1, (message) => message.done === true);
+        await socket.next('say', 4);
+        await settled(socket, 'listening');
+        expect(activities(socket)).toEqual(['idle', 'listening', 'thinking', 'listening', 'speaking', 'listening', 'thinking', 'speaking', 'listening']);
+        socket.close();
+    });
+
+    it('a reply that fails: listening with the warning, then speaking the apology', async () => {
+        const { socket, responder } = await setup({ words: ['What time is it?'] });
+        responder.failWith = new AppError(StatusCode.BadGateway, 'api.engine.unreachable', { params: { name: 'llama' } });
+        await wake(socket);
+        socket.say();
+        await socket.next('warning');
+        expect(activityBefore(socket, 'warning')).toBe('listening');
+        await socket.next('say', 2);
+        await settled(socket, 'listening');
+        expect(activities(socket)).toEqual(['idle', 'listening', 'thinking', 'listening', 'speaking', 'listening']);
+        socket.close();
+    });
+
+    it('a browser’s state has no activity', async () => {
+        const listen = new ListenModel({
+            logger,
+            dir: path.join(dir, 'recordings'),
+            settings: SETTINGS,
+            voice: { listener: async () => 'audio/nemotron' },
+            engines: { listen: () => ({ engineName: 'audio.cpp', transcription: { write: () => undefined, end: () => undefined, close: () => undefined, done: Promise.resolve() } }) },
+            vad: async () => ({ score: async () => 0.02 })
+        });
+        const socket = new Socket();
+        listen.run(socket as unknown as WebSocket);
+        await socket.next('state');
+        expect(socket.of('state')[0]).not.toHaveProperty('activity');
+        socket.close();
+    });
+
+    it('control stop from the device stops for good: the queue dropped, the reply stopped and saved, playback stop sent, listening; continue does nothing', async () => {
+        const { socket, responder, conversation } = await setup({ words: ['Tell me a story.'], speechMs: 1500 });
+        responder.text = 'Once upon a time. There was a fox. It ran far away. And then it came back. The end.';
+        responder.wordMs = 60;
+        await wake(socket);
+        socket.say();
+        await socket.next('say', 1);
+        socket.text({ type: 'playback', state: 'playing' });
+        await socket.next('state', 1, (message) => message.activity === 'speaking');
+        socket.text({ type: 'control', action: 'stop' });
+        const done = await socket.next('reply', 1, (message) => message.done === true);
+        expect(socket.of('playback')).toEqual([{ type: 'playback', action: 'stop' }]);
+        expect(socket.of('state').at(-1)).toMatchObject({ awake: true, activity: 'listening' });
+        // Stopped as it was written: saved as far as it got, marked stopped.
+        await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+        const id = (await conversation.lastOpened())!;
+        const reply = (await conversation.get(id)).messages.at(-1)!;
+        expect(reply).toMatchObject({ role: 'assistant', stopped: true });
+        expect(reply.text).toBe(done.text);
+        expect(reply.text.length).toBeLessThan(responder.text.length);
+        // Nothing held: go on has nothing to resume.
+        const sent = socket.sent.length;
+        socket.text({ type: 'control', action: 'continue' });
+        await pause(400);
+        expect(socket.sent.slice(sent)).toEqual([]);
+        expect(speechOf(socket).filter((line) => line.startsWith('begin'))).toEqual(['begin Once upon a time.']);
+        socket.close();
+    });
+
+    it('control stop after the reply is written still drops what is queued and tells the phone', async () => {
+        const { socket, responder } = await setup({ words: ['Tell me a story.'], speechMs: 1500 });
+        responder.text = 'Once upon a time. There was a fox. The end.';
+        await wake(socket);
+        socket.say();
+        await socket.next('reply', 1, (message) => message.done === true);
+        await socket.next('say', 1);
+        socket.text({ type: 'control', action: 'stop' });
+        await pause(300);
+        expect(socket.of('playback')).toEqual([{ type: 'playback', action: 'stop' }]);
+        expect(speechOf(socket).filter((line) => line.startsWith('begin'))).toEqual(['begin Once upon a time.']);
+        expect(socket.of('state').at(-1)).toMatchObject({ awake: true, activity: 'listening' });
+        socket.close();
+    });
+
+    it('interrupting by voice is unchanged: "stop" holds what is said, "go on" goes on', async () => {
+        const { socket, responder } = await setup({ words: ['Tell me a story.', 'Stop.', 'Go on.'], speechMs: 3000 });
+        responder.text = 'Once upon a time. There was a fox.';
+        await wake(socket);
+        socket.say();
+        await socket.next('say', 1);
+        socket.text({ type: 'playback', state: 'playing' });
+        await pause(50);
+        socket.say();
+        expect(await socket.next('playback')).toEqual({ type: 'playback', action: 'pause' });
+        expect(await socket.next('heard', 2)).toMatchObject({ text: 'Stop.', use: 'command' });
+        expect(socket.of('playback')).toEqual([{ type: 'playback', action: 'pause' }]);
+        // Held, not stopped: still speaking.
+        expect(socket.of('state').at(-1)).toMatchObject({ activity: 'speaking' });
+        socket.say();
+        expect(await socket.next('playback', 2)).toEqual({ type: 'playback', action: 'resume' });
+        expect(socket.of('playback').map((message) => message.action)).toEqual(['pause', 'resume']);
+        socket.close();
+    });
+
+    it('the messages in welcome and conversation carry the device they were said on', async () => {
+        const { socket, conversation } = await setup({ words: ['What time is it?'] });
+        await wake(socket);
+        socket.say();
+        await socket.next('reply', 1, (message) => message.done === true);
+        const shown = await socket.next('conversation', 1, (message) => (message.messages as unknown[]).length === 2);
+        expect(shown.messages).toEqual([
+            { id: expect.any(Number), role: 'user', text: 'What time is it?', device: { id: 7, name: 'Pixel 6' } },
+            { id: expect.any(Number), role: 'assistant', text: 'It is three. Have a nice day.' }
+        ]);
+        await conversation.send((await conversation.lastOpened())!, { text: 'Typed.' }, { delta: () => undefined }, new AbortController().signal);
+        socket.text({ type: 'hello' });
+        const welcome = await socket.next('welcome');
+        expect((welcome.messages as Record<string, unknown>[]).map((message) => message.device ?? null)).toEqual([{ id: 7, name: 'Pixel 6' }, null, null, null]);
         socket.close();
     });
 

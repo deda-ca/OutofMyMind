@@ -93,7 +93,7 @@ The server keeps the rules: in `button` and `hold`, an idle phrase never wakes i
 
 **As built:**
 
-- `state` also carries `key` (`listen.key`), so the browser knows the key, and a save in the config editor reaches open pages. In `wake` mode `awake` is always true.
+- `state` also carries `key` (`listen.key`), so the browser knows the key, and a save in the config editor reaches open pages. In `wake` mode `awake` is always true. To a paired device (a phone), `state` also carries `activity` (`idle`, `listening`, `thinking`, `speaking`), since the server writes and speaks its replies ([Android → The socket, for the phone](android.md#from-jarvis)); a browser's has none.
 - **`hold` sends the turn only when you let go**: everything said while held is one request, however you pause (a pause doesn't send it, as it would in `button`). Let go mid-phrase, the phrase is ended at once, its last words awaited (about 40 ms), and the turn sent; a noise under way is dropped.
 - **Asleep, nothing counts**: audio still on its way after `sleep` is dropped, and the phrase under way is dropped (not kept as a recording). `sleep`, `release` and `wake` are handled after the audio already sent, in order.
 - **A dismissal** ("that's all", or the model's `people__dismiss`) in `button` and `hold` puts Jarvis to sleep (`asleep`, `dismissed`) as well as "Okay.". **Someone else joining in** doesn't end a `button` conversation (only the button, a dismissal or the timer do).
