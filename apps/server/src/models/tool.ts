@@ -4,6 +4,7 @@ import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { ModulesSchema, type Modules, type ModulesSettings } from '../modules/index.ts';
 import {
     McpProvider,
+    ScreenProvider,
     Toolset,
     type NotifyBackend,
     type ScheduleBackend,
@@ -39,6 +40,7 @@ import {
     type ToolState,
     type ToolUpdate
 } from '../types/index.ts';
+import { SCREEN_ACT_TOOL, type ScreenAction } from '@jarvis/shared';
 
 /** What the tool model receives. */
 export interface ToolContext {
@@ -255,14 +257,15 @@ export class ToolModel {
      * The tools a reply as this agent may call (docs/tools.md): the ones it lists that are on, with their effect on; and
      * its skills (docs/skills.md). `fill` fills placeholders in a skill's text. The Memory tools are every agent's, listed
      * or not (docs/memory.md); `memory__recall` only when `options.recall` says something is left out of the prompt. The
-     * Screen tool is every agent's too, but only when the message was sent from a screen (`options.screen`, docs/bubble.md).
-     * A tool whose description changes with the data (`describe`) is described as it is now.
+     * Screen tool is every agent's too, but only when the message was sent from a screen (`options.screen`, docs/bubble.md);
+     * `screen__act` only with the page's actions (`options.actions`, Step 5), made for them. A tool whose description
+     * changes with the data (`describe`) is described as it is now.
      */
     public async toolset(
         agent: ToolsetAgent,
         fill?: (text: string) => string,
         conversationId?: Id,
-        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; unattended?: boolean } = {}
+        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; actions?: ScreenAction[]; unattended?: boolean } = {}
     ): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
@@ -281,14 +284,16 @@ export class ToolModel {
                         const memory = provider.id === MEMORY_PROVIDER_ID;
                         if (memory && tool.name === 'recall' && !options.recall) return false;
                         const screen = provider.id === SCREEN_PROVIDER_ID;
-                        if (screen && !options.screen) return false;
+                        if (screen && (!options.screen || (tool.name === SCREEN_ACT_TOOL && !options.actions?.length))) return false;
                         // The Memory, People, Transcript and Screen tools are every agent's, listed or not.
                         const everyAgent = memory || screen || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => {
                         const ask = states.get(toolName(provider.id, tool.name))?.ask;
-                        return { provider, tool, ...(ask ? { ask } : {}) };
+                        // The page's actions, for this reply (docs/bubble.md, Step 5).
+                        const own = provider instanceof ScreenProvider && tool.name === SCREEN_ACT_TOOL && options.actions ? provider.actTool(options.actions) : tool;
+                        return { provider, tool: own, ...(ask ? { ask } : {}) };
                     })
             );
         const tools = await Promise.all(offered.map(async (item) => (item.tool.describe ? { ...item, description: await this.describe(item.provider, item.tool) } : item)));

@@ -298,14 +298,16 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             lastMeeting: () => transcript.lastMeeting(),
             setMinutes: (id, text, by) => transcript.setMinutes(id, text, by)
         }),
-        // The Screen tool (docs/bubble.md, Step 3): the places it opens, checked: the to-do lists, a conversation, the modules on.
+        // The Screen tool (docs/bubble.md, Steps 3 and 5): the places it opens, checked: the to-do lists, a conversation, the
+        // modules on; and a page's action, waited for from the tab that sent the message (the conversation model, made below).
         screen: () => ({
             lists: () => db.assistant.todoList.findAll(),
             conversation: async (id) => {
                 const found = await db.assistant.conversation.findOne(id);
                 return found ? { title: found.title } : null;
             },
-            modules: () => modules.ids()
+            modules: () => modules.ids(),
+            act: (conversationId, callId, signal) => conversation.awaitAction(conversationId, callId, signal)
         }),
         // The Scripts tools (docs/scripts.md): the script model, made below.
         script: () => script,

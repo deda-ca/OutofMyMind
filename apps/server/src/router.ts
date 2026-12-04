@@ -43,6 +43,7 @@ import {
     ToolUpdateSchema,
     ToolApprovalSchema,
     ToolCallIdParamSchema,
+    ScreenActionOutcomeSchema,
     ConfigSaveSchema,
     ConfigValidateSchema,
     ConversationCreateSchema,
@@ -242,6 +243,7 @@ export class Routes {
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
         authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
         authed.post('/assistant/conversation/:id/tool/:callId/approval', this.conversation.approve);
+        authed.post('/assistant/conversation/:id/tool/:callId/action', this.conversation.action);
         authed.post('/assistant/conversation/:id/message/:messageId/speak', this.conversation.speak);
         // The files given in conversations (docs/attachments.md).
         authed.post('/assistant/attachment', this.attachment.add);
@@ -1078,6 +1080,16 @@ export class Routes {
         approve: (request: Request, response: Response): void => {
             const { allow, always } = ToolApprovalSchema.parse(request.body);
             this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow, always ?? false);
+            response.json({ success: true });
+        },
+
+        /**
+         * POST /assistant/conversation/:id/tool/:callId/action: `{ result } | { error }`, the tab's answer to a `screen__act`
+         * call waiting for it (docs/bubble.md, Step 5). The reply's stream goes on. `404` when no such call is waiting.
+         */
+        action: (request: Request, response: Response): void => {
+            const outcome = ScreenActionOutcomeSchema.parse(request.body);
+            this.model.conversation.actionResult(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), outcome);
             response.json({ success: true });
         }
     };

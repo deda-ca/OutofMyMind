@@ -203,14 +203,15 @@ export class Toolset {
 
     /**
      * Runs a call of the model's: `name` as it wrote it, `args` its JSON text. A call that asks first runs only with
-     * `approved` (the loop asked, and the owner allowed it: once, or Always); without, it is refused.
+     * `approved` (the loop asked, and the owner allowed it: once, or Always); without, it is refused. `callId`: the call's
+     * id, given to the tool's run.
      */
-    public async run(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always' = false): Promise<ToolRun> {
-        const run = await this.runUnfiltered(name, args, signal, approved);
+    public async run(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always' = false, callId?: string): Promise<ToolRun> {
+        const run = await this.runUnfiltered(name, args, signal, approved, callId);
         return { ...run, result: this.filter(run.result) };
     }
 
-    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always'): Promise<ToolRun> {
+    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always', callId: string | undefined): Promise<ToolRun> {
         const provider = this.providerOf(name);
         const { tool } = splitToolName(name);
         const found = this.byName.get(name);
@@ -249,7 +250,8 @@ export class Toolset {
                 ...(this.model !== undefined ? { model: this.model } : {}),
                 readOutside: this.tainted,
                 ...(approved ? { approval: approved } : {}),
-                ...(this.unattended ? { unattended: true } : {})
+                ...(this.unattended ? { unattended: true } : {}),
+                ...(callId !== undefined ? { callId } : {})
             });
             if (found.provider.source === 'plugin' || found.tool.external || outcome.outside) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
