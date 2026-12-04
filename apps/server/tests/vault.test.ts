@@ -50,6 +50,12 @@ afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
 });
 
+/** Modules as the Vault scopes them: Mail as it declares itself, one of mail and calendar without tokens, one without a declaration. */
+const MAIL = { name: 'Mail', vault: { uses: ['mail' as const], scopes: ['mail' as const] } };
+const BOTH = { name: 'Both', vault: { uses: ['mail' as const, 'calendar' as const] } };
+const CALENDAR = { name: 'Calendar', vault: { uses: ['calendar' as const], scopes: ['calendar' as const] } };
+const NONE = { name: 'Weather' };
+
 let dir: string;
 let file: string;
 let db: JsonDB;
@@ -256,7 +262,7 @@ describe('the entries', () => {
         await vault.delete(id);
         expect((await vault.find(id))!.deletedAt).not.toBeNull();
         expect(filter.size).toBe(0);
-        await expect(vault.forModule().accounts('mail')).resolves.toEqual([]);
+        await expect(vault.forModule(MAIL).accounts('mail')).resolves.toEqual([]);
         await expect(vault.password(id, 'imap.example.com')).rejects.toMatchObject({ reason: 'notFound' });
         await vault.restore(id);
         expect((await vault.find(id))!.deletedAt).toBeNull();
@@ -269,7 +275,7 @@ describe('what the modules are lent', () => {
     it('lends a password only for the account’s own servers', async () => {
         const id = await vault.add(mail());
         expect(serverHosts(mail().servers)).toEqual(['imap.example.com', 'smtp.example.com', 'dav.example.com']);
-        const lent = vault.forModule();
+        const lent = vault.forModule(BOTH);
         expect(await lent.password(id, 'IMAP.example.com')).toBe('app-password-1');
         expect(await lent.password(id, 'dav.example.com')).toBe('app-password-1');
         await expect(lent.password(id, 'evil.example.net')).rejects.toMatchObject({ reason: 'badHost' });
@@ -290,16 +296,18 @@ describe('what the modules are lent', () => {
             signIn: 'password' as const,
             needsReconnect: false
         };
-        const secrets = vault.secretsFor(account, 'typed-password');
+        const secrets = vault.secretsFor(account, 'typed-password', MAIL);
         expect(await secrets.password('new', 'smtp.example.com')).toBe('typed-password');
         await expect(secrets.password('new', 'smtp.evil.net')).rejects.toMatchObject({ reason: 'badHost' });
+        // Calendar trying a mail-only account gets nothing of it.
+        await expect(vault.secretsFor(account, 'typed-password', CALENDAR).password('new', 'smtp.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
     });
 
     it('fails in words while locked, and tells the owner once', async () => {
         const id = await vault.add(mail());
         await vault.setPassphrase('correct horse battery');
         await restart();
-        const lent = vault.forModule();
+        const lent = vault.forModule(MAIL);
         expect(lent.locked()).toBe(true);
         expect((await lent.accounts('mail')).map((account) => account.id)).toEqual([id]);
         const failure = await lent.password(id, 'imap.example.com').catch((error: unknown) => error);
@@ -309,6 +317,50 @@ describe('what the modules are lent', () => {
         await new Promise((resolve) => setImmediate(resolve));
         expect(notified).toHaveLength(1);
         expect(notified[0]).toContain('System → Vault');
+    });
+});
+
+describe('the Vault scoped per module', () => {
+    const contacts = (): AccountFields => ({
+        ...mail('contacts-password', 'bob@example.com'),
+        name: 'Bob',
+        uses: ['contacts'],
+        servers: { ...mail().servers, carddav: 'https://dav.example.com/bob/' }
+    });
+    const grant = { refreshToken: 'refresh-token-1', accessToken: 'access-token-0', expiresIn: 3599, scopes: ['mail' as const, 'calendar' as const], email: 'ada@gmail.com' };
+
+    it('refuses a module another use: its accounts, and their passwords', async () => {
+        const ada = await vault.add(mail());
+        const bob = await vault.add(contacts());
+        const lent = vault.forModule(MAIL);
+        expect((await lent.accounts('mail')).map((account) => account.id)).toEqual([ada]);
+        const refused = await lent.accounts('contacts').catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(VaultFailure);
+        expect(refused).toMatchObject({ reason: 'notAllowed' });
+        expect((refused as Error).message).toContain("Mail isn't allowed Contacts accounts");
+        await expect(lent.password(bob, 'dav.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
+        expect(await lent.password(ada, 'imap.example.com')).toBe('app-password-1');
+        // A missing account is still not found, not refused.
+        await expect(lent.password('nobody', 'imap.example.com')).rejects.toMatchObject({ reason: 'notFound' });
+    });
+
+    it('gives a token only for a scope the module declares', async () => {
+        const id = await vault.signedIn(grant, null, ['mail', 'calendar']);
+        expect(await vault.forModule(MAIL).token(id, 'mail')).toBe('access-token-0');
+        await expect(vault.forModule(MAIL).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
+        // Calendar accounts but no scopes declared: no token at all.
+        await expect(vault.forModule(BOTH).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
+        expect(google.posts).toHaveLength(0);
+    });
+
+    it('gives a module with no declaration nothing', async () => {
+        const id = await vault.add(mail());
+        const viaGoogle = await vault.signedIn(grant, null, ['mail']);
+        const lent = vault.forModule(NONE);
+        for (const use of ['mail', 'calendar', 'contacts'] as const) await expect(lent.accounts(use)).rejects.toMatchObject({ reason: 'notAllowed' });
+        await expect(lent.password(id, 'imap.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
+        await expect(lent.token(viaGoogle, 'mail')).rejects.toMatchObject({ reason: 'notAllowed' });
+        await expect(lent.password('nobody', 'imap.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
     });
 });
 

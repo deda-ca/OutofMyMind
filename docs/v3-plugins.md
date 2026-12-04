@@ -184,7 +184,7 @@ A plugin says which Jarvis it works with, and one that doesn't fit isn't started
 
 A native plugin runs inside Jarvis: it can read `.env`, the database, the files and the network, and nothing stops it. So it has to be trusted like Jarvis itself. Before plugins can be added from anywhere, and worth doing now:
 
-- **The Vault, scoped per plugin.** Today any module can list every account of any use (`mail`, `calendar`, …) and ask for its password or a Google token of any scope. A plugin should declare its uses and scopes in its definition and see only those.
+- **The Vault, scoped per plugin.** Built (2026-12-04): a module declares `vault: { uses, scopes? }` on its definition and its `host.vault` gives only those; anything else is refused (`notAllowed`), and a module without it gets nothing ([Vault → What the Browser and the modules get](vault.md#what-the-browser-and-the-modules-get)).
 - **MCP instructions and results as untrusted text.** A plugin's MCP `instructions` go into the system prompt as they are, and its results are not wrapped as untrusted: both should be, as the Web's pages are ([Web → Untrusted text](web.md#untrusted-text)).
 - **A native plugin's `external` checked**, not only declared: a plugin whose tools reach the network should taint a reply even if a tool says it doesn't (for instance, every native plugin's tools are external unless the plugin is one of Jarvis's own).
 - **MCP plugins sandboxed**, as Scripts are with `bwrap`: their own folder, the network only when they say they need it. Today they run with the owner's full access.
@@ -192,7 +192,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 ## Order of the work
 
 1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
-2. **Vault scoping** and **untrusted MCP text.** Small, and needed before anything is added from outside.
+2. **Vault scoping** (built 2026-12-04) and **untrusted MCP text.** Small, and needed before anything is added from outside.
 3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.

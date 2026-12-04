@@ -1,4 +1,4 @@
-import { VaultFailure, type HostEventName, type ModuleVault, type VaultAccount, type VaultSecrets } from '@jarvis/module';
+import { VaultFailure, type HostEventName, type ModuleVault, type ModuleVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/module';
 
 import type { JsonDB } from '../db/index.ts';
 import { AuthLockout } from '../models/auth-lockout.ts';
@@ -344,28 +344,46 @@ export class Vault {
 
     // What the modules get (docs/vault.md, What the Browser and the modules get).
 
-    /** `host.vault`: the accounts for a use, and their secrets only for their own servers. */
-    public forModule(): ModuleVault {
+    /**
+     * `host.vault` for one module: the accounts of the uses it declares, and their secrets only for their own servers, a
+     * token only for a scope it declares. Anything else is refused (`notAllowed`); without `vault`, everything is.
+     */
+    public forModule(module: VaultModule): ModuleVault {
         return {
-            accounts: async (use) => (await this.all()).filter((account) => !account.deletedAt && account.uses.includes(use)).map(toModuleAccount),
+            accounts: async (use) => {
+                this.allowUse(module, use);
+                return (await this.all()).filter((account) => !account.deletedAt && account.uses.includes(use)).map(toModuleAccount);
+            },
             locked: () => this.locked,
-            password: (account, host) => this.password(account, host),
-            token: (account, scope, options) => this.token(account, scope, options)
+            password: async (account, host) => {
+                await this.allowAccount(module, account);
+                return this.password(account, host);
+            },
+            token: async (account, scope, options) => {
+                this.allowScope(module, scope);
+                await this.allowAccount(module, account);
+                return this.token(account, scope, options);
+            }
         };
     }
 
     /**
-     * Secrets for an account not saved yet, as typed (a try): its password only for its own servers, or, for one saved
-     * that signs in with Google, its token.
+     * Secrets for an account not saved yet, as typed (a try by `module`): its password only for its own servers, or, for
+     * one saved that signs in with Google, its token. Scoped as `forModule`, the typed account by its uses as typed.
      */
-    public secretsFor(account: VaultAccount, password: string | null): VaultSecrets {
+    public secretsFor(account: VaultAccount, password: string | null, module: VaultModule): VaultSecrets {
         return {
             password: async (id, host) => {
+                await this.allowAccount(module, id, account);
                 if (id !== account.id || password === null) return this.password(id, host);
                 if (!serverHosts(account.servers).includes(host.toLowerCase())) throw badHost(account.name, host);
                 return password;
             },
-            token: (id, scope, options) => this.token(id, scope, options)
+            token: async (id, scope, options) => {
+                this.allowScope(module, scope);
+                await this.allowAccount(module, id, account);
+                return this.token(id, scope, options);
+            }
         };
     }
 
@@ -574,6 +592,32 @@ export class Vault {
     }
 
     /** An account a module may use now. */
+    /** A use the module declared, else `notAllowed`. */
+    private allowUse(module: VaultModule, use: VaultUse): void {
+        if (module.vault?.uses.includes(use)) return;
+        this.logger.warn({ module: module.name, use }, 'A module asked for the accounts of a use it didn’t declare: refused.');
+        throw notAllowed(module.name, `${USE_NAMES[use]} accounts`);
+    }
+
+    /** A Google scope the module declared, else `notAllowed`. */
+    private allowScope(module: VaultModule, scope: VaultUse): void {
+        if (module.vault?.scopes?.includes(scope)) return;
+        this.logger.warn({ module: module.name, scope }, 'A module asked for a Google token of a scope it didn’t declare: refused.');
+        throw notAllowed(module.name, `a Google token for ${USE_NAMES[scope]}`);
+    }
+
+    /**
+     * An account of one of the module's uses (`typed`: the account being tried, by its uses as typed), else `notAllowed`.
+     * One not in the Vault is left to fail as `notFound`.
+     */
+    private async allowAccount(module: VaultModule, id: string, typed?: VaultAccount): Promise<void> {
+        const declared = module.vault?.uses ?? [];
+        const uses = typed && typed.id === id ? typed.uses : ((await this.find(id))?.uses ?? null);
+        if (declared.length > 0 && (uses === null || uses.some((use) => declared.includes(use)))) return;
+        this.logger.warn({ module: module.name, account: id }, 'A module asked for the secret of an account of a use it didn’t declare: refused.');
+        throw notAllowed(module.name, `the account "${id}"`);
+    }
+
     private async usable(id: string): Promise<VaultAccountRecord> {
         const account = await this.find(id);
         if (!account || account.deletedAt) throw new VaultFailure('notFound', `There is no account "${id}" in the Vault (System → Vault).`);
@@ -754,6 +798,12 @@ function apiKeyFilterId(id: string): string {
     return `apiKey:${id}`;
 }
 
+/** A module as the Vault scopes it: its name (for the refusals) and what it declares (`vault` on its definition). */
+export interface VaultModule {
+    name: string;
+    vault?: ModuleVaultAccess;
+}
+
 /** An expected failure of the Vault, as its i18n key's leaf (`api.vault.<leaf>`): the model turns it into an `AppError`. */
 export class VaultError extends Error {
     readonly leaf: 'locked' | 'wrongPassphrase' | 'tooManyTries' | 'noPassphrase' | 'notFound' | 'duplicateName' | 'duplicateEmail';
@@ -779,6 +829,11 @@ export function serverHosts(servers: VaultServers): string[] {
     if (servers.caldav) hosts.push(new URL(servers.caldav).hostname);
     if (servers.carddav) hosts.push(new URL(servers.carddav).hostname);
     return hosts.filter((host): host is string => Boolean(host)).map((host) => host.toLowerCase());
+}
+
+/** A module asked for what it didn't declare (docs/vault.md, What the Browser and the modules get). */
+function notAllowed(module: string, what: string): VaultFailure {
+    return new VaultFailure('notAllowed', `${module} isn't allowed ${what} in the Vault: a module gets only the accounts of the uses it declares.`);
 }
 
 function badHost(name: string, host: string): VaultFailure {

@@ -13,6 +13,8 @@ export default defineModule({
         'Your calendars over CalDAV, from the accounts on System → Vault (Google, iCloud, Fastmail, any server): what’s on, finding an event, free time, adding, moving and deleting events (deleting asks), and reminders before events (docs/calendar.md).',
     enabledByDefault: false,
     settings: CalendarSettingsSchema,
+    // Its accounts, and a password or a Google token for them (docs/vault.md).
+    vault: { uses: ['calendar'], scopes: ['calendar'] },
     async create(host) {
         const { CalendarAccounts } = await import('./src/accounts.ts');
         const { Calendars } = await import('./src/calendars.ts');

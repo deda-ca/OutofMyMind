@@ -238,7 +238,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         },
         changed: () => event.publish({ type: 'tool' }),
         publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
-        vault: vault.forModule(),
+        vault: (module) => vault.forModule(module),
         events: (name, listener) => vault.on(name, listener)
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).

@@ -206,19 +206,21 @@ When **you** sign in yourself in Jarvis's browser (through the Browser panel, or
 
 `host.vault`, added to [the host](modules.md#the-host) in place of `host.accounts`. Every call that gives a secret **checks the host it is for** (the tab's, or the server's) against the entry, in the host, so a module can't skip it:
 
-| `host.vault.`                                      | What                                                                                                                 |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `accounts(use)`                                    | The accounts a module may use (`mail`, `calendar`): id, name, email, from name, servers, how it signs in. No secret. |
-| `password(account, host)`                          | An account's password, only for one of its servers' hosts.                                                           |
-| `token(account, scope, { fresh? })`                | An access token, for an account that signs in with Google.                                                           |
-| `forSite(host)`                                    | The logins for a site: `id` and `name` only.                                                                         |
-| `use(login, host)`                                 | `{ username, password }`, only on one of its sites; marks it used.                                                   |
-| `code(login, host)`                                | The two-factor code now.                                                                                             |
-| `generate(rules?)`                                 | A new password (length, the characters allowed).                                                                     |
-| `save({ name, host, username, password }, source)` | A new login, or a new password for one; the old values to its history.                                               |
-| `offer({ host, username, password })`              | A login you typed, held for "Save this login?".                                                                      |
+| `host.vault.`                                      | What                                                                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `accounts(use)`                                    | The accounts of a use it declares (`mail`, `calendar`): id, name, email, from name, servers, how it signs in. No secret. |
+| `password(account, host)`                          | An account's password, only for one of its servers' hosts.                                                               |
+| `token(account, scope, { fresh? })`                | An access token, for an account that signs in with Google, of a scope it declares.                                       |
+| `forSite(host)`                                    | The logins for a site: `id` and `name` only.                                                                             |
+| `use(login, host)`                                 | `{ username, password }`, only on one of its sites; marks it used.                                                       |
+| `code(login, host)`                                | The two-factor code now.                                                                                                 |
+| `generate(rules?)`                                 | A new password (length, the characters allowed).                                                                         |
+| `save({ name, host, username, password }, source)` | A new login, or a new password for one; the old values to its history.                                                   |
+| `offer({ host, username, password })`              | A login you typed, held for "Save this login?".                                                                          |
 
-A locked Vault throws a `VaultFailure` (reason `locked`) from each, with the words above. The modules hear `vault.unlocked`, `vault.locked` and `vault.changed` (an account added, changed or deleted) through `host.events.on(name, listener)`, so Mail starts or stops watching an inbox without a restart. (Built: `accounts`, `password`, `token` and `locked()`; the logins' calls come with step 4.)
+**Scoped per module** (built 2026-12-04). A module declares what it uses on its definition, `vault: { uses, scopes? }` ([Modules → A module](modules.md#a-module)), and gets a `host.vault` of its own: `accounts(use)` only for its uses; `password` and `token` only for an account with one of its uses; `token` only for a scope in `scopes`. Anything else throws a `VaultFailure` with reason `notAllowed` ("Mail isn't allowed Contacts accounts in the Vault: …"), logged as a warning. A module without `vault` gets nothing: every call refused, none of the Vault's events. The account hooks (`try`, `choices`, `choose`) are called only for accounts of the module's uses, and a try's secrets are scoped the same way (the account by its uses as typed). Today Mail declares `mail`, Calendar `calendar`, Contacts `contacts`, each with the same Google scope; the Browser, the Web and Weather declare nothing.
+
+A locked Vault throws a `VaultFailure` (reason `locked`) from each, with the words above. The modules hear `vault.unlocked`, `vault.locked` and `vault.changed` (an account added, changed or deleted) through `host.events.on(name, listener)`, so Mail starts or stops watching an inbox without a restart. `vault.changed` carries no account, so every module that declares `vault` hears every change, of any use; it only reads its own accounts again. (Built: `accounts`, `password`, `token` and `locked()`; the logins' calls come with step 4.)
 
 Mail and Calendar keep their own settings for each account (watch; calendars, reminders) in their store, by the account's `id`, set on the account's page. Their `accounts` in the config file go ([The accounts in `config.jsonc` today](#the-accounts-in-configjsonc-today)); what stays in the config is what isn't about one account (Mail's triage rules, Calendar's default calendar and reminder minutes).
 
@@ -281,7 +283,7 @@ As built (the logins' routes come with step 4):
 
 The Connected accounts routes (`/system/account/…`) are gone, with the Accounts page.
 
-Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.nothingToImport`, `.tryFailed`, `.moduleOff`, and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
+Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.nothingToImport`, `.tryFailed`, `.moduleOff`, `.notForModule` (choices for an account of a use the module doesn't declare), and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
 
 ## Building it
 
@@ -296,7 +298,7 @@ Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.n
 Steps 1–3, on 2026-12-03. The code:
 
 ```
-apps/module/src/vault.ts           VaultAccount, VaultFailure, ModuleVault, the modules' account hooks (try, choices, choose), supersededBy()
+apps/module/src/vault.ts           VaultAccount, VaultFailure, ModuleVault, ModuleVaultAccess (a module's uses and scopes), the account hooks (try, choices, choose), supersededBy()
 apps/module/src/module.ts          host.vault and host.events (HostEventName: vault.unlocked, vault.locked, vault.changed)
 apps/server/src/vault/keys.ts      the vault key, wrapped; the passphrase (scrypt); FieldBox (AAD: id and field)
 apps/server/src/vault/index.ts     Vault: the lock, the accounts and their history, what it lends, Google's tokens, moving accounts.account in

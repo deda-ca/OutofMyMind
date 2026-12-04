@@ -79,6 +79,7 @@ export default {
             tryFailed: 'Not saved: signing in failed (see below). Fix it, or save anyway.',
             importFailed: 'It couldn’t be saved.',
             moduleOff: 'That module is off.',
+            notForModule: 'That module doesn’t use this kind of account.',
             googleNotSetUp: 'Sign in with Google isn’t set up: add accounts.google to the config file first.',
             googleSignInExpired: 'That sign-in has ended. Start it again.',
             googleStateMismatch: 'That address is from another sign-in. Start again, and paste the address from this one.',
