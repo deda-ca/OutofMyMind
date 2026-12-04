@@ -11,6 +11,16 @@ export interface ChannelHandlers {
     acknowledge: AcknowledgeHandler;
     /** Snoozes it for its own snooze length. Resolves to whether it was waiting. */
     snooze: (id: Id) => Promise<boolean>;
+    // What a channel that holds its own copies needs (the phones: `channels/android.ts`); the notification model gives them all.
+    /** The notifications still open (being sent, waiting, snoozed): what a phone that connects is sent again. */
+    open?: () => Promise<Notification[]>;
+    /** The notification of one run of a schedule (the run due then), if it was sent: a phone's alarm set ahead names it so. */
+    forRun?: (schedule: Id, due: Date) => Promise<Notification | null>;
+    /**
+     * A run of a schedule was stopped where it rang before Jarvis sent it (a phone's own alarm, offline): when it goes off
+     * here it is recorded as acknowledged `via`, and sent nowhere.
+     */
+    stoppedAhead?: (schedule: Id, due: Date, via: string) => void;
 }
 
 /** A send that failed in the ordinary way (no Jarvis screen open): recorded, and logged quietly, not as a warning. */

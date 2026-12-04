@@ -69,9 +69,9 @@ describe('The event stream and the screen channel', () => {
         await expect.poll(() => statuses(screen.events)).toEqual(['sending']);
         await fetch(`${t.url}/assistant/notification/${_id}/acknowledge`, { method: 'POST', headers });
         await expect.poll(() => statuses(screen.events)).toEqual(['sending', 'acknowledged']);
-        // Delivered on the screen.
+        // Delivered on the screen; no phone is connected.
         const view = await t.server.model.notification.get(_id);
-        expect(view.sends).toEqual([expect.objectContaining({ channel: 'screen', ok: true })]);
+        expect(view.sends).toEqual([expect.objectContaining({ channel: 'screen', ok: true }), expect.objectContaining({ channel: 'android', ok: false, error: 'No Android phone is connected.' })]);
         screen.close();
     });
 

@@ -30,6 +30,21 @@ const TASK_TIMEOUT_MS = 2 * 60_000;
 const KEEP_DONE_MS = 24 * 3_600_000;
 /** The clock never sleeps longer than this, so a clock change or a sleeping machine doesn't hold it up long. */
 const MAX_SLEEP_MS = 60_000;
+/** The timers and alarms a phone is sent ahead (docs/android.md): those due within this, and at most so many. */
+export const UPCOMING_MS = 24 * 3_600_000;
+export const UPCOMING_MAX = 50;
+
+/** One run of a timer or alarm still to come: which schedule, the time it is due (which names the run), and when it rings. */
+export interface UpcomingRun {
+    schedule: Id;
+    kind: 'timer' | 'alarm';
+    /** As its notification will be titled: "⏰ Wake up". */
+    title: string;
+    due: Date;
+    /** When it rings: `due`, or the end of its snooze. */
+    at: Date;
+}
+
 /** A task's answer that says there is nothing to tell. */
 const NOTHING = /^\W*(nothing|nothing to (tell|report|say)|no reply|none|n\/a)\W*$/i;
 
@@ -284,6 +299,32 @@ export class ScheduleModel {
         return `${schedule.kind} "${schedule.title}" [id ${schedule._id}]: ${when}${repeat}${script}`;
     }
 
+    /**
+     * The timers and alarms due in the next day (`within`), soonest first, for a phone to set ahead (docs/android.md,
+     * Notifications): every run of each one running (a repeat's too), and one snoozed at the end of its snooze. Paused
+     * ones aren't there.
+     */
+    public async upcoming(within = UPCOMING_MS): Promise<UpcomingRun[]> {
+        const end = this.now().getTime() + within;
+        const runs: UpcomingRun[] = [];
+        for (const schedule of await this.db.assistant.schedule.findAll()) {
+            if (schedule.kind !== 'timer' && schedule.kind !== 'alarm') continue;
+            const kind = schedule.kind;
+            if (schedule.last?.notificationId) {
+                const rung = await this.notifier.get(schedule.last.notificationId).catch(() => null);
+                if (rung?.status === 'snoozed' && rung.nextAt && rung.source.due && rung.nextAt.getTime() <= end)
+                    runs.push({ schedule: schedule._id, kind, title: rung.title, due: rung.source.due, at: rung.nextAt });
+            }
+            if (!schedule.enabled) continue;
+            let due = schedule.next;
+            for (let count = 0; due && due.getTime() <= end && count < UPCOMING_MAX; count++) {
+                runs.push({ schedule: schedule._id, kind, title: this.notification(schedule, due).title, due, at: due });
+                due = schedule.repeat ? nextAfter(schedule.start, toRepeat(schedule.repeat), due) : null;
+            }
+        }
+        return runs.sort((a, b) => a.at.getTime() - b.at.getTime() || a.schedule - b.schedule).slice(0, UPCOMING_MAX);
+    }
+
     // ------------------------------------------------------------------ the clock
 
     /** Fires what is due, removes old done one-offs, and sleeps until the next. One at a time. */
@@ -355,7 +396,8 @@ export class ScheduleModel {
         const now = this.now();
         await this.stopRinging(schedule);
         const lateNote = late ? `\n(Late: it was due ${describeTime(due, now)}, while Jarvis was off.)` : '';
-        const source: NotificationSource = { kind: 'schedule', id: schedule._id };
+        // The run is named by when it was due, so a phone's alarm set ahead for it is matched (docs/android.md).
+        const source: NotificationSource = { kind: 'schedule', id: schedule._id, due };
         let input: NotificationSend | null;
         let note: string | undefined;
         let conversationId = schedule.conversationId;
@@ -372,7 +414,8 @@ export class ScheduleModel {
         else {
             try {
                 const sent = await this.notifier.send(input, source);
-                const ok = sent.sends.some((send) => send.ok);
+                // Acknowledged already: stopped on a phone, where it rang first (its own alarm, set ahead).
+                const ok = sent.sends.some((send) => send.ok) || sent.status === 'acknowledged';
                 last = { at: now, result: !ok ? 'failed' : late ? 'late' : 'sent', notificationId: sent._id, ...(note ? { note } : !ok ? { note: sent.sends.at(-1)?.error ?? 'Not sent.' } : {}) };
             } catch (error) {
                 last = { at: now, result: 'failed', note: error instanceof AppError ? error.key : (error as Error).message.slice(0, 500) };

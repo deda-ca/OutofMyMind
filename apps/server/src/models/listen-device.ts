@@ -8,6 +8,7 @@ import {
     DEVICE_SPEECH_RATE,
     summarizeConversation,
     type Device,
+    type DeviceAlertAction,
     type DeviceConversation,
     type DeviceMessage,
     type HeardLine,
@@ -49,6 +50,8 @@ export const SPEECH_LEAD_MS = 1000;
 const PROGRESS_MS = 150;
 /** Words said on a device (not a reply's) that take longer than this are given up, so what follows isn't held. */
 const SAY_TIMEOUT_MS = 30_000;
+/** The most buttons from a phone held until its `welcome` (pressed while it was offline). */
+const HELD_ALERTS_MAX = 50;
 /** The bytes of one binary message of speech. */
 const CHUNK_BYTES = ((DEVICE_SPEECH_RATE * DEVICE_SPEECH_CHUNK_MS) / 1000) * 2;
 
@@ -65,6 +68,23 @@ export interface LiveReply {
     done: boolean;
 }
 
+/** A device's session as the `android` notification channel reaches it: which device, and how to send it a message. */
+export interface DeviceLink {
+    readonly device: { id: Id; name: string; kind: Device['kind'] };
+    send(message: ListenServerMessage): void;
+}
+
+/**
+ * The `android` notification channel (channels/android.ts), as devices' sessions reach it: a session is told to it once
+ * its `welcome` is sent (it is then sent the timers and alarms coming, and the notifications still waiting), gone when
+ * it closes, and the phone's ⏹ Stop, 💤 Snooze and ✓ Got it (`alert`) go to it.
+ */
+export interface DeviceAlerts {
+    connected(link: DeviceLink): void;
+    disconnected(link: DeviceLink): void;
+    alert(link: DeviceLink, id: string, action: DeviceAlertAction): void;
+}
+
 /** What the listen model needs for devices' sessions. Absent: a device's session is treated as a browser's. */
 export interface ListenDevices {
     /** The device as it is kept now (whether its owner's voice is trained); null once removed. */
@@ -79,6 +99,8 @@ export interface ListenDevices {
     say(text: string, signal: AbortSignal, cache: boolean): Promise<PcmAudio>;
     /** A device's reply, as it is written, to the open screens. */
     publish?(reply: LiveReply): void;
+    /** The `android` notification channel; absent when it is off. */
+    alerts?: DeviceAlerts;
 }
 
 /** A sentence to say: its words, its speech (on its way), and whether it is part of a reply (a line of the transcript). */
@@ -334,11 +356,19 @@ export class DeviceSession {
     private lastActivity = '';
     private lastConversation = '';
     private over = false;
+    /** Told to the notification channel (after `welcome`). */
+    private linked = false;
+    /** The phone's buttons sent before `welcome`: passed on then. */
+    private readonly held: [string, DeviceAlertAction][] = [];
+    /** This session, as the notification channel sends to it. */
+    readonly link: DeviceLink;
 
     constructor(ctx: DeviceSessionContext) {
         this.ctx = ctx;
         this.device = ctx.device;
         this.logger = ctx.logger;
+        const device = ctx.device;
+        this.link = { device: { id: device._id, name: device.name, kind: device.kind }, send: (message) => this.send(message) };
         this.speech = new DeviceSpeech({
             send: (message) => this.send(message),
             sendAudio: (pcm) => {
@@ -371,6 +401,22 @@ export class DeviceSession {
         const shown = await this.conversation();
         this.lastConversation = JSON.stringify(shown);
         this.send({ type: 'welcome', device: { id: this.device._id, name: this.device.name }, ...this.ctx.listening(), appVersion, ...shown });
+        // Then the notifications' part (the `android` channel), once a session: the buttons pressed on the phone while it
+        // was offline first (sent as it connects), so what they ended isn't sent to it again; then the alarms coming, and
+        // what still waits.
+        const alerts = this.ctx.devices.alerts;
+        if (!this.linked && !this.over && alerts) {
+            this.linked = true;
+            for (const [id, action] of this.held.splice(0)) alerts.alert(this.link, id, action);
+            alerts.connected(this.link);
+        }
+    }
+
+    /** ⏹ Stop, 💤 Snooze or ✓ Got it pressed on the phone: to the notification channel (ignored when it is off); held until `welcome`. */
+    alert(id: string, action: DeviceAlertAction): void {
+        if (this.over || !this.ctx.devices.alerts) return;
+        if (this.linked) this.ctx.devices.alerts.alert(this.link, id, action);
+        else if (this.held.length < HELD_ALERTS_MAX) this.held.push([id, action]);
     }
 
     /** Sends the conversation and its last messages, unless the device has them as they are (`force`: it asked). */
@@ -459,6 +505,7 @@ export class DeviceSession {
     /** The socket closed: the reply being written stops (as a browser closing its stream stops it), and nothing more is sent. */
     end(): void {
         this.over = true;
+        if (this.linked) this.ctx.devices.alerts?.disconnected(this.link);
         this.speech.end();
         this.turn?.controller.abort();
         if (this.turn?.timer) clearTimeout(this.turn.timer);

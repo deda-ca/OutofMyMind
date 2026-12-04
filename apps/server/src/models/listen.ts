@@ -569,6 +569,8 @@ export class ListenModel {
                 }
                 if (message?.type === 'answer' && typeof message.id === 'string' && typeof message.yes === 'boolean') return device.answer(message.id, message.yes);
                 if (message?.type === 'conversation') return void device.sendConversation(true);
+                if (message?.type === 'alert' && typeof message.id === 'string' && message.id.length <= 100 && (message.action === 'stop' || message.action === 'snooze' || message.action === 'ack'))
+                    return device.alert(message.id, message.action);
             }
             if (message?.type === 'activity' && typeof message.writing === 'boolean' && (message.playback === 'idle' || message.playback === 'playing' || message.playback === 'paused')) {
                 rules.setActivity(message.writing, message.playback, Date.now());

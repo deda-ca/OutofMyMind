@@ -38,6 +38,7 @@ import { Vault } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { TelegramChannel } from '../channels/telegram.ts';
+import { AndroidChannel } from '../channels/android.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
 import { VOICEPRINT_MODEL } from '../utility/voiceprint.ts';
@@ -182,6 +183,14 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
     const telegram = config.notification.telegram;
     if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
+    // The paired Android phones (docs/android.md, Notifications): their listen sockets, and the timers and alarms coming.
+    const android = config.notification.android.enabled
+        ? new AndroidChannel({
+              logger: log('Android'),
+              schedules: () => ({ kind: async (id) => (await db.assistant.schedule.findOne(id))?.kind ?? null, upcoming: () => schedule.upcoming() })
+          })
+        : null;
+    if (android) channels.push(android);
     const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
     // The Vault (docs/vault.md): the accounts and their secrets, encrypted with the vault key, lent to the modules only for
     // their own servers; its secrets kept out of tool results and the log by the filter. Google refusing a token, or
@@ -368,7 +377,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             },
             conversations: () => conversation,
             say: (text, signal, cache) => voice.words(text, signal, cache),
-            publish: (reply) => event.publish({ type: 'reply', ...reply })
+            publish: (reply) => event.publish({ type: 'reply', ...reply }),
+            ...(android ? { alerts: android } : {})
         }
     });
     const backup = new BackupModel({
@@ -405,7 +415,11 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // A script schedule runs a saved script (docs/scripts.md, On a schedule): the script model, made below.
         scripts: () => script,
         settings: config.schedule,
-        onChange: () => event.publish({ type: 'schedule' })
+        onChange: () => {
+            event.publish({ type: 'schedule' });
+            // The phones set the timers and alarms coming ahead: they are sent them again when they change.
+            android?.refresh();
+        }
     });
     // Scripts and commands (docs/scripts.md): in the sandbox; the switches as the Tools screen has them; a run handed to the
     // background notifies; a run's changes are told to the screens as the Workspace tools' are; a deleted script's schedules go.

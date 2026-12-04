@@ -47,6 +47,7 @@ export const LOG_MODULES = [
     'Vault',
     'Notification',
     'Telegram',
+    'Android',
     'Schedule',
     'Script',
     'Event',

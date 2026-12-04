@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { JsonDB } from '../../src/db/index.ts';
 import { ConversationModel, type ConversationResponder, type ReplyOptions, type ReplyPiece } from '../../src/models/conversation.ts';
 import { ListenModel, type ListenContext } from '../../src/models/listen.ts';
-import { DeviceSpeech, SPEECH_LEAD_MS, question, type LiveReply } from '../../src/models/listen-device.ts';
+import { DeviceSpeech, SPEECH_LEAD_MS, question, type DeviceAlerts, type LiveReply } from '../../src/models/listen-device.ts';
 import { ListenPhrasesSchema, type ListenSettings } from '../../src/config.ts';
 import type { LiveHandlers } from '../../src/utility/transcription.ts';
 import { AppError, StatusCode, createLogger } from '../../src/utility/index.ts';
@@ -137,6 +137,8 @@ interface Setup {
     speechMs?: number;
     voiceTrained?: boolean;
     speaker?: SpeakerTag;
+    /** The `android` notification channel; absent: it is off. */
+    alerts?: DeviceAlerts;
 }
 
 async function setup(options: Setup) {
@@ -213,7 +215,8 @@ async function setup(options: Setup) {
                 said.push(text);
                 return speech();
             },
-            publish: (reply) => void published.push(reply)
+            publish: (reply) => void published.push(reply),
+            ...(options.alerts ? { alerts: options.alerts } : {})
         }
     };
     listen = new ListenModel(ctx);
@@ -449,6 +452,44 @@ describe('a device’s voice turn on the server (docs/android.md)', () => {
         socket.say();
         expect(await socket.next('request')).toMatchObject({ text: 'Jarvis, what time is it?' });
         expect(socket.of('welcome')).toHaveLength(0);
+        socket.close();
+    });
+});
+
+describe('a device’s session and the android notification channel', () => {
+    it('is told to the channel after welcome, its Stop, Snooze and Got it go to it, and it is gone when it closes', async () => {
+        const events: string[] = [];
+        const alerts: DeviceAlerts = {
+            connected: (link) => {
+                events.push(`connected ${link.device.id} ${link.device.kind}`);
+                link.send({ type: 'finished', id: 'n:1' });
+            },
+            disconnected: (link) => void events.push(`disconnected ${link.device.id}`),
+            alert: (link, id, action) => void events.push(`alert ${link.device.id} ${id} ${action}`)
+        };
+        const { socket } = await setup({ words: [], alerts });
+        socket.text({ type: 'alert', id: 'n:1', action: 'stop' });
+        socket.text({ type: 'hello', app: '1.0.3' });
+        await socket.next('finished');
+        // What the channel sends comes after welcome.
+        expect(socket.sent.map((message) => message.type).slice(-2)).toEqual(['welcome', 'finished']);
+        socket.text({ type: 'hello', app: '1.0.3' });
+        await socket.next('welcome', 2);
+        socket.text({ type: 'alert', id: 's:4:1765000000000', action: 'snooze' });
+        socket.text({ type: 'alert', id: 'n:2', action: 'ack' });
+        socket.text({ type: 'alert', id: 'n:3', action: 'ring' });
+        socket.close();
+        // A button before hello is held until welcome, and passed on before the phone is greeted; told once (a second
+        // hello isn't a new phone); a wrong action is ignored.
+        expect(events).toEqual(['alert 7 n:1 stop', 'connected 7 android', 'alert 7 s:4:1765000000000 snooze', 'alert 7 n:2 ack', 'disconnected 7']);
+    });
+
+    it('with the channel off, the phone’s buttons are ignored', async () => {
+        const { socket } = await setup({ words: [] });
+        socket.text({ type: 'hello' });
+        await socket.next('welcome');
+        socket.text({ type: 'alert', id: 'n:1', action: 'stop' });
+        expect(socket.sent.filter((message) => message.type === 'finished' || message.type === 'upcoming' || message.type === 'notify')).toEqual([]);
         socket.close();
     });
 });

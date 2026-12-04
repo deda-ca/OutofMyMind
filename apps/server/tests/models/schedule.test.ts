@@ -115,7 +115,11 @@ describe('ScheduleModel', () => {
         expect(notifier.sent).toHaveLength(0);
         await minutes(1);
         expect(notifier.sent).toEqual([
-            { input: { title: '⏲ Turn off the oven', text: '5 minutes are up.', ring: true, every: 60_000, times: 15, snooze: 300_000 }, source: { kind: 'schedule', id: timer._id }, id: 1 }
+            {
+                input: { title: '⏲ Turn off the oven', text: '5 minutes are up.', ring: true, every: 60_000, times: 15, snooze: 300_000 },
+                source: { kind: 'schedule', id: timer._id, due: new Date(2026, 10, 30, 20, 5) },
+                id: 1
+            }
         ]);
         expect(await model.get(timer._id)).toMatchObject({ next: null, last: { result: 'sent', notificationId: 1 } });
         // Done one-offs are removed after a day.

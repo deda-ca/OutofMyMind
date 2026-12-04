@@ -1,6 +1,6 @@
 # Devices
 
-> **Built (2026-12-04): parts 1 and 2 of [Jarvis for Android](android.md)'s server work.** Devices, pairing, the device token on the listen socket, the APK's routes and AI → Devices (part 1); what a device's session does with its audio, the voice turn on the server and the socket's messages for devices (part 2: [The socket, for the phone](android.md#the-socket-for-the-phone)). The `android` notification channel is part 3; the `/android` page part 4; the app part 5.
+> **Built (2026-12-04): parts 1 and 2 of [Jarvis for Android](android.md)'s server work.** Devices, pairing, the device token on the listen socket, the APK's routes and AI → Devices (part 1); what a device's session does with its audio, the voice turn on the server and the socket's messages for devices (part 2: [The socket, for the phone](android.md#the-socket-for-the-phone)). The `android` notification channel (part 3) is built too ([Notifications → Android phones](notifications.md#android-phones)); the `/android` page is part 4, the app part 5.
 
 A **device** is something other than a browser that talks to Jarvis: a phone running [Jarvis for Android](android.md), and later a [satellite](hands-free.md#satellites-small-devices-around-the-house). It can't sign in as you (your access token is short-lived and opens everything), so it is **paired** once with a six-digit code and gets a **device token** of its own, good only for the listen socket.
 

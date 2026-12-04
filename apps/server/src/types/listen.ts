@@ -55,6 +55,27 @@ export interface DeviceConversation {
     title: string;
 }
 
+/**
+ * What a phone's notification is (docs/android.md, Notifications): a timer or an alarm (it rings), a reminder, or any
+ * other message (a task's answer, a script's, the model's, Jarvis's own).
+ */
+export type DeviceAlertKind = 'timer' | 'alarm' | 'reminder' | 'message';
+
+/** What the phone's ⏹ Stop, 💤 Snooze and ✓ Got it send (`alert`). */
+export type DeviceAlertAction = 'stop' | 'snooze' | 'ack';
+
+/**
+ * A timer or alarm due in the next day, for the phone to set ahead as an exact alarm (`upcoming`). `id` is the same as
+ * the `notify` of that ringing will carry: `s:<schedule>:<due, epoch ms>` (docs/android.md, The socket, for the phone).
+ */
+export interface DeviceUpcomingAlarm {
+    id: string;
+    kind: 'timer' | 'alarm';
+    title: string;
+    /** When it rings: epoch ms. */
+    at: number;
+}
+
 /** What a paired device sends on the listen socket besides the browser's messages (docs/android.md, The socket, for the phone). */
 export type DeviceClientMessage =
     /** Sent when the socket opens: the app's (or firmware's) version, and whether it sends only speech (a satellite). Answered with `welcome`. */
@@ -68,7 +89,9 @@ export type DeviceClientMessage =
     /** The answer to `ask`: yes or no. */
     | { type: 'answer'; id: string; yes: boolean }
     /** Send the conversation again (`conversation`): the page opened. */
-    | { type: 'conversation' };
+    | { type: 'conversation' }
+    /** ⏹ Stop, 💤 Snooze or ✓ Got it pressed on the phone, for a `notify` or `upcoming` id (the `android` channel). */
+    | { type: 'alert'; id: string; action: DeviceAlertAction };
 
 /** A text message from the browser. */
 export type ListenClientMessage =
@@ -137,4 +160,11 @@ export type ListenServerMessage =
     /** A tool asks first (docs/tools.md): the question, said aloud too; answered with `answer` or by voice. */
     | { type: 'ask'; id: string; text: string }
     /** The question is settled, here or on a screen: yes, no, or null (no answer in time, or the reply stopped). */
-    | { type: 'answered'; id: string; yes: boolean | null };
+    | { type: 'answered'; id: string; yes: boolean | null }
+    // The `android` notification channel (docs/notifications.md): to the phones that said hello.
+    /** A notification to show, or to ring (`ring`); sent again with each repeat, and on reconnecting while it waits. */
+    | { type: 'notify'; id: string; kind: DeviceAlertKind; title: string; text: string; ring: boolean; ack: boolean; snooze: number | null; at: number }
+    /** It ended or was snoozed anywhere (acknowledged, stopped, snoozed, cancelled, expired): take it down. */
+    | { type: 'finished'; id: string }
+    /** The timers and alarms due in the next day, soonest first: the phone sets each ahead and cancels the ones gone. */
+    | { type: 'upcoming'; alarms: DeviceUpcomingAlarm[] };

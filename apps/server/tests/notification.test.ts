@@ -25,7 +25,7 @@ async function signedIn(settings: Record<string, unknown> = {}): Promise<{ t: Te
 
 describe('Notification routes', () => {
     it('lists none, with no channel, and refuses to send or test without one', async () => {
-        const { t, jwt } = await signedIn({ notification: { channels: { screen: { enabled: false } } } });
+        const { t, jwt } = await signedIn({ notification: { channels: { screen: { enabled: false }, android: { enabled: false } } } });
         const headers = { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' };
         const list = (await (await fetch(`${t.url}/assistant/notification`, { headers })).json()) as NotificationListView;
         expect(list).toEqual({ notifications: [], waiting: 0, channels: [] });
@@ -47,10 +47,27 @@ describe('Notification routes', () => {
 
     it('shows a Telegram channel set up in the config file', async () => {
         const { t, jwt } = await signedIn({ notification: { channels: { telegram: { enabled: false, botToken: 'x:y', chatId: 123 } } } });
-        // Turned off: not started, so only the screens (on by default) are a channel.
+        // Turned off: not started, so only the screens and the phones (on by default) are channels.
         const list = (await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView;
-        expect(list.channels.map((channel) => [channel.id, channel.target])).toEqual([['screen', '0 open']]);
+        expect(list.channels.map((channel) => [channel.id, channel.target])).toEqual([
+            ['screen', '0 open'],
+            ['android', '0 connected']
+        ]);
         expect(t.server.config.notification.telegram).toMatchObject({ chatId: '123', enabled: false });
+    });
+});
+
+describe('The android channel', () => {
+    it('is on by default, and off when notification.channels.android.enabled is false', async () => {
+        const { t, jwt } = await signedIn({ notification: { channels: { android: { enabled: false } } } });
+        const list = (await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView;
+        expect(list.channels.map((channel) => channel.id)).toEqual(['screen']);
+        expect(t.server.config.notification.android).toEqual({ enabled: false });
+        // A notification isn't sent to phones at all: only the screens' send is recorded.
+        const sent = (await (
+            await fetch(`${t.url}/assistant/notification`, { method: 'POST', headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Hi' }) })
+        ).json()) as { _id: number };
+        expect((await t.server.model.notification.get(sent._id)).sends.map((send) => send.channel)).toEqual(['screen']);
     });
 });
 

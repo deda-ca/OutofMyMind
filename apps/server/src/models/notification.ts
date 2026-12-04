@@ -11,6 +11,8 @@ export const TOOL_SENDS_PER_HOUR = 20;
 const AWAY_MS = 86_400_000;
 /** The repeat timer never sleeps longer than this, so a clock change or a sleeping machine doesn't hold it up long. */
 const MAX_SLEEP_MS = 60_000;
+/** A run stopped ahead on a phone is remembered this long after it was due (Jarvis catches up a missed one-off at start). */
+const STOPPED_AHEAD_MS = 86_400_000;
 
 /** What the notification model receives. `now` is for tests. */
 export interface NotificationContext {
@@ -42,6 +44,8 @@ export class NotificationModel {
     /** When the model's tool sent, in the last hour. */
     private toolSends: number[] = [];
     private stopped = false;
+    /** Runs of schedules stopped on a phone before they went off here (`stoppedAhead`): `<schedule>@<due ms>` → how. Kept in memory. */
+    private readonly ahead = new Map<string, { via: string; due: number }>();
 
     constructor(ctx: NotificationContext) {
         this.logger = ctx.logger;
@@ -54,7 +58,13 @@ export class NotificationModel {
     /** Starts the channels, sends again what was being sent when the server stopped, and schedules the repeats. */
     public async start(): Promise<void> {
         this.stopped = false;
-        const handlers: ChannelHandlers = { acknowledge: (id, via) => this.acknowledgeOne(id, via), snooze: (id) => this.snoozeOne(id, undefined) };
+        const handlers: ChannelHandlers = {
+            acknowledge: (id, via) => this.acknowledgeOne(id, via),
+            snooze: (id) => this.snoozeOne(id, undefined),
+            open: () => this.open(),
+            forRun: (schedule, due) => this.forRun(schedule, due),
+            stoppedAhead: (schedule, due, via) => this.stoppedAhead(schedule, due, via)
+        };
         for (const channel of this.channels) channel.start(handlers);
         const unsent = (await this.db.assistant.notification.findAll()).filter((notification) => notification.status === 'sending');
         this.running = Promise.all(unsent.map((notification) => this.deliver(notification._id))).then(() => undefined);
@@ -110,6 +120,14 @@ export class NotificationModel {
             endedAt: null,
             acknowledgedVia: null
         };
+        // Stopped on a phone before it went off here (its own alarm, offline): kept as acknowledged there, sent nowhere.
+        const ahead = source.kind === 'schedule' && source.id !== undefined && source.due ? this.takeAhead(source.id, source.due) : null;
+        if (ahead) {
+            Object.assign(notification, { status: 'acknowledged', endedAt: this.now(), acknowledgedVia: ahead.via });
+            await this.db.assistant.notification.insertOne(notification, MAX_NOTIFICATIONS);
+            this.logger.info({ notificationId: notification._id, scheduleId: source.id, via: ahead.via }, 'Notification not sent: already stopped where it rang.');
+            return this.require(notification._id);
+        }
         await this.db.assistant.notification.insertOne(notification, MAX_NOTIFICATIONS);
         this.logger.info({ notificationId: notification._id, source: source.kind, repeat: notification.repeat }, 'Notification sent.');
         await this.deliver(notification._id);
@@ -296,6 +314,33 @@ export class NotificationModel {
         const all = (await this.db.assistant.notification.findAll()).filter((item) => item.away && !isOpen(item));
         for (const item of all) await this.db.assistant.notification.replaceOne({ ...item, away: false });
         return all.length;
+    }
+
+    /** The notification sent for one run of a schedule (the run due at `due`), the newest if several; null when none was. */
+    public async forRun(schedule: Id, due: Date): Promise<Notification | null> {
+        const all = (await this.db.assistant.notification.findAll()).reverse();
+        return all.find((item) => item.source.kind === 'schedule' && item.source.id === schedule && item.source.due?.getTime() === due.getTime()) ?? null;
+    }
+
+    /**
+     * A run of a schedule was stopped on a phone before it went off here (the phone's own alarm, set ahead, rang while it
+     * was offline): when it goes off it is kept as acknowledged `via`, and sent on no channel. Remembered in memory, until
+     * a day after it was due.
+     */
+    public stoppedAhead(schedule: Id, due: Date, via: string): void {
+        const now = this.now().getTime();
+        for (const [key, item] of this.ahead) if (now - item.due > STOPPED_AHEAD_MS) this.ahead.delete(key);
+        this.ahead.set(`${schedule}@${due.getTime()}`, { via, due: due.getTime() });
+        this.logger.info({ scheduleId: schedule, due, via }, 'A schedule’s run was stopped before it went off here.');
+    }
+
+    /** The stop ahead for a run, if there was one: used up. */
+    private takeAhead(schedule: Id, due: Date): { via: string } | null {
+        const key = `${schedule}@${due.getTime()}`;
+        const found = this.ahead.get(key);
+        if (!found) return null;
+        this.ahead.delete(key);
+        return found;
     }
 
     /** Its notifications from one source (a schedule's), newest first. */
