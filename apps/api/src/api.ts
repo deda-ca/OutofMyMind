@@ -28,6 +28,7 @@ import {
     type ConversationMessage,
     type ConversationMessageCreate,
     type ConversationSummary,
+    type ScreenActionOutcome,
     type ConversationUpdate,
     type LastConversation,
     type AndroidAppInfo,
@@ -477,7 +478,10 @@ export default class ApiClient {
 
         /** The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). `404` when it isn't waiting any more. */
         approve: (id: Id, callId: string, allow: boolean, always = false): Promise<SuccessResponse> =>
-            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow, ...(always ? { always: true } : {}) })
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow, ...(always ? { always: true } : {}) }),
+        /** The tab's answer to a `screen__act` call of a reply it sent (docs/bubble.md, Step 5). `404 api.conversation.actionNotFound` when it isn't waiting any more. */
+        actionResult: (id: Id, callId: string, outcome: ScreenActionOutcome): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/action`, outcome)
     };
 
     /** The agents a conversation replies as, and the instructions they share (docs/agents.md). */

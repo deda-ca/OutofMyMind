@@ -250,6 +250,7 @@ export type {
     ReplyEnd,
     ReplyHandlers,
     ScreenContext,
+    ScreenActionOutcome,
     ScreenItem,
     ReplyStats,
     RestartMode,
