@@ -241,7 +241,7 @@ Today a page read is kept in memory for 10 minutes, and is gone on restart. The 
 
 ## Later: a module of its own
 
-v3 makes each feature a module the user adds or not. The Web is built to lift out: everything it needs comes through `WebBackend`, and what it touches outside its own files is listed in [v3: Jarvis as modules you add](v3-plugins.md#the-web-as-the-first-case).
+v3 makes each feature a module the user adds or not. The Web is built to lift out: everything it needs comes through `WebBackend`, and what it touches outside its own files is listed in [v3: Plugins](v3-plugins.md#the-web-as-the-first-case).
 
 ## Later: research on its own
 

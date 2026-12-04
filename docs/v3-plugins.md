@@ -1,86 +1,174 @@
-# v3: Jarvis as modules you add
+# v3: Plugins
 
-> **Status: notes for later (2026-12-03).** Nothing here is built or decided in full. It collects what v2's features show about pulling them out, so v3's design starts from it.
+> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has. It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
 
-v3 is planned as a **modular Jarvis**: each feature (the web, Memory, Schedules, To-dos, …) a plugin the user adds or leaves out. v2 builds features in place, but behind seams that make them easy to lift out. This page keeps what each one shows.
+## The principle: the core is data, plugins reach the outside
 
-## Two kinds of plugin
+Jarvis has two parts.
 
-v2 already has plugins: **MCP servers**, each a process of its own, talked to over a pipe ([Tools → Built in, or a plugin](tools.md#built-in-or-a-plugin)). They suit someone else's code: Jarvis only sends them arguments.
+- **The core** is Jarvis's own data and the reasoning over it: conversations, memory, to-dos, schedules, the workspace, skills, agents, people and transcripts, notifications, the vault, hands-free listening, backups. It works on what is already in the data folder, or what the owner's own screens and devices send it. It needs nothing outside the machine.
+- **Plugins** are everything that reaches the outside: the web, a browser, email, calendars, contacts, the weather, a Telegram bot, a phone, a cloud model, programs on the machine. A plugin is how Jarvis gets a new way in or out.
 
-Jarvis's own features need a second kind: **in-process modules**, loaded into the server, as the built-in tools are now. MCP can't give them what they need:
+So a plugin is _the only external thing_. Turning every plugin off leaves a Jarvis that still talks, remembers, schedules and keeps its data, all on the one machine; each plugin turned on is one more door, chosen by the owner, that can be seen and closed.
 
-- **Asking the model.** `web__fetch` with a `question` has the reply's own model read the page. An MCP server can't call back into Jarvis's engines.
-- **Effects declared in code.** A built-in tool says in code that it is `external`, and the taint rule rests on that: once a reply has read the web, Memory's write tools are refused ([Web → Untrusted text](web.md#untrusted-text)). An MCP plugin's effects are hints, and can be changed on the Tools screen.
-- **Their own data, settings, screen and text**, kept by Jarvis like the rest.
+The rule decides where a feature goes: **does it reach outside Jarvis's own data?** If not, it is core. If it does, the part that reaches out is a plugin, and the part that keeps data stays core when the rest of Jarvis needs it (notifications are core; the Telegram channel that carries them is a plugin).
 
-## What the host gives a module
+The existing modules already fit it: all six (Web, Browser, Weather, Mail, Calendar, Contacts) reach the outside, and none of the core does.
 
-The 🌐 Web provider was written against one interface, `WebBackend` (`apps/server/src/tools/web.ts`). It never imports the database, the config, the engines or Express. What that interface holds is a first draft of what the host gives every module:
+## One word, two kinds
 
-1. **A logger**, a child with the module's name (today a `LOG_MODULES` entry in `apps/shared`).
-2. **Its settings section**, checked by the module's own zod schema, and read again when the config is saved (today `tools.web` in `types/tool.ts`).
-3. **A place for its data**: records of its own (today `assistant.webSearchUsage` in `JsonDB`, seen by the web code only as `SearchUsageStore`, two functions). With [Ledger DB](ledger-db.md), collections the module declares with their schemas.
-4. **The model**: ask a model once, without tools (today `WebBackend.ask`, through `engine.chat`), and the reply's own model in `ToolContext.model`.
-5. **Notices on the Tools screen**: an i18n key, its parameters, a level and a since (`ToolNotice`, `ToolProvider.notices()`). Already generic: any provider can use them.
-6. **Its own text.** Today all text is in the client's one catalog, `en.ts` (the Web's ten `assistant.tool.search*` keys). A module needs to bring its own keys and English text, still type-checked.
-7. **Its tools**, registered, with their effects (today `builtInProviders()` and `BUILTIN_PROVIDER_IDS` in `tools/index.ts`).
-8. **The cache folder** ([What lives where](ledger-db.md#what-lives-where)), a folder of its own in it, for what it fetched.
-9. **Its npm packages** (the Web's are `@mozilla/readability`, `linkedom`, `undici`), installed with it, not with Jarvis.
+Today "module" means an in-process feature package, and "plugin" means an MCP server. v3 uses one word, **plugin**, for both, because that is what people expect a thing that adds abilities to be called. The difference is how it runs, and so how far it is trusted:
 
-Later modules will add to this: routes, a client screen and a menu entry, a place on the bubble, events from other modules.
+|            | **Native plugin** (today's modules)                                 | **MCP plugin** (today's plugins)         |
+| ---------- | ------------------------------------------------------------------- | ---------------------------------------- |
+| Whose code | Jarvis's own, or the owner's                                        | anyone's                                 |
+| Runs       | in Jarvis's process                                                 | a process of its own, over a pipe        |
+| Imports    | `@jarvis/plugin` only                                               | nothing of Jarvis                        |
+| Can        | ask the model, use the Vault, keep data, have a screen and settings | offer tools                              |
+| Effects    | declared in code, fixed                                             | hints, which the owner can change        |
+| Its tools  | start on                                                            | start off                                |
+| Added by   | shipped with Jarvis (later: a catalog the owner trusts)             | the **Add plugin** screen, or its folder |
 
-## The Web, as the first case
+The owner sees one list of plugins, each with a badge for its kind. The kind only matters for trust, and the screen says so.
 
-> Done: the Web is `modules/web/` ([Modules](modules.md)). What follows is how it was before, and what each piece became.
+### The rename
 
-Built 2026-12-03. What would move out as a folder, untouched:
+| Today                                          | v3                                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `modules/<id>/`, `@jarvis/module-<id>`         | `plugins/<id>/`, `@jarvis/plugin-<id>`                                             |
+| `apps/module`, `@jarvis/module`                | `apps/plugin`, `@jarvis/plugin`                                                    |
+| `defineModule`, `ModuleHost`, `ModuleProvider` | `definePlugin`, `PluginHost`, `PluginProvider`                                     |
+| `apps/server/src/modules/`                     | `apps/server/src/plugins/`                                                         |
+| config `modules.<id>`                          | config `plugins.<id>` (read once from the old place and moved, as `tools.web` was) |
+| `tools.mcp` entries                            | `plugins.<id>` with `kind: "mcp"`                                                  |
+| `ProviderSource` `'module' \| 'plugin'`        | `'native' \| 'mcp'`                                                                |
+| `module.<id>.…` text keys, `/api/v1/module/…`  | `plugin.<id>.…`, `/api/v1/plugin/…`                                                |
+| data `system/modules/<id>/`                    | `system/plugins/<id>/data/` (see below)                                            |
+| MCP code `system/plugins/<id>/`                | `system/plugins/<id>/` (unchanged)                                                 |
 
-- `apps/server/src/tools/web.ts` (the provider, its tools and instructions)
-- `apps/server/src/utility/web-page.ts` (fetching safely, a page to text)
-- `apps/server/src/utility/web-search/` (the search APIs, DuckDuckGo, taking turns)
-- `apps/server/src/types/web.ts` (its settings and records)
-- its tests, `tests/fixtures/web/`, and [docs/web.md](web.md)
+One folder per plugin, whatever its kind: `system/plugins/<id>/` holds an MCP plugin's code and every plugin's `data/`. Removing a plugin is removing one folder (or keeping its `data/`, an open question below).
 
-What it touches outside that folder, about 160 lines in 16 files, in two kinds.
+About 31 source files and most of [Tools → Plugins](tools.md#plugins), [Modules](modules.md), [Scripts](scripts.md) and [Configuration](config.md) say "plugin" or "module" today. The rename is mechanical, no behaviour changes, and its tests pass unchanged: done as one change of its own, before anything else here.
 
-**Made for it, but generic**, so they stay in the host and other modules use them:
+## What becomes a plugin
 
-- Notices on the Tools screen: `ToolNotice`, `notices` on `ToolProviderView` (server types and `apps/api`), how `ToolPage.vue` shows them.
-- The reply's model passed to every tool: `ToolContext.model` (`tools/tool.ts`, `toolset.ts`, `models/conversation.ts`).
-- `ToolProvider.notices?()`.
+Found by going through every tool provider, channel, engine and model in `apps/server/src`.
 
-**Wiring for the Web alone**, what the host does for every module in v3:
+### Already plugins (only renamed)
 
-| Where today                  | What                                                                                  | In v3                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `models/index.ts`            | Builds `WebBackend`: its settings, a logger, the usage store over the database, `ask` | The host builds each module's backend         |
-| `models/tool.ts`             | Passes `web` through and reads `tools.web` again on save                              | The host reads each module's settings on save |
-| `tools/index.ts`             | `new WebProvider(…)`; `'web'` in `BUILTIN_PROVIDER_IDS`                               | The module registers itself                   |
-| `types/tool.ts`, `config.ts` | The `tools.web` section                                                               | The module's schema, given its section        |
-| `db/json-db.ts`              | `assistant.webSearchUsage` and its two queries                                        | The module's own collection                   |
-| `apps/client/src/i18n/en.ts` | Ten `assistant.tool.search*` texts                                                    | The module's own text                         |
-| `apps/shared/index.ts`       | `'Web'` in `LOG_MODULES`                                                              | The host names the module's logger            |
+🌐 Web, 🧭 Browser, 🌤️ Weather, 📧 Mail, 📅 Calendar, 📇 Contacts, and every MCP server.
 
-The most woven-in part is the data, a field in `JsonDB`'s schema. The web code only sees two functions, so moving it changes where they point, not the search.
+### To move out
 
-## Building v2 features so they lift out
+| Plugin              | Comes from                                                                                        | What it reaches                                                | Effort | Needs from the host                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------- |
+| **Telegram**        | `channels/telegram.ts`, `utility/telegram.ts` (out of Notify)                                     | the Telegram Bot API                                           | small  | add a notification channel                                                                    |
+| **Google**          | `accounts/google.ts`, Google's parts of `models/vault.ts`, `vault/discover.ts`                    | Google's sign-in and token endpoints                           | medium | add a sign-in provider to the Vault                                                           |
+| **Gateway**         | `models/gateway.ts`                                                                               | other programs, on a port of its own (6082)                    | medium | read the engines (with their keys: a trust question)                                          |
+| **Sound**           | planned ([Sound](sound.md))                                                                       | PipeWire, ffmpeg                                               | medium | routes of its own; the device a request came from                                             |
+| **Scripts**         | `tools/scripts.ts`, `models/script.ts`, `utility/script-sandbox.ts` and the rest                  | programs on the machine, the network                           | large  | collections, the workspace, the Vault's filter, routes, a screen, a runner Schedules can call |
+| **Android**         | `channels/android.ts`, the APK and version routes, `apps/android`                                 | the phone                                                      | large  | a channel, routes, a device kind, reading schedules                                           |
+| **Engine backends** | the `kind ===` branches of `models/engine.ts`, `utility/anthropic.ts`, `utility/transcription.ts` | llama-server, Basalt, audio.cpp, the Anthropic and OpenAI APIs | large  | add an engine kind                                                                            |
 
-What the Web did, to keep doing:
+### Stays core, and why
 
-- **Everything the feature needs comes in through one backend interface**, built in `models/index.ts`. The feature imports no database, config, engine or Express.
-- **Its data goes through a small store interface** of the few queries it uses, not `db` itself.
-- **What the host gives is made generic** when a feature first needs it (notices, the reply's model), not special-cased for the feature.
-- **Its files sit together**: a provider in `tools/`, its utilities in a folder of their own, its types in one file, its tests beside them.
+| Stays core                                                                                | Why                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory, To-dos, Schedules, Workspace, Skills, Agents, Attachments, Reading                | Jarvis's own data                                                                                                                                        |
+| Conversations, the tool loop, the toolset                                                 | what everything else runs through                                                                                                                        |
+| Notifications and the Screen channel                                                      | data; only the channels that leave the machine are plugins                                                                                               |
+| Hands-free, Dictation, Voices, People, Transcripts (Scribe)                               | the server never touches a mic or speaker: audio comes from Jarvis's own screens and devices over its socket, and the models that hear it run in-process |
+| The Vault, sign-in, devices and their pairing                                             | Jarvis's own secrets and who may talk to it                                                                                                              |
+| Backup, Maintenance, System, Debug, the Monitor                                           | Jarvis looking after itself (the Monitor reads its own machine)                                                                                          |
+| Calculator, Clock                                                                         | computation, nothing outside                                                                                                                             |
+| The engine catalog, `chat`, `speak`, `listen`, and **one plain OpenAI-compatible client** | so Jarvis can still reply with every plugin off; each other kind of engine is a plugin                                                                   |
+| The plugin host, the MCP client, the plugins folder                                       | what loads plugins                                                                                                                                       |
 
-## Starting in v2
+## What the host must grow
 
-**Built (2026-12-03): [Modules](modules.md).** As proposed in [Browser → The first module](browser.md#the-first-module), v2 has a small module host now, in-process, with a contract package (`@jarvis/module`) modules import instead of the server, and modules as npm workspaces in `modules/`. The Web moved onto it first (no new behaviour, its tests unchanged); the browser is the first new module. The host gets only what those two use (the browser added its data folder, notifications, a "changed" signal, backup paths, and actions on the Tools screen); the rest of this page is what v3 adds to it.
+Today a native plugin gets a logger, its settings, a key-value store, the model, a data folder, notifications, events, the Vault, one socket and actions on the Tools screen ([Modules → The host](modules.md#the-host)). In the order the plugins above need it:
+
+1. **Add a notification channel.** `NotificationChannel` and `ChannelHandlers` move into `@jarvis/plugin`; `create` may return `channels`; the notification model takes channels as plugins start and stop. Unlocks Telegram, then Android.
+2. **Collections of its own**, with schemas, instead of one key-value store: what [Ledger DB](ledger-db.md) gives once Jarvis has moved to it. Scripts alone has about 36 queries today. This is why the Ledger DB migration comes before the large moves.
+3. **Routes of its own**: signed in, with a link token, or public and rate-limited, under `/api/v1/plugin/<id>/`. For Sound, Android's APK and pairing, and webhooks.
+4. **A sign-in provider for the Vault**: consent URL, exchange, refresh, revoke, scopes per use. Google comes out of the Vault.
+5. **Its screen without building the client again**: a plugin's prebuilt component, with Vue shared through an import map, loaded from the plugin's route. Needed for a plugin that doesn't ship with Jarvis. Its text then comes with it, and can't be type-checked against the client's catalog.
+6. **Read the engines**, for the Gateway. It hands out engine keys, so it is given only to a plugin that declares it.
+7. **Add an engine kind**: list models, chat as a stream, a speech body, live listening, effort fields, a health check, how to start its process, its presets screen. The largest: the kinds are branches all through `models/engine.ts` today.
+8. **Use each other**, declared: Mail finding an address through Contacts, a reminder from a to-do.
+
+Each is added when the first plugin needing it moves, never ahead of it.
+
+## Adding plugins
+
+### Today
+
+- **An MCP plugin** can be added by hand: its folder copied into `system/plugins/<id>/` (or an entry in `tools.mcp`), then Reload on the Tools screen. Its tools start off. Nothing downloads it, and no screen adds it.
+- **A module** can't be added: each is wired in about nine places when Jarvis is built (the registry, the server's and the client's `package.json`, the client's text catalog, `LOG_MODULES`, the menu, the router, the deploy script, the config schema), and the client is built again.
+
+### The plan
+
+**Plugins from other people are MCP plugins.** A **Plugins** screen with **Add plugin**:
+
+1. The owner gives where it comes from: a URL to an archive, a git repository, or an npm package name.
+2. Jarvis downloads it into `system/plugins/<id>/`, checks it (a checksum when one is given, its manifest), and installs its packages there, inside its own folder.
+3. The screen shows what it is: its name, what it says it reaches, its tools and their effects.
+4. Its tools start off; the owner turns on the ones they want, and an agent gets only those it lists.
+5. Update and Remove on the same screen.
+
+No config editing, no client IDs. This also opens Jarvis to the many MCP servers that already exist.
+
+**Native plugins are Jarvis's own, or the owner's.** They ship with Jarvis and are turned on or off on the same screen. Later, a native plugin may come from a catalog the owner trusts (Jarvis's own repository), installed and applied on restart. Native plugins are not added from anywhere else, because of what they can reach (next).
+
+### Trust
+
+A native plugin runs inside Jarvis: it can read `.env`, the database, the files and the network, and nothing stops it. So it has to be trusted like Jarvis itself. Before plugins can be added from anywhere, and worth doing now:
+
+- **The Vault, scoped per plugin.** Today any module can list every account of any use (`mail`, `calendar`, …) and ask for its password or a Google token of any scope. A plugin should declare its uses and scopes in its definition and see only those.
+- **MCP instructions and results as untrusted text.** A plugin's MCP `instructions` go into the system prompt as they are, and its results are not wrapped as untrusted: both should be, as the Web's pages are ([Web → Untrusted text](web.md#untrusted-text)).
+- **A native plugin's `external` checked**, not only declared: a plugin whose tools reach the network should taint a reply even if a tool says it doesn't (for instance, every native plugin's tools are external unless the plugin is one of Jarvis's own).
+- **MCP plugins sandboxed**, as Scripts are with `bwrap`: their own folder, the network only when they say they need it. Today they run with the owner's full access.
+
+## Order of the work
+
+1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
+2. **Vault scoping** and **untrusted MCP text.** Small, and needed before anything is added from outside.
+3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out.
+4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
+5. **Ledger DB migration** (separate, under review), which gives plugins collections.
+6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
+7. **Engine backends**, the largest, last.
+8. **Native plugins from a catalog**, screens loaded without a build, if still wanted.
 
 ## Open questions
 
-- Is a module a workspace package (`apps/modules/web`) with its own `package.json`, or a folder the server loads?
-- Can modules be added and removed while Jarvis runs, or on restart?
-- Do modules depend on each other (research on the web; a reminder from a to-do), and how is that declared?
-- Where a module's text lives, and how its keys stay type-checked.
-- What happens to a removed module's data: kept, hidden, or offered for deletion.
+- A removed plugin's data: kept, hidden, or offered for deletion?
+- Plugins added and removed while Jarvis runs (MCP already can), or on restart (native)?
+- Plugins depending on each other: declared how, and what happens when one is off?
+- Versions: does a plugin say which Jarvis it works with?
+- Where the catalog of native plugins lives, and who signs it.
+- Is the Gateway a plugin, or core infrastructure that the engines need anyway?
+
+## v2 notes this plan came from
+
+### What the host gives a module
+
+The 🌐 Web provider was written against one interface, `WebBackend`. It never imported the database, the config, the engines or Express. What that interface held was the first draft of the host: a logger, its settings section, a place for its data, the model, notices on the Tools screen, its own text, its tools with their effects, a cache folder, and its own npm packages. [Modules](modules.md) built most of it.
+
+### The Web, as the first case
+
+> Done (2026-12-03): the Web is `modules/web/` ([Modules](modules.md)).
+
+What moved out as a folder, untouched: the provider and its tools (`tools/web.ts`), fetching and reading pages (`utility/web-page.ts`), the search APIs (`utility/web-search/`), its types, tests and doc. What it touched outside that folder was about 160 lines in 16 files, of two kinds:
+
+- **Made for it, but generic**, so they stayed in the host: notices on the Tools screen, the reply's model passed to every tool.
+- **Wiring for the Web alone**, which the host now does for every module: building its backend, reading its settings again on save, registering its provider, its config section, its data in `db.json`, its text, its log name.
+
+### Building v2 features so they lift out
+
+What the Web did, to keep doing until v3:
+
+- **Everything the feature needs comes in through one backend interface**, built in `models/index.ts`. The feature imports no database, config, engine or Express.
+- **Its data goes through a small store interface** of the few queries it uses, not `db` itself.
+- **What the host gives is made generic** when a feature first needs it, not special-cased for the feature.
+- **Its files sit together**: a provider, its utilities in a folder of their own, its types in one file, its tests beside them.
