@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { LogModule } from '@jarvis/shared';
-import type { Config } from '../config.ts';
+import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import type { JsonDB } from '../db/index.ts';
 import { Modules } from '../modules/index.ts';
@@ -33,6 +33,7 @@ import { DebugModel } from './debug.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
+import { DeviceModel } from './device.ts';
 import { Vault } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
@@ -72,6 +73,7 @@ export * from './event.ts';
 export * from './todo.ts';
 export * from './transcript.ts';
 export * from './vault.ts';
+export * from './device.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -132,6 +134,8 @@ export interface Model {
     todo: TodoModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
+    /** AI → Devices: the paired phones (and later satellites), pairing, their tokens, who is online, the APK (docs/devices.md). */
+    device: DeviceModel;
     /** System → Vault: the accounts Mail and Calendar use, their passwords encrypted, the lock and Sign in with Google (docs/vault.md). */
     vault: VaultModel;
 }
@@ -367,7 +371,9 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         responder: new EngineResponder(engine, agent, attachment, tool, memory),
         checkAgent: (id) => agent.get(id),
         speaker: voice,
-        attachments: attachment
+        attachments: attachment,
+        // The conversation opened last is shared by every screen and device: they follow it.
+        onLastOpened: (id) => event.publish({ type: 'lastConversation', conversation: id })
     });
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
     // Every change is told to the open screens, which reload.
@@ -448,6 +454,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         event,
         todo,
         transcript,
-        vault: vaultModel
+        vault: vaultModel,
+        device: new DeviceModel({ logger: log('Device'), db, androidDir: config.androidDir, address: publicAddress(config), onChange: () => event.publish({ type: 'device' }) })
     };
 }

@@ -36,6 +36,8 @@ import {
     VoiceChoiceSchema,
     VoiceClipSchema,
     PersonSchema,
+    DeviceSchema,
+    IdSchema,
     ScribeStateSchema,
     TranscriptRowSchema,
     TranscriptSchema,
@@ -71,6 +73,7 @@ import {
     type VoiceChoice,
     type VoiceClip,
     type Person,
+    type Device,
     type ScribeState,
     type Transcript,
     type TranscriptRow
@@ -113,9 +116,11 @@ const DbDataSchema = z.object({
             /** The clips of known voices, matched against to tell who is speaking (docs/hands-free.md); none is deleted. */
             voiceClips: z.array(VoiceClipSchema).default([]),
             /** The people Jarvis knows by voice, other than the owner (docs/hands-free.md); none is deleted. */
-            people: z.array(PersonSchema).default([])
+            people: z.array(PersonSchema).default([]),
+            /** The paired devices: phones, and later satellites (docs/devices.md). Their tokens only as hashes. */
+            devices: z.array(DeviceSchema).default([])
         })
-        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [] }),
+        .default({ engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [], devices: [] }),
     /**
      * The assistant's agents and the instructions they share (docs/agents.md; `sharedPrompt` is null until first set), its
      * skills (docs/skills.md), and what was changed about the tools and the effects' switches (docs/tools.md).
@@ -144,7 +149,9 @@ const DbDataSchema = z.object({
             scripts: z.array(ScriptRecordSchema).default([]),
             scriptRuns: z.array(ScriptRunSchema).default([]),
             scriptRules: z.array(ScriptRuleSchema).default([]),
-            scriptFolders: z.array(ScriptFolderSchema).default([])
+            scriptFolders: z.array(ScriptFolderSchema).default([]),
+            /** The conversation opened last, on any screen or device (docs/conversations.md, The last conversation opened); null: New, or none yet. */
+            lastConversation: IdSchema.nullable().default(null)
         })
         .default({
             agents: [],
@@ -162,7 +169,8 @@ const DbDataSchema = z.object({
             scripts: [],
             scriptRuns: [],
             scriptRules: [],
-            scriptFolders: []
+            scriptFolders: [],
+            lastConversation: null
         }),
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
     modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
@@ -191,7 +199,7 @@ function emptyDb(): DbData {
         user: null,
         keys: [],
         sessions: [],
-        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [] },
+        ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [], devices: [] },
         assistant: {
             agents: [],
             sharedPrompt: null,
@@ -208,7 +216,8 @@ function emptyDb(): DbData {
             scripts: [],
             scriptRuns: [],
             scriptRules: [],
-            scriptFolders: []
+            scriptFolders: [],
+            lastConversation: null
         },
         modules: {},
         vault: { key: null, accounts: [], apiKeys: [] }
@@ -445,6 +454,37 @@ export class JsonDB {
                 return true;
             }
         },
+        /** The paired devices (docs/devices.md): their tokens only as hashes. */
+        device: {
+            /** Every device, oldest first. */
+            findAll: async (): Promise<Device[]> => copy(this.current.ai.devices),
+
+            findOne: async (id: Id): Promise<Device | null> => copy(this.current.ai.devices.find((device) => device._id === id) ?? null),
+
+            insertOne: async (device: Device): Promise<Id> => {
+                if (this.current.ai.devices.some((item) => item._id === device._id)) throw new Error(`There is a device ${device._id} already.`);
+                await this.update((data) => void data.ai.devices.push(copy(device)));
+                return device._id;
+            },
+
+            /** Renames it; `false` when there is no such device. */
+            updateName: async (id: Id, name: string): Promise<boolean> => this.changeDevice(id, (device) => void (device.name = name)),
+
+            /** When its socket opened, and the app version it runs (unchanged when undefined); `false` when there is no such device. */
+            updateSeen: async (id: Id, lastSeenAt: Date, app?: string | null): Promise<boolean> =>
+                this.changeDevice(id, (device) => {
+                    device.lastSeenAt = new Date(lastSeenAt);
+                    if (app !== undefined) device.app = app;
+                }),
+
+            /** `false` when there is no such device. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                if (!this.current.ai.devices.some((device) => device._id === id)) return false;
+                await this.update((data) => void (data.ai.devices = data.ai.devices.filter((device) => device._id !== id)));
+                return true;
+            }
+        },
+
         engine: {
             /** Every recorded engine run. */
             findAll: async (): Promise<EngineRun[]> => copy(this.current.ai.engines),
@@ -957,6 +997,15 @@ export class JsonDB {
             }
         },
 
+        /** The conversation opened last, on any screen or device; null: New, or none yet (docs/conversations.md). */
+        lastConversation: {
+            get: async (): Promise<Id | null> => this.current.assistant.lastConversation,
+            set: async (id: Id | null): Promise<void> => {
+                if (this.current.assistant.lastConversation === id) return;
+                await this.update((data) => void (data.assistant.lastConversation = id));
+            }
+        },
+
         conversation: {
             /** Every conversation's summary, in no order. */
             findAllSummaries: async (): Promise<ConversationSummary[]> => copy(this.conversations.allSummaries()),
@@ -1143,6 +1192,14 @@ export class JsonDB {
         DbDataSchema.encode(next);
         this.current = next;
         await this.save();
+    }
+
+    /** Changes one device in a copy (see `update`); `false` when there is no such device. */
+    private async changeDevice(id: Id, change: (device: Device) => void): Promise<boolean> {
+        const at = this.current.ai.devices.findIndex((device) => device._id === id);
+        if (at < 0) return false;
+        await this.update((data) => change(data.ai.devices[at]!));
+        return true;
     }
 
     /** Writes the transcripts' list now (a write waiting is done with it). */

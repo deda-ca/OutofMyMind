@@ -54,6 +54,7 @@ export const LOG_MODULES = [
     'Memory',
     'Listen',
     'Person',
+    'Device',
     'Transcript',
     'Web',
     'Browser',

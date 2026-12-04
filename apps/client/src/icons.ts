@@ -5,6 +5,7 @@ export const ICONS = {
     skill: 'fa-solid fa-book',
     memory: 'fa-solid fa-memory',
     person: 'fa-solid fa-user-check',
+    device: 'fa-solid fa-mobile-screen',
     tool: 'fa-solid fa-toolbox',
     browser: 'fa-solid fa-compass',
     engine: 'fa-solid fa-brain',

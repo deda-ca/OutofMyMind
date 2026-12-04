@@ -464,6 +464,8 @@ export interface ConversationContext {
     speaker?: Speaker;
     /** The files messages carry. Absent: messages can't carry files (tests). */
     attachments?: ConversationAttachments;
+    /** The conversation opened last changed (set, or cleared by a delete): the open screens follow it. */
+    onLastOpened?: (id: Id | null) => void;
 }
 
 /** What the conversation model needs from the files (`AttachmentModel`). */
@@ -490,6 +492,7 @@ export class ConversationModel {
     private readonly checkAgent: (id: Id) => Promise<unknown>;
     private readonly speaker: Speaker | null;
     private readonly attachments: ConversationAttachments | null;
+    private readonly onLastOpened: (id: Id | null) => void;
     /** The send or retry under way per conversation: the next one waits for it. */
     private readonly busy = new Map<Id, Promise<unknown>>();
     /** The reply being written per conversation, to stop it. */
@@ -504,6 +507,7 @@ export class ConversationModel {
         this.checkAgent = ctx.checkAgent ?? (async () => undefined);
         this.speaker = ctx.speaker ?? null;
         this.attachments = ctx.attachments ?? null;
+        this.onLastOpened = ctx.onLastOpened ?? (() => undefined);
     }
 
     /** Called when the server starts. The database has read the conversations by then. */
@@ -584,7 +588,27 @@ export class ConversationModel {
         const files = (await this.db.assistant.conversation.findOne(id))?.messages.flatMap((message) => message.attachments ?? []).map((attachment) => attachment._id) ?? [];
         if (!(await this.db.assistant.conversation.deleteOne(id))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
         this.logger.info({ conversationId: id }, 'Conversation deleted.');
+        if ((await this.db.assistant.lastConversation.get()) === id) await this.setLastOpened(null);
         if (files.length) await this.attachments?.deleteMany(files);
+    }
+
+    /**
+     * The conversation opened last, on any screen or device (docs/conversations.md, The last conversation opened): the
+     * bubble's, and the phone's; null after New, or before any.
+     */
+    public async lastOpened(): Promise<Id | null> {
+        return this.db.assistant.lastConversation.get();
+    }
+
+    /**
+     * Makes a conversation the last opened (null: New, a fresh one to come), and tells the open screens when it changed.
+     * Conversations and the bubble set it as one is opened or started; a device's New will too. `404 notFound`.
+     */
+    public async setLastOpened(id: Id | null): Promise<void> {
+        if (id !== null && !(await this.db.assistant.conversation.findOne(id))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
+        if ((await this.db.assistant.lastConversation.get()) === id) return;
+        await this.db.assistant.lastConversation.set(id);
+        this.onLastOpened(id);
     }
 
     /** Saves the user's message, then the reply. Throws only when the message can't be saved (`notFound`). */

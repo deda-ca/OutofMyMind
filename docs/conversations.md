@@ -137,6 +137,7 @@ Each conversation is one JSON file, `<data>/system/data/conversations/<id>.json`
 | `send(id, input, events, signal)`      | Saves the user's message (`events.saved`), then streams the reply (`events.delta`) and saves it with its stats. Resolves with `{ message?, error? }`: a failed reply is returned, not thrown, since the message was saved. Throws only `api.conversation.notFound`. |
 | `retry(id, events, signal, { goOn? })` | Streams the reply to the last message, when it is the user's and has none, or when its reply was [stopped](#retry-and-go-on) (replaced; `goOn` builds on it). Throws `api.conversation.nothingToRetry` otherwise.                                                   |
 | `stopReply(id)`                        | Stops the reply being written; it is saved as it is, marked `stopped`. False when none is.                                                                                                                                                                          |
+| `lastOpened()`, `setLastOpened(id)`    | [The last conversation opened](#the-last-conversation-opened), shared by every screen and device; null is New. Setting it to a missing conversation throws `notFound`; a change tells the open screens. `delete` clears it when it was that one.                    |
 
 The database builds the summaries when it connects, and waits for the writes in progress when it disconnects. Sends and retries to one conversation run one at a time, so each reply follows its own message. Aborting `signal` (the client went away) stops the reply as `stopReply` does.
 
@@ -223,6 +224,8 @@ Sizes are **bytes of text**, not tokens: the engine only counts tokens for the w
 | Method & path                                               | Body                               | Answer                                                                                                                                                                                                         |
 | ----------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /assistant/conversation`                               |                                    | `ConversationSummary[]`                                                                                                                                                                                        |
+| `GET /assistant/conversation/last`                          |                                    | `{ conversation }`: [the last conversation opened](#the-last-conversation-opened), null after New or before any                                                                                                |
+| `PUT /assistant/conversation/last`                          | `{ conversation }`                 | `{ success: true }`: makes it the last opened (null: New); `404 notFound` when it doesn't exist; the open screens are told (`lastConversation`)                                                                |
 | `POST /assistant/conversation`                              | `{ text, model?, agent?, speak? }` | `201` [stream](#the-stream): a new conversation with its first message, then the reply                                                                                                                         |
 | `GET /assistant/conversation/:id`                           |                                    | `Conversation` (with messages)                                                                                                                                                                                 |
 | `GET /assistant/conversation/:id/context`                   |                                    | `ContextBreakdown`: [what the next reply reads, by part](#context-breakdown)                                                                                                                                   |
@@ -298,6 +301,18 @@ The right panel is part of the layout (`SideNavLayout`), so every screen that us
 ```
 
 The page fills the space between the menu and the panel and never scrolls as a whole. Only the transcript and the list scroll.
+
+### The last conversation opened
+
+**One for every screen and device**, kept by the server (`db.json`, `assistant.lastConversation`; decided for [Jarvis for Android](android.md#decided)): the conversation you last had open, in Conversations, in the bubble on any computer, or on the phone. So a conversation started at the desk goes on from the phone, and **New** anywhere (the phone's too) moves the others to a new one.
+
+- **Setting it**: opening a conversation in Conversations or the bubble (`conversations.ts`, `rememberConversation`), and a new one once its first message is saved; **New** sets it to null. Part 2 makes the phone's requests go to it and its New set it, through `ConversationModel.setLastOpened`.
+- **Reading it**: Conversations opened without an id, and the bubble's first send after the app starts (`ensureConversation`), open it; null is a new conversation. A browser that remembered its own before (`jarvis.conversation` in `localStorage`) moves it to the server once, then forgets it.
+- **Deleting it** clears it (null), and the screens are told.
+- **When it changes elsewhere** (the event stream's `lastConversation`), the screens follow by one rule (`last-conversation.ts`):
+    - **Conversations** moves to it only if it was showing **the previous last-opened conversation**, nothing is in its message box (text or files), and no reply is being written. Reading an older conversation on purpose, or typing, it stays: a conversation is never pulled away mid-message. The bubble shares its conversation while it is open.
+    - **The bubble**, with Conversations not open, moves to it unless a reply is being written in the one it shows.
+    - A change this screen made itself comes back as nothing new.
 
 ### The page
 

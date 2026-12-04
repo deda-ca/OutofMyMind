@@ -248,3 +248,10 @@ export const ConversationUpdateSchema = z
     .partial();
 
 export type ConversationUpdate = z.infer<typeof ConversationUpdateSchema>;
+
+/**
+ * PUT /assistant/conversation/last: the conversation opened last, on any screen or device (docs/conversations.md, The
+ * last conversation opened); null: New, a fresh one to come.
+ */
+export const LastConversationSchema = z.object({ conversation: IdSchema.nullable() }).strict();
+export type LastConversation = z.infer<typeof LastConversationSchema>;

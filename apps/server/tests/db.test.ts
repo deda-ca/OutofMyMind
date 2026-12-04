@@ -57,7 +57,7 @@ describe('the file', () => {
             user: null,
             keys: [],
             sessions: [],
-            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [] },
+            ai: { engines: [], presets: [], audioPresets: [], voiceChoice: { model: null, voice: null, speed: 1, stt: null }, voiceClips: [], people: [], devices: [] },
             assistant: {
                 agents: [],
                 sharedPrompt: null,
@@ -74,7 +74,8 @@ describe('the file', () => {
                 scripts: [],
                 scriptRuns: [],
                 scriptRules: [],
-                scriptFolders: []
+                scriptFolders: [],
+                lastConversation: null
             },
             modules: {},
             vault: { key: null, accounts: [], apiKeys: [] }
@@ -261,6 +262,48 @@ describe('ai.voiceChoice', () => {
         const reopened = await open();
         expect(await reopened.ai.voiceChoice.get()).toEqual({ model: 'llama/Qwen3-TTS', voice: 'zoe', speed: 1.2, stt: 'audio/R2T2' });
         await reopened.disconnect();
+    });
+});
+
+describe('ai.device', () => {
+    it('adds, renames, notes when seen, deletes, hands out copies, and survives a reopen', async () => {
+        const created = new Date('2026-12-04T10:00:00Z');
+        await db.ai.device.insertOne({ _id: 1, kind: 'android', name: 'Pixel 6', tokenHash: 'ab', app: null, voiceTrained: false, createdAt: created, lastSeenAt: null });
+        const copy = (await db.ai.device.findOne(1))!;
+        copy.name = 'Changed';
+        expect((await db.ai.device.findOne(1))!.name).toBe('Pixel 6');
+        expect(await db.ai.device.updateName(1, 'Kitchen')).toBe(true);
+        expect(await db.ai.device.updateSeen(1, new Date('2026-12-04T11:00:00Z'), '2.0.0')).toBe(true);
+        expect(await db.ai.device.updateName(2, 'Nobody')).toBe(false);
+        const reopened = await open();
+        expect(await reopened.ai.device.findAll()).toEqual([
+            { _id: 1, kind: 'android', name: 'Kitchen', tokenHash: 'ab', app: '2.0.0', voiceTrained: false, createdAt: created, lastSeenAt: new Date('2026-12-04T11:00:00Z') }
+        ]);
+        await reopened.disconnect();
+        expect(await db.ai.device.deleteOne(1)).toBe(true);
+        expect(await db.ai.device.deleteOne(1)).toBe(false);
+        expect(await db.ai.device.findAll()).toEqual([]);
+    });
+});
+
+describe('assistant.lastConversation', () => {
+    it('starts null (a file from before it too), is set, survives a reopen, and is not written when unchanged', async () => {
+        expect(await db.assistant.lastConversation.get()).toBeNull();
+        await db.assistant.lastConversation.set(42);
+        const before = fs.statSync(file).mtimeMs;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await db.assistant.lastConversation.set(42);
+        expect(fs.statSync(file).mtimeMs).toBe(before);
+        const reopened = await open();
+        expect(await reopened.assistant.lastConversation.get()).toBe(42);
+        await reopened.disconnect();
+
+        await db.disconnect();
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete data.assistant.lastConversation;
+        fs.writeFileSync(file, JSON.stringify(data));
+        db = await open();
+        expect(await db.assistant.lastConversation.get()).toBeNull();
     });
 });
 

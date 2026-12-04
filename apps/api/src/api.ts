@@ -29,6 +29,12 @@ import {
     type ConversationMessageCreate,
     type ConversationSummary,
     type ConversationUpdate,
+    type LastConversation,
+    type AndroidAppInfo,
+    type Device,
+    type DevicePair,
+    type DevicePaired,
+    type PairingCode,
     type EngineKind,
     type EngineListView,
     type EngineLogView,
@@ -345,6 +351,8 @@ export default class ApiClient {
                 else if (name === 'skill') handlers.skill?.();
                 else if (name === 'memory') handlers.memory?.();
                 else if (name === 'person') handlers.person?.();
+                else if (name === 'device') handlers.device?.();
+                else if (name === 'lastConversation') handlers.lastConversation?.((json.conversation as Id | null) ?? null);
                 else if (name === 'tool') handlers.tool?.();
                 else if (name === 'vault') handlers.vault?.();
                 else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
@@ -429,6 +437,10 @@ export default class ApiClient {
         list: (): Promise<ConversationSummary[]> => this.fetch<ConversationSummary[]>('GET', '/assistant/conversation'),
         /** What the next reply would read, by part: instructions, tools, skills, messages… `404 api.conversation.notFound`. */
         context: (id: Id): Promise<ContextBreakdown> => this.fetch<ContextBreakdown>('GET', `/assistant/conversation/${id}/context`),
+        /** The conversation opened last, on any screen or device; null after New, or before any. */
+        last: (): Promise<LastConversation> => this.fetch<LastConversation>('GET', '/assistant/conversation/last'),
+        /** Makes a conversation the last opened (null: New); every screen and device follows. `404 api.conversation.notFound`. */
+        setLast: (conversation: Id | null): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/conversation/last', { conversation }),
         /** The conversation and its messages. `404 api.conversation.notFound` when it doesn't exist. */
         get: (id: Id): Promise<Conversation> => this.fetch<Conversation>('GET', `/assistant/conversation/${id}`),
         /**
@@ -745,6 +757,22 @@ export default class ApiClient {
     };
 
     /** AI → People (docs/hands-free.md, Who is speaking): the voices Jarvis knows. */
+    /** AI → Devices (docs/devices.md): the paired phones, pairing codes, and the phone's own public routes. */
+    device = {
+        /** Every device, oldest first, with whether it is online. */
+        list: (): Promise<{ devices: Device[] }> => this.fetch<{ devices: Device[] }>('GET', '/ai/device'),
+        /** A new pairing code, in place of the live one, with its links. `409 api.device.tooMany`. */
+        code: (): Promise<PairingCode> => this.fetch<PairingCode>('POST', '/ai/device/code'),
+        /** `404 api.device.notFound`. */
+        rename: (id: Id, name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/ai/device/${id}`, { name }),
+        /** Its token ends at once and its socket closes. `404 api.device.notFound`. */
+        remove: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/ai/device/${id}`),
+        /** The phone's exchange (public, no token): the code for a device token. `401 api.device.invalidCode`, `409 api.device.tooMany`. */
+        pair: (input: DevicePair): Promise<DevicePaired> => this.fetch<DevicePaired>('POST', '/ai/device/pair', input, { bearerToken: false }),
+        /** The APK's version (public), for the app's Update. The APK itself is `<origin>/api/v1/android/app.apk`. */
+        appInfo: (): Promise<AndroidAppInfo> => this.fetch<AndroidAppInfo>('GET', '/android/version', undefined, { bearerToken: false })
+    };
+
     person = {
         /** Whether voices are told apart, the threshold, the owner's clips (removed ones too), and Jarvis's own voice. */
         view: (): Promise<PeopleView> => this.fetch<PeopleView>('GET', '/ai/person'),

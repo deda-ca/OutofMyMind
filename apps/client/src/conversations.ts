@@ -6,11 +6,17 @@ import { useSpeech } from './speech.ts';
 import { createConversationStore, messageKey, type ConversationStore } from './pages/assistant/common/conversation.ts';
 import { WaitingLines } from './components/waiting-lines.ts';
 import { thinkingLines, waitingLine } from './waiting.ts';
+import { onLastConversationEvent } from './alerts.ts';
+import { bubbleFollows } from './last-conversation.ts';
 
 // The conversation with Jarvis, for the whole app: one store, used by Conversations and by the bubble (docs/bubble.md),
 // so the bubble talks into the conversation open there, and a reply goes on being written, and said, while another page
 // is open. Spoken replies play sentence by sentence as they arrive, by the app's reader (`speech.ts`): the reply being
 // written is "live" to the reader until it is saved with its id.
+//
+// The conversation opened last is kept by the server, shared by every screen and device (docs/conversations.md, The last
+// conversation opened): opening one here, or New, tells the server; a change made elsewhere (another screen, the phone)
+// comes back on the event stream, and the app follows it by `followLast`'s rule.
 
 /** The reply being written, to the reader, until it is saved with its id. */
 export const LIVE: ReadKey = messageKey('live');
@@ -56,8 +62,13 @@ function startWaitingLines(store: ConversationStore): void {
 /** The speaker button's choice (replies spoken or not), remembered in this browser. */
 const SPEAK_KEY = 'jarvis.speak';
 
-/** Where the conversation open last is remembered (this browser), so Conversations and the bubble go back to it. */
-const LAST_KEY = 'jarvis.conversation';
+/** Where this browser remembered the conversation open last before the server kept it: read once, moved to the server, removed. */
+const LEGACY_LAST_KEY = 'jarvis.conversation';
+
+/** The conversation opened last, as the server last said or was told; undefined until asked. */
+let serverLast: Id | null | undefined;
+/** While Conversations is open, it decides whether a change made elsewhere moves it (`followLastConversation`). */
+let pageFollower: ((previous: Id | null, next: Id | null) => void) | null = null;
 
 let shared: ConversationStore | null = null;
 /** Said while a spoken reply hasn't started (docs/voices.md, Waiting lines). */
@@ -91,11 +102,12 @@ export function useConversations(): ConversationStore {
     } catch {
         // Storage refused (private browsing): spoken, as by default.
     }
-    // The one open, here or in the bubble, is the last: a new one too, once it is saved.
+    // The one open, here or in the bubble, is the last: a new one too, once it is saved. (New tells it itself.)
     watch(
         () => shared?.state.conversation?._id,
         (id) => id !== undefined && rememberConversation(id)
     );
+    onLastConversationEvent(followLast);
     return shared;
 }
 
@@ -115,26 +127,71 @@ export async function openConversation(id: Id | null): Promise<void> {
     await useConversations().open(id);
 }
 
-/** Remembers `id` as the conversation open last. */
-export function rememberConversation(id: Id): void {
-    try {
-        localStorage.setItem(LAST_KEY, String(id));
-    } catch {
-        // Not remembered: the newest opens next time.
-    }
+/** Tells the server `id` is the conversation opened last (null: New), so every screen and device follows. */
+export function rememberConversation(id: Id | null): void {
+    if (serverLast === id) return;
+    serverLast = id;
+    // A failure (the server away, the conversation just deleted) leaves the last one as it was there.
+    void api.conversation.setLast(id).catch(() => undefined);
 }
 
-/** The conversation open last in this browser, if it still exists; else the newest; null when there are none. */
+/**
+ * The conversation opened last, from the server, if it still exists; null after New. Once, a browser that remembered its
+ * own before the server kept it moves it there, so an upgrade doesn't start a new conversation.
+ */
 export async function lastConversation(): Promise<Id | null> {
     const store = useConversations();
     await store.loadList();
-    let last: number | null = null;
+    let last: Id | null = null;
     try {
-        last = Number(localStorage.getItem(LAST_KEY)) || null;
+        last = (await api.conversation.last()).conversation;
+        serverLast = last;
     } catch {
-        // No storage: the newest.
+        // The server can't say: a new one.
     }
-    return store.state.list.find((entry) => entry._id === last)?._id ?? store.state.list[0]?._id ?? null;
+    const legacy = takeLegacyLast();
+    if (last === null && legacy !== null && store.state.list.some((entry) => entry._id === legacy)) {
+        rememberConversation(legacy);
+        last = legacy;
+    }
+    return store.state.list.find((entry) => entry._id === last)?._id ?? null;
+}
+
+/** The conversation this browser remembered before the server kept it, removed as it is read; null when none. */
+function takeLegacyLast(): Id | null {
+    try {
+        const id = Number(localStorage.getItem(LEGACY_LAST_KEY)) || null;
+        localStorage.removeItem(LEGACY_LAST_KEY);
+        return id;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * While Conversations is open it decides whether a change made elsewhere moves it: `follow` gets the last conversation
+ * before and after. Returns how to stop (when the page closes).
+ */
+export function followLastConversation(follow: (previous: Id | null, next: Id | null) => void): () => void {
+    pageFollower = follow;
+    return () => {
+        if (pageFollower === follow) pageFollower = null;
+    };
+}
+
+/**
+ * The last conversation changed on the server (the event stream): our own change coming back is nothing new. With
+ * Conversations open, the page decides (it moves only if it showed the previous one and you aren't typing). Otherwise the
+ * bubble follows: it opens the new one (none: a new one), unless a reply is being written; before anything was opened
+ * since the app started, the bubble's first send asks the server anyway (`ensureConversation`).
+ */
+function followLast(next: Id | null): void {
+    const previous = serverLast;
+    serverLast = next;
+    const store = shared;
+    if (!store || previous === next) return;
+    if (pageFollower) return pageFollower(previous ?? null, next);
+    if (opened && bubbleFollows({ showing: store.state.conversation?._id ?? null, sending: store.state.sending }, previous ?? null, next)) void store.open(next);
 }
 
 /**

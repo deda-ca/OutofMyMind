@@ -876,3 +876,42 @@ describe('attachment', () => {
         await expect(client().attachment.add(new Blob(['x']), 'big.bin')).rejects.toMatchObject({ statusCode: 413, key: 'api.attachment.tooLarge' });
     });
 });
+
+describe('device', () => {
+    /** Answers the token refresh, and every other call with `reply`. */
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('calls each route with its method and body; the phone’s own without a token', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.device.list();
+        await api.device.code();
+        await api.device.rename(3, 'Kitchen');
+        await api.device.remove(3);
+        await api.device.pair({ code: '123456', name: 'Pixel 6', app: '1.0.0' });
+        await api.device.appInfo();
+        await api.conversation.last();
+        await api.conversation.setLast(5);
+        await api.conversation.setLast(null);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body, call.headers.has('authorization')])).toEqual([
+            ['GET', `${BASE}/ai/device`, undefined, true],
+            ['POST', `${BASE}/ai/device/code`, undefined, true],
+            ['PUT', `${BASE}/ai/device/3`, JSON.stringify({ name: 'Kitchen' }), true],
+            ['DELETE', `${BASE}/ai/device/3`, undefined, true],
+            ['POST', `${BASE}/ai/device/pair`, JSON.stringify({ code: '123456', name: 'Pixel 6', app: '1.0.0' }), false],
+            ['GET', `${BASE}/android/version`, undefined, false],
+            ['GET', `${BASE}/assistant/conversation/last`, undefined, true],
+            ['PUT', `${BASE}/assistant/conversation/last`, JSON.stringify({ conversation: 5 }), true],
+            ['PUT', `${BASE}/assistant/conversation/last`, JSON.stringify({ conversation: null }), true]
+        ]);
+    });
+
+    it('reads the devices’ and the last conversation’s events', async () => {
+        const body = 'event: device\ndata: {}\n\nevent: lastConversation\ndata: {"conversation":7}\n\nevent: lastConversation\ndata: {"conversation":null}\n\n';
+        withToken(() => new Response(body, { headers: { 'content-type': 'text/event-stream' } }));
+        const handlers = { device: vi.fn(), lastConversation: vi.fn() };
+        await client().system.events(handlers, new AbortController().signal);
+        expect(handlers.device).toHaveBeenCalledOnce();
+        expect(handlers.lastConversation.mock.calls).toEqual([[7], [null]]);
+    });
+});

@@ -20,6 +20,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'ai-skill': () => import('./pages/assistant/SkillPage.vue'),
     'ai-memory': () => import('./pages/assistant/MemoryPage.vue'),
     'ai-person': () => import('./pages/ai/PeoplePage.vue'),
+    'ai-device': () => import('./pages/ai/DevicePage.vue'),
     'ai-tool': () => import('./pages/assistant/ToolPage.vue'),
     'assistant-reading': () => import('./pages/app/ReadingPage.vue'),
     'assistant-workspace': () => import('./pages/assistant/WorkspacePage.vue'),

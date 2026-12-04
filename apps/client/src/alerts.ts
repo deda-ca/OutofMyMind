@@ -42,6 +42,7 @@ const listeners = {
     skill: new Set<Listener>(),
     memory: new Set<Listener>(),
     person: new Set<Listener>(),
+    device: new Set<Listener>(),
     tool: new Set<Listener>(),
     vault: new Set<Listener>()
 };
@@ -67,6 +68,15 @@ export function onTranscriptEvent(listener: TranscriptListener): () => void {
     return () => transcriptListeners.delete(listener);
 }
 
+type LastConversationListener = (conversation: number | null) => void;
+const lastConversationListeners = new Set<LastConversationListener>();
+
+/** Calls `listener` when the conversation opened last changes, here, on another screen or on a device (docs/conversations.md). Returns how to stop. */
+export function onLastConversationEvent(listener: LastConversationListener): () => void {
+    lastConversationListeners.add(listener);
+    return () => lastConversationListeners.delete(listener);
+}
+
 type ModuleListener = (module: string, name: string, data: Record<string, unknown>) => void;
 const moduleListeners = new Set<ModuleListener>();
 
@@ -77,7 +87,7 @@ export function onModuleEvent(listener: ModuleListener): () => void {
 }
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
-export function onScreenEvent(type: 'notification' | 'schedule' | 'script' | 'todo' | 'skill' | 'memory' | 'person' | 'tool' | 'vault', listener: Listener): () => void {
+export function onScreenEvent(type: 'notification' | 'schedule' | 'script' | 'todo' | 'skill' | 'memory' | 'person' | 'device' | 'tool' | 'vault', listener: Listener): () => void {
     listeners[type].add(listener);
     return () => listeners[type].delete(listener);
 }
@@ -344,6 +354,12 @@ export function startAlerts(): void {
                         },
                         person: () => {
                             for (const listener of listeners.person) listener();
+                        },
+                        device: () => {
+                            for (const listener of listeners.device) listener();
+                        },
+                        lastConversation: (conversation) => {
+                            for (const listener of lastConversationListeners) listener(conversation);
                         },
                         tool: () => {
                             for (const listener of listeners.tool) listener();

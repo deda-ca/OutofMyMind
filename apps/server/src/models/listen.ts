@@ -17,6 +17,7 @@ import {
     type Id,
     type ListenMode,
     type ListenServerMessage,
+    type Device,
     type MessageVoice,
     type PhraseUse,
     type SpeakerTag
@@ -72,6 +73,15 @@ interface Session {
     release(): void;
     /** The settings were saved: the mode (unless the device chose one) and the key. */
     refresh(): void;
+}
+
+/**
+ * Who is at the other end of a session: a browser (the owner signed in, `device` null), or a paired device signed in with
+ * its token (docs/devices.md), as the device was when its socket opened. Part 2 (the voice turn on the server) acts on it:
+ * a device's requests go to the last conversation opened, and its reply is spoken on the server.
+ */
+export interface ListenClient {
+    device: Device | null;
 }
 
 /** The most lines of what others said carried to the next request. */
@@ -218,9 +228,10 @@ export class ListenModel {
         }
     }
 
-    /** Runs one hands-free session on an open, authenticated socket, until it closes or `stop` is sent. */
-    public run(socket: WebSocket): void {
+    /** Runs one hands-free session on an open, authenticated socket, until it closes or `stop` is sent: a browser's, or a device's (`client.device`). */
+    public run(socket: WebSocket, client: ListenClient = { device: null }): void {
         const session = Date.now();
+        if (client.device) this.logger.debug({ session, deviceId: client.device._id }, 'A device opened a hands-free session.');
         const send = (message: ListenServerMessage) => {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
         };
