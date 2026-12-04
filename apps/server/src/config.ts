@@ -5,7 +5,7 @@ import childProcess from 'node:child_process';
 
 import dotenv from 'dotenv';
 import z from 'zod';
-import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
+import { applyEdits, modify, parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
 
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
@@ -237,27 +237,6 @@ const BackupSchema = z
     })
     .strict();
 
-/** Telegram (docs/notifications.md, Telegram): the owner's own bot. */
-const TelegramSchema = z
-    .object({
-        enabled: Bool.default(true).meta({ description: 'Start the Telegram channel. Off: kept in the file, but not started.' }),
-        botToken: Text.meta({
-            description: 'The bot’s token, from @BotFather: write it as ${JARVIS_TELEGRAM_BOT_TOKEN} and put the token in .env. Jarvis’s alone: only one program can receive a bot’s updates.',
-            example: '${JARVIS_TELEGRAM_BOT_TOKEN}'
-        }),
-        chatId: z
-            .union([
-                z.int(),
-                z
-                    .string()
-                    .trim()
-                    .regex(/^-?\d{1,20}$/, 'Expected a chat id: digits, e.g. "123456789"')
-            ])
-            .transform((value) => String(value))
-            .meta({ kind: 'text', description: 'Your chat with the bot: send it /start, and Assistant → Notifications shows the id.', example: '123456789' })
-    })
-    .strict();
-
 /** The Vault (docs/vault.md): how long it stays unlocked unused, with a passphrase. */
 export const VaultSettingsSchema = z
     .object({
@@ -321,17 +300,11 @@ const NotificationSettingsSchema = z
                     })
                     .strict()
                     .prefault({})
-                    .meta({ description: 'Paired Android phones (AI → Devices): on unless turned off.' }),
-                telegram: TelegramSchema.optional().meta({
-                    kind: 'json',
-                    description:
-                        'Telegram: notifications to your phone, with a ✓ Got it button: { "botToken": "${JARVIS_TELEGRAM_BOT_TOKEN}" (from @BotFather, in .env), "chatId": "<your chat with the bot>", "enabled": true }. Leave it out for none.',
-                    example: { botToken: '${JARVIS_TELEGRAM_BOT_TOKEN}', chatId: '123456789' }
-                })
+                    .meta({ description: 'Paired Android phones (AI → Devices): on unless turned off.' })
             })
             .strict()
             .prefault({})
-            .meta({ description: 'The channels notifications go out on, together: the Jarvis screens and the Android phones (on by default), and Telegram (once added).' }),
+            .meta({ description: 'Jarvis’s own channels notifications go out on, together: the screens and the Android phones (on by default). A module adds its own: Telegram is modules.telegram.' }),
         repeat: z
             .object({
                 every: duration('5min').meta({ description: 'How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).' }),
@@ -608,7 +581,7 @@ export const ConfigFileSchema = z
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
         ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
         notification: NotificationSettingsSchema.prefault({}).meta({
-            description: 'Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md). Applies at the next start.'
+            description: 'Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md; Telegram is modules.telegram). Applies at the next start.'
         }),
         schedule: ScheduleSettingsSchema.prefault({}).meta({
             description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
@@ -735,6 +708,80 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Settings that moved (docs/config.md, Settings that moved): read from the old place once, and moved to the new one.
+ * `add` is put in the moved section when it doesn't say, where the new place's default differs from the old one's.
+ */
+const MOVED_SETTINGS: readonly { from: readonly string[]; to: readonly string[]; add?: Record<string, unknown> }[] = [
+    // Telegram became a module (docs/telegram.md, 2026-12-04). It was on whenever the section was there; the module is off by default.
+    { from: ['notification', 'channels', 'telegram'], to: ['modules', 'telegram'], add: { enabled: true } }
+];
+
+function valueAt(settings: unknown, at: readonly string[]): unknown {
+    let value = settings;
+    for (const key of at) value = isPlainObject(value) ? value[key] : undefined;
+    return value;
+}
+
+/**
+ * Moves the settings that moved, in the settings as read: a section in its old place goes to the new one, unless the new
+ * one is there already (then the old is dropped). Changes `settings`; returns the moves made (`from → to`).
+ */
+export function moveSettings(settings: Record<string, unknown>): string[] {
+    const moved: string[] = [];
+    for (const move of MOVED_SETTINGS) {
+        const parent = valueAt(settings, move.from.slice(0, -1));
+        const key = move.from.at(-1)!;
+        if (!isPlainObject(parent) || !(key in parent)) continue;
+        const value = parent[key];
+        delete parent[key];
+        moved.push(`${move.from.join('.')} → ${move.to.join('.')}`);
+        if (valueAt(settings, move.to) !== undefined) continue;
+        let target: Record<string, unknown> = settings;
+        for (const part of move.to.slice(0, -1)) {
+            if (!isPlainObject(target[part])) target[part] = {};
+            target = target[part] as Record<string, unknown>;
+        }
+        target[move.to.at(-1)!] = isPlainObject(value) ? { ...move.add, ...value } : value;
+    }
+    return moved;
+}
+
+/**
+ * Moves the settings that moved in the config file itself, once (at start): the old place removed, the section written
+ * to the new one as it was (its `${NAME}` references kept), the rest of the file and its comments untouched. Returns
+ * the moves made; none when there was nothing to move, or the file couldn't be read, parsed or written (the settings
+ * are then moved as they are read, by `readConfigFile`).
+ */
+export function moveConfigFileSettings(file: string): string[] {
+    const resolved = path.resolve(file);
+    let text: string;
+    try {
+        text = fs.readFileSync(resolved, 'utf8');
+    } catch {
+        return [];
+    }
+    const errors: ParseError[] = [];
+    const parsed: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
+    if (errors.length > 0 || !isPlainObject(parsed)) return [];
+    const moved: string[] = [];
+    const format = { formattingOptions: { insertSpaces: true, tabSize: 4, eol: text.includes('\r\n') ? '\r\n' : '\n' } };
+    for (const move of MOVED_SETTINGS) {
+        const value = valueAt(parsed, move.from);
+        if (value === undefined) continue;
+        if (valueAt(parsed, move.to) === undefined) text = applyEdits(text, modify(text, [...move.to], isPlainObject(value) ? { ...move.add, ...value } : value, format));
+        text = applyEdits(text, modify(text, [...move.from], undefined, format));
+        moved.push(`${move.from.join('.')} → ${move.to.join('.')}`);
+    }
+    if (moved.length === 0) return [];
+    try {
+        fs.writeFileSync(resolved, text);
+    } catch {
+        return [];
+    }
+    return moved;
+}
+
+/**
  * Reads the config file: JSONC (JSON with comments and trailing commas). A string may refer to an environment variable
  * as `${NAME}`, replaced with its value; write `$$` for a literal `$`. An unset variable is an error, and every one is
  * listed. Environment variables are read only through references: the file is the only source of settings.
@@ -753,6 +800,8 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
         throw new Error(`Invalid config file ${resolved}: ${details.join('; ')}`);
     }
     if (!isPlainObject(parsed)) throw new Error(`Config file ${resolved} must hold a JSON object.`);
+    // A setting in its old place (one the file still has, if it couldn't be rewritten) is read from the new one.
+    moveSettings(parsed);
 
     const missing: string[] = [];
     const resolveString = (text: string, where: string): string => {
@@ -783,6 +832,7 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
  * the file's folder, and `dataDir` defaults to that folder.
  */
 export function loadConfigFile(file: string, env: NodeJS.ProcessEnv = process.env): Config {
+    for (const move of moveConfigFileSettings(file)) console.warn(`Config: moved ${move} in ${path.resolve(file)}.`);
     return buildConfig(readConfigFile(file, env), { baseDir: path.dirname(path.resolve(file)), file });
 }
 
@@ -960,7 +1010,6 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         notification: Object.freeze({
             screen: Object.freeze({ ...e.notification.channels.screen }),
             android: Object.freeze({ ...e.notification.channels.android }),
-            telegram: e.notification.channels.telegram ? Object.freeze({ ...e.notification.channels.telegram }) : null,
             repeat: Object.freeze({ ...e.notification.repeat })
         }),
         /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */

@@ -1,4 +1,5 @@
 import z from 'zod';
+import type { NotificationChannelView } from '@jarvis/module';
 
 import { parseDuration } from '../utility/duration.ts';
 import { IdSchema, IsoDate } from './common.ts';
@@ -107,19 +108,8 @@ export type NotificationSend = z.infer<typeof NotificationSendSchema>;
 /** POST /assistant/notification/:id/snooze. */
 export const NotificationSnoozeSchema = z.object({ minutes: z.int().min(1).max(1440).optional() });
 
-/** A channel as the screen shows it. */
-export interface NotificationChannelView {
-    id: string;
-    name: string;
-    icon: string;
-    /** ready: it sends; off: not set up or turned off; failed: it was set up, and failed (`error` says why). */
-    status: 'ready' | 'off' | 'failed';
-    error: string | null;
-    /** What it sends to, in words ("@jarvis_bot → chat 123"); null when it isn't set up. */
-    target: string | null;
-    /** Telegram: the last chat that wrote to the bot and isn't the owner's, so its id can be copied into the config. */
-    lastStranger: { chatId: string; name: string; at: Date } | null;
-}
+/** A channel as the screen shows it: in @jarvis/module, beside the channel interface. */
+export type { NotificationChannelView } from '@jarvis/module';
 
 /** GET /assistant/notification. */
 export interface NotificationListView {

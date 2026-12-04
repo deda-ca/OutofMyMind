@@ -120,7 +120,7 @@ export default {
             versionNotFound: 'That version of the script no longer exists.'
         },
         notification: {
-            noChannel: 'No notification channel is set up: add Telegram under notification.channels in the configuration.',
+            noChannel: 'No notification channel is set up: turn on the Telegram module (modules.telegram) in the configuration.',
             tooMany: 'Too many notifications from conversations this hour (at most {count}).',
             notFound: 'That notification no longer exists.'
         },
@@ -1204,7 +1204,7 @@ export default {
             empty: 'No notifications yet.',
             channels: 'Channels',
             noChannel:
-                'No channel is set up. To add Telegram: make a bot with @BotFather, put its token in .env as JARVIS_TELEGRAM_BOT_TOKEN, and add notification.channels.telegram in the configuration with your chat id.',
+                'No channel is set up. To add Telegram: make a bot with @BotFather, put its token in .env as JARVIS_TELEGRAM_BOT_TOKEN, and turn on modules.telegram in the configuration, with its botToken and your chat id.',
             ready: 'Ready',
             failed: 'Failed',
             off: 'Off',

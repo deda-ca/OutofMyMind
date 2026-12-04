@@ -3,6 +3,7 @@ import browser from '@jarvis/module-browser';
 import calendar from '@jarvis/module-calendar';
 import contacts from '@jarvis/module-contacts';
 import mail from '@jarvis/module-mail';
+import telegram from '@jarvis/module-telegram';
 import weather from '@jarvis/module-weather';
 import web from '@jarvis/module-web';
 
@@ -15,7 +16,8 @@ export const MODULES: readonly ModuleDefinition[] = [
     weather as unknown as ModuleDefinition,
     mail as unknown as ModuleDefinition,
     calendar as unknown as ModuleDefinition,
-    contacts as unknown as ModuleDefinition
+    contacts as unknown as ModuleDefinition,
+    telegram as unknown as ModuleDefinition
 ];
 
 /** The modules' ids: their config sections, and provider ids no plugin can take. */

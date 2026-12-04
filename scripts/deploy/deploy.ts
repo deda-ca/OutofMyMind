@@ -69,7 +69,8 @@ const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
     '@jarvis/module-weather': { from: 'modules/weather', to: 'modules/weather' },
     '@jarvis/module-mail': { from: 'modules/mail', to: 'modules/mail' },
     '@jarvis/module-calendar': { from: 'modules/calendar', to: 'modules/calendar' },
-    '@jarvis/module-contacts': { from: 'modules/contacts', to: 'modules/contacts' }
+    '@jarvis/module-contacts': { from: 'modules/contacts', to: 'modules/contacts' },
+    '@jarvis/module-telegram': { from: 'modules/telegram', to: 'modules/telegram' }
 };
 
 /**

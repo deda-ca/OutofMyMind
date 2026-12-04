@@ -11,6 +11,7 @@ import {
     type ModuleSocket,
     type ModuleVault,
     type ModuleVaultAccess,
+    type NotificationChannel,
     type SignInWindow,
     type ToolProvider
 } from '@jarvis/module';
@@ -70,6 +71,8 @@ export interface ModulesContext {
     vault: (module: ModuleDefinition) => ModuleVault;
     /** Listens to one of the host's events (the Vault's); returns what stops it. */
     events: (name: HostEventName, listener: () => void) => () => void;
+    /** The notifications' channels: a running module's are added, and taken away when it stops (docs/notifications.md). */
+    channels?: { add(channel: NotificationChannel): void; remove(channel: NotificationChannel): Promise<void> };
     /** The `modules` section as the config file said at start. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -218,6 +221,7 @@ export class Modules {
             await fs.mkdir(dataDir, { recursive: true });
             const instance = await definition.create(host as ModuleHost<never>);
             if (instance.provider.id !== definition.id) throw new Error(`its provider's id is "${instance.provider.id}", not "${definition.id}"`);
+            for (const channel of instance.channels ?? []) this.ctx.channels?.add(channel);
             logger.info(`${definition.name} started.`);
             return { definition, instance, unsubscribe };
         } catch (error) {
@@ -230,6 +234,7 @@ export class Modules {
     private async stopOne(item: Running): Promise<void> {
         for (const stop of item.unsubscribe) stop();
         try {
+            for (const channel of item.instance.channels ?? []) await this.ctx.channels?.remove(channel);
             await item.instance.stop?.();
         } catch (error) {
             this.ctx.logger(item.definition).warn({ error }, `${item.definition.name} didn’t stop cleanly.`);

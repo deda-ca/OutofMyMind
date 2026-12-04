@@ -1,7 +1,6 @@
-import type { Logger } from '../utility/index.ts';
-import { TelegramClient, TelegramError, escapeHtml, splitMessage, type TelegramBot, type TelegramButton, type TelegramUpdate } from '../utility/telegram.ts';
-import type { Id, Notification, NotificationChannelView } from '../types/index.ts';
-import type { ChannelHandlers, NotificationChannel } from './channel.ts';
+import type { ChannelHandlers, ModuleLogger, Notification, NotificationChannel, NotificationChannelView } from '@jarvis/module';
+
+import { TelegramClient, TelegramError, escapeHtml, splitMessage, type TelegramBot, type TelegramButton, type TelegramUpdate } from './client.ts';
 
 /** The buttons' data: `ack:<notification id>`, `snooze:<notification id>`. */
 const ACK_PREFIX = 'ack:';
@@ -18,27 +17,36 @@ const POLL_BACKOFF_MAX_MS = 60_000;
 /** The owner writing to the bot is told chat isn't built at most this often. */
 const NO_CHAT_NOTE_MS = 3_600_000;
 
-/** What the Telegram channel needs. `client` and `sleep` are for tests. */
-export interface TelegramChannelContext {
+/** The bot and the owner's chat with it: `modules.telegram` in the config file. Either empty: not set up. */
+export interface TelegramTarget {
     token: string;
     chatId: string;
-    logger: Logger;
-    client?: TelegramClient;
+}
+
+/** What the Telegram channel needs. `fetch` and `sleep` are for tests. */
+export interface TelegramChannelContext extends TelegramTarget {
+    logger: ModuleLogger;
+    fetch?: typeof fetch;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
+/** What the channel says while it has no bot token or no chat id. */
+const NOT_SET_UP = 'Not set up: modules.telegram needs botToken (written as ${JARVIS_TELEGRAM_BOT_TOKEN}, the token in .env) and chatId, your chat with the bot.';
+
 /**
- * Telegram (docs/notifications.md, Telegram): the owner's own bot. Sends notifications to the owner's chat, with a ✓ Got
- * it button when they wait for one, and receives the button presses by long polling. Only the owner's chat is sent to or
- * listened to. Every update goes through `handleUpdate`, so a webhook can feed it later.
+ * Telegram (docs/telegram.md): the owner's own bot. Sends notifications to the owner's chat, with a ✓ Got it button when
+ * they wait for one, and receives the button presses by long polling. Only the owner's chat is sent to or listened to.
+ * Every update goes through `handleUpdate`, so a webhook can feed it later.
  */
 export class TelegramChannel implements NotificationChannel {
     readonly id = 'telegram';
     readonly name = 'Telegram';
     readonly icon = '✈️';
-    private readonly client: TelegramClient;
-    private readonly chatId: string;
-    private readonly logger: Logger;
+    private client: TelegramClient;
+    private token: string;
+    private chatId: string;
+    private readonly fetchImpl: typeof fetch | undefined;
+    private readonly logger: ModuleLogger;
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
     private handlers: ChannelHandlers = { acknowledge: async () => false, snooze: async () => false };
     private bot: TelegramBot | null = null;
@@ -48,27 +56,53 @@ export class TelegramChannel implements NotificationChannel {
     private lastNoChatNote = 0;
     private abort: AbortController | null = null;
     private polling: Promise<void> | null = null;
+    /** Started by the notifications, and not stopped: a new bot (`configure`) is received from at once. */
+    private started = false;
 
     constructor(ctx: TelegramChannelContext) {
-        this.client = ctx.client ?? new TelegramClient(ctx.token);
+        this.token = ctx.token;
         this.chatId = ctx.chatId;
+        this.fetchImpl = ctx.fetch;
+        this.client = new TelegramClient(ctx.token, ctx.fetch);
         this.logger = ctx.logger;
         this.sleep = ctx.sleep ?? sleep;
     }
 
+    /** Whether it has a bot token and a chat id. */
+    public get setUp(): boolean {
+        return this.token !== '' && this.chatId !== '';
+    }
+
     public start(handlers: ChannelHandlers): void {
         this.handlers = handlers;
-        this.abort = new AbortController();
-        this.polling = this.poll(this.abort.signal);
+        this.started = true;
+        this.receive();
     }
 
     public async stop(): Promise<void> {
-        this.abort?.abort();
-        await this.polling;
-        this.polling = null;
+        this.started = false;
+        await this.stopReceiving();
+    }
+
+    /**
+     * The bot or the chat changed (the config file was saved): what it knew of the old bot is forgotten, and the new one
+     * is received from when the channel is started.
+     */
+    public async configure(target: TelegramTarget): Promise<void> {
+        if (target.token === this.token && target.chatId === this.chatId) return;
+        await this.stopReceiving();
+        this.token = target.token;
+        this.chatId = target.chatId;
+        this.client = new TelegramClient(target.token, this.fetchImpl);
+        this.bot = null;
+        this.error = null;
+        this.lastStranger = null;
+        this.logger.info('Telegram: the bot or the chat changed.');
+        if (this.started) this.receive();
     }
 
     public view(): NotificationChannelView {
+        if (!this.setUp) return { id: this.id, name: this.name, icon: this.icon, status: 'off', error: NOT_SET_UP, target: null, lastStranger: null };
         return {
             id: this.id,
             name: this.name,
@@ -81,6 +115,7 @@ export class TelegramChannel implements NotificationChannel {
     }
 
     public async send(notification: Notification, sendNo: number): Promise<string[]> {
+        if (!this.setUp) throw new Error(NOT_SET_UP);
         const parts = this.render(notification, sendNo);
         const buttons = this.buttons(notification);
         const refs: string[] = [];
@@ -100,7 +135,7 @@ export class TelegramChannel implements NotificationChannel {
 
     public async ended(notification: Notification): Promise<void> {
         const footer = endLine(notification);
-        if (!footer) return;
+        if (!footer || !this.setUp) return;
         for (const [index, send] of notification.sends.entries()) {
             if (send.channel !== this.id || !send.ok) continue;
             const parts = this.render(notification, index + 1);
@@ -128,7 +163,7 @@ export class TelegramChannel implements NotificationChannel {
             const id = Number(data.slice(snooze ? SNOOZE_PREFIX.length : ACK_PREFIX.length));
             let answer = 'Already done';
             if ((snooze || data.startsWith(ACK_PREFIX)) && Number.isSafeInteger(id) && id > 0) {
-                const waiting = snooze ? await this.handlers.snooze(id as Id) : await this.handlers.acknowledge(id as Id, this.id);
+                const waiting = snooze ? await this.handlers.snooze(id) : await this.handlers.acknowledge(id, this.id);
                 if (waiting) answer = snooze ? 'Snoozed' : 'Got it';
             }
             await this.client.answerCallback(press.id, answer).catch((error: unknown) => this.logger.debug({ err: error }, 'Could not answer a button press.'));
@@ -147,6 +182,19 @@ export class TelegramChannel implements NotificationChannel {
         await this.client
             .sendMessage(this.chatId, "I can't chat here yet: I only send notifications. Talk to me on a Jarvis screen.")
             .catch((error: unknown) => this.logger.debug({ err: error }, 'Could not answer a message.'));
+    }
+
+    /** Starts receiving the bot's updates, when it is set up. */
+    private receive(): void {
+        if (!this.setUp) return;
+        this.abort = new AbortController();
+        this.polling = this.poll(this.abort.signal);
+    }
+
+    private async stopReceiving(): Promise<void> {
+        this.abort?.abort();
+        await this.polling;
+        this.polling = null;
     }
 
     /** Checks the bot, then receives its updates until stopped: long polling, with a growing wait after a failure. */
@@ -170,7 +218,7 @@ export class TelegramChannel implements NotificationChannel {
                 if (signal.aborted) break;
                 const code = error instanceof TelegramError ? error.code : 0;
                 if (code === 409) this.error = 'Another program is receiving this bot’s updates (only one can): stop it, or give Jarvis a bot of its own.';
-                else if (code === 401 || code === 404) this.error = 'Telegram refused the bot token: check notification.channels.telegram.botToken.';
+                else if (code === 401 || code === 404) this.error = 'Telegram refused the bot token: check modules.telegram.botToken.';
                 const level = code === 0 ? 'debug' : 'warn';
                 this.logger[level]({ code, message: (error as Error).message, retryInMs: wait }, 'Telegram: receiving failed.');
                 await this.sleep(wait, signal).catch(() => undefined);
@@ -198,7 +246,7 @@ export class TelegramChannel implements NotificationChannel {
         let reason = (error as Error).message;
         if (code === 401 || code === 404) reason = 'Telegram refused the bot token.';
         else if (code === 403) reason = 'The bot can’t write to you: you blocked it, or never sent it /start.';
-        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: check notification.channels.telegram.chatId, and send the bot /start.';
+        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: check modules.telegram.chatId, and send the bot /start.';
         if (code === 401 || code === 403 || code === 404 || code === 400) this.error = reason;
         return reason;
     }

@@ -67,7 +67,7 @@ export class NotifyProvider extends BuiltInProvider {
                         notification = await this.backend.send(parsed.data, { kind: 'conversation', ...(context.conversationId !== undefined ? { id: context.conversationId } : {}) });
                     } catch (error) {
                         if (error instanceof AppError && error.key === 'api.notification.noChannel')
-                            throw new ToolFailure('Not sent: no notification channel is set up (Telegram, in the config file).');
+                            throw new ToolFailure('Not sent: no notification channel is on (no Jarvis screen or phone, and the Telegram module is off).');
                         if (error instanceof AppError && error.key === 'api.notification.tooMany') throw new ToolFailure('Not sent: too many notifications this hour. Tell the user instead.');
                         throw error;
                     }

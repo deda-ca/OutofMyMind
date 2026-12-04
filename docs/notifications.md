@@ -1,8 +1,8 @@
 # Notifications and Telegram
 
-> **Status: built (2026-12-01).** Jarvis sends the owner **notifications on Telegram and on every open Jarvis screen** (a pop-up; a ringing timer or alarm beeps there until stopped), and can **repeat one until the owner presses ✓ Got it**, all set up by talking to Jarvis. Timers, alarms, reminders and tasks are built on this: see [Schedules](schedules.md). **The paired Android phones** are a channel too (built 2026-12-04, [Android phones](#android-phones)): notifications on the phone, timers and alarms ringing there, and the next day's set ahead on it. The rules between channels are designed for, not built: see [Later](#later).
+> **Status: built (2026-12-01).** Jarvis sends the owner **notifications on Telegram and on every open Jarvis screen** (a pop-up; a ringing timer or alarm beeps there until stopped), and can **repeat one until the owner presses ✓ Got it**, all set up by talking to Jarvis. Timers, alarms, reminders and tasks are built on this: see [Schedules](schedules.md). **The paired Android phones** are a channel too (built 2026-12-04, [Android phones](#android-phones)): notifications on the phone, timers and alarms ringing there, and the next day's set ahead on it. **Telegram is a module** since 2026-12-04 ([Telegram](telegram.md)): the notifications are core, the channel that carries them off the machine is `modules/telegram/`, its settings `modules.telegram`. The rules between channels are designed for, not built: see [Later](#later).
 
-A **notification** is a short message to the owner: "Take the chicken out of the oven", "The download finished". Jarvis sends it on a **channel**; this release has one, **Telegram**. A notification can ask to be **acknowledged**: until the owner presses **✓ Got it** on it, it is sent again every few minutes.
+A **notification** is a short message to the owner: "Take the chicken out of the oven", "The download finished". Jarvis sends it on every **channel** there is: the Jarvis screens and the Android phones (core), and Telegram (a [module](telegram.md)). A notification can ask to be **acknowledged**: until the owner presses **✓ Got it** on it, it is sent again every few minutes.
 
 Almost every notification is set up in a conversation ("message me on Telegram when it's done, and keep at it until I answer"), so the model's tool takes everything a notification can be, and the screen is for seeing what happened and trying the bot.
 
@@ -67,7 +67,7 @@ interface Notification {
 
 ## Telegram
 
-The owner's own bot, made with @BotFather. Jarvis talks to Telegram's Bot API with `fetch` (no library).
+The owner's own bot, made with @BotFather: the ✈️ [Telegram module](telegram.md) (`modules/telegram/`), turned on and set up in `modules.telegram`. Jarvis talks to Telegram's Bot API with `fetch` (no library).
 
 ### Sending
 
@@ -97,7 +97,7 @@ Telegram has no server-sent events or WebSocket for bots; long polling and the w
 With a webhook, Telegram calls Jarvis instead (`setWebhook`), so no request is held open. It needs Jarvis reachable from the internet over HTTPS (ports 443, 80, 88 or 8443) with a certificate Telegram trusts, which comes when Jarvis is reachable from outside the house. It's designed in now so it's a small change then:
 
 - Every update, from polling or a webhook, goes through **one function**, `TelegramChannel.handleUpdate(update)`. A webhook is a public route (`POST /api/v1/telegram/webhook`, beside `/health`: Telegram can't sign in) that checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header against a secret from `.env`, then calls it.
-- A setting `notification.channels.telegram.receive: "poll" | "webhook"` picks one; Jarvis calls `setWebhook` or `deleteWebhook` at start to match, since Telegram allows only one of the two at a time.
+- A setting `modules.telegram.receive: "poll" | "webhook"` picks one; Jarvis calls `setWebhook` or `deleteWebhook` at start to match, since Telegram allows only one of the two at a time.
 
 ### Who it talks to
 
@@ -147,29 +147,20 @@ The third channel, `android` (`channels/android.ts`), on unless `notification.ch
 
 ## Settings
 
-In `config.jsonc`, section `notification`. **`channels` is where a channel is added**: each key there is one, so the file shows what Jarvis can reach the owner on, and the config editor lists the ones it knows (just `telegram`, for now) with their fields.
+In `config.jsonc`, section `notification`: Jarvis's own channels under `channels` (the screens, the phones), and the repeat. **A module's channel is set up in its own section**: Telegram's is `modules.telegram` ([Telegram → Settings](telegram.md#settings)); it was `notification.channels.telegram` until 2026-12-04, and is moved there by itself.
 
 ```jsonc
 "notification": {
-    "channels": {
-        "telegram": {
-            "enabled": true,
-            "botToken": "${JARVIS_TELEGRAM_BOT_TOKEN}", // from @BotFather, in .env; Jarvis's alone
-            "chatId": "123456789"                       // your chat with the bot
-        }
-    },
+    "channels": { "screen": { "enabled": true }, "android": { "enabled": true } },
     "repeat": { "every": "5min", "times": 12 }         // the defaults when repeating until acknowledged
 }
 ```
 
-| Path                                      | Default      | Description                                                                                                                                           |
-| ----------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notification.channels.android.enabled`   | `true`       | Send to the paired Android phones that are connected ([above](#android-phones)). Off: the phones get no notifications, and their buttons are ignored. |
-| `notification.channels.telegram`          | none         | The Telegram channel. Leave it out and there is none: notifications fail with "No channel is set up".                                                 |
-| `notification.channels.telegram.enabled`  | `true`       | Off: kept in the file, but not started.                                                                                                               |
-| `notification.channels.telegram.botToken` | required     | The bot's token. Write it as `${…}` from `.env`.                                                                                                      |
-| `notification.channels.telegram.chatId`   | required     | The owner's chat id.                                                                                                                                  |
-| `notification.repeat.every`, `.times`     | `5min`, `12` | How often a notification is sent again until acknowledged, and how many sends in all, when it doesn't say.                                            |
+| Path                                    | Default      | Description                                                                                                                                                             |
+| --------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notification.channels.android.enabled` | `true`       | Send to the paired Android phones that are connected ([above](#android-phones)). Off: the phones get no notifications, and their buttons are ignored.                   |
+| `modules.telegram`                      | off          | The Telegram channel, a module: `enabled`, `botToken`, `chatId` ([Telegram](telegram.md#settings)). With no channel on, notifications fail with "No channel is set up". |
+| `notification.repeat.every`, `.times`   | `5min`, `12` | How often a notification is sent again until acknowledged, and how many sends in all, when it doesn't say.                                                              |
 
 ## The tools
 
@@ -184,7 +175,7 @@ A built-in provider, **🔔 Notify** (`notify`). This is how notifications are u
 | `notify__cancel`      | write            | `id`                                                                | Stops a waiting one without acknowledging it ("stop that, I'll deal with it later").                                                                        |
 
 - `every` or `times` alone imply `untilAcknowledged`.
-- `send` is **external** (it leaves the machine): with the External switch off on the Tools screen, the model can't send.
+- `send` is **external** (it leaves the machine, on Telegram or a phone), whether the Telegram module is on or not: with the External switch off on the Tools screen, the model can't send. Kept simple on purpose: a tool's effects are fixed in code, and a notification may always reach a phone.
 - **At most 20 sends an hour from tools** (`api.notification.tooMany`), so a model stuck in a loop can't flood the phone. Repeats, reminders and the test button don't count.
 - A **reminder** ("remind me at 6 to call Sam, and keep at it") will be a schedule whose notification has the same fields, so everything here carries over. Reminders call `NotificationModel.send` directly, so they reach the owner even if the model is down.
 
@@ -212,21 +203,21 @@ A built-in provider, **🔔 Notify** (`notify`). This is how notifications are u
 
 ## Code
 
-| Piece                                     | Where                                                                                                                                                                                                                                   |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Types                                     | `apps/server/src/types/notification.ts`: `NotificationSchema`, `NotificationSendSchema`                                                                                                                                                 |
-| The rules: send, repeat, acknowledge, cap | `apps/server/src/models/notification.ts`: `NotificationModel` (`send`, `list`, `get`, `acknowledge`, `cancel`, `test`, `channels`), one timer for the repeats                                                                           |
-| The channel interface                     | `apps/server/src/channels/channel.ts`: `NotificationChannel { id, name, icon, start(handlers), stop(), view(), send(n, sendNo), ended(n) }`; the handlers: `acknowledge`, `snooze`, and for the phones `open`, `forRun`, `stoppedAhead` |
-| Telegram's Bot API, with no Jarvis in it  | `apps/server/src/utility/telegram.ts`: `TelegramClient` (`call`, `sendMessage`, `editMessage`, `getUpdates`), `splitMessage`, the token kept out of errors                                                                              |
-| The Telegram channel                      | `apps/server/src/channels/telegram.ts`: sending, polling, `handleUpdate`, owner-only                                                                                                                                                    |
-| The Android channel                       | `apps/server/src/channels/android.ts`: `AndroidChannel` (a `NotificationChannel` and the devices' `DeviceAlerts`), `alertId`, `runId`, `parseAlertId`; log module `'Android'`                                                           |
-| The tools                                 | `apps/server/src/tools/notify.ts`                                                                                                                                                                                                       |
-| Settings                                  | `apps/server/src/config.ts`: the `notification` section                                                                                                                                                                                 |
-| Data                                      | `db.assistant.notification.*` in `JsonDB`                                                                                                                                                                                               |
-| Log modules                               | `'Notification'`, `'Telegram'` in `LOG_MODULES`                                                                                                                                                                                         |
-| API client, screen                        | `api.notification.*`; `apps/client/src/pages/assistant/NotificationPage.vue`                                                                                                                                                            |
+| Piece                                     | Where                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Types                                     | `apps/server/src/types/notification.ts`: `NotificationSchema`, `NotificationSendSchema`                                                                                                                                                                                                                      |
+| The rules: send, repeat, acknowledge, cap | `apps/server/src/models/notification.ts`: `NotificationModel` (`send`, `list`, `get`, `acknowledge`, `cancel`, `test`, `channels`), one timer for the repeats                                                                                                                                                |
+| The channel interface                     | `apps/module/src/notification.ts` (`@jarvis/module`, re-exported by `apps/server/src/channels/channel.ts`): `NotificationChannel { id, name, icon, start(handlers), stop(), view(), send(n, sendNo), ended(n) }`; the handlers: `acknowledge`, `snooze`, and for the phones `open`, `forRun`, `stoppedAhead` |
+| Telegram's Bot API, with no Jarvis in it  | `modules/telegram/src/client.ts`: `TelegramClient` (`call`, `sendMessage`, `editMessage`, `getUpdates`), `splitMessage`, the token kept out of errors                                                                                                                                                        |
+| The Telegram channel                      | `modules/telegram/src/channel.ts`: sending, polling, `handleUpdate`, owner-only, `configure`; the module in `modules/telegram/` ([Telegram](telegram.md))                                                                                                                                                    |
+| The Android channel                       | `apps/server/src/channels/android.ts`: `AndroidChannel` (a `NotificationChannel` and the devices' `DeviceAlerts`), `alertId`, `runId`, `parseAlertId`; log module `'Android'`                                                                                                                                |
+| The tools                                 | `apps/server/src/tools/notify.ts`                                                                                                                                                                                                                                                                            |
+| Settings                                  | `apps/server/src/config.ts`: the `notification` section; Telegram's `modules/telegram/src/types.ts`                                                                                                                                                                                                          |
+| Data                                      | `db.assistant.notification.*` in `JsonDB`                                                                                                                                                                                                                                                                    |
+| Log modules                               | `'Notification'`, `'Telegram'` in `LOG_MODULES`                                                                                                                                                                                                                                                              |
+| API client, screen                        | `api.notification.*`; `apps/client/src/pages/assistant/NotificationPage.vue`                                                                                                                                                                                                                                 |
 
-The channel interface is the seam for more channels: `NotificationModel` holds a list of them and, in this release, sends on the one there is. The domain is `notification` everywhere; the tool provider is `notify`, which reads better to a model (`notify__send`).
+The channel interface is the seam for more channels: `NotificationModel` holds a list of them and sends on all; a module's are added and removed as it starts and stops (`addChannel`, `removeChannel`, [Modules → Its channels](modules.md#its-channels)). A send's number is the most sends of its round on any one channel, so a channel coming or going between two repeats doesn't upset the count. The domain is `notification` everywhere; the tool provider is `notify`, which reads better to a model (`notify__send`).
 
 ### Routes (area `assistant`, domain `notification`, on the `authed` router)
 
@@ -242,7 +233,7 @@ The channel interface is the seam for more channels: `NotificationModel` holds a
 
 In order, each step tested before the next:
 
-1. **Telegram's client** (`utility/telegram.ts`), against a stubbed `fetch` in the tests (no fake server: the real bot is tried by hand): send, split, edit, long polling, errors without the token, `429`, retries.
+1. **Telegram's client** (now `modules/telegram/src/client.ts`), against a stubbed `fetch` in the tests (no fake server: the real bot is tried by hand): send, split, edit, long polling, errors without the token, `429`, retries.
 2. **Types, data, `NotificationModel`** with a fake channel: send once, repeat on time, `times`, acknowledge, cancel, a failed repeat that goes on, restart (waiting and sending ones resume), the cap.
 3. **The Telegram channel**: the button, edits on acknowledge and expiry, owner-only, the last stranger's chat, `409`, the back-off.
 4. **Config, routes, error keys, the tools** (with the hourly limit).
@@ -253,7 +244,7 @@ In order, each step tested before the next:
 
 Designed for, built when needed:
 
-- **More channels**: SMS, email (the phone app is [built](#android-phones)). Each is a class with the channel interface, and a key under `notification.channels`.
+- **More channels**: SMS, email (the phone app is [built](#android-phones)). Each is a class with the channel interface, in a module of its own as Telegram is.
 - **Rules between channels**: a notification or a reminder names a **route**, a list of steps, each a list of channels sent together (`[["telegram", "screen"]]`), the next step tried when one fails (`[["push"], ["sms"]]`); **escalation** to the next step when nobody acknowledges; **quiet hours**.
 - **The webhook** for Telegram, when Jarvis is reachable from outside ([above](#webhook-later)).
 - **Chatting over Telegram** (v1's channel): text and voice notes into the active conversation, replies as text and voice, files into the workspace.
@@ -261,4 +252,4 @@ Designed for, built when needed:
 
 ## Tests
 
-`tests/models/notification.test.ts` (the rules, with a fake channel), `tests/channels/android.test.ts` (the Android channel with the real notifications and schedules: sends, `finished`, the phone's buttons, `upcoming` and its ids, reconnecting, stopped ahead), `tests/utility/telegram.test.ts` (the Bot API client over a stubbed `fetch`, and the channel), `tests/notification.test.ts` (the routes and the Notify tools), `apps/client/tests/notification.test.ts` (the screen's helpers).
+`tests/models/notification.test.ts` (the rules, with a fake channel), `tests/channels/android.test.ts` (the Android channel with the real notifications and schedules: sends, `finished`, the phone's buttons, `upcoming` and its ids, reconnecting, stopped ahead), `modules/telegram/tests/telegram.test.ts` (the Bot API client over a stubbed `fetch`, the channel, and the module), `tests/notification.test.ts` (the routes and the Notify tools), `apps/client/tests/notification.test.ts` (the screen's helpers).
