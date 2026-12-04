@@ -251,8 +251,6 @@ export class ToolModel {
         const next = setModuleEnabled(text, id, enabled);
         if (next === null) throw new AppError(StatusCode.UnprocessableEntity, 'api.module.configInvalid');
         this.settingsFile.save(next, version);
-        // A module's tools are offered while it is on: the provider switch it had before (in the database) is dropped.
-        await this.db.assistant.toolProvider.setOff(id, false);
         this.logger.info({ module: id, enabled }, enabled ? 'A module was turned on on the Tools screen.' : 'A module was turned off on the Tools screen.');
         await this.reload();
     }
