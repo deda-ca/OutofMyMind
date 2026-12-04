@@ -1,0 +1,22 @@
+{
+    "name": "@jarvis/ledger-db",
+    "version": "2.0.0",
+    "description": "Ledger DB: one file of JSON lines, written a change at a time, every version kept (docs/ledger-db.md). Standalone: no dependencies, nothing from Jarvis",
+    "main": "ledger-db.ts",
+    "exports": {
+        ".": "./ledger-db.ts"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run",
+        "typecheck": "tsc -p tsconfig.json"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+        "vitest": "*"
+    }
+}
