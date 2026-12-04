@@ -41,6 +41,8 @@ class JarvisService : Service(), Link.Listener {
     /** When the last press here changed awake, so an older `state` from the server isn't taken over it. */
     private var pressedAt = 0L
     private var lostWhileAwake = false
+    /** When the problem tone last played (elapsed realtime). */
+    private var lastProblemTone = 0L
     /** The server says what Jarvis is doing (`state`'s `activity`): then the shell doesn't guess it. */
     private var activityFromServer = false
     /** What the ongoing notification says now. */
@@ -351,6 +353,12 @@ class JarvisService : Service(), Link.Listener {
             is Protocol.Incoming.Problem -> {
                 Log.w(TAG, "Service: ${if (m.fatal) "error" else "warning"} ${m.key}")
                 Status.problem = m.key
+                // Heard with the screen off; not more than once in a few seconds, as each phrase can fail the same way.
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastProblemTone > PROBLEM_TONE_GAP_MS) {
+                    lastProblemTone = now
+                    Chime.play(Chime.Kind.PROBLEM)
+                }
             }
             Protocol.Incoming.Other -> return
         }
@@ -451,6 +459,8 @@ class JarvisService : Service(), Link.Listener {
         private const val ACTION_RING = "dev.jarvis.phone.RING"
         /** A state from the server within this long after a press here may be from before it. */
         private const val CATCH_UP_MS = 2_000L
+        /** The problem tone plays at most once in this long. */
+        private const val PROBLEM_TONE_GAP_MS = 5_000L
         /** A backstop: a wake lock is never held longer than this without being taken again. */
         private const val WAKE_LOCK_MAX_MS = 4 * 60 * 60 * 1000L
         const val MESSAGES_KEPT = 20

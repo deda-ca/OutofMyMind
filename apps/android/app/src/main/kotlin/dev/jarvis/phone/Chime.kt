@@ -10,10 +10,11 @@ import kotlin.math.sin
 /**
  * The chimes, made in code as the web client's (apps/client/src/components/chime.ts): two short soft sine notes a
  * fifth apart, rising (A5, E6) on wake and falling on sleep. And the link's tones while awake: a low one when the
- * connection is lost, a high one when it is back.
+ * connection is lost, a high one when it is back. And two low notes, falling, when the server reports a problem: the
+ * page says what (heard with the screen off, it says to look).
  */
 object Chime {
-    enum class Kind { WAKE, SLEEP, LOST, BACK }
+    enum class Kind { WAKE, SLEEP, LOST, BACK, PROBLEM }
 
     private const val RATE = 24_000
     private const val LOW = 880.0
@@ -21,6 +22,8 @@ object Chime {
     private const val NOTE_S = 0.16
     private const val STEP_S = 0.09
     private const val PEAK = 0.15
+    private const val PROBLEM_HIGH = 392.0
+    private const val PROBLEM_LOW = 311.1
 
     fun play(kind: Kind) {
         val pcm = samples(kind)
@@ -46,6 +49,7 @@ object Chime {
             Kind.SLEEP -> listOf(HIGH, LOW)
             Kind.LOST -> listOf(440.0)
             Kind.BACK -> listOf(HIGH)
+            Kind.PROBLEM -> listOf(PROBLEM_HIGH, PROBLEM_LOW)
         }
         val length = ((STEP_S * (notes.size - 1) + NOTE_S + 0.02) * RATE).toInt()
         val mix = DoubleArray(length)
