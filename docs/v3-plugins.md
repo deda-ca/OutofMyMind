@@ -159,6 +159,27 @@ So removing a plugin is the host's code, a few lines, and the same for every plu
 
 **Later, when a plugin needs it**: an `onRemove` hook, best effort, for what lives outside Jarvis (revoking a Google token, removing a Telegram webhook). Not the plugin's data, which the host removes anyway.
 
+### Versions
+
+A plugin says which Jarvis it works with, and one that doesn't fit isn't started.
+
+**What is versioned is the plugin contract**, not Jarvis. Jarvis's own version (`2.0.0`, raised by `release.sh` from the commits) goes up with every feature, most of which no plugin sees; tying plugins to it would stop them after nearly every update. The contract, `@jarvis/plugin`, has a version of its own, changed by hand, by [semver](https://semver.org):
+
+| It changes when…                               | The contract | Plugins built for the one before |
+| ---------------------------------------------- | ------------ | -------------------------------- |
+| something a plugin uses is removed or changed  | major        | don't fit                        |
+| the host gains something (channels, routes, …) | minor        | still fit                        |
+| a fix                                          | patch        | still fit                        |
+| Jarvis changes, the contract doesn't           | the same     | still fit                        |
+
+**A plugin declares a range**, npm's: `"jarvis": "^1.3"`, 1.3 or later but not 2. A plugin needing what 1.3 added says so; a Jarvis at 1.2 asks for Jarvis to be updated, one at 2.0 for the plugin.
+
+**One that doesn't fit isn't started, but it stays on.** Its `enabled` isn't touched, so it starts again by itself once it fits. The Plugins screen shows it as **Needs an update** ("Weather 1.4 was built for Jarvis plugins 1.x; this Jarvis has 2.0"), with **Update** when the catalog has a version that fits. Its data stays.
+
+**The catalog lists the range of each plugin version**, so Jarvis installs the newest that fits. Later: before Jarvis itself is updated, the catalog can say which installed plugins won't fit the new one yet.
+
+**Not checked**: the plugins that ship with Jarvis (built and tested with it), and MCP plugins (they use none of the contract; MCP agrees its own protocol version when it connects).
+
 ### Trust
 
 A native plugin runs inside Jarvis: it can read `.env`, the database, the files and the network, and nothing stops it. So it has to be trusted like Jarvis itself. Before plugins can be added from anywhere, and worth doing now:
@@ -183,7 +204,6 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 
 - Plugins added and removed while Jarvis runs (MCP already can), or on restart (native)?
 - Plugins depending on each other: declared how, and what happens when one is off?
-- Versions: the catalog says which Jarvis each plugin version works with; what does Jarvis do with an installed plugin after an update that it no longer works with?
 - Who holds the catalog's signing key, and how a new key reaches Jarvis if it changes.
 - Is the Gateway a plugin, or core infrastructure that the engines need anyway?
 
