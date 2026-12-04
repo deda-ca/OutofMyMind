@@ -264,6 +264,14 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         file: config.file,
         // The modules (docs/modules.md): the Web, and those to come.
         modules,
+        // A module turned on or off on the Tools screen is written into the config file through the config editor's save.
+        settingsFile: {
+            read: () => {
+                const view = configModel.get();
+                return { text: view.text, version: view.version };
+            },
+            save: (text, version) => configModel.save({ text, version })
+        },
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.

@@ -92,6 +92,14 @@ export interface ModulesContext {
     modules?: readonly ModuleDefinition[];
 }
 
+/** A module, as the Tools screen lists it: its definition, whether its section says on, and why it didn't start (on, but not running). */
+export interface ModuleState {
+    definition: ModuleDefinition;
+    on: boolean;
+    running: boolean;
+    error: string | null;
+}
+
 interface Running {
     definition: ModuleDefinition;
     instance: ModuleInstance;
@@ -105,6 +113,10 @@ export class Modules {
     private readonly definitions: readonly ModuleDefinition[];
     private settings: ModulesSettings;
     private running: Running[] = [];
+    /** Why a module that is on didn't start, by id; cleared when it starts or is turned off. */
+    private readonly failed = new Map<string, string>();
+    /** The start, reload or stop going on: one at a time, so two reloads close together never start a module twice. */
+    private queue: Promise<void> = Promise.resolve();
 
     constructor(ctx: ModulesContext) {
         this.ctx = ctx;
@@ -113,14 +125,36 @@ export class Modules {
     }
 
     /** Starts the modules that are on. A module that fails to start is logged and left out; the others start. */
-    public async start(): Promise<void> {
-        await this.apply();
+    public start(): Promise<void> {
+        return this.serial(() => this.apply());
     }
 
-    public async stop(): Promise<void> {
-        const running = this.running;
-        this.running = [];
-        await Promise.all(running.map((item) => this.stopOne(item)));
+    public stop(): Promise<void> {
+        return this.serial(async () => {
+            const running = this.running;
+            this.running = [];
+            await Promise.all(running.map((item) => this.stopOne(item)));
+        });
+    }
+
+    /** Every module of the registry, in its order: on or off, running or not (the Tools screen shows them all). */
+    public list(): ModuleState[] {
+        return this.definitions.map((definition) => ({
+            definition,
+            on: this.isOn(definition),
+            running: this.running.some((item) => item.definition.id === definition.id),
+            error: this.failed.get(definition.id) ?? null
+        }));
+    }
+
+    /** Whether there is a module with this id, on or off. */
+    public has(id: string): boolean {
+        return this.definitions.some((definition) => definition.id === id);
+    }
+
+    /** The modules' own definitions: the `modules` section is checked with them. */
+    public get modules(): readonly ModuleDefinition[] {
+        return this.definitions;
     }
 
     /** What takes a screen's socket to a running module, or null when it is off or has no socket. */
@@ -194,10 +228,17 @@ export class Modules {
     }
 
     /** The `modules` section changed (the config file was saved): starts those turned on, stops those turned off. */
-    public async reload(settings: ModulesSettings): Promise<void> {
+    public reload(settings: ModulesSettings): Promise<void> {
+        return this.serial(() => this.reloadNow(settings));
+    }
+
+    private async reloadNow(settings: ModulesSettings): Promise<void> {
         const before = this.settings;
+        const ids = this.ids().join();
         this.settings = settings;
         await this.apply();
+        // One started or stopped: the open screens load the modules and the Tools screen again.
+        if (this.ids().join() !== ids) this.ctx.changed();
         // A running module whose section changed is told, once its settings() gives the new ones.
         for (const item of this.running) {
             const id = item.definition.id;
@@ -210,10 +251,22 @@ export class Modules {
         }
     }
 
+    /** Runs one start, reload or stop after the one going on. */
+    private serial(work: () => Promise<void>): Promise<void> {
+        const run = this.queue.then(work);
+        this.queue = run.catch(() => undefined);
+        return run;
+    }
+
+    private isOn(definition: ModuleDefinition): boolean {
+        return this.settings[definition.id]?.enabled ?? definition.enabledByDefault;
+    }
+
     private async apply(): Promise<void> {
         const next: Running[] = [];
         for (const definition of this.definitions) {
-            const on = this.settings[definition.id]?.enabled ?? definition.enabledByDefault;
+            const on = this.isOn(definition);
+            if (!on) this.failed.delete(definition.id);
             const current = this.running.find((item) => item.definition.id === definition.id);
             if (on && current) next.push(current);
             else if (on) {
@@ -256,10 +309,12 @@ export class Modules {
             const instance = await definition.create(host as ModuleHost<never>);
             if (instance.provider.id !== definition.id) throw new Error(`its provider's id is "${instance.provider.id}", not "${definition.id}"`);
             for (const channel of instance.channels ?? []) this.ctx.channels?.add(channel);
+            this.failed.delete(definition.id);
             logger.info(`${definition.name} started.`);
             return { definition, instance, unsubscribe };
         } catch (error) {
             for (const stop of unsubscribe) stop();
+            this.failed.set(definition.id, (error as Error).message);
             logger.error({ error }, `${definition.name} couldn’t start: ${(error as Error).message}`);
             return null;
         }

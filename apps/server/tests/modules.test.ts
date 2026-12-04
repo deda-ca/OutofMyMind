@@ -132,6 +132,41 @@ describe('Modules', () => {
         expect(running.providers().map((provider) => provider.id)).toEqual(['beta']);
     });
 
+    it('lists every module, on or off, with why one that is on didn’t start; and says when one started or stopped', async () => {
+        let changed = 0;
+        const running = modules([fakeModule('alpha', true, undefined, true), fakeModule('beta', true), fakeModule('gamma', false)], {}, { changed: () => void changed++ });
+        await running.start();
+        const list = () => running.list().map((item) => [item.definition.id, item.on, item.running, item.error]);
+        expect(list()).toEqual([
+            ['alpha', true, false, 'it broke'],
+            ['beta', true, true, null],
+            ['gamma', false, false, null]
+        ]);
+        expect(running.has('gamma')).toBe(true);
+        expect(running.has('omega')).toBe(false);
+        await running.reload({ alpha: { enabled: false, word: 'x' }, beta: { enabled: true, word: 'x' }, gamma: { enabled: true, word: 'x' } });
+        expect(list()).toEqual([
+            ['alpha', false, false, null],
+            ['beta', true, true, null],
+            ['gamma', true, true, null]
+        ]);
+        expect(changed).toBe(1);
+        await running.reload({ alpha: { enabled: false, word: 'x' }, beta: { enabled: true, word: 'y' }, gamma: { enabled: true, word: 'x' } });
+        expect(changed).toBe(1);
+        await running.stop();
+    });
+
+    it('starts a module once when two reloads come together', async () => {
+        const beta = { started: 0, stopped: 0 };
+        const running = modules([fakeModule('beta', false, beta)]);
+        await running.start();
+        const on = { beta: { enabled: true, word: 'x' } };
+        await Promise.all([running.reload(on), running.reload(on)]);
+        expect(beta).toEqual({ started: 1, stopped: 0 });
+        expect(running.providers().map((provider) => provider.id)).toEqual(['beta']);
+        await running.stop();
+    });
+
     it('checks each module’s section with its schema, `enabled` added', () => {
         const schema = modulesSchema([fakeModule('alpha', true)]);
         expect(schema.parse({})).toEqual({ alpha: { enabled: true, word: 'hello' } });
