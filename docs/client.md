@@ -55,6 +55,8 @@ Bootstrap 6 has no sidebar component (its `collapse`, `drawer` and `nav-overflow
 
 Pages scroll **inside** the content column: the window never scrolls. A page needs no scrolling code.
 
+A page whose header and toolbar should stay put while only its body scrolls (Conversations, Files, Reading, System → Configuration) wraps itself in `d-flex flex-column flex-grow-1 min-h-0` and gives the part that scrolls `flex-grow-1 min-h-0 overflow-auto` (flex `1 1 0` and `min-height: 0`); a text box that should fill the rest gets the same instead of `rows`, so its own scroll bar is the only one. Alerts stay in the fixed part, above the scrolling one. In `PageHeader`, without `truncate`, the buttons go under the title when they don't fit beside it, and wrap when they don't fit on one line.
+
 ### The right-hand panel
 
 **Left: the menu (navigation only). Middle: the page. Right: the page's panel**: lists, or details about what is open in the page. A page that needs one puts `<SidePanel :title="…">` anywhere in its template, with an `actions` slot for buttons beside the title. Its content is moved (`Teleport`) into the layout's panel area, so every panel has the same place, width (18rem), border and scrolling: the panel's body scrolls on its own. A page without one gets the full width.

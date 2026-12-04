@@ -19,7 +19,8 @@ defineProps<{
         </h1>
         <!-- Right after the title (a button that acts on it). -->
         <slot name="after-title" />
-        <!-- Buttons and filters, pushed to the right; then the panel's button, when the page has a panel. -->
-        <div class="ms-auto d-flex align-items-center gap-2 flex-shrink-0"><slot /><SidePanelToggle /></div>
+        <!-- Buttons and filters, pushed to the right; then the panel's button, when the page has a panel. Without
+             `truncate` they go under the title when they don't fit beside it, and wrap when they don't fit on a line. -->
+        <div class="ms-auto d-flex align-items-center gap-2" :class="truncate ? 'flex-shrink-0' : 'flex-wrap justify-content-end'"><slot /><SidePanelToggle /></div>
     </div>
 </template>
