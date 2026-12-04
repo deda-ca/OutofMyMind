@@ -2,19 +2,22 @@
  * Dump, load and check (docs/ledger-db.md, "Reading and fixing it by hand"): plain functions over a file, with nothing
  * open. A dump is plain JSON: each body as it is in the file (typed JSON, bytes as `{"$bytes": base64}`).
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { CHANGES, COLLECTIONS, FORMAT, FORMAT_VERSION, blockBytes, firstLine, isDeleted } from './block.ts';
 import { colOf, decodeDoc, type CollectionDeclaration } from './collection.ts';
 import { LedgerError, message } from './errors.ts';
 import { Engine, Tx, type LedgerLog, type Meta } from './ledger-db.ts';
 import { bodyOf, parseLog, toChangeBody, toCollection, type ChangeBody, type CollectionRecord, type Damage, type ParseOptions, type Parsed, type Version } from './log.ts';
-import { FileStorage, MemoryStorage, type LedgerStorage } from './storage.ts';
+import { FileStorage, MemoryStorage, syncFolder, type LedgerStorage } from './storage.ts';
 import { fromTyped } from './typed-json.ts';
 
 export interface PlainDump {
     format: typeof FORMAT;
     version: number;
     history: false;
-    collections: (CollectionRecord & { n: number; documents: { id: number; v: number; s: number; doc: unknown }[] })[];
+    /** A document whose body is damaged has `doc: null` and `damaged`: fixed or taken out before a load, which refuses it. */
+    collections: (CollectionRecord & { n: number; documents: { id: number; v: number; s: number; doc: unknown; damaged?: string }[] })[];
 }
 
 export interface DumpBlock {
@@ -23,8 +26,10 @@ export interface DumpBlock {
     v: number;
     p?: number;
     t?: 'bytes';
-    /** The body as stored; `null`: a deleted version. */
+    /** The body as stored; `null`: a deleted version, or a damaged one (`damaged`). */
     doc: unknown;
+    /** Why its body can't be read: fixed or taken out before a load, which refuses it. */
+    damaged?: string;
 }
 
 export interface HistoryDump {
@@ -32,8 +37,12 @@ export interface HistoryDump {
     version: number;
     history: true;
     base: number;
-    /** Every change, in order, with the blocks it wrote (collection 0's among them). */
-    changes: { id: number; a: number; x?: true; body: unknown; blocks: DumpBlock[] }[];
+    /**
+     * Every change, in the file's order, with the blocks it wrote (collection 0's among them). A change record that
+     * can't be read has `body: null` and `damaged`; versions whose change can't be named come under a change of their
+     * own, its body `{ records, recovered: true }`, as compaction gives them.
+     */
+    changes: { id: number; a: number; x?: true; body: unknown; blocks: DumpBlock[]; damaged?: string }[];
 }
 
 export type LedgerDump = PlainDump | HistoryDump;
@@ -81,20 +90,50 @@ export async function dump(source: Source, options: { history?: boolean; repairF
                 const byChange = new Map<number, { version: Version; c: number; i: number }[]>();
                 for (const [c, byId] of parsed.records)
                     for (const [i, versions] of byId) for (const version of versions) byChange.set(version.ch, [...(byChange.get(version.ch) ?? []), { version, c, i }]);
-                const changes: HistoryDump['changes'] = [];
-                for (const id of parsed.order) {
-                    const entry = parsed.changes.get(id)!;
+                const blocksOf = async (items: { version: Version; c: number; i: number }[]): Promise<DumpBlock[]> => {
                     const blocks: DumpBlock[] = [];
-                    for (const { version, c, i } of (byChange.get(id) ?? []).sort((a, b) => a.version.offset - b.version.offset)) {
-                        const block: DumpBlock = { c, i, v: version.v, doc: isDeleted(version) ? null : await stored(storage, version) };
+                    for (const { version, c, i } of items.sort((a, b) => a.version.offset - b.version.offset)) {
+                        const block: DumpBlock = { c, i, v: version.v, doc: null };
+                        if (!isDeleted(version)) {
+                            try {
+                                block.doc = await stored(storage, version);
+                            } catch (error) {
+                                block.damaged = message(error);
+                            }
+                        }
                         if (version.p !== null) block.p = version.p;
                         if (version.t === 'bytes') block.t = 'bytes';
                         blocks.push(block);
                     }
-                    const change: HistoryDump['changes'][number] = { id, a: entry.a, body: await stored(storage, { ...entry, t: 'json' }), blocks };
+                    return blocks;
+                };
+                // Versions whose change can't be named (its record damaged): each run of them, in the file's order, is given
+                // a change of its own, so nothing the file holds is left out of the dump.
+                const orphans = (byChange.get(0) ?? []).sort((a, b) => a.version.offset - b.version.offset);
+                let spare = Math.max(0, ...parsed.order, ...[...parsed.records.values()].flatMap((byId) => [...byId.keys()])) + 1;
+                const changes: HistoryDump['changes'] = [];
+                let a = 0;
+                const recovered = async (before: number) => {
+                    const run: typeof orphans = [];
+                    while (orphans.length && orphans[0].version.offset < before) run.push(orphans.shift()!);
+                    if (!run.length) return;
+                    const blocks = await blocksOf(run);
+                    changes.push({ id: spare++, a, body: { records: blocks.map(({ c, i, v }) => ({ c, i, v })), recovered: true }, blocks });
+                };
+                for (const id of parsed.order) {
+                    const entry = parsed.changes.get(id)!;
+                    await recovered(entry.offset);
+                    const change: HistoryDump['changes'][number] = { id, a: entry.a, body: null, blocks: await blocksOf(byChange.get(id) ?? []) };
+                    try {
+                        change.body = await stored(storage, { ...entry, t: 'json' });
+                    } catch (error) {
+                        change.damaged = message(error);
+                    }
                     if (entry.x) change.x = true;
                     changes.push(change);
+                    a = entry.a;
                 }
+                await recovered(Infinity);
                 return { format: FORMAT, version: FORMAT_VERSION, history: true, base: parsed.base ?? 0, changes };
             }
             const collections: PlainDump['collections'] = [];
@@ -102,7 +141,12 @@ export async function dump(source: Source, options: { history?: boolean; repairF
                 const documents: PlainDump['collections'][number]['documents'] = [];
                 for (const [id, versions] of parsed.records.get(n) ?? []) {
                     const now = versions.at(-1)!;
-                    if (!isDeleted(now)) documents.push({ id, v: now.v, s: now.s, doc: await stored(storage, now) });
+                    if (isDeleted(now)) continue;
+                    try {
+                        documents.push({ id, v: now.v, s: now.s, doc: await stored(storage, now) });
+                    } catch (error) {
+                        documents.push({ id, v: now.v, s: now.s, doc: null, damaged: message(error) });
+                    }
                 }
                 collections.push({ n, ...record, documents });
             }
@@ -124,7 +168,35 @@ function valueOf(doc: unknown, t?: 'bytes'): unknown {
  * fails stops the load, and no record is written.
  */
 export async function load(source: LedgerDump, target: string | LedgerStorage, options: LoadOptions = {}): Promise<{ records: number }> {
-    const storage = typeof target === 'string' ? new FileStorage(target, { log: options.log, lockWait: options.lockWait }) : target;
+    if (typeof target !== 'string') return loadInto(source, target, options);
+    // Into a file beside it, renamed into place only once whole and checked: a load that fails leaves nothing behind, and
+    // can be tried again. The target's lock is held throughout.
+    const existed = await fs.promises.stat(target).then(
+        () => true,
+        () => false
+    );
+    const holder = new FileStorage(target, { log: options.log, lockWait: options.lockWait });
+    await holder.open(); // a file open elsewhere is refused (`locked`)
+    const temp = `${target}.load`;
+    let done = false;
+    try {
+        if (holder.size() > 0) throw new LedgerError('exists', 'load writes a new file only');
+        await fs.promises.rm(temp, { force: true });
+        const result = await loadInto(source, new FileStorage(temp, { log: options.log, lockWait: options.lockWait }), options);
+        await fs.promises.rename(temp, target);
+        await syncFolder(path.dirname(target));
+        done = true;
+        return result;
+    } finally {
+        await holder.close();
+        if (!done) {
+            await fs.promises.rm(temp, { force: true });
+            if (!existed) await fs.promises.rm(target, { force: true });
+        }
+    }
+}
+
+async function loadInto(source: LedgerDump, storage: LedgerStorage, options: LoadOptions): Promise<{ records: number }> {
     await storage.open(); // takes the file's lock: a file open elsewhere is refused (`locked`)
     if (storage.size() > 0) {
         await storage.close();
@@ -141,6 +213,10 @@ export async function load(source: LedgerDump, target: string | LedgerStorage, o
         const schemaAt = new Map<number, number>();
         const chunks: Buffer[] = [firstLine(source.base)];
         for (const change of source.changes) {
+            if (change.damaged !== undefined) throw new LedgerError('damaged', `change ${change.id} is marked damaged in the dump (${change.damaged}): fix its body, or take it out, then load`);
+            const marked = change.blocks.find((block) => block.damaged !== undefined);
+            if (marked)
+                throw new LedgerError('damaged', `collection ${marked.c} record ${marked.i} version ${marked.v} is marked damaged in the dump (${marked.damaged}): fix it, or take it out, then load`);
             const body = toChangeBody(fromTyped(change.body));
             if (typeof body === 'string') throw new LedgerError('invalid', `change ${change.id}: ${body}`);
             for (const block of change.blocks) {
@@ -196,7 +272,8 @@ async function loadPlain(source: PlainDump, storage: LedgerStorage, options: Loa
                     tx.cols.set(record.name, col);
                     tx.put(engine.system, col.n, checked);
                 }
-                for (const { id, s, doc } of documents) {
+                for (const { id, s, doc, damaged } of documents) {
+                    if (damaged !== undefined) throw new LedgerError('damaged', `${record.name} ${id} is marked damaged in the dump (${damaged}): fix it, or take it out, then load`);
                     let value: unknown;
                     try {
                         value = decodeDoc(col, id, valueOf(doc, isBytes(doc) ? 'bytes' : undefined), s);

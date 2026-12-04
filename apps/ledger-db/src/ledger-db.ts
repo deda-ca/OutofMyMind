@@ -226,6 +226,24 @@ function copy<T>(value: T): T {
     return structuredClone(value);
 }
 
+/**
+ * A collection's record with its schema's `default`s left out, to compare. Only schema keywords go: a field named
+ * `default` (a key of `properties`) stays.
+ */
+function withoutDefaults(record: CollectionRecord): CollectionRecord {
+    const strip = (node: unknown, names: boolean): unknown => {
+        if (Array.isArray(node)) return node.map((item) => strip(item, false));
+        if (!isPlain(node)) return node;
+        const out: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(node)) {
+            if (key === 'default' && !names) continue;
+            out[key] = strip(value, !names && (key === 'properties' || key === 'patternProperties' || key === '$defs' || key === 'definitions'));
+        }
+        return out;
+    };
+    return { ...record, schema: strip(record.schema, false) };
+}
+
 function canonical(value: unknown): string {
     return JSON.stringify(toTyped(value), (_key, v: unknown) => (isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
 }
@@ -758,11 +776,14 @@ export class Engine {
                 tx.put(this.system, next++, wanted);
                 continue;
             }
-            if (canonical(col.stored) !== canonical(wanted)) tx.put(this.system, col.n, wanted);
-            if (col.kind !== 'code') continue;
+            // Compared without the schema's defaults: one worked out at start (a time) would differ at every open.
+            if (canonical(withoutDefaults(col.stored)) !== canonical(withoutDefaults(wanted))) tx.put(this.system, col.n, wanted);
+            // A parent rule added or changed: the records already there are written again, so their headers name their parent.
+            const reparent = wanted.parent !== null && canonical(col.stored.parent) !== canonical(wanted.parent);
+            if (col.kind !== 'code' && !reparent) continue;
             for (const [id, versions] of this.records.get(col.n) ?? []) {
                 const now = versions.at(-1)!;
-                if (isDeleted(now) || now.s >= col.version) continue;
+                if (isDeleted(now) || (now.s >= col.version && !reparent)) continue;
                 const value = col.current ? col.current.get(id) : await this.readSafe(col, id, now);
                 if (value !== undefined) tx.put(col, id, value, true);
             }
@@ -1585,7 +1606,10 @@ export class LedgerDB {
             const next = { ...colOf(col.n, record, undefined), current: record.load === 'start' ? (col.current ?? new Map()) : null };
             tx.cols.set(name, next);
             tx.put(this.engine.system, col.n, record);
-            if (!reschema) return;
+            // A parent rule added or changed: the records already there are written again (as for a new schema), so their
+            // headers name their parent, `children` finds them, and their parent can't be deleted from under them.
+            const reparent = record.parent !== null && canonical(col.stored.parent) !== canonical(record.parent);
+            if (!reschema && !reparent) return;
             for (const id of this.engine.ids(col)) {
                 const now = this.engine.current(col, id)!;
                 let value: unknown;

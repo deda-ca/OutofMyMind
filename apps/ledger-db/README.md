@@ -214,6 +214,7 @@ A record written years ago must still be read.
 
 - **A change of shape raises the collection's `version` and adds a migration**: a plain function on the stored JSON, from one version to the next: `migrations: { 2: (task) => ({ ...task, due: task.dueAt ?? null }) }`. Adding a field with a `.default()` needs no migration, since the default fills it on read; raise the version anyway, so the JSON Schema in the file matches.
 - **The current records are migrated at open**: each becomes a new version at the new schema version, in the same change as the collection's new record, so the schema and the records move together and the migration is in the history.
+- **The collection's record is written again only when its declaration changed**, compared without the schema's `default`s: a default worked out at start (`.default(() => Date.now())`) is a different value at each open, and would otherwise write a record every time.
 - **Old versions are migrated when read**, never rewritten: the order says which schema a body was written with, and the migrations from there to now run on its JSON before today's schema decodes it. So history always reads as today's type, and every migration is kept for as long as a version written before it is.
 - **A schema newer than the code** (the file at version 3, the code knowing 2: an older release started on newer data) stops the open before anything is written, naming the collection. Otherwise the older schema would drop the fields it doesn't know on the next write.
 - **A collection kept in the file** changes by `updateCollection(name, { schema, migrate })`, its migration given as data (`{ rename: [from, to] }`, `{ add: { field, value } }`, `{ drop: field }`) and kept in its record, so it is read and carried forward from the file alone. The current records are carried over in the same change and checked by the new schema; one that doesn't fit refuses the change. A schema removed (`schema: null`) keeps its migrations, and one set again goes on from the highest version used, so the versions written under the first are still carried forward.
@@ -229,6 +230,8 @@ A collection declares it: `parent: { field: 'conversationId', collection: 'app.c
 - **Cascades.** `deleteOne` and `purge` on a parent take its children with them in the same change, and undo brings them back together. A change that would remove a parent and leave its children is refused (`children`).
 
 A small collection held in memory doesn't need a parent to be found (a filter on a field is a loop in memory); it declares one only for the orphan and cascade rules.
+
+**A parent rule added later**, or changed, to a collection that has records (in its declaration, or by `updateCollection`): the records already there are written again in the same change, so their headers name their parent. One that names a parent that isn't there refuses the change (`parent`).
 
 ## Changes
 
@@ -302,6 +305,7 @@ At open every header is read in order and each version is placed in its change. 
     - `damage()` lists what the last open found.
 - **A write that fails part-way while running** (a full disk) is cut back at once, and the call throws. If even that fails, the database refuses writes (`broken`) until it is opened again, which cuts it back.
 - **One writer at a time.** Opening a file to write takes `<file>.lock`, which names the process; a second open while it is held, in the same process or another, waits for it to go, up to `lockWait` (5 seconds: a server restarting may start before the old one has closed the file), then is refused (`locked`), since both would append at the same place. A lock whose process is gone (a crash) is taken over, with a warning. `close()` lets it go, and compaction replaces the file but not the lock. Before each write the file is checked to be the one opened, at the size last written: if something else changed it, writes stop (`broken`) and nothing is cut.
+- **A new file lasts a power cut.** When the open makes the file, its folder is synced (and the folders it made, each in its parent), so the file's entry is on disk with its first change.
 
 ## Memory
 
@@ -328,8 +332,8 @@ The file only grows: old versions let go, purged records and unfinished changes 
 
 The file is mostly text, but each block's CRCs make a hand edit a damaged block. A fix goes through JSON, with three plain functions that need nothing open:
 
-- **`dump(file, { history? })`**: the current records as JSON, by collection, each with its rule and schema, bodies as stored (typed JSON, bytes as `{"$bytes": base64}`). With `history: true`, every change in order with the blocks it wrote.
-- **`load(dump, file, { collections? })`**: a new file from a dump, every record through its declared schema and migrations first; one that fails stops the load and nothing is written. A dump with history loads back with every change and version as they were; a plain dump loads as one change, and its history is gone.
+- **`dump(file, { history?, repairFirstLine? })`**: the current records as JSON, by collection, each with its rule and schema, bodies as stored (typed JSON, bytes as `{"$bytes": base64}`). With `history: true`, every change in order with the blocks it wrote. A damaged file dumps too: a body that can't be read is `doc: null` with `damaged: reason`, a change record that can't be read is `body: null` with `damaged`, and versions whose change can't be named come under a change of their own, `{ records, recovered: true }`.
+- **`load(dump, file, { collections? })`**: a new file from a dump, every record through its declared schema and migrations first; one that fails stops the load and nothing is written. Anything still marked `damaged` is refused: fix it or take it out first. To a path it writes `<file>.load` and renames it into place only once whole, so a load that fails leaves nothing behind and can be tried again. A dump with history loads back with every change and version as they were; a plain dump loads as one change, and its history is gone.
 - **`check(file, { collections? })`**: reads every block, bodies included, and reports the damaged ones, an unfinished change at the end, blocks no change names, the space each collection's current records and history take, and the current records their schemas refuse.
 
 They only read the file, without its lock, so they work on a file that is open (`load` writes a new one, and takes its lock). Fixing by hand is: dump with history, edit, load.
@@ -430,13 +434,8 @@ Designed so that nothing in the format has to change for them, and built when so
 Found by the code review of 2026-12-04 and not fixed yet; the rest of what it found is fixed and tested. Each is the
 problem, then the fix it calls for.
 
-- **A schema with a time-based default writes a collection record at every open** (M1). `.default(() => Date.now())` is evaluated into the stored JSON Schema, which then differs at each start. Fix: leave defaults out of the stored schema before comparing, or compare the version only.
-- **`dump` fails on a damaged file and leaves out versions whose change can't be named** (M2), though dump, edit, load is the way to fix a file by hand. Fix: dump damaged blocks as `{ damaged: reason }`, and orphans under a change of their own.
-- **A parent rule added later doesn't link the records already there** (M3): their headers have no `p`, so `children` misses them and deleting the parent leaves them orphaned. Fix: rewrite the current records in the change that adds the rule, as a schema change does.
 - **Searching past a damaged header can take blocks from inside a body of bytes** (M7), such as a Ledger DB file stored as a blob. Fix: keep a block found that way only if a change record names it.
 - **Slow paths** (M8): `find`, `findOne` and `count` copy every document before filtering (over 100 ms at 50,000); every purge rewrites the whole file; `listChanges` and `latestUndoable` read every change body and cache them all, and `since` doesn't stop early. Fix: filter on the held objects and copy the matches; batch purges; bound the cache.
-- **A failed `load` leaves a half-written file** (M9), so a retry fails with `exists`. Fix: load into a file beside it, renamed into place on success.
-- **A new file's folder isn't synced** (M10): a power cut soon after a database is made could lose the file's entry. Fix: sync the folder once after creating the file.
 - **Filters compare nested objects by key order, and treat `$` operators as values** (low): `{ tags: { b: 2, a: 1 } }` doesn't match `{ a: 1, b: 2 }`; `{ $exists: true }` matches nothing. Fix: compare with `canonical()`, and refuse `$` keys until operators are built.
 - **Some values don't come back exactly** (low): an array's holes come back `null`; symbol keys, properties that aren't enumerable, and objects without a prototype are dropped. Fix: refuse them (`invalid`) rather than change them.
 - **`listCollections()` hands out its own `schema` and `parent` objects** (low): a caller changing them changes the database's. Fix: return copies.

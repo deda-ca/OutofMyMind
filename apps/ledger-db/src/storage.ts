@@ -61,13 +61,26 @@ export class FileStorage implements LedgerStorage {
             this.bytes = (await this.handle.stat()).size;
             return;
         }
-        await fs.promises.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+        const madeFolder = await fs.promises.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
         await this.lock();
         try {
             // Only after the lock: the `.compact` could be another open's compaction, still running.
             await fs.promises.rm(`${this.file}.compact`, { force: true });
+            const made = !(await fs.promises.stat(this.file).then(
+                () => true,
+                () => false
+            ));
             this.handle = await fs.promises.open(this.file, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
             this.bytes = (await this.handle.stat()).size;
+            // A new file's entry is in its folder, and a new folder's in its parent: synced, or a power cut soon after could
+            // lose the file, though its own bytes were synced.
+            if (made) {
+                const top = madeFolder ? path.dirname(madeFolder) : path.dirname(this.file);
+                for (let folder = path.dirname(this.file); ; folder = path.dirname(folder)) {
+                    await syncFolder(folder);
+                    if (folder === top || path.dirname(folder) === folder) break;
+                }
+            }
         } catch (error) {
             await this.handle?.close();
             this.handle = null;
@@ -260,7 +273,8 @@ async function writeAll(handle: fs.promises.FileHandle, bytes: Buffer, position:
 }
 
 /** Syncs a folder, so a rename in it is on disk. */
-async function syncFolder(folder: string): Promise<void> {
+/** Syncs a folder, so a file made, renamed or deleted in it lasts a power cut. */
+export async function syncFolder(folder: string): Promise<void> {
     let handle: fs.promises.FileHandle | undefined;
     try {
         handle = await fs.promises.open(folder, 'r');
