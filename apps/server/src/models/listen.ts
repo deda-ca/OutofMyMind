@@ -275,6 +275,7 @@ export class ListenModel {
                           rules.setActivity(writing, playback, Date.now());
                           void after([]);
                       },
+                      state: () => tellState(),
                       saying: (text, reply) => {
                           rules.saying(text.slice(0, 2000), Date.now());
                           if (reply) void this.scribe?.said(text.slice(0, 2000)).catch((error: unknown) => this.logger.warn({ err: error }, 'A sentence could not be written.'));
@@ -315,7 +316,9 @@ export class ListenModel {
         let count = 0;
 
         const tellState = () => {
-            const snapshot = { ...rules.snapshot(), key: this.settings.key };
+            const shown = rules.snapshot();
+            // A device is told what Jarvis is doing for it too (docs/android.md, The socket, for the phone).
+            const snapshot = { ...shown, key: this.settings.key, ...(device ? { activity: device.activityFor(shown.awake) } : {}) };
             const text = JSON.stringify(snapshot);
             if (text === lastState) return;
             lastState = text;

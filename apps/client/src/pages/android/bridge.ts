@@ -12,10 +12,8 @@ export type ShellConnection = 'connecting' | 'connected' | 'removed';
 /** What Jarvis is doing, as the shell's notification says it. */
 export type ShellActivity = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-/** A message of the conversation as the page shows it: the socket's, with the phone it was said on when the data has it. */
-export interface PhoneMessage extends DeviceMessage {
-    device?: { name: string } | null;
-}
+/** A message of the conversation as the page shows it: the socket's, with the phone it was said on (`device`) when it came from one. */
+export type PhoneMessage = DeviceMessage;
 
 /** A question from a tool that asks first, until it is answered. */
 export interface PhoneQuestion {
