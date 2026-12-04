@@ -8,7 +8,7 @@
 
 - **A password is enough for most**: an app password for Gmail, iCloud and Fastmail, your own server's password. The Vault keeps them.
 - **Some accounts refuse passwords**: Google Workspace accounts whose admin turned app passwords off, and Microsoft's mail (Outlook.com, Microsoft 365; [Later](#later)). For them, OAuth is the only way in.
-- **One sign-in serves both modules**: the account is asked for mail and calendar together and lends both an access token (`host.vault.token(id, scope)`).
+- **One sign-in serves both modules**: the account is asked for mail and calendar together and lends both an access token (`host.vault.token(id, scope)`, each module only for the scope it declares: [Vault → What the Browser and the modules get](vault.md#what-the-browser-and-the-modules-get)).
 
 ## The flow
 
