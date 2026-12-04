@@ -110,7 +110,7 @@ Vault DB reused the space of freed blocks in place (a free list, best fit, paddi
 
 | Topic             | Decision                                                                                                                                                                                                          |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives    | A package of its own, `@jarvis/ledger-db`: `apps/ledger-db/ledger-db.ts`, one file, no dependencies, nothing from Jarvis ([The package](#the-package)). The server is its one user.                               |
+| Where it lives    | A package of its own, `@jarvis/ledger-db`: `apps/ledger-db/` (`format.ts` and `ledger-db.ts`), no dependencies, nothing from Jarvis ([The package](#the-package)). The server is its one user.                    |
 | The file          | `<data>/system/data/db.ledger`, mode `600` (it holds the password hash and the signing key).                                                                                                                      |
 | The shape         | An append-only log: every write goes at the end, nothing is written over, compaction takes space back. No free list, no padding, no state in the header.                                                          |
 | Lines             | JSON lines: a block is one line, its header fields and its record in one JSON object, a CRC-32 its last field ([Lines](#lines)). Decided 2026-12-04 over a 44-byte binary header: start-up time can wait.         |
@@ -185,7 +185,7 @@ A collection is declared once, in `db/`, with everything the database needs to k
 const todos: CollectionDeclaration<Todo> = {
     name: 'assistant.todo',
     codec: TodoSchema, // from types/todo.ts: the record's only definition; any object with encode and decode
-    schema: z.toJSONSchema(TodoSchema, { io: 'output' }), // its shape as JSON Schema, kept in collection 0 (exact call to settle in step 2)
+    schema: z.toJSONSchema(TodoSchema, { io: 'output' }), // its shape as JSON Schema, kept in collection 0 (the suggestion for step 2)
     version: 1, // the schema's version (Changing a schema, below)
     migrations: {}, // { 2: (json) => json' }, one per version step
     history: 'forever', // or 'none' (Versions, below)
@@ -223,7 +223,8 @@ Schemas change as Jarvis grows. A record written last year must still be read.
 - **A copy of every schema in the file, too**, in the collection's record in collection 0 (`z.toJSONSchema`, of the record as it is stored: a date is its ISO string). Each schema version is a version of that record, so the schema's history is kept like any other. It checks nothing; it describes. **The database is one file that says what is in it**: moved or backed up, its shapes go with it, and nothing beside it is needed to read it. It gives:
     - **The file described by itself.** `dump` prints each collection's shape with its records, without Jarvis's code: a backup can be looked at on its own. (`check` decodes the records through codecs when it is given them; checking against the JSON Schema itself is left for when something needs it.)
     - **History reads with its shape.** An old version can be shown with the fields it had then.
-- **A schema changed without its version raised is caught by a test, not at start.** The code's repository keeps the same JSON Schema for each collection and version (`tests/schemas/assistant.todo.1.json`), and a test compares each schema in the code with its file: "`assistant.todo` changed shape at version 1: raise its version and add a migration." (Adding a field with a default is a change too: it raises the version, with no migration needed.) So the mistake stops `npm test`, on the machine of whoever made it. Those files are the code's, for that test only: they are not data, are not in the data folder, and no backup needs them. (Built in step 2. At open, a JSON Schema that differs from the file's is simply a new version of the collection's record; zod writing its JSON Schema a little differently after an update costs one small line, and never stops a start.)
+- **A schema changed without its version raised is caught by a test, not at start.** The code's repository keeps the same JSON Schema for each collection and version (`tests/schemas/assistant.todo.1.json`), and a test compares each schema in the code with its file: "`assistant.todo` changed shape at version 1: raise its version and add a migration." (Adding a field with a default is a change too: it raises the version, with no migration needed.) So the mistake stops `npm test`, on the machine of whoever made it. Those files are the code's, for that test only: they are not data, are not in the data folder, and no backup needs them. (Built in step 2.)
+- **A zod release that writes JSON Schema differently** adds one small version of each collection's record in collection 0 at the next open (decided 2026-12-04): accepted, with no code to compare schemas, and it never stops a start.
 - **What the file can't hold** is the apps' migrations, which are code. So the file describes itself whole, and is migrated by the release that reads it. The collections Jarvis keeps are the exception: their migrations are simple enough to be data ([below](#the-collections-jarvis-keeps)).
 
 ### The collections Jarvis keeps
@@ -270,7 +271,8 @@ Every write is part of a change, and the change is kept as a record (collection 
 - **`by`**: `owner` (you, on a screen or by voice), `jarvis` (a tool call), or `system` (the server itself: a session expiring, an engine starting, a migration). **`conversationId`** when it came from one. **`action`** names what was done (an i18n key, so a history list reads "Marked 'Buy milk' done"). **`undoes`** only on an undo; **`purged`** only on a [purge](#purge). **`records`**: each record's version before (0: it was made) and after.
 - **One change, many records.** Deleting a to-do list deletes its to-dos in the same change; a memory changed with its agents is one change. Undo takes the change back whole.
 - **Undo** writes, for each record, its version from before the change, as a new version, in a new change that `undoes` the first. The old version is found by the index and read from the file (old versions aren't held in memory); its record is appended at the end as it was, under the next version number. Nothing is rewritten and nothing is lost by undoing: the undo is itself a change, and **redo** is undoing the undo.
-- **Undo is refused when a record has changed since** (its version now isn't the change's `to`), naming what changed it, rather than undoing over a later change. Undo that change first, or go back to a version by hand. It is refused too for a change to a collection that keeps no history (`none`), to collection 0, and for a purge.
+- **Undo is refused when a record has changed since** (its version now isn't the change's `to`), naming what changed it, rather than undoing over a later change. Undo that change first, or go back to a version by hand. It is refused too for a change to collection 0, and for a purge.
+- **Records in a collection that keeps no history are skipped** (decided 2026-12-04): a session or key written in the same change as yours is left as it is, and never blocks the undo. A change of nothing but such records can't be undone, and `latestUndoable()` passes over it.
 - **"Undo" means the latest change by you or Jarvis** (decided 2026-12-04): `latestUndoable()` skips the server's changes, skips undos (so saying "undo" twice goes two changes back), and counts a redo as the change it brought back. The server's changes stay in the history, and a record can still be put back to a version from before one, by hand. The example that decided it: at 3:00 you say "remind me at 3:10 to call Zoe" (Jarvis); at 3:05 you mark "Buy milk" done (you); at 3:10 the reminder fires (the server); at 3:11 "undo" means the milk, not the reminder.
 - **Going back to a version** of one record ("the to-do as it was on Monday") is the same thing for one record: its old version, written as the new one.
 - **A delete is a version too** (the record `null`), so it is undone like any change. A record whose latest version is `null` is gone from every query but its history.
@@ -294,7 +296,7 @@ Each collection has a **history rule**, set by the code that declares it (`histo
 | Rule        | Old versions                                                              | For                                                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"forever"` | All kept.                                                                 | Everything that is yours: memories (never trimmed, as decided), to-dos, schedules, people, agents, skills, settings, conversations, the collections Jarvis keeps. |
-| `"none"`    | Not kept: gone from memory at once, from the file at the next compaction. | Sessions, keys, engine runs, transcript lines, search's vectors: the server's, or written once. These are never undone.                                           |
+| `"none"`    | Not kept: gone from memory at once, from the file at the next compaction. | Sessions, keys, engine runs, transcript lines, search's vectors: the server's, or written once. Undo skips them.                                                  |
 
 Why only two: history is small. A to-do changed 50 times a day for a year is ~9 MB. A rule that trims by age or by count is code that can let go of the wrong thing, for space nobody is short of, so it waits until `check` shows a collection that needs it ([Later](#later)).
 
@@ -438,10 +440,13 @@ The conversion is removed once it has run; nothing at start knows the old files.
 
 ## The package
 
-`@jarvis/ledger-db`, in `apps/ledger-db/`: the whole database in **one file, `ledger-db.ts`** (about 1,500 lines with its comments), its tests beside it in `ledger-db.test.ts`. It is split only if it gets too big to read in one go; its natural seam is the format and storage (lines, reading the log, the file) against the database on them.
+`@jarvis/ledger-db`, in `apps/ledger-db/`, in two files (split 2026-12-04, as one was too long to read in one go), its tests beside them in `ledger-db.test.ts`:
+
+- **`format.ts`** (~480 lines): the format and storage. The lines, their CRC, reading a file into blocks (with the cut-back point of an unfinished change and the damaged lines), `FileStorage` and `MemoryStorage`.
+- **`ledger-db.ts`** (~1,100 lines), the package's entry: the database on it. Collections, the index, changes, versions, undo, purge, compaction, snapshot, and `dump`, `load` and `check`. It re-exports what the format's callers need.
 
 - **Standalone.** No npm dependencies, only Node's built-ins (`fs`, `path`, `zlib`); nothing imported from Jarvis, and a test checks it. What it needs is injected: an id maker for changes (Jarvis's `generateId`), a logger (optional `info`, `warn`, `error` callbacks), a clock, and each collection's codec.
-- **Why.** The file must outlive the code that wrote it: moved anywhere, it is opened, dumped and compacted with this one file. And it keeps the engine plain and small enough to read in a sitting, with Jarvis's rules (its types, its queries `db.<area>.<entity>`) on top, in `apps/server/src/db/`. It could leave for a project of its own, or go back into Vault DB, without change.
+- **Why.** The file must outlive the code that wrote it: moved anywhere, it is opened, dumped and compacted with these two files. And it keeps the engine plain and small enough to read in a sitting, with Jarvis's rules (its types, its queries `db.<area>.<entity>`) on top, in `apps/server/src/db/`. It could leave for a project of its own, or go back into Vault DB, without change.
 
 What it gives:
 
