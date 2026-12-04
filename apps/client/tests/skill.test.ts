@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type Skill, type ToolListView, type ToolView } from '@jarvis/api';
 import { createSkillStore, skillBody, skillDraft, skillScreen, syncEditor, type SkillScreenApi } from '../src/pages/assistant/common/skill.ts';
-import { effectAllowed, findTool, goneTools, isOffered, missingTools, shortcutTools, toolsMode } from '../src/pages/assistant/common/tools.ts';
+import { effectAllowed, findTool, goneTools, isOffered, missingTools, pickerProviders, shortcutTools, toolsMode } from '../src/pages/assistant/common/tools.ts';
 
 const skill = (id: number, extra: Partial<Skill> = {}): Skill => ({
     _id: id,
@@ -146,6 +146,16 @@ describe('tools', () => {
         expect(goneTools(view, ['workspace__read', 'mail__send'])).toEqual(['mail__send']);
         expect(goneTools(null, ['mail__send'])).toEqual([]);
         expect(findTool(view, 'weather__forecast')?.provider.name).toBe('Weather');
+    });
+});
+
+describe('the tool picker', () => {
+    it('leaves out a module that is off: it has no tools until it is turned on', () => {
+        const off = { ...view.providers[1]!, id: 'mail', name: 'Mail', source: 'module' as const, from: null, status: 'off' as const, enabled: false, tools: [] };
+        const failed = { ...off, id: 'telegram', status: 'failed' as const, enabled: true, error: 'no token' };
+        const withModules: ToolListView = { ...view, providers: [...view.providers, off, failed] };
+        expect(pickerProviders(withModules).map((provider) => provider.id)).toEqual(['workspace', 'weather', 'telegram']);
+        expect(pickerProviders(null)).toEqual([]);
     });
 });
 
