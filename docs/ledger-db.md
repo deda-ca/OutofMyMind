@@ -115,7 +115,7 @@ No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transc
 - **Nothing in the database can stop a start.** A settings record that can't be read is logged and its defaults used; a plugin whose settings fail is shown off with why. With `safeMode`, no plugin starts.
 - **Moving the owner's settings** is part of the one-off conversion ([Moving to the ledger](#moving-to-the-ledger)): read from `config.jsonc`, written as records, then cut from the file by hand. No code reads the old sections afterwards.
 
-**To decide when it is built**: whether `ai.gateway` and the thinking budgets are app settings (as above) or start-up settings; the owner changes them rarely.
+`ai.gateway` and the thinking budgets are app settings (decided 2026-12-04), and `safeMode` is kept.
 
 ## The idea: a log
 
