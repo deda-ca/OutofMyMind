@@ -2,6 +2,8 @@
 
 The server's settings live in a JSONC file whose shape is the configuration object (`Config`, built in `apps/server/src/config.ts`). It is validated when the server starts.
 
+> **Planned** (decided 2026-12-04): everything set on a screen (engines, plugins and their settings, voice, listening, notifications…) moves into [Ledger DB](ledger-db.md#settings) as records with history and undo, and this file keeps only how Jarvis starts: the port, TLS, the data folder, logs, backups and sign-in limits. Done after Ledger DB's step 2.
+
 ## Loading
 
 - The file's path is `JARVIS_CONFIG_FILE`, set in `.env`: an absolute path, or relative to the `.env` file's folder (`JARVIS_CONFIG_FILE=./config.jsonc` when both sit in the data folder). Without it the server reads `./config.jsonc` from its working directory. A missing file is an error: copy `apps/server/config.example.jsonc`. Once the server runs, System → Configuration edits the file ([Config editor](config-editor.md)); a change applies at the next start ([Restart](restart.md)).

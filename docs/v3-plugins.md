@@ -33,18 +33,18 @@ The owner sees one list of plugins, each with a badge for its kind. The kind onl
 
 ### The rename
 
-| Today                                          | v3                                                                                 |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `modules/<id>/`, `@jarvis/module-<id>`         | `plugins/<id>/`, `@jarvis/plugin-<id>`                                             |
-| `apps/module`, `@jarvis/module`                | `apps/plugin`, `@jarvis/plugin`                                                    |
-| `defineModule`, `ModuleHost`, `ModuleProvider` | `definePlugin`, `PluginHost`, `PluginProvider`                                     |
-| `apps/server/src/modules/`                     | `apps/server/src/plugins/`                                                         |
-| config `modules.<id>`                          | config `plugins.<id>` (read once from the old place and moved, as `tools.web` was) |
-| `tools.mcp` entries                            | `plugins.<id>` with `kind: "mcp"`                                                  |
-| `ProviderSource` `'module' \| 'plugin'`        | `'native' \| 'mcp'`                                                                |
-| `module.<id>.…` text keys, `/api/v1/module/…`  | `plugin.<id>.…`, `/api/v1/plugin/…`                                                |
-| data `system/modules/<id>/`                    | `system/plugins/<id>/data/` (see below)                                            |
-| MCP code `system/plugins/<id>/`                | `system/plugins/<id>/` (unchanged)                                                 |
+| Today                                          | v3                                                                                                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `modules/<id>/`, `@jarvis/module-<id>`         | `plugins/<id>/`, `@jarvis/plugin-<id>`                                                                                            |
+| `apps/module`, `@jarvis/module`                | `apps/plugin`, `@jarvis/plugin`                                                                                                   |
+| `defineModule`, `ModuleHost`, `ModuleProvider` | `definePlugin`, `PluginHost`, `PluginProvider`                                                                                    |
+| `apps/server/src/modules/`                     | `apps/server/src/plugins/`                                                                                                        |
+| config `modules.<id>`                          | a `plugins.<id>` settings record in [Ledger DB](ledger-db.md#settings) (the owner's moved by the one-off conversion, not by code) |
+| `tools.mcp` entries                            | `plugins.<id>` with `kind: "mcp"`                                                                                                 |
+| `ProviderSource` `'module' \| 'plugin'`        | `'native' \| 'mcp'`                                                                                                               |
+| `module.<id>.…` text keys, `/api/v1/module/…`  | `plugin.<id>.…`, `/api/v1/plugin/…`                                                                                               |
+| data `system/modules/<id>/`                    | `system/plugins/<id>/data/` (see below)                                                                                           |
+| MCP code `system/plugins/<id>/`                | `system/plugins/<id>/` (unchanged)                                                                                                |
 
 One folder per plugin, whatever its kind: `system/plugins/<id>/` holds an MCP plugin's code and every plugin's `data/`. Removing a plugin is removing one folder (or keeping its `data/`, an open question below).
 
@@ -138,20 +138,20 @@ An MCP plugin from someone else comes from wherever its author keeps it (a URL, 
 
 **Jarvis cleans up, not the plugin.** Not every plugin would do it well, so none is asked to. Everything a plugin keeps goes through places the host gives it, all named by its id:
 
-| What it keeps                                       | Where                                                                                                    | Removed by                |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                   | deleting the folder       |
-| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                               | deleting the folder       |
-| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.<id>` in `db.json`) | purging them, in one call |
-| Its settings                                        | `plugins.<id>` in `config.jsonc`                                                                         | removing the section      |
+| What it keeps                                       | Where                                                                                                    | Removed by                   |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                   | deleting the folder          |
+| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                               | deleting the folder          |
+| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.<id>` in `db.json`) | purging them, in one call    |
+| Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (today `modules.<id>` in `config.jsonc`)       | purging it, with its records |
 
 So removing a plugin is the host's code, a few lines, and the same for every plugin. A native plugin writes only there (it is Jarvis's own code, and the host gives it no other place); an MCP plugin can write anywhere today, until it is sandboxed to its folder ([Trust](#trust)). This is why **Ledger DB's collections carry their plugin's id** from the start.
 
-**Installing**: download into its folder, check it, install its packages there with their install scripts off (a stranger's script would run before the owner agreed to anything), add its config section with its defaults. A plugin has no install script of its own.
+**Installing**: download into its folder, check it, install its packages there with their install scripts off (a stranger's script would run before the owner agreed to anything). Its settings are its schema's defaults until changed on its card: nothing is written to a file. A plugin has no install script of its own.
 
 **Three ways to stop using one**, on the Plugins screen:
 
-- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every module has a card, on or off, and its switch writes `modules.<id>.enabled` and starts or stops it at once ([Modules → Settings](modules.md#settings)). The Plugins screen takes the switch over.
+- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every module has a card, on or off, and its switch writes `modules.<id>.enabled` and starts or stops it at once ([Modules → Settings](modules.md#settings)). The Plugins screen takes the switch over, and it becomes a write of the plugin's settings record ([Ledger DB → Settings](ledger-db.md#settings)).
 - **Remove**: its code goes, its data stays; installing it again brings everything back. The default.
 - **Remove and delete its data**: a choice of its own, confirmed, saying what goes ("Mail's watch choices and its triage history") and that the backups still hold it.
 
@@ -195,7 +195,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 2. **Vault scoping** and **untrusted MCP text** (both built 2026-12-04). Small, and needed before anything is added from outside.
 3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox. Its **Turn off / on** is built already (2026-12-04), on the Tools screen: a module's card switch writes `modules.<id>.enabled` and applies it at once.
-5. **Ledger DB migration** (separate, under review), which gives plugins collections.
+5. **Ledger DB migration** (separate, under review), which gives plugins collections, and then **settings as records** ([Ledger DB → Settings](ledger-db.md#settings)): a plugin's on/off and settings leave `config.jsonc`, so the host can remove them by id like the rest.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
 7. **Engine backends**, the largest, last.
 8. **Jarvis's catalog** on GitHub, signed, and native plugins installed from it; screens loaded without a build.

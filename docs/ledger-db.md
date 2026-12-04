@@ -59,7 +59,7 @@ A module's data always goes in `system/modules/<id>/`, and a new feature picks o
 
 | Part                                                                                   | What                                                                                                                                                                                                                                 | Changed by                                    |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| **Settings**: `config.jsonc`, `.env`, `system/secrets/`                                | How Jarvis is set up, and its secrets.                                                                                                                                                                                               | Hand, or System → Configuration. Rarely.      |
+| **Settings**: `config.jsonc`, `.env`, `system/secrets/`                                | How Jarvis starts (the port, TLS, the data folder, the logs, backups), and its secrets. Everything set on a screen is a record ([Settings](#settings)).                                                                              | Hand. Rarely.                                 |
 | **Database**: `system/data/db.ledger`                                                  | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
 | **Workspace**: `workspace/`                                                            | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Workspace.                                                                                                       | You and Jarvis, as files.                     |
 | **Cache**: `system/modules/<id>/cache/` (the module's that fetched it: `…/web/cache/`) | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. Files, not records.                                                                                         | Jarvis. **Safe to delete**, whole or in part. |
@@ -84,6 +84,38 @@ The rest of `system/` holds bytes, not records:
 - **The server's own**: `system/logs/` (rotated text, read with `tail`), `system/backups/`, `system/engines/` (files the engines read: generated from records, not edited), `system/scripts/`.
 
 No other JSON file is kept: `db.json`, `conversations/`, `readings/` and `transcripts/` in `system/data/` all move into `db.ledger`.
+
+## Settings
+
+> Decided 2026-12-04, not built. Done after step 2 ([Order of work](#order-of-work)).
+
+**Everything set on a screen is a record; `config.jsonc` keeps only how Jarvis starts.** The owner never has to open a file: engines, plugins and their settings, the voice, listening, notifications and the rest are set in the app. Today those screens write the JSONC file themselves (the engines on AI → Engines, a plugin's switch on the Tools screen), keeping its comments with `jsonc-parser`, which is fragile and has no history. As records, they are ordinary writes.
+
+**The line**: if Jarvis needs it before the database opens, or the owner would need it to fix a Jarvis that won't start, it stays in the file. Everything else is data.
+
+| Stays in `config.jsonc`                                                          | Why                                                                       |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `env`, `port`, `tls`, `trustProxy`, `domain`, `dataDir`, `client.dir`, `restart` | Read before anything else starts; a wrong one is fixed by hand.           |
+| `log`                                                                            | The logs are how a database that won't open is debugged.                  |
+| `backup`                                                                         | A restore must work when the database is what broke.                      |
+| `auth` (the owner's email and name, token lifetimes), `rateLimit`                | Security: not changed from inside a signed-in session.                    |
+| `safeMode` (new)                                                                 | Starts Jarvis with every plugin off, for when one stops it from starting. |
+
+| Moves into the ledger                                                                                                          | As                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ai.engines`                                                                                                                   | `ai.engine`: one record per engine, by its id, set on AI → Engines.                                                                                                                       |
+| `modules.<id>` (`plugins.<id>` after the rename)                                                                               | One record per plugin, by its id: `enabled` and its settings, checked by its own schema. Removing a plugin and its data purges it ([v3: Plugins](v3-plugins.md#installing-and-removing)). |
+| `ai.voice`, `ai.gateway`, `ai.thinkingBudgets`, `listen`, `notification`, `schedule`, `memory`, `script`, `tools.mcp`, `vault` | `system.settings`: one record per section, each with the section's zod schema as its codec.                                                                                               |
+
+- **The schemas stay.** Each setting keeps its zod schema, its defaults and its `meta` (the kind and description the screens show). Only where it is kept changes; a missing record is its schema's defaults.
+- **History and undo come with it.** A setting changed is a version, by who changed it: "you set the snooze to 15 minutes on Tuesday", and undo puts it back. The config editor's copies in `backups/` are no longer needed for these.
+- **Applied when written.** A change reaches what reads it at once (today's "applied on save"), through `onChange`, not by reading a file again.
+- **Still seen as JSON.** System → Configuration shows the settings records as one JSON document, with export and import as a file: for looking, copying to another machine, and the rare hand edit. An import is checked by the same schemas and is one change, so it can be undone. It is an advanced view, not where things are set.
+- **Secrets aren't settings.** API keys and tokens are in the [Vault](vault.md), not in a settings record and not in `.env`. `.env` keeps only `JARVIS_CONFIG_FILE`.
+- **Nothing in the database can stop a start.** A settings record that can't be read is logged and its defaults used; a plugin whose settings fail is shown off with why. With `safeMode`, no plugin starts.
+- **Moving the owner's settings** is part of the one-off conversion ([Moving to the ledger](#moving-to-the-ledger)): read from `config.jsonc`, written as records, then cut from the file by hand. No code reads the old sections afterwards.
+
+**To decide when it is built**: whether `ai.gateway` and the thinking budgets are app settings (as above) or start-up settings; the owner changes them rarely.
 
 ## The idea: a log
 
@@ -126,6 +158,7 @@ Vault DB reused the space of freed blocks in place (a free list, best fit, paddi
 | Damaged record    | Logged, left out, never overwritten. The server stops only when the user, the keys or the sessions can't be read (a `strict` collection).                                                                         |
 | Binary data       | Not in the ledger (files, named by their record's id), except search's vectors later, which are small and kept as bytes.                                                                                          |
 | Search            | Not in this design: [Search](search.md) listens to the database's changes ([Search](#search)).                                                                                                                    |
+| Settings          | Everything set on a screen is a record, with history and undo; `config.jsonc` keeps only how Jarvis starts ([Settings](#settings)). Decided 2026-12-04.                                                           |
 
 ## The format
 
@@ -433,7 +466,7 @@ Fixing by hand is: dump with history, edit, load.
 **No automatic move at start.** Jarvis is unreleased and the owner's data is the only copy, so the switch is a **one-off conversion run by hand**, when step 2 switches over, not code that runs at every start looking for old files:
 
 1. Stop the server and take a backup.
-2. Run the conversion (`npm run db -- convert`, step 2's): it reads `db.json` (and, at step 4, `conversations/`, `readings/` and `transcripts/`) through their schemas, so a damaged file stops it and nothing is changed, and writes `db.ledger` as one change by `system` (a memory's history array becomes its versions), checked by opening it.
+2. Run the conversion (`npm run db -- convert`, step 2's): it reads `db.json` (and, at step 4, `conversations/`, `readings/` and `transcripts/`; with the settings, `config.jsonc`'s sections that move) through their schemas, so a damaged file stops it and nothing is changed, and writes `db.ledger` as one change by `system` (a memory's history array becomes its versions), checked by opening it.
 3. Check it (`npm run db -- check`, and the app), then move `db.json` aside (`db.json.migrated`). Nothing is deleted.
 
 The conversion is removed once it has run; nothing at start knows the old files.
@@ -503,6 +536,8 @@ The review's open items either go with the code they were in (the update's rollb
 8. **Collections Jarvis keeps**: the Records tool.
 9. **Contacts**: its own design, on People.
 10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Workspace.
+
+After step 2, before step 3: **settings into the ledger** ([Settings](#settings)): the settings collections, the screens writing records instead of the file (AI → Engines, the plugin switch, System → Configuration's JSON view), `safeMode`, and the owner's settings carried over by the conversion.
 
 Each step is its own release; after step 2, Jarvis runs on the ledger.
 
