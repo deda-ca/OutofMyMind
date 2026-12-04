@@ -1,6 +1,6 @@
 # Timers, alarms, reminders and tasks
 
-> **Status: built (2026-12-01).** This release: named **timers** ("a 5-minute timer called turn off the oven"), **alarms** ("wake me at 5", "6 pm: pick up the kids"), **reminders** ("every weekday at 8: take your pills") and scheduled **tasks** ("every morning at 7, check the weather and tell me if I need an umbrella"), set up by talking to Jarvis and delivered as [notifications](notifications.md) on Telegram and on every open Jarvis screen. Timers and alarms **ring**: on the screen they pop up and beep without a break, and on Telegram they keep coming, until you press ⏹ Stop, or 💤 Snooze (5 minutes, or as set for each one).
+> **Status: built (2026-12-01).** This release: named **timers** ("a 5-minute timer called turn off the oven"), **alarms** ("wake me at 5", "6 pm: pick up the kids"), **reminders** ("every weekday at 8: take your pills") and scheduled **tasks** ("every morning at 7, check the weather and tell me if I need an umbrella"), set up by talking to Jarvis and delivered as [notifications](notifications.md) on Telegram, on every open Jarvis screen and on the paired Android phones (which are sent the next day's timers and alarms ahead: [Set ahead on the phone](#set-ahead-on-the-phone)). Timers and alarms **ring**: on the screen they pop up and beep without a break, and on Telegram they keep coming, until you press ⏹ Stop, or 💤 Snooze (5 minutes, or as set for each one).
 
 A **schedule** is something Jarvis does at a time, once or repeatedly. There are four kinds here, and a fifth, **script** (a saved script run on a schedule, no model; see [Scripts → On a schedule](scripts.md#on-a-schedule), built 2026-12-03), and they differ in two ways: what is sent, and how insistently.
 
@@ -105,11 +105,20 @@ interface Repeat {
 
 A timer or alarm going off sends a notification with `{ ring: true }`: it repeats every `schedule.ring.every` (default 1 minute; the notifications' own minimum), `schedule.ring.times` times (default 15), and its button is **⏹ Stop** rather than ✓ Got it. Stopping it is acknowledging it, by any of the ways a notification is acknowledged: the button, the Notifications screen, or telling Jarvis ("stop", "I'm up"). This adds one field to a notification (`ring`), which the Telegram channel reads for the button's words, and the screen channel will read to beep.
 
+## Set ahead on the phone
+
+The paired Android phones are sent the **timers and alarms due in the next 24 hours** (`ScheduleModel.upcoming`), so each rings from the phone's own exact alarm even without a connection ([Notifications → Android phones](notifications.md#android-phones), [Jarvis for Android](android.md#notifications)):
+
+- **What is in it**: every timer and alarm running (not paused), each run of a repeat that falls in the day (at most 50 in all), and one snoozed at the end of its snooze. Reminders and tasks aren't: they don't ring.
+- **When it is sent**: to a phone as it connects, and again whenever the schedules change (set, changed, paused, resumed, deleted, gone off) or a ringing one is snoozed, stopped or cancelled; each phone only when its list is different from the last it was sent.
+- **A run is named by its schedule and when it was due**: `s:<schedule>:<due, epoch ms>`. The notification it sends keeps that time (`source.due`), and its `notify` to the phone carries the same id, so the phone doesn't ring it twice. A one-off missed while Jarvis was off goes off late under its original time, so its id still matches.
+- **Stopped on the phone first**: if the phone's ⏹ Stop for a run comes before the run goes off here, the run's notification is kept as acknowledged on the phone and sent nowhere (its `last` is `sent`, the notification `acknowledged` via `android`).
+
 ## When it goes off
 
 One timer in the model, set for the soonest `next` (at most a minute's sleep, so a clock change or a sleeping machine doesn't hold it up).
 
-**A timer or alarm**: `NotificationModel.send({ title: '⏲ Turn off the oven', text: '5 minutes are up.', ring: true }, { kind: 'schedule', id })`.
+**A timer or alarm**: `NotificationModel.send({ title: '⏲ Turn off the oven', text: '5 minutes are up.', ring: true }, { kind: 'schedule', id, due })` (`due`: when this run was due, which names it for the phones).
 
 **A reminder**: `NotificationModel.send({ title, text: message, …notify }, { kind: 'schedule', id })`.
 

@@ -250,11 +250,18 @@
     // Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md).
     // Applies at the next start.
     "notification": {
-        // The channels notifications go out on, together: the Jarvis screens (on by default) and Telegram (once added).
+        // The channels notifications go out on, together: the Jarvis screens and the Android phones (on by default),
+        // and Telegram (once added).
         "channels": {
             // The Jarvis screens: on unless turned off.
             "screen": {
                 // Pop notifications up on open Jarvis screens; timers and alarms beep there until stopped.
+                "enabled": true
+            },
+            // Paired Android phones (AI → Devices): on unless turned off.
+            "android": {
+                // Send notifications to the paired Android phones that are connected; timers and alarms ring there
+                // until stopped, and are set ahead on the phone.
                 "enabled": true
             }
             // Telegram: notifications to your phone, with a ✓ Got it button: { "botToken":

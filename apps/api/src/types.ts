@@ -1001,6 +1001,8 @@ export interface ToolReloaded {
 export interface NotificationSource {
     kind: 'conversation' | 'schedule' | 'script' | 'test' | 'system';
     id?: Id;
+    /** A schedule's: when this run was due (ISO). */
+    due?: string;
 }
 
 /** One send of a notification on a channel: the first, or a repeat. */
@@ -1777,6 +1779,21 @@ export interface DeviceConversation {
     title: string;
 }
 
+/** What a phone's notification is (docs/android.md, Notifications). */
+export type DeviceAlertKind = 'timer' | 'alarm' | 'reminder' | 'message';
+
+/** What the phone's ⏹ Stop, 💤 Snooze and ✓ Got it send (`alert`). */
+export type DeviceAlertAction = 'stop' | 'snooze' | 'ack';
+
+/** A timer or alarm due in the next day (`upcoming`): `id` is `s:<schedule>:<due, epoch ms>`, as the `notify` of its ringing. */
+export interface DeviceUpcomingAlarm {
+    id: string;
+    kind: 'timer' | 'alarm';
+    title: string;
+    /** Epoch ms. */
+    at: number;
+}
+
 /** What a paired device sends on the listen socket, besides the browser's `wake`, `sleep`, `release`, `mode`, `addressed` and `stop` (docs/android.md). */
 export type DeviceClientMessage =
     | { type: 'hello'; app?: string; firmware?: string; gated?: boolean }
@@ -1784,7 +1801,8 @@ export type DeviceClientMessage =
     | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
     | { type: 'new' }
     | { type: 'answer'; id: string; yes: boolean }
-    | { type: 'conversation' };
+    | { type: 'conversation' }
+    | { type: 'alert'; id: string; action: DeviceAlertAction };
 
 /** What Jarvis sends only to a paired device, besides the browser's messages but `request`, `new` and `say { what }` (docs/android.md). */
 export type DeviceMessageFromServer =
@@ -1794,7 +1812,10 @@ export type DeviceMessageFromServer =
     | { type: 'say'; begin: { seq: number; text: string } }
     | { type: 'say'; end: { seq: number } }
     | { type: 'ask'; id: string; text: string }
-    | { type: 'answered'; id: string; yes: boolean | null };
+    | { type: 'answered'; id: string; yes: boolean | null }
+    | { type: 'notify'; id: string; kind: DeviceAlertKind; title: string; text: string; ring: boolean; ack: boolean; snooze: number | null; at: number }
+    | { type: 'finished'; id: string }
+    | { type: 'upcoming'; alarms: DeviceUpcomingAlarm[] };
 
 /** The dictation socket's audio: 16 kHz mono 16-bit little-endian PCM. */
 export const DICTATION_SAMPLE_RATE = 16_000;

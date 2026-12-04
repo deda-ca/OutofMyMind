@@ -76,9 +76,9 @@ describe('Schedule routes', () => {
         expect((await list())[0]).toMatchObject({ next: null, pausedLeft: expect.any(Number) });
         expect((await put({ resume: true, add: 60_000 })).status).toBe(200);
         expect((await list())[0]!.duration).toBe(300_000);
-        // No screen is open and there is no Telegram in the tests: it goes off, and records that it couldn't be sent.
+        // No screen is open, no phone connected, and there is no Telegram in the tests: it goes off, and records that it couldn't be sent.
         expect((await fetch(`${t.url}/assistant/schedule/${timer._id}/run`, { method: 'POST', headers })).status).toBe(200);
-        expect((await list())[0]!.last).toMatchObject({ result: 'failed', note: 'No Jarvis screen is open.' });
+        expect((await list())[0]!.last).toMatchObject({ result: 'failed', note: 'No Android phone is connected.' });
         expect((await fetch(`${t.url}/assistant/schedule/${timer._id}`, { method: 'DELETE', headers })).status).toBe(200);
         expect(await list()).toEqual([]);
         const gone = await fetch(`${t.url}/assistant/schedule/${timer._id}`, { method: 'DELETE', headers });

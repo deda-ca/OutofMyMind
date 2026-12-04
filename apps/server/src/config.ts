@@ -313,6 +313,15 @@ const NotificationSettingsSchema = z
                     .strict()
                     .prefault({})
                     .meta({ description: 'The Jarvis screens: on unless turned off.' }),
+                android: z
+                    .object({
+                        enabled: Bool.default(true).meta({
+                            description: 'Send notifications to the paired Android phones that are connected; timers and alarms ring there until stopped, and are set ahead on the phone.'
+                        })
+                    })
+                    .strict()
+                    .prefault({})
+                    .meta({ description: 'Paired Android phones (AI → Devices): on unless turned off.' }),
                 telegram: TelegramSchema.optional().meta({
                     kind: 'json',
                     description:
@@ -322,7 +331,7 @@ const NotificationSettingsSchema = z
             })
             .strict()
             .prefault({})
-            .meta({ description: 'The channels notifications go out on, together: the Jarvis screens (on by default) and Telegram (once added).' }),
+            .meta({ description: 'The channels notifications go out on, together: the Jarvis screens and the Android phones (on by default), and Telegram (once added).' }),
         repeat: z
             .object({
                 every: duration('5min').meta({ description: 'How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).' }),
@@ -950,6 +959,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
         notification: Object.freeze({
             screen: Object.freeze({ ...e.notification.channels.screen }),
+            android: Object.freeze({ ...e.notification.channels.android }),
             telegram: e.notification.channels.telegram ? Object.freeze({ ...e.notification.channels.telegram }) : null,
             repeat: Object.freeze({ ...e.notification.repeat })
         }),
