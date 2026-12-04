@@ -11,7 +11,8 @@ import { closeNarrowPanel } from '../../components/side-panel.ts';
 import type { ReadKey, ReadSource } from '../../components/read-aloud.ts';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
-import { useScreen } from '../../screen.ts';
+import { useScreen, type PageAction } from '../../screen.ts';
+import { textSizeActions } from '../../page-actions.ts';
 import { useSpeech } from '../../speech.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
 import { readingStats } from '../app/common/reading.ts';
@@ -412,7 +413,33 @@ async function refresh(): Promise<void> {
     }
 }
 
-useScreen(() => (state.loading ? null : workspaceScreen(state.file, state.text, editing.value, state.other, state.media)));
+// What Jarvis can do here (docs/bubble.md, Step 5): the tree's two buttons, and the text size.
+function screenActions(): PageAction[] {
+    const folders = folderPaths(buildTree(state.entries));
+    const tree: PageAction[] = folders.length
+        ? [
+              {
+                  id: 'expand-folders',
+                  about: 'Opens every folder in the tree of files.',
+                  run: () => {
+                      expandAll();
+                      return `Opened ${folders.length} folder${folders.length === 1 ? '' : 's'}.`;
+                  }
+              },
+              {
+                  id: 'collapse-folders',
+                  about: 'Closes every folder in the tree of files.',
+                  run: () => {
+                      collapseAll();
+                      return 'Closed every folder.';
+                  }
+              }
+          ]
+        : [];
+    return [...tree, ...textSizeActions(setZoom)];
+}
+
+useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.text, editing.value, state.other, state.media), actions: screenActions() }));
 </script>
 
 <template>

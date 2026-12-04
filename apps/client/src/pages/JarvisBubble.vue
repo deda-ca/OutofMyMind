@@ -14,7 +14,8 @@ import { messageKey } from './assistant/common/conversation.ts';
 import { LIVE, ensureConversation, openConversation, rememberConversation, setSpeak, useConversations } from '../conversations.ts';
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
-import { currentScreen, routeScreen, screenLine } from '../screen.ts';
+import { capturePage, currentScreen, routeScreen, screenLine } from '../screen.ts';
+import { followActions } from '../screen-action.ts';
 import { openedPlace, placeRoute } from '../screen-place.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
@@ -402,11 +403,16 @@ async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpe
     if (speak) hold.giveWay();
     const feed = speak ? reader.follow(source()) : null;
     const screen = screenOfPage();
+    // The page's actions run on the page showing now, while it still is (docs/bubble.md, Step 5).
+    const actOn = followActions(capturePage(), (id, callId, outcome) => api.conversation.actionResult(id, callId, outcome));
     openAfter = null;
     const result = await store.send(text, {
         dictations: spoken,
         ...(screen ? { screen } : {}),
-        onTool: openPlace,
+        onTool: (call, conversationId) => {
+            openPlace(call);
+            actOn(call, conversationId);
+        },
         // Hands-free: who said it (someone let in) and what others said nearby (docs/hands-free.md).
         ...(about.speaker ? { speaker: about.speaker } : {}),
         ...(about.voice ? { voice: about.voice } : {}),

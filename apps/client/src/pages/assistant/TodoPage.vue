@@ -17,7 +17,9 @@ import TodoDialog from './TodoDialog.vue';
 import TodoListDialog from './TodoListDialog.vue';
 import TodoRow from './TodoRow.vue';
 import { PART_LABEL, SORT_LABEL, listScreen, masterScreen, sections, whereOf } from './common/todo.ts';
-import { useScreen } from '../../screen.ts';
+import { todoViewActions, type TodoSection } from './common/todo-actions.ts';
+import { scrollToShown, selectActions, textSizeActions } from '../../page-actions.ts';
+import { useScreen, type PageAction, type PageScreen } from '../../screen.ts';
 
 /**
  * Assistant → To-do (docs/todos.md, The To-do screen): the chosen list in the middle, by heading, or the master to-do
@@ -146,22 +148,33 @@ const foldKeys = computed<string[]>(() => {
 const allFolded = computed(() => foldKeys.value.length > 0 && foldKeys.value.every((key) => folded.value.has(key)));
 const noneFolded = computed(() => foldKeys.value.every((key) => !folded.value.has(key)));
 
-/** Folds or unfolds everything on the screen; the other lists' folds stay as they are. */
-function foldAll(fold: boolean): void {
+/** Folds or unfolds these; the others stay as they are. */
+function setFolded(keys: string[], fold: boolean): void {
     const next = new Set(folded.value);
-    for (const key of foldKeys.value) {
+    for (const key of keys) {
         if (fold) next.add(key);
         else next.delete(key);
     }
     saveFolded(next);
 }
+
+/** Folds or unfolds everything on the screen; the other lists' folds stay as they are. */
+function foldAll(fold: boolean): void {
+    setFolded(foldKeys.value, fold);
+}
 /** The done to-dos of a heading show only when asked; not remembered. */
 const showDone = ref(new Set<string>());
 
 function toggleDone(key: string): void {
+    setDoneShown([key], !showDone.value.has(key));
+}
+
+function setDoneShown(keys: string[], show: boolean): void {
     const next = new Set(showDone.value);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    for (const key of keys) {
+        if (show) next.add(key);
+        else next.delete(key);
+    }
     showDone.value = next;
 }
 
@@ -202,10 +215,48 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch(listId, () => (selectedId.value = null));
 
-useScreen(() => {
-    if (listId.value === null) return master.value ? masterScreen(master.value, today.value, selected.value, (part) => folded.value.has(`master:${part}`)) : null;
-    return detail.value ? listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId))) : null;
+// ------------------------------------------------------------------ what Jarvis can do on the screen (docs/bubble.md, Step 5)
+
+/** The headings of the list on screen, or the master's parts, as the actions name them. */
+const screenSections = computed<TodoSection[]>(() => {
+    if (listId.value === null)
+        return masterParts.value
+            .filter((part) => part.todos.length)
+            .map((part) => ({ key: `master:${part.part}`, part: part.part, name: t(PART_LABEL[part.part as TodoMasterPart]), folds: true, done: 0 }));
+    if (!detail.value) return [];
+    return sections(detail.value.list, detail.value.todos, keptBefore.value).map((section) => ({
+        key: sectionKey(section.headingId),
+        heading: section.headingId,
+        name: section.name ?? 'No heading',
+        folds: section.name !== null,
+        done: section.done.length
+    }));
 });
+
+/** Selects a to-do and shows it: its heading (or part) unfolded, its done to-dos shown when it is one, scrolled to. */
+function showTodo(todo: Todo | null): void {
+    selectedId.value = todo?._id ?? null;
+    if (!todo) return;
+    const part = listId.value === null ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id))?.part : undefined;
+    const key = part ? `master:${part}` : sectionKey(todo.headingId);
+    if (folded.value.has(key)) setFolded([key], false);
+    if (todo.done && !kept.value.has(todo._id)) setDoneShown([key], true);
+    scrollToShown('.todo-row.is-selected');
+}
+
+function screenActions(): PageAction[] {
+    const controls = { folded: (key: string) => folded.value.has(key), fold: setFolded, doneShown: (key: string) => showDone.value.has(key), showDone: setDoneShown };
+    return [...todoViewActions(screenSections.value, listId.value === null, controls), ...selectActions('todo', shownTodos.value, (todo) => `“${todo.title}”`, showTodo), ...textSizeActions(setZoom)];
+}
+
+/** The screen for Jarvis: the list or the master, what is selected, and what can be done on it. */
+function describeScreen(): PageScreen | null {
+    const actions = screenActions();
+    if (listId.value === null) return master.value ? { ...masterScreen(master.value, today.value, selected.value, (part) => folded.value.has(`master:${part}`)), actions } : null;
+    return detail.value ? { ...listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId))), actions } : null;
+}
+
+useScreen(describeScreen);
 
 // ------------------------------------------------------------------ the list open last, remembered here
 

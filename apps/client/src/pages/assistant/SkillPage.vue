@@ -8,6 +8,7 @@ import { ICONS } from '../../icons.ts';
 import { onScreenEvent } from '../../alerts.ts';
 import { t } from '../../i18n/index.ts';
 import { useScreen } from '../../screen.ts';
+import { scrollToShown, selectActions } from '../../page-actions.ts';
 import SkillDialog from './SkillDialog.vue';
 import { createSkillStore, skillScreen } from './common/skill.ts';
 import { findTool } from './common/tools.ts';
@@ -45,7 +46,17 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 // What Jarvis sees: the skills, the selected one, and the dialog's form when it is open (a draft not yet saved too).
-useScreen(() => (state.loading && state.skills.length === 0 ? null : skillScreen(state.skills, selected.value, dialog.value?.editor ?? null)));
+// What Jarvis can do here (docs/bubble.md, Step 5): select a skill, as a click does.
+function showSkill(skill: Skill | null): void {
+    selectedId.value = skill?._id ?? null;
+    if (skill) scrollToShown('.skill-row.is-selected');
+}
+
+useScreen(() =>
+    state.loading && state.skills.length === 0
+        ? null
+        : { ...skillScreen(state.skills, selected.value, dialog.value?.editor ?? null), actions: selectActions('skill', state.skills, (skill) => `“${skill.name}”`, showSkill) }
+);
 
 let stopEvents: (() => void) | null = null;
 

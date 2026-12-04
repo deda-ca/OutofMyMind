@@ -1,12 +1,28 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { SCREEN_SELECTED_MAX, SCREEN_VIEW_MAX, type ScreenContext } from '@jarvis/api';
+import { SCREEN_ACTIONS_MAX, type ScreenAction } from '@jarvis/shared';
 
 // What the page open shows, for the bubble (docs/bubble.md, How it works): a page says what it is, what is selected and
-// what is on it, and the bubble sends that with a message, so "mark it done" means the to-do selected. One page at a
-// time: the one showing.
+// what is on it, and what can be done on it (Step 5), and the bubble sends that with a message, so "mark it done" means
+// the to-do selected. One page at a time: the one showing.
 
-/** Describes the page as it is now; null when there is nothing to say (still loading). Reads reactive state, so a `computed` follows it. */
-export type DescribeScreen = () => ScreenContext | null;
+/**
+ * Something that can be done on the page, as a click would (docs/bubble.md, Step 5): only what the screen shows (folding,
+ * selecting, scrolling), never data. `run` does it, in this tab, and says what it did in a few words for the model, or
+ * throws an `Error` whose message the model reads ("There is no heading 12.").
+ */
+export interface PageAction extends ScreenAction {
+    run(args: Record<string, unknown>): string | Promise<string>;
+}
+
+/** A page's screen as it describes it: with its actions, which can be run. */
+export type PageScreen = Omit<ScreenContext, 'actions'> & { actions?: PageAction[] };
+
+/**
+ * Describes the page as it is now, with its actions or none; null when there is nothing to say (still loading). Reads
+ * reactive state, so a `computed` follows it.
+ */
+export type DescribeScreen = () => PageScreen | Omit<ScreenContext, 'actions'> | null;
 
 const current = shallowRef<DescribeScreen | null>(null);
 
@@ -16,6 +32,16 @@ export function useScreen(describe: DescribeScreen): void {
     onBeforeUnmount(() => {
         if (current.value === describe) current.value = null;
     });
+}
+
+/** The page showing now, as a message is sent: its actions run on it, while it is still the one showing (`pageShowing`). */
+export function capturePage(): DescribeScreen | null {
+    return current.value;
+}
+
+/** Whether a page captured as a message was sent is still the one showing. */
+export function pageShowing(page: DescribeScreen): boolean {
+    return current.value === page;
 }
 
 /**
@@ -34,14 +60,16 @@ export function routeScreen(name: unknown, title: string): ScreenContext | undef
     return { app, title: title || app };
 }
 
-/** A screen cut to what the server takes: the view and the selection. */
-export function fitScreen(screen: ScreenContext): ScreenContext {
+/** A screen cut to what the server takes: the view, the selection, and the actions (without `run`). */
+export function fitScreen(screen: PageScreen | ScreenContext | Omit<ScreenContext, 'actions'>): ScreenContext {
+    const actions = 'actions' in screen ? (screen.actions ?? []) : [];
     const view = screen.view && screen.view.length > SCREEN_VIEW_MAX ? `${screen.view.slice(0, SCREEN_VIEW_MAX - 1)}…` : screen.view;
     return {
         app: screen.app,
         title: screen.title.slice(0, 200),
         ...(screen.selected?.length ? { selected: screen.selected.slice(0, SCREEN_SELECTED_MAX).map((item) => ({ ...item, label: item.label.slice(0, 300) })) } : {}),
-        ...(view ? { view } : {})
+        ...(view ? { view } : {}),
+        ...(actions.length ? { actions: actions.slice(0, SCREEN_ACTIONS_MAX).map(({ id, about, args }) => ({ id, about: about.slice(0, 200), ...(args ? { args } : {}) })) } : {})
     };
 }
 
