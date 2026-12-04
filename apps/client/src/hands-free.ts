@@ -26,7 +26,7 @@ function storage(): Storage | null {
     }
 }
 
-/** A short word said back ("Yes?"), to the reader: a `message:` key, so the bubble shows it and the floating player doesn't. */
+/** A short word said back ("Yes?"), to the reader: a `message:` key, so the bubble shows it as itself speaking, not as a reading. */
 const SAY_KEY: ReadKey = 'message:hands-free';
 
 /** The longest a stopped reply is waited for before a new request is sent anyway. */

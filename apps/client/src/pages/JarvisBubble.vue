@@ -5,10 +5,11 @@ import type { HeardLine, Id, MessageSpeaker, MessageVoice, ToolCallView } from '
 import { api } from '../api/index.ts';
 import { errorMessage } from '../api/errors.ts';
 import MarkdownText from '../components/MarkdownText.vue';
-import { BUBBLE_SIZE, DRAG_SLOP, besideBubble, parsePlace, pixelsToPlace, placeToPixels, type BubblePlace } from '../components/bubble.ts';
+import { BUBBLE_SIZE, DRAG_SLOP, besideBubble, chipBeside, facing, parsePlace, pixelsToPlace, placeToPixels, snapToEdge, type BubblePlace } from '../components/bubble.ts';
 import { Dictation } from '../components/dictation.ts';
 import { useModalHost } from '../components/modal-host.ts';
 import type { ReadSource } from '../components/read-aloud.ts';
+import { ReadingHold } from '../components/reading-hold.ts';
 import { messageKey } from './assistant/common/conversation.ts';
 import { LIVE, ensureConversation, openConversation, rememberConversation, setSpeak, useConversations } from '../conversations.ts';
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
@@ -18,6 +19,12 @@ import { openedPlace, placeRoute } from '../screen-place.ts';
 import { useSpeech } from '../speech.ts';
 import { conversationLabel } from './assistant/common/conversation-format.ts';
 import HandsFreeButton from './HandsFreeButton.vue';
+import BubbleArc from './bubble/BubbleArc.vue';
+import BubbleChip from './bubble/BubbleChip.vue';
+import BubbleReadingInfo from './bubble/BubbleReadingInfo.vue';
+import BubbleRing from './bubble/BubbleRing.vue';
+import { useArcOpen } from './bubble/arc-open.ts';
+import { useBubbleReading } from './bubble/reading.ts';
 import ToolApproval from './assistant/ToolApproval.vue';
 import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './assistant/common/dictation-text.ts';
 
@@ -27,7 +34,9 @@ import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictat
  * when you say so (Send, Enter, or the bubble tapped again), with what the screen shows and what is selected
  * (`screen.ts`), to the conversation open last (`conversations.ts`, shared with Conversations). The reply is said aloud
  * when the speaker is on, and then it listens again. Tap it while Jarvis writes or speaks to stop. The small button on
- * it opens the panel: the last messages, the box, the speaker, and New.
+ * it opens the panel: the last messages, the box, the speaker, and New. It is the app's one voice: a text being read
+ * shows as a ring round it, a title chip beside it and an arc of buttons on hover or a long press (`bubble/`); a tap
+ * pauses the reading, and it goes on once Jarvis has answered (`ReadingHold`).
  */
 const store = useConversations();
 const state = store.state;
@@ -68,6 +77,8 @@ function readPlace(): BubblePlace {
 const pixels = computed(() => dragAt.value ?? placeToPixels(place.value, viewport.value.width, viewport.value.height));
 const bubbleStyle = computed(() => ({ left: `${pixels.value.left}px`, top: `${pixels.value.top}px` }));
 const besideStyle = computed(() => besideBubble(pixels.value.left, pixels.value.top, viewport.value.width, viewport.value.height));
+const chipStyle = computed(() => chipBeside(pixels.value.left, pixels.value.top, viewport.value.width));
+const toward = computed(() => facing(pixels.value.left, pixels.value.top, viewport.value.width, viewport.value.height));
 
 function onResize(): void {
     viewport.value = { width: window.innerWidth, height: window.innerHeight };
@@ -82,6 +93,8 @@ function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
     press = { x: event.clientX, y: event.clientY, left: pixels.value.left, top: pixels.value.top, id: event.pointerId };
     dragged = false;
+    // A long press on a touch screen opens the reading's buttons (a mouse has hover).
+    arc.pressed(event);
     // Hold to talk: held from the press (a drag lets go of it at its end).
     if (buttonMode.value && handsFree.mode.value === 'hold') {
         reader.unlock();
@@ -94,6 +107,7 @@ function onPointerMove(event: PointerEvent): void {
     const dx = event.clientX - press.x;
     const dy = event.clientY - press.y;
     if (!dragAt.value && Math.hypot(dx, dy) < DRAG_SLOP) return;
+    arc.cancelPress();
     if (!dragAt.value) (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     dragged = true;
     const { width, height } = viewport.value;
@@ -106,17 +120,36 @@ function onPointerMove(event: PointerEvent): void {
 function onPointerUp(event: PointerEvent): void {
     if (!press || event.pointerId !== press.id) return;
     press = null;
+    arc.cancelPress();
     if (handsFree.mode.value === 'hold') handsFree.unpress();
     const at = dragAt.value;
     if (!at) return;
     dragAt.value = null;
-    place.value = pixelsToPlace(at.left, at.top, viewport.value.width, viewport.value.height);
+    // Let go near an edge: against it.
+    const { width, height } = viewport.value;
+    const rest = snapToEdge(at.left, at.top, width, height);
+    place.value = pixelsToPlace(rest.left, rest.top, width, height);
     try {
         localStorage.setItem(PLACE_KEY, JSON.stringify(place.value));
     } catch {
         // Kept until reload.
     }
 }
+
+// ------------------------------------------------------------------ a reading: the ring, the chip, the arc of buttons
+
+const reading = useBubbleReading();
+const bubble = useTemplateRef<HTMLElement>('bubble');
+/** The arc of buttons: hover with a mouse, or a long press. */
+const arc = useArcOpen(bubble, reading);
+const arcOpen = arc.open;
+
+/** The ring: a reading's progress, or whole while a reply is said; pulsing while Jarvis speaks. */
+const ring = computed(() => reading.progress ?? (speaking.value ? 1 : null));
+const ringPulsing = computed(() => reading.playing || (speaking.value && !reader.paused.value));
+
+// Tap means talk: a reading is held while the bubble listens and Jarvis answers, and goes on after (docs/bubble.md, Step 4).
+const hold = new ReadingHold(reader);
 
 // ------------------------------------------------------------------ what it is doing
 
@@ -183,7 +216,7 @@ const PHASE_LABEL = computed(() => {
                     : asleep.value
                       ? t('ui.handsFree.pressToWake', { key: handsFree.key.value })
                       : t('ui.handsFree.pressToSleep', { key: handsFree.key.value });
-            return canListen.value ? t('ui.bubble.talk') : t('ui.bubble.open');
+            return canListen.value ? (reading.source ? t('ui.bubble.talkReading') : t('ui.bubble.talk')) : t('ui.bubble.open');
     }
 });
 
@@ -205,6 +238,8 @@ function idleSoon(): void {
 
 /** Opens the panel and listens into its box, at the cursor (or the end). */
 async function startListening(): Promise<void> {
+    // So the microphone doesn't hear it.
+    hold.hold();
     micError.value = '';
     panelOpen.value = true;
     await ensureConversation();
@@ -258,7 +293,7 @@ function toggleMic(): void {
 
 /** The bubble was tapped (or pressed with a key): talk, send what is in the box, or stop Jarvis. */
 function tap(): void {
-    if (dragged) {
+    if (arc.tookClick() || dragged) {
         dragged = false;
         return;
     }
@@ -302,12 +337,16 @@ let relisten = false;
 /** A send is under way (from before the reply starts to after it ends). */
 let inFlight = false;
 
-function maybeRelisten(): void {
-    if (!relisten || inFlight || phase.value !== 'idle') return;
-    relisten = false;
-    if (panelOpen.value && canListen.value) void startListening();
+/** Jarvis is done (the reply written and said, or listening stopped): listen again, or else let a reading held go on. */
+function settle(): void {
+    if (inFlight || phase.value !== 'idle') return;
+    if (relisten) {
+        relisten = false;
+        if (panelOpen.value && canListen.value) return void startListening();
+    }
+    hold.release();
 }
-watch(phase, maybeRelisten);
+watch(phase, settle);
 
 /** Sends what is in the box (Send, Enter, or the bubble tapped while listening); what is still being said isn't waited for. */
 function sendDraft(): void {
@@ -346,7 +385,7 @@ async function send(text: string, spoken: Id[], about: { speaker?: MessageSpeake
     } finally {
         inFlight = false;
     }
-    maybeRelisten();
+    settle();
 }
 
 /** What the page shows, or, when it says nothing, which screen it is (from the route), so Jarvis can open places from any page. */
@@ -357,7 +396,11 @@ function screenOfPage() {
 async function sendNow(text: string, spoken: Id[], about: { speaker?: MessageSpeaker; voice?: MessageVoice; heard?: HeardLine[] } = {}): Promise<void> {
     await ensureConversation();
     if (speaking.value) reader.stop();
-    const feed = state.speak && canSpeak.value ? reader.follow(source()) : null;
+    // A reading is held through the reply; one that is said takes the reader, and the reading is read on from its place after.
+    hold.hold();
+    const speak = state.speak && canSpeak.value;
+    if (speak) hold.giveWay();
+    const feed = speak ? reader.follow(source()) : null;
     const screen = screenOfPage();
     openAfter = null;
     const result = await store.send(text, {
@@ -554,13 +597,17 @@ onUnmounted(() => {
 <template>
     <Teleport :to="modalHost ?? 'body'" :disabled="!modalHost">
         <div
+            ref="bubble"
             class="jarvis-bubble"
             :class="[
                 `is-${phase}`,
                 { 'is-dragging': dragAt, 'is-hands-free': handsFreeOn, 'is-asleep': asleep, 'is-awake': buttonMode && !asleep, 'is-hearing': handsFreeOn && handsFree.speech.value }
             ]"
             :style="bubbleStyle"
+            @pointerenter="arc.hover($event, true)"
+            @pointerleave="arc.hover($event, false)"
         >
+            <BubbleRing v-if="ring !== null" :progress="ring" :pulsing="ringPulsing" />
             <button
                 type="button"
                 class="bubble-main rounded-circle"
@@ -571,6 +618,7 @@ onUnmounted(() => {
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
                 @pointercancel="onPointerUp"
+                @contextmenu.prevent
                 @click="tap"
             >
                 <i class="fa-solid" :class="icon" aria-hidden="true"></i>
@@ -585,7 +633,10 @@ onUnmounted(() => {
             >
                 <i class="fa-solid" :class="panelOpen ? 'fa-xmark' : 'fa-comment-dots'" aria-hidden="true"></i>
             </button>
+            <BubbleArc v-if="reading.source" :reading="reading" :toward="toward" :open="arcOpen" />
         </div>
+
+        <BubbleChip v-if="reading.chip && !arcOpen && !panelOpen" :reading="reading" :style="chipStyle" />
 
         <div v-if="caption" class="bubble-caption bg-body border shadow-lg rounded-3 px-3 py-2 text-sm" :style="besideStyle" role="status" aria-live="polite">{{ caption }}</div>
 
@@ -608,6 +659,7 @@ onUnmounted(() => {
                     <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ui.bubble.new') }}
                 </button>
             </div>
+            <BubbleReadingInfo v-if="reading.source || reading.failed" :reading="reading" />
             <div class="bubble-messages flex-grow-1 px-2 py-2 text-sm">
                 <p v-if="!recent.length && !state.sending" class="fg-2 mb-0">{{ t('ui.bubble.empty') }}</p>
                 <div v-for="message in recent" :key="message._id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
@@ -670,13 +722,22 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Over every page; above the floating player. */
+/* Over every page. Let go, it glides to where it rests (against an edge it was let go near). */
 .jarvis-bubble {
     position: fixed;
     z-index: 1030;
     width: 56px;
     height: 56px;
     touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    transition:
+        left 0.2s ease,
+        top 0.2s ease;
+}
+
+.jarvis-bubble.is-dragging {
+    transition: none;
 }
 
 .bubble-main {
@@ -684,13 +745,14 @@ onUnmounted(() => {
     height: 100%;
     border: 0;
     --pulse: var(--bs-primary-bg);
-    background: var(--bs-primary-bg);
+    /* A soft sphere: lit from the top left, in its colour. */
+    background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--pulse) 70%, white), var(--pulse) 72%);
     color: var(--bs-primary-contrast);
     font-size: 1.35rem;
     cursor: grab;
     transition: transform 0.15s;
-    /* A shadow all the way round (no offset, so it is a circle) and a soft glow in its colour, to lift it off the page. */
-    --halo: 0 0 0 1px color-mix(in srgb, var(--pulse) 40%, transparent), 0 0 14px 2px rgb(0 0 0 / 0.35), 0 0 26px 6px color-mix(in srgb, var(--pulse) 45%, transparent);
+    /* A shadow all the way round (no offset, so it is a circle) and a gentle glow in its colour, to lift it off the page. */
+    --halo: 0 0 0 1px color-mix(in srgb, var(--pulse) 40%, transparent), 0 0 12px 1px rgb(0 0 0 / 0.25), 0 0 24px 6px color-mix(in srgb, var(--pulse) 40%, transparent);
     box-shadow: var(--halo);
 }
 
@@ -701,7 +763,6 @@ onUnmounted(() => {
 
 .is-listening .bubble-main {
     --pulse: var(--bs-danger-bg);
-    background: var(--bs-danger-bg);
     color: var(--bs-danger-contrast);
     animation: bubble-pulse 1.2s ease-in-out infinite;
 }
@@ -724,7 +785,6 @@ onUnmounted(() => {
 /* Button and hold modes, asleep: the microphone is off; a greyed bubble with a thin, plain ring. */
 .is-hands-free.is-asleep.is-idle .bubble-main {
     --pulse: var(--bs-secondary-bg);
-    background: var(--bs-secondary-bg);
     color: var(--bs-secondary-contrast);
     --halo: 0 0 0 2px var(--bs-border-color), 0 0 14px 2px rgb(0 0 0 / 0.35);
     opacity: 0.85;
@@ -733,7 +793,6 @@ onUnmounted(() => {
 /* Awake: lit, in the success colour, with a wide ring. */
 .is-hands-free.is-awake.is-idle .bubble-main {
     --pulse: var(--bs-success-bg);
-    background: var(--bs-success-bg);
     color: var(--bs-success-contrast);
     --halo: 0 0 0 4px var(--bs-success-border), 0 0 14px 2px rgb(0 0 0 / 0.35), 0 0 26px 8px color-mix(in srgb, var(--pulse) 55%, transparent);
 }
@@ -787,8 +846,10 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .jarvis-bubble,
     .bubble-main {
         animation: none !important;
+        transition: none;
     }
 }
 </style>

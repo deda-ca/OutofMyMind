@@ -29,13 +29,13 @@ export interface ReadMark {
     sentence: number;
 }
 
-/** What is being read: a text, how the player that floats over other pages names it, and what to tell its app. */
+/** What is being read: a text, how the Jarvis bubble names it over other pages, and what to tell its app. */
 export interface ReadSource {
     /** Which text: unique across the app, so start it with the app's name (`reading:3`, `message:12`). */
     key: ReadKey;
-    /** Its name, in the floating player. */
+    /** Its name, beside the Jarvis bubble and in its panel. */
     title: string;
-    /** Its page: the floating player goes there, and hides while it is open. */
+    /** Its page: the bubble's title links there, and its title chip hides while it is open. */
     route?: RouteLocationRaw;
     /** Reading moved to sentence `sentence`; `now`: it was paused or stopped there, so keep it now. */
     progress?(sentence: number, now: boolean): void;
@@ -49,6 +49,15 @@ export interface ReadSource {
 export interface ReadPosition {
     sentence: number;
     sentences: number;
+}
+
+/** Where a reading by itself is, to read on from later (`readFrom(place.source, place.word, place.spoken)`) once something else was said in between. */
+export interface ReadPlace {
+    source: ReadSource;
+    /** The first word of the sentence it was in. */
+    word: number;
+    /** Its words as last seen on screen: read from when the text isn't on screen any more. */
+    spoken: SpokenWords | undefined;
 }
 
 /** A sentence of a spoken stream: its sound, and what it says. */
@@ -250,10 +259,11 @@ export class ReadAloud {
 
     /**
      * Reads text `source` from word `word` to its end, sentence by sentence. Whatever was being read stops. Call it from a
-     * click or a key. It goes on when the text leaves the screen, from its words as last seen.
+     * click or a key. It goes on when the text leaves the screen, from its words as last seen. `kept`: the words to read
+     * when the text isn't on screen (a `ReadPlace`'s).
      */
-    async readFrom(source: ReadSource | ReadKey, word: number): Promise<void> {
-        const session = this.begin(source, false);
+    async readFrom(source: ReadSource | ReadKey, word: number, kept?: SpokenWords): Promise<void> {
+        const session = this.begin(source, false, kept);
         this.setMark(session.key, word);
         let next = word;
         try {
@@ -328,6 +338,18 @@ export class ReadAloud {
         return { sentence: mark.sentence, sentences: this.words(session.key)?.starts.length ?? 0 };
     }
 
+    /**
+     * Where the reading by itself (`readFrom`) is: its source, and the start of the sentence being read, with its words.
+     * Null when none is going on (a stream can't be read on from).
+     */
+    place(): ReadPlace | null {
+        const session = this.session;
+        const mark = this.mark.value;
+        if (!session || session.fed || !mark || mark.key !== session.key) return null;
+        const spoken = this.words(session.key);
+        return { source: session.source, word: spoken?.starts[mark.sentence] ?? mark.word, spoken };
+    }
+
     /** Stops reading, and marks word `word` of text `key`: where reading would start. Nothing is said. */
     cue(key: ReadKey, word: number): void {
         this.stop();
@@ -395,12 +417,12 @@ export class ReadAloud {
 
     // Internals.
 
-    private begin(from: ReadSource | ReadKey, fed: boolean): Session {
+    private begin(from: ReadSource | ReadKey, fed: boolean, kept?: SpokenWords): Session {
         this.stop();
         this.error.value = null;
         this.player.unlock();
         const source = typeof from === 'object' ? { ...from } : { key: from, title: '' };
-        const session: Session = { key: source.key, source, spoken: this.texts.get(source.key), fed, open: true, cursor: 0, controller: new AbortController() };
+        const session: Session = { key: source.key, source, spoken: this.texts.get(source.key) ?? kept, fed, open: true, cursor: 0, controller: new AbortController() };
         this.session = session;
         this.key.value = source.key;
         this.source.value = source;

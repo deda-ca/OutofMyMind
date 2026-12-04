@@ -5,7 +5,7 @@ import { createVoiceSettings, type VoiceSettings } from './pages/ai/common/voice
 
 // Speaking, for the whole app (docs/read-aloud.md): one reader and one player, so a text goes on being read while
 // another page is open, and one voice is heard at a time; and the voice, speed and speech model chosen, which are one
-// choice for the app (`PUT /ai/voice/choice`). Every screen that speaks uses these; the floating player shows them over
+// choice for the app (`PUT /ai/voice/choice`). Every screen that speaks uses these; the Jarvis bubble shows them over
 // the other pages.
 
 export interface Speech {

@@ -173,7 +173,7 @@ function chooseTemperature(event: Event): void {
 </template>
 
 <style scoped>
-/* Above the sticky table headers and the floating player (Bootstrap's sticky is 1010, a menu 1000). */
+/* Above the sticky table headers (Bootstrap's sticky is 1010, a menu 1000). */
 .menu {
     --bs-menu-zindex: var(--bs-z-popover);
 }

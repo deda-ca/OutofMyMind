@@ -9,7 +9,7 @@ import VoicePickers from './VoicePickers.vue';
 /**
  * The voice, speed and speech model, as one small button showing the voice and the speed, whose bubble has the three
  * pickers (docs/voices.md). Chosen once and seldom changed, so they don't take room on the screens that speak
- * (Conversations, Read aloud, the floating player). The choice is the app's: picking here changes it everywhere.
+ * (Conversations, Read aloud, the Jarvis bubble's panel). The choice is the app's: picking here changes it everywhere.
  */
 const props = defineProps<{
     /** Unique on the page, for the pickers' ids. */
@@ -59,7 +59,7 @@ function opened(): void {
 </template>
 
 <style scoped>
-/* Above the sticky table headers and the floating player (Bootstrap's sticky is 1010, a menu 1000). */
+/* Above the sticky table headers (Bootstrap's sticky is 1010, a menu 1000). */
 .menu {
     --bs-menu-zindex: var(--bs-z-popover);
 }

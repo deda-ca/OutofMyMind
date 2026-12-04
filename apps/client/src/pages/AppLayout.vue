@@ -8,7 +8,6 @@ import SideNavLayout from '../components/SideNavLayout.vue';
 import { t } from '../i18n/index.ts';
 import { useSpeech } from '../speech.ts';
 import MiniMonitor from './system/MiniMonitor.vue';
-import ReadAloudBar from './ReadAloudBar.vue';
 import JarvisBubble from './JarvisBubble.vue';
 import { visibleSections } from './sections.ts';
 import { modulesOn, startModules, stopModules } from '../modules.ts';
@@ -32,7 +31,6 @@ onUnmounted(() => {
         <template #actions="{ rail }"><AccountMenu :rail="rail" /></template>
         <template #footer="{ rail }"><MiniMonitor :rail="rail" /></template>
     </SideNavLayout>
-    <ReadAloudBar />
     <JarvisBubble />
     <AlertStack />
 </template>
