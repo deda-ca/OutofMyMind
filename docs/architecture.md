@@ -4,16 +4,17 @@
 
 A single npm-workspaces repository. Each folder under `apps/` is a package.
 
-| Package               | Folder         | Role                                                                                                                              |
-| --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `@jarvis/shared`      | `apps/shared`  | Code and types used by more than one app (the health response, the log module names).                                             |
-| `@jarvis/module`      | `apps/module`  | What a [module](modules.md) sees of Jarvis: `defineModule`, `defineTool`, the host. The built-in tools use its tool contract too. |
-| `@jarvis/module-<id>` | `modules/<id>` | A [module](modules.md): a feature turned on or off in the config, imported by the server (and its text by the client).            |
-| `@jarvis/server`      | `apps/server`  | The Express REST API and everything behind it.                                                                                    |
-| `@jarvis/api`         | `apps/api`     | The typed TypeScript client for the REST API. No UI.                                                                              |
-| `@jarvis/client`      | `apps/client`  | The Vue web client. Talks to the server only through `@jarvis/api`.                                                               |
+| Package               | Folder           | Role                                                                                                                                                                                           |
+| --------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@jarvis/shared`      | `apps/shared`    | Code and types used by more than one app (the health response, the log module names).                                                                                                          |
+| `@jarvis/module`      | `apps/module`    | What a [module](modules.md) sees of Jarvis: `defineModule`, `defineTool`, the host. The built-in tools use its tool contract too.                                                              |
+| `@jarvis/ledger-db`   | `apps/ledger-db` | [Ledger DB](ledger-db.md), the database that is to replace `db.json`: one file of JSON lines, every change a version. Standalone: no dependencies, nothing from Jarvis. Not used yet (step 2). |
+| `@jarvis/module-<id>` | `modules/<id>`   | A [module](modules.md): a feature turned on or off in the config, imported by the server (and its text by the client).                                                                         |
+| `@jarvis/server`      | `apps/server`    | The Express REST API and everything behind it.                                                                                                                                                 |
+| `@jarvis/api`         | `apps/api`       | The typed TypeScript client for the REST API. No UI.                                                                                                                                           |
+| `@jarvis/client`      | `apps/client`    | The Vue web client. Talks to the server only through `@jarvis/api`.                                                                                                                            |
 
-Dependencies point one way: `client → api → shared` and `server → shared`; `server → module-<id> → module` (a module never imports the server), and `client → module-<id>` for its text only. The client never imports the server, and the API client never imports the server. The server and the API client each describe the wire format separately (the server with zod schemas, the client with plain interfaces), and a test or a typecheck keeps them honest.
+Dependencies point one way: `client → api → shared` and `server → shared`; `ledger-db` imports nothing (the server will import it); `server → module-<id> → module` (a module never imports the server), and `client → module-<id>` for its text only. The client never imports the server, and the API client never imports the server. The server and the API client each describe the wire format separately (the server with zod schemas, the client with plain interfaces), and a test or a typecheck keeps them honest.
 
 All packages are TypeScript run as is: Node runs the server's `.ts` files directly (type stripping, so `erasableSyntaxOnly` is on: no enums, no parameter properties), and Vite builds the client. Imports include the `.ts` extension.
 
