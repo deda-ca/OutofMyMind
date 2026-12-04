@@ -151,7 +151,7 @@ So removing a plugin is the host's code, a few lines, and the same for every plu
 
 **Three ways to stop using one**, on the Plugins screen:
 
-- **Turn off**: it stops; everything stays (what `enabled` does today).
+- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every module has a card, on or off, and its switch writes `modules.<id>.enabled` and starts or stops it at once ([Modules → Settings](modules.md#settings)). The Plugins screen takes the switch over.
 - **Remove**: its code goes, its data stays; installing it again brings everything back. The default.
 - **Remove and delete its data**: a choice of its own, confirmed, saying what goes ("Mail's watch choices and its triage history") and that the backups still hold it.
 
@@ -194,7 +194,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
 2. **Vault scoping** (built 2026-12-04) and **untrusted MCP text.** Small, and needed before anything is added from outside.
 3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
-4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
+4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox. Its **Turn off / on** is built already (2026-12-04), on the Tools screen: a module's card switch writes `modules.<id>.enabled` and applies it at once.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
 7. **Engine backends**, the largest, last.

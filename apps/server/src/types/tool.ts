@@ -219,10 +219,14 @@ export interface ToolProviderView {
     source: ProviderSource;
     /** A plugin's: its folder (`plugins/stocks`), or `config.jsonc`. */
     from: string | null;
-    status: ProviderStatus;
-    /** Why it failed (a plugin that exited or didn't start), in its own words. */
+    /** `off`: a module turned off (it has no tools then). */
+    status: ProviderStatus | 'off';
+    /** Why it failed (a plugin that exited or didn't start, a module that didn't start), in its own words. */
     error: string | null;
-    /** Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. */
+    /**
+     * Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. A
+     * module's is the module itself on or off (`modules.<id>.enabled`, `PUT /module/:id`).
+     */
     enabled: boolean;
     /** What a provider says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
@@ -270,6 +274,9 @@ export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
 
 /** `PUT /assistant/tool/provider/:id`. */
 export const ToolProviderUpdateSchema = z.object({ enabled: z.boolean() });
+
+/** `PUT /module/:id`: a module on or off (`modules.<id>.enabled` in the config file), from its card on the Tools screen. */
+export const ModuleUpdateSchema = z.object({ enabled: z.boolean() }).strict();
 
 /** `PUT /assistant/tool/effects`. */
 export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();

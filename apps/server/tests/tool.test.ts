@@ -96,7 +96,12 @@ describe('/assistant/tool', () => {
             ['screen', 'builtin', null, 'ready'],
             ['scripts', 'builtin', null, 'ready'],
             ['web', 'module', null, 'ready'],
+            ['browser', 'module', null, 'off'],
             ['weather', 'module', null, 'ready'],
+            ['mail', 'module', null, 'off'],
+            ['calendar', 'module', null, 'off'],
+            ['contacts', 'module', null, 'off'],
+            ['telegram', 'module', null, 'off'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
@@ -154,6 +159,51 @@ describe('/assistant/tool', () => {
         expect(await status('web')).toBe(404);
     });
 
+    it('lists a module that is off as a card with no tools, turns it on and off from its switch, and keeps the config file’s comments', async () => {
+        await setup({});
+        // A comment in the file, as the owner may have written: kept by the switch's edit.
+        const commented = fs.readFileSync(t.configFile, 'utf8').replace('{', '{\n    // Mine: keep me.');
+        fs.writeFileSync(t.configFile, commented);
+
+        const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
+        expect(await weather()).toMatchObject({ source: 'module', status: 'ready', enabled: true });
+        expect((await weather()).tools.length).toBeGreaterThan(0);
+
+        // Off: written into the file, stopped at once; its card stays, Off, with no tools.
+        expect((await api('/module/weather', 'PUT', { enabled: false })).status).toBe(200);
+        expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
+        expect(await weather()).toMatchObject({ name: 'Weather', icon: expect.any(String), description: expect.any(String), status: 'off', enabled: false, error: null, tools: [] });
+        let text = fs.readFileSync(t.configFile, 'utf8');
+        expect(text).toContain('// Mine: keep me.');
+        expect(text).toMatch(/"modules": \{\s*"weather": \{\s*"enabled": false\s*\}\s*\}/);
+        // A copy of the file as it was is kept, as the config editor's save does.
+        expect(fs.readdirSync(path.join(t.dir, 'system', 'backups', 'config')).length).toBe(1);
+
+        // On again: started, its tools back.
+        expect((await api('/module/weather', 'PUT', { enabled: true })).status).toBe(200);
+        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
+        expect(await weather()).toMatchObject({ status: 'ready', enabled: true });
+        expect((await weather()).tools.length).toBeGreaterThan(0);
+        text = fs.readFileSync(t.configFile, 'utf8');
+        expect(text).toContain('// Mine: keep me.');
+        expect(text).toContain('"enabled": true');
+    });
+
+    it('refuses a module it doesn’t know, a body that isn’t a switch, and the provider switch for a module', async () => {
+        await setup({});
+        const missing = await api('/module/nope', 'PUT', { enabled: true });
+        expect(missing.status).toBe(404);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.module.notFound');
+        expect((await api('/module/weather', 'PUT', { enabled: 'yes' })).status).toBe(400);
+        expect((await api('/module/Bad!', 'PUT', { enabled: true })).status).toBe(400);
+        const provider = await api('/assistant/tool/provider/weather', 'PUT', { enabled: false });
+        expect(provider.status).toBe(400);
+        expect(((await provider.json()) as { key: string }).key).toBe('api.tool.moduleProvider');
+        // The other providers keep theirs.
+        expect((await api('/assistant/tool/provider/calculator', 'PUT', { enabled: false })).status).toBe(200);
+        expect((await list()).providers.find((provider) => provider.id === 'calculator')!.enabled).toBe(false);
+    });
+
     it('does a provider’s actions only when it offers them', async () => {
         await setup({});
         const view = await list();
@@ -197,7 +247,12 @@ describe('/assistant/tool', () => {
             ['screen', 'Screen', null, 'ready'],
             ['scripts', 'Scripts', null, 'ready'],
             ['web', 'Web', null, 'ready'],
+            ['browser', 'Browser', null, 'off'],
             ['weather', 'Weather', null, 'ready'],
+            ['mail', 'Mail', null, 'off'],
+            ['calendar', 'Calendar', null, 'off'],
+            ['contacts', 'Contacts', null, 'off'],
+            ['telegram', 'Telegram', null, 'off'],
             ['bare', 'bare', 'plugins/bare', 'ready'],
             ['echoes', 'Echoes', 'plugins/echoes', 'ready']
         ]);

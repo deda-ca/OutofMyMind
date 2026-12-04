@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import type { ToolListView, ToolProviderView, ToolView } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
-import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed, goneTools, shortcutTools, toolsMode, type ToolsMode } from './common/tools.ts';
+import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed, goneTools, pickerProviders, shortcutTools, toolsMode, type ToolsMode } from './common/tools.ts';
 
 /**
  * Chooses a list of tools (docs/tools.md, The tool picker), for an agent and for a skill: **All tools**, **No tools**, or
@@ -97,7 +97,7 @@ function select(which: 'read' | 'all' | 'none'): void {
         </div>
         <template v-if="mode === 'only'">
             <div class="border rounded p-2 mb-2 overflow-auto" style="max-height: 20rem">
-                <div v-for="provider in tools?.providers ?? []" :key="provider.id" class="mb-2">
+                <div v-for="provider in pickerProviders(tools)" :key="provider.id" class="mb-2">
                     <div class="d-flex align-items-center gap-2 text-sm fw-semibold">
                         <button
                             type="button"

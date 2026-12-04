@@ -2,16 +2,16 @@
 
 > **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new module, 🌤️ [Weather](weather.md), 📧 [Mail](mail.md), 📅 [Calendar](calendar.md), 📇 [Contacts](contacts.md) and ✈️ [Telegram](telegram.md) (moved out of the core 2026-12-04, with notification channels on the host). Where this is going: [v3: Plugins](v3-plugins.md).
 
-A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off in the config file. It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
+A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off with its switch on Assistant → Tools (written into the config file for you). It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
 
-|              | Built-in tools           | Module                                  | Plugin                                           |
-| ------------ | ------------------------ | --------------------------------------- | ------------------------------------------------ |
-| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own | `<dataDir>/system/plugins/<id>/`, or `tools.mcp` |
-| Imports      | the server               | `@jarvis/module` only                   | nothing of Jarvis                                |
-| Runs         | in Jarvis                | in Jarvis                               | its own process                                  |
-| Effects      | declared in code         | declared in code                        | hints, which you can change                      |
-| On or off    | always there             | `modules.<id>.enabled`                  | its folder, or the config entry                  |
-| Its packages | the server's             | its own `package.json`                  | its own                                          |
+|              | Built-in tools           | Module                                    | Plugin                                           |
+| ------------ | ------------------------ | ----------------------------------------- | ------------------------------------------------ |
+| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own   | `<dataDir>/system/plugins/<id>/`, or `tools.mcp` |
+| Imports      | the server               | `@jarvis/module` only                     | nothing of Jarvis                                |
+| Runs         | in Jarvis                | in Jarvis                                 | its own process                                  |
+| Effects      | declared in code         | declared in code                          | hints, which you can change                      |
+| On or off    | always there             | its card's switch: `modules.<id>.enabled` | its folder, or the config entry                  |
+| Its packages | the server's             | its own `package.json`                    | its own                                          |
 
 ## The pieces
 
@@ -113,6 +113,8 @@ Not yet: a cache folder, routes of its own, loading a module's screen without bu
 
 `modules.<id>` in `config.jsonc`: the module's own settings and `enabled`. The section is checked by the module's schema with `enabled` added, so the config editor and `config.example.jsonc` know it like any other section. **Applied on save**: a module turned on is started, one turned off is stopped, and a running one reads its new settings.
 
+**On or off on the screen** (built 2026-12-04): nobody has to edit the file to turn a module on. Every module has a card on Assistant → Tools, on or off, and the card's switch is the module: `PUT /api/v1/module/:id` `{ enabled }` writes `modules.<id>.enabled` into `config.jsonc` with jsonc-parser's edits (comments and the rest of the file kept as they were), through the config editor's own save (checked, a copy kept in the config backup folder, refused if the file changed meanwhile), and applies it at once, as a save does. `404 api.module.notFound` for an id the registry doesn't have; `422 api.module.configInvalid` when the file doesn't read as settings. A module that needs setting up (Telegram's bot token, Mail's account) just starts, and its card says what is missing. A module's start, reload and stop run one at a time, so the switch and the save it makes never start a module twice.
+
 ```jsonc
 "modules": {
     "web": {
@@ -129,7 +131,7 @@ A module's English text is its own file, `i18n/en.ts`, exported by its package a
 
 ## The Tools screen
 
-A module's provider shows with a **Module** badge. It behaves as a built-in provider: its tools start on, their effects can't be changed, the built-in agent gets them, and the taint rule counts it as built in (only its `external` tools taint a reply).
+Every module has a card with a **Module** badge, on or off. One that is **off** shows its icon, name and description from its definition, **Off**, and no tools; one that is on but didn't start says **Didn't start** and why. The card's switch turns **the module itself** on or off (above). It has no separate provider switch: the database's provider switch (`PUT /assistant/tool/provider/:id`, still the plugins' and the built-in groups') is refused for a module (`400 api.tool.moduleProvider`), not read for one, and cleared when its switch is used. One switch that means one thing: a module that is on offers its tools, each while its own switch is on; to keep it running without its tools, turn the tools off with **All off**. A running module behaves as a built-in provider: its tools start on, their effects can't be changed, the built-in agent gets them, and the taint rule counts it as built in (only its `external` tools taint a reply).
 
 ## Deploying
 

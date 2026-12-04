@@ -752,10 +752,11 @@ export interface ToolProviderView {
     source: ProviderSource;
     /** A plugin's: its folder (`plugins/weather`), or `config.jsonc`. */
     from: string | null;
-    status: ProviderStatus;
-    /** Why it failed, in the plugin's words. */
+    /** `off`: a module turned off (it has no tools then). */
+    status: ProviderStatus | 'off';
+    /** Why it failed, in the plugin's (or the module's) words. */
     error: string | null;
-    /** On as a whole: off, none of its tools is offered, whatever their own switches say. */
+    /** On as a whole: off, none of its tools is offered, whatever their own switches say. A module's is the module itself on or off (`api.module.update`). */
     enabled: boolean;
     /** What it says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
@@ -963,6 +964,11 @@ export interface VaultSignInStarted {
 /** GET /module: the modules running (docs/modules.md). */
 export interface ModuleList {
     modules: string[];
+}
+
+/** PUT /module/:id: a module on or off (`modules.<id>.enabled` in the config file). */
+export interface ModuleUpdate {
+    enabled: boolean;
 }
 
 /** Something the owner can do to a provider from the Tools screen: a button. */

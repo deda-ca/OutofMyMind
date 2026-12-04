@@ -39,6 +39,7 @@ import {
     ProviderIdSchema,
     ToolNameSchema,
     ToolProviderUpdateSchema,
+    ModuleUpdateSchema,
     ProviderActionParamsSchema,
     ProviderSecretParamsSchema,
     ProviderSecretSetSchema,
@@ -267,7 +268,8 @@ export class Routes {
         authed.put('/assistant/tool/provider/:id/secret/:name', this.tool.setSecret);
         authed.delete('/assistant/tool/provider/:id/secret/:name', this.tool.removeSecret);
         // The modules that are on, for the client's screens (docs/modules.md); a module's socket is `upgrade`.
-        authed.get('/module', this.listModules);
+        authed.get('/module', this.module.list);
+        authed.put('/module/:id', this.module.update);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
         // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
@@ -472,9 +474,18 @@ export class Routes {
         );
     };
 
-    /** GET /module: `{ modules }`, the ids of the modules running (the client shows the Browser screen when it is). */
-    private readonly listModules = (_request: Request, response: Response): void => {
-        response.json({ modules: this.model.modules.ids() });
+    /** The modules' handlers (docs/modules.md). */
+    private readonly module = {
+        /** GET /module: `{ modules }`, the ids of the modules running (the client shows the Browser screen when it is). */
+        list: (_request: Request, response: Response): void => {
+            response.json({ modules: this.model.modules.ids() });
+        },
+
+        /** PUT /module/:id: `{ enabled }`, a module on or off, written into the config file and applied at once. `404 api.module.notFound`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.tool.setModule(ProviderIdSchema.parse(request.params.id), ModuleUpdateSchema.parse(request.body).enabled);
+            response.json({ success: true });
+        }
     };
 
     /** The auth routes' handlers (docs/auth.md). */

@@ -121,7 +121,7 @@ export default {
             versionNotFound: 'That version of the script no longer exists.'
         },
         notification: {
-            noChannel: 'No notification channel is set up: turn on the Telegram module (modules.telegram) in the configuration.',
+            noChannel: 'No notification channel is set up: turn Telegram on on Assistant → Tools.',
             tooMany: 'Too many notifications from conversations this hour (at most {count}).',
             notFound: 'That notification no longer exists.'
         },
@@ -133,7 +133,12 @@ export default {
             secretLocked: 'The Vault is locked, so {name}’s secret can’t be changed: unlock it on System → Vault, then try again.',
             builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.',
             alwaysAsks: 'This tool always asks first: what it does can’t be undone.',
-            asksByRule: 'This tool asks by your rules: what you allowed with Always runs, anything else asks. Remove rules under Assistant → Scripts → Allowed.'
+            asksByRule: 'This tool asks by your rules: what you allowed with Always runs, anything else asks. Remove rules under Assistant → Scripts → Allowed.',
+            moduleProvider: '“{id}” is a module: its switch turns the module on or off. Reload the Tools screen.'
+        },
+        module: {
+            notFound: 'There is no module “{id}”. Reload the Tools screen.',
+            configInvalid: 'Not saved: the config file doesn’t read as settings (it has errors, or its modules section isn’t one). Fix it on System → Configuration first.'
         },
         conversation: {
             notFound: 'That conversation no longer exists.',
@@ -1497,6 +1502,11 @@ export default {
             providerSwitch: 'Turn {name} on or off',
             providerOnHint: 'On: its tools are offered, each while its own switch is on. Turn off to switch the whole group off.',
             providerOffHint: 'Off: none of its tools is offered, whatever their own switches say.',
+            moduleSwitch: 'Turn the {name} module on or off',
+            moduleOnHint: 'On: the module runs and its tools are offered, each while its own switch is on. Turn off to stop it.',
+            moduleOffHint: 'Off: the module isn’t running. Turn on to start it (saved in the configuration).',
+            moduleOff: 'Turned off: turn it on to use its tools.',
+            moduleFailed: 'Didn’t start',
             allOn: 'All on',
             allOff: 'All off',
             on: 'On',

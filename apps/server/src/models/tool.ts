@@ -1,7 +1,8 @@
 import { formatPath, readConfigFile } from '../config.ts';
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { ModulesSchema, type Modules, type ModulesSettings } from '../modules/index.ts';
+import { modulesSchema, type ModuleState, type Modules, type ModulesSettings } from '../modules/index.ts';
+import { setModuleEnabled } from '../utility/module-settings.ts';
 import {
     McpProvider,
     ScreenProvider,
@@ -41,6 +42,14 @@ import {
     type ToolUpdate
 } from '../types/index.ts';
 import { SCREEN_ACT_TOOL, type ScreenAction } from '@jarvis/shared';
+
+/** The config file as a module's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
+export interface ToolSettingsFile {
+    /** The file's text now, and its version. */
+    read(): { text: string; version: string };
+    /** Saves the text (`api.config.invalid`, `api.config.changed`). */
+    save(text: string, version: string): unknown;
+}
 
 /** What the tool model receives. */
 export interface ToolContext {
@@ -85,6 +94,8 @@ export interface ToolContext {
     scriptWait?: number;
     /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
     modules?: Modules;
+    /** The config file, for a module's switch on the Tools screen. Absent: it answers `api.config.noFile`. */
+    settingsFile?: ToolSettingsFile;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -114,6 +125,7 @@ export class ToolModel {
     /** The config file's plugins as it says now. */
     private mcpEntries: readonly McpEntry[];
     private readonly modules: Modules | null;
+    private readonly settingsFile: ToolSettingsFile | null;
     private plugins: McpProvider[] = [];
     private configIssues: ToolIssue[] = [];
     private folderIssues: ToolIssue[] = [];
@@ -130,6 +142,7 @@ export class ToolModel {
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
         this.modules = ctx.modules ?? null;
+        this.settingsFile = ctx.settingsFile ?? null;
         this.builtIn =
             ctx.builtIn ??
             builtInProviders({
@@ -167,12 +180,25 @@ export class ToolModel {
         await Promise.all([...this.plugins.map((plugin) => plugin.stop()), this.modules?.stop()]);
     }
 
-    /** Every provider with its tools, as they are now; the effects' switches; and the problems with the plugins. */
+    /**
+     * Every provider with its tools, as they are now: the built-in ones, every module (on or off: one that is off has no
+     * tools), and the plugins; the effects' switches; and the problems with the plugins.
+     */
     public async list(): Promise<ToolListView> {
         const states = await this.states();
         const off = new Set(await this.db.assistant.toolProvider.findOff());
+        const running = new Map((this.modules?.providers() ?? []).map((provider) => [provider.id, provider]));
+        const views = [
+            ...this.builtIn.map((provider) => this.view(provider, states, !off.has(provider.id))),
+            // A module's switch is the module on or off: a running one is on.
+            ...(this.modules?.list() ?? []).map((module) => {
+                const provider = running.get(module.definition.id);
+                return provider ? this.view(provider, states, true) : Promise.resolve(moduleView(module));
+            }),
+            ...this.plugins.map((provider) => this.view(provider, states, !off.has(provider.id)))
+        ];
         return {
-            providers: await Promise.all(this.all().map((provider) => this.view(provider, states, !off.has(provider.id)))),
+            providers: await Promise.all(views),
             effects: await this.db.assistant.toolEffects.get(),
             issues: this.issues()
         };
@@ -200,11 +226,35 @@ export class ToolModel {
         this.logger.info({ tool: name, ...change }, 'Tool changed.');
     }
 
-    /** Turns a whole provider on or off; its tools keep their own switches. Throws `api.tool.providerNotFound`. */
+    /**
+     * Turns a whole provider on or off; its tools keep their own switches. Throws `api.tool.providerNotFound`, and
+     * `api.tool.moduleProvider` for a module: its switch turns the module on or off (`setModule`).
+     */
     public async setProvider(id: string, enabled: boolean): Promise<void> {
+        if (this.modules?.has(id)) throw new AppError(StatusCode.BadRequest, 'api.tool.moduleProvider', { params: { id } });
         if (!this.all().some((provider) => provider.id === id)) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
         await this.db.assistant.toolProvider.setOff(id, !enabled);
         this.logger.info({ provider: id, enabled }, 'Tool provider changed.');
+    }
+
+    /**
+     * Turns a module on or off (its switch on the Tools screen): writes `modules.<id>.enabled` into the config file through
+     * the config editor's save (its comments kept, a copy made first), and applies it at once, as a save does: a module
+     * turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just starts, and its card
+     * says what is missing. Throws `api.module.notFound`, `api.config.noFile`, `api.module.configInvalid`, and the save's
+     * `api.config.invalid`, `api.config.changed`.
+     */
+    public async setModule(id: string, enabled: boolean): Promise<void> {
+        if (!this.modules?.has(id)) throw new AppError(StatusCode.NotFound, 'api.module.notFound', { params: { id } });
+        if (!this.settingsFile) throw new AppError(StatusCode.NotFound, 'api.config.noFile');
+        const { text, version } = this.settingsFile.read();
+        const next = setModuleEnabled(text, id, enabled);
+        if (next === null) throw new AppError(StatusCode.UnprocessableEntity, 'api.module.configInvalid');
+        this.settingsFile.save(next, version);
+        // A module's tools are offered while it is on: the provider switch it had before (in the database) is dropped.
+        await this.db.assistant.toolProvider.setOff(id, false);
+        this.logger.info({ module: id, enabled }, enabled ? 'A module was turned on on the Tools screen.' : 'A module was turned off on the Tools screen.');
+        await this.reload();
     }
 
     /**
@@ -242,9 +292,19 @@ export class ToolModel {
      * Finds the plugins again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
      * plugins folder. A plugin removed or changed is stopped, a new or changed one started, and one that failed is
      * started again. A config file that isn't valid: its issues are returned and its plugins stay as they were. Waits for
-     * the plugins it starts.
+     * the plugins it starts, and for the start or reload going on before it (one at a time: a module's switch and the
+     * save it makes both reload).
      */
-    public async reload(): Promise<ToolIssue[]> {
+    public reload(): Promise<ToolIssue[]> {
+        const run = this.launching.catch(() => undefined).then(() => this.reloadNow());
+        this.launching = run.then(
+            () => undefined,
+            () => undefined
+        );
+        return run;
+    }
+
+    private async reloadNow(): Promise<ToolIssue[]> {
         let entries = this.mcpEntries;
         let modules: ModulesSettings | null = null;
         if (this.file) {
@@ -254,8 +314,7 @@ export class ToolModel {
                 modules = read.modules;
             }
         }
-        this.launching = Promise.all([modules ? this.modules?.reload(modules) : undefined, this.apply(entries)]).then(() => undefined);
-        await this.launching;
+        await Promise.all([modules ? this.modules?.reload(modules) : undefined, this.apply(entries)]);
         this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
         return this.issues();
     }
@@ -285,7 +344,8 @@ export class ToolModel {
         const off = new Set(await this.db.assistant.toolProvider.findOff());
         const providers = this.all();
         const offered = providers
-            .filter((provider) => !off.has(provider.id))
+            // A module's tools are offered while it is on: its switch is the module itself.
+            .filter((provider) => provider.source === 'module' || !off.has(provider.id))
             .flatMap((provider) =>
                 provider
                     .tools()
@@ -377,7 +437,7 @@ export class ToolModel {
             return null;
         }
         const tools = ToolsSchema.safeParse(read.tools ?? {});
-        const modules = ModulesSchema.safeParse(read.modules ?? {});
+        const modules = (this.modules ? modulesSchema(this.modules.modules) : modulesSchema()).safeParse(read.modules ?? {});
         if (!tools.success || !modules.success) {
             const at = (section: string, path: PropertyKey[]) => (path.length ? `${section}.${formatPath(path)}` : section);
             this.configIssues = [
@@ -451,4 +511,24 @@ export class ToolModel {
             })
         };
     }
+}
+
+/** A module that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
+function moduleView(module: ModuleState): ToolProviderView {
+    const { definition } = module;
+    return {
+        id: definition.id,
+        name: definition.name,
+        icon: definition.icon,
+        description: definition.description,
+        source: 'module',
+        from: null,
+        status: module.on ? 'failed' : 'off',
+        error: module.on ? module.error : null,
+        enabled: module.on,
+        notices: [],
+        actions: [],
+        secrets: [],
+        tools: []
+    };
 }

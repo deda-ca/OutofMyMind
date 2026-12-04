@@ -5,6 +5,7 @@ import {
     type AgentListView,
     type AgentUpdate,
     type ModuleList,
+    type ModuleUpdate,
     type VaultAccountInput,
     type VaultAccountPage,
     type VaultDiscovery,
@@ -731,10 +732,15 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/attachment/${id}`)
     };
 
-    /** The modules (docs/modules.md): which are on, and a module's socket. */
+    /** The modules (docs/modules.md): which are on, turning one on or off, and a module's socket. */
     module = {
         /** The ids of the modules running: the client shows their screens. */
         list: (): Promise<ModuleList> => this.fetch<ModuleList>('GET', '/module'),
+        /**
+         * Turns a module on or off (its switch on the Tools screen): written into the config file, and started or stopped at
+         * once. `404 api.module.notFound`, `422 api.module.configInvalid`, `409 api.config.changed`.
+         */
+        update: (id: string, input: ModuleUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/module/${encodeURIComponent(id)}`, input),
         /**
          * Opens a module's socket (the browser's panel). Text messages are JSON the module defines; binary ones its own.
          * The access token goes in the protocol list, as dictation's. A module that is off, or has none, refuses it.
