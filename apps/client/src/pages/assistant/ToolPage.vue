@@ -23,8 +23,9 @@ import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common
 import { onScreenEvent } from '../../alerts.ts';
 
 /**
- * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in or a plugin)
- * with its tools: what each does, who has it, and its On/Off switch. A plugin tool's effect can be changed. Reload finds
+ * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a module,
+ * on or off, or a plugin) with its tools: what each does, who has it, and its On/Off switch. A module's card switch
+ * turns the module itself on or off. A plugin tool's effect can be changed. Reload finds
  * the plugins again; Plugin settings opens the configuration at `tools.mcp`.
  */
 const state = reactive({
@@ -153,7 +154,15 @@ const removeSecret = (provider: ToolProviderView, secret: ProviderSecretView) =>
 /** One of a provider's actions (the browser's Open and Close). */
 const act = (provider: ToolProviderView, action: string) => change(() => api.tool.act(provider.id, action));
 const setEnabled = (tool: ToolView, enabled: boolean) => change(() => api.tool.update(tool.name, { enabled }));
-const setProvider = (provider: ToolProviderView, enabled: boolean) => change(() => api.tool.setProvider(provider.id, enabled));
+/** A card's switch: a module's turns the module on or off (saved in the configuration, applied at once); any other's, its tools as a group. */
+const setProvider = (provider: ToolProviderView, enabled: boolean) =>
+    change(() => (provider.source === 'module' ? api.module.update(provider.id, { enabled }) : api.tool.setProvider(provider.id, enabled)));
+const isModule = (provider: ToolProviderView) => provider.source === 'module';
+/** The switch's hint: what On and Off mean for a module, or for a group of tools. */
+function switchHint(provider: ToolProviderView): string {
+    if (isModule(provider)) return t(provider.enabled ? 'assistant.tool.moduleOnHint' : 'assistant.tool.moduleOffHint');
+    return t(provider.enabled ? 'assistant.tool.providerOnHint' : 'assistant.tool.providerOffHint');
+}
 const setAll = (provider: ToolProviderView, enabled: boolean) =>
     change(() => Promise.all(provider.tools.filter((tool) => tool.enabled !== enabled).map((tool) => api.tool.update(tool.name, { enabled }))));
 const setEffect = (name: keyof ToolEffects, on: boolean) => change(() => api.tool.setEffects({ [name]: on }));
@@ -274,10 +283,10 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     <span v-if="provider.status === 'starting'" class="badge theme-info"
                         ><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('assistant.tool.starting') }}</span
                     >
-                    <span v-else-if="provider.status === 'failed'" class="badge theme-danger">{{ t('assistant.tool.notRunning') }}</span>
+                    <span v-else-if="provider.status === 'failed'" class="badge theme-danger">{{ t(isModule(provider) ? 'assistant.tool.moduleFailed' : 'assistant.tool.notRunning') }}</span>
                     <span class="badge" :class="provider.enabled ? 'theme-success' : 'theme-secondary'">{{ provider.enabled ? t('assistant.tool.on') : t('assistant.tool.off') }}</span>
                     <span class="me-auto"></span>
-                    <div class="d-flex align-items-center gap-2" :title="provider.enabled ? t('assistant.tool.providerOnHint') : t('assistant.tool.providerOffHint')">
+                    <div class="d-flex align-items-center gap-2" :title="switchHint(provider)">
                         <span class="switch">
                             <input
                                 :id="`provider-switch-${provider.id}`"
@@ -285,7 +294,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                 role="switch"
                                 :checked="provider.enabled"
                                 :disabled="state.busy"
-                                :aria-label="t('assistant.tool.providerSwitch', { name: provider.name })"
+                                :aria-label="t(isModule(provider) ? 'assistant.tool.moduleSwitch' : 'assistant.tool.providerSwitch', { name: provider.name })"
                                 @change="setProvider(provider, ($event.target as HTMLInputElement).checked)"
                             />
                         </span>
@@ -352,7 +361,8 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     <div v-if="provider.error" class="alert theme-danger text-sm font-monospace text-break mb-2" role="alert">{{ provider.error }}</div>
                     <div v-for="notice in warnings(provider)" :key="noticeText(notice)" class="alert theme-warning text-sm text-break mb-2" role="status">{{ noticeText(notice) }}</div>
                     <p v-if="infos(provider).length" class="text-sm fg-2 mb-2">{{ infos(provider).map(noticeText).join(' ') }}</p>
-                    <p v-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
+                    <p v-if="provider.status === 'off'" class="text-sm fg-2 mb-0">{{ t('assistant.tool.moduleOff') }}</p>
+                    <p v-else-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
                     <ul v-else class="list-group list-group-flush">
                         <li v-for="tool in provider.tools" :key="tool.name" class="list-group-item d-flex align-items-start gap-3 px-0" :class="{ 'tool-off': !tool.enabled }">
                             <div class="flex-grow-1 min-w-0 d-grid gap-1">

@@ -31,6 +31,11 @@ export function isOffered(tool: ToolView, effects: ToolEffects): boolean {
     return tool.enabled && effectAllowed(tool, effects);
 }
 
+/** The providers a picker lists: not a module that is off (it has no tools to pick until it is turned on). */
+export function pickerProviders(view: ToolListView | null): ToolProviderView[] {
+    return (view?.providers ?? []).filter((provider) => provider.status !== 'off');
+}
+
 /** Every tool, with its provider. */
 export function allTools(view: ToolListView | null): { provider: ToolProviderView; tool: ToolView }[] {
     return (view?.providers ?? []).flatMap((provider) => provider.tools.map((tool) => ({ provider, tool })));
