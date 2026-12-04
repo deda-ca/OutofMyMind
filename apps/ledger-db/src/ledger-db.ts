@@ -68,6 +68,11 @@ export interface LedgerOptions {
     newId?: () => number;
     clock?: () => Date;
     log?: LedgerLog;
+    /**
+     * A first line that fails its checksum: read past, with this base time or one guessed from the first change, and
+     * written again (its bytes kept beside the file first). Without it, such a file is refused (`format`).
+     */
+    repairFirstLine?: true | { base: number };
     /** With a path: how long the open waits for the file's lock, held by another process, to go (ms; 5000). */
     lockWait?: number;
     /** Compacted at open when over this share of the file isn't wanted (1/3) and it is over `compactMinSize` (1 MB). */
@@ -274,7 +279,8 @@ export class Engine {
 
     async open(): Promise<void> {
         await this.storage.open();
-        const parsed = await parseLog(this.storage);
+        const repair = this.options.repairFirstLine;
+        const parsed = await parseLog(this.storage, repair ? { repairFirstLine: repair === true ? {} : repair } : {});
         await this.build(parsed); // a schema newer than the code throws here, before anything is written
         let cut: Damage | null = null;
         if (parsed.end < this.storage.size()) {
@@ -294,6 +300,19 @@ export class Engine {
         for (const damage of parsed.damaged) this.log.error?.('Ledger DB: a damaged block was left out', { ...damage });
         if (parsed.orphans) this.log.warn?.("Ledger DB: blocks whose change can't be named stand on their own", { count: parsed.orphans });
         await this.syncCollections();
+        let repaired: Damage | null = null;
+        if (parsed.firstLineDamaged) {
+            // Written again by a compaction, which starts the file with a new first line; the damaged one is kept first.
+            const stamp = this.now().toISOString().replace(/[:.]/g, '-');
+            const kept = await this.storage.keep(`first-line-${stamp}`, chunksOf(this.storage, 0, parsed.firstLineDamaged.readFrom));
+            try {
+                await this.compactNow(false);
+                repaired = { offset: 0, reason: `the first line was damaged, and was written again with base time ${this.base}; its bytes are kept in ${kept}` };
+                this.log.error?.('Ledger DB: the first line was damaged, and was written again', { base: this.base, kept });
+            } catch (error) {
+                this.log.error?.("Ledger DB: the first line is damaged and couldn't be written again: open with repairFirstLine again", { kept, error: message(error) });
+            }
+        }
         if (parsed.purgedBytes > 0) {
             // A purge's compaction that a crash, or a full disk, stopped: tried again. If it fails again the database still
             // opens (the purged records are forgotten all the same); their bytes stay until a compaction finishes.
@@ -310,7 +329,9 @@ export class Engine {
                 this.log.error?.('Ledger DB: the compaction at open stopped, and the file is as it was', { error: message(error) });
             }
         }
-        if (cut) this.damaged.push(cut); // after any compaction, which reads the damage again
+        // After any compaction, which reads the damage again.
+        if (cut) this.damaged.push(cut);
+        if (repaired) this.damaged.push(repaired);
     }
 
     // ── Reading

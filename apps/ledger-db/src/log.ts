@@ -5,7 +5,7 @@
  * written at the schema version its collection's record had at that place; its time is its change's. Read in full: the
  * collections' records (collection 0), a purge's change record, and the last change, so its damage is found.
  */
-import { CHANGES, COLLECTIONS, MAX_HEADER, NEWLINE, crc, isDeleted, isFirstLineStart, isId, readFirstLine, readHeader, type BodyType, type Header } from './block.ts';
+import { CHANGES, COLLECTIONS, MAX_HEADER, NEWLINE, crc, isDeleted, isFirstLineStart, isId, lineIntact, readFirstLine, readHeader, timeOfId, type BodyType, type Header } from './block.ts';
 import { LedgerError, message } from './errors.ts';
 import type { LedgerStorage } from './storage.ts';
 import { isPlain, parseTyped } from './typed-json.ts';
@@ -105,6 +105,8 @@ export interface Parsed {
     orphans: number;
     /** Bytes of records purged but still in the file (a crash before the purge's compaction). */
     purgedBytes: number;
+    /** The first line failed its checksum and was read past: it is the bytes before `readFrom`, the first whole block. */
+    firstLineDamaged?: { readFrom: number };
 }
 
 const CHUNK = MAX_HEADER + 1;
@@ -192,6 +194,19 @@ export function bodyValue(t: BodyType, body: Buffer): unknown {
     return t === 'bytes' ? new Uint8Array(body) : parseTyped(body);
 }
 
+/**
+ * A damaged first line's base time, from the first change: when its id was made, less its `a`. Refused if that isn't
+ * a time this file could have: before this package existed (ids from a counter give 2020), or in the future.
+ */
+function guessBase(parsed: Parsed): number {
+    const first = parsed.order.length ? parsed.changes.get(parsed.order[0]) : undefined;
+    const guess = first ? Math.floor(timeOfId(first.id) / 1000) - first.a : NaN;
+    if (!(guess >= Date.UTC(2026, 0, 1) / 1000 && guess <= Date.now() / 1000 + 86_400)) {
+        throw new LedgerError('format', "The first line is damaged and its base time can't be guessed from the changes: give it, repairFirstLine: { base }");
+    }
+    return guess;
+}
+
 /** The next block past damage at `from`: a header whose CRC matches, and a body that matches its own. */
 async function resync(reader: Reader, from: number): Promise<number> {
     let at = from + 1;
@@ -218,7 +233,16 @@ interface Group {
 }
 
 /** Reads the file into an index. */
-export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
+/**
+ * `repairFirstLine`: a first line that fails its checksum (one flipped bit makes every block after it unreachable) is
+ * read past, to the first whole block, with the base time given, or guessed from the first change: its id says when it
+ * was made (`idMaker`), and its `a` how long after the base. Without it, such a file is refused (`format`).
+ */
+export interface ParseOptions {
+    repairFirstLine?: { base?: number };
+}
+
+export async function parseLog(storage: LedgerStorage, options: ParseOptions = {}): Promise<Parsed> {
     const size = storage.size();
     const parsed: Parsed = { base: null, size, end: 0, blocks: 0, records: new Map(), collections: new Map(), changes: new Map(), order: [], damaged: [], orphans: 0, purgedBytes: 0 };
     if (size === 0) return parsed;
@@ -229,8 +253,19 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
         if (size < CHUNK && isFirstLineStart(await storage.readAt(0, size))) return parsed;
         throw new LedgerError('format', 'Not a Ledger DB file');
     }
-    parsed.base = readFirstLine(first);
-    parsed.end = first.length + 1;
+    try {
+        parsed.base = readFirstLine(first);
+        parsed.end = first.length + 1;
+    } catch (error) {
+        // Only a line that fails its own checksum is damage; one that passes is a file of another kind, or a newer format.
+        if (!options.repairFirstLine || lineIntact(first)) throw error;
+        const next = await resync(reader, 0);
+        if (next === -1) throw error;
+        parsed.firstLineDamaged = { readFrom: next };
+        parsed.base = options.repairFirstLine.base ?? null;
+        parsed.end = next;
+        parsed.damaged.push({ offset: 0, reason: `the first line is damaged (${message(error)}); read past, from the block at ${next}` });
+    }
 
     /** The schema version each collection is at, at the place being read. */
     const schemaAt = new Map<number, number>();
@@ -292,6 +327,7 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
         await apply(parsed, storage, last);
     }
     if (unreadable !== -1) await headerless(parsed, storage, group, unreadable);
+    if (parsed.firstLineDamaged && parsed.base === null) parsed.base = guessBase(parsed);
     return parsed;
 }
 

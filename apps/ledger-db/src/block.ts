@@ -53,7 +53,7 @@ function hex(value: number): string {
     return value.toString(16).padStart(8, '0');
 }
 
-function withK(fields: object): Buffer {
+export function withK(fields: object): Buffer {
     const head = JSON.stringify(fields).slice(0, -1);
     return Buffer.from(`${head},"k":"${hex(crc(Buffer.from(head)))}"}\n`);
 }
@@ -105,6 +105,19 @@ function checkedLine(line: Uint8Array): Record<string, unknown> | string {
     }
     if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) return 'not an object';
     return fields as Record<string, unknown>;
+}
+
+/** Whether a line passes its own checksum: a first line that doesn't is damaged; one that does but isn't Ledger DB's is another file. */
+export function lineIntact(line: Uint8Array): boolean {
+    return typeof checkedLine(line) !== 'string';
+}
+
+/** Where the package's ids count from (`idMaker`): milliseconds since then, times 1024. */
+export const ID_EPOCH = Date.UTC(2020, 0, 1);
+
+/** When an id of the package's id maker was made, in milliseconds since 1970. */
+export function timeOfId(id: number): number {
+    return Math.floor(id / 1024) + ID_EPOCH;
 }
 
 /** The first line's base time, or a `format` or `newer` error. */

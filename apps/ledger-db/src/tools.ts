@@ -6,7 +6,7 @@ import { CHANGES, COLLECTIONS, FORMAT, FORMAT_VERSION, blockBytes, firstLine, is
 import { colOf, decodeDoc, type CollectionDeclaration } from './collection.ts';
 import { LedgerError, message } from './errors.ts';
 import { Engine, Tx, type LedgerLog, type Meta } from './ledger-db.ts';
-import { bodyOf, parseLog, toChangeBody, toCollection, type ChangeBody, type CollectionRecord, type Damage, type Parsed, type Version } from './log.ts';
+import { bodyOf, parseLog, toChangeBody, toCollection, type ChangeBody, type CollectionRecord, type Damage, type ParseOptions, type Parsed, type Version } from './log.ts';
 import { FileStorage, MemoryStorage, type LedgerStorage } from './storage.ts';
 import { fromTyped } from './typed-json.ts';
 
@@ -53,11 +53,11 @@ export interface LoadOptions {
 type Source = string | Buffer | LedgerStorage;
 
 /** A path is opened read only, without the lock: a file the server has open can still be dumped or checked. A change it is writing at that moment reads as an unfinished end. */
-async function withStorage<T>(source: Source, use: (storage: LedgerStorage, parsed: Parsed) => Promise<T>): Promise<T> {
+async function withStorage<T>(source: Source, use: (storage: LedgerStorage, parsed: Parsed) => Promise<T>, parse: ParseOptions = {}): Promise<T> {
     const storage = typeof source === 'string' ? new FileStorage(source, { readOnly: true }) : Buffer.isBuffer(source) ? new MemoryStorage(source) : source;
     await storage.open();
     try {
-        return await use(storage, await parseLog(storage));
+        return await use(storage, await parseLog(storage, parse));
     } finally {
         if (typeof source === 'string') await storage.close();
     }
@@ -68,40 +68,48 @@ async function stored(storage: LedgerStorage, version: { bodyAt: number; n: numb
     return version.t === 'bytes' ? { $bytes: body.toString('base64') } : JSON.parse(body.toString('utf8'));
 }
 
-/** The file as JSON, read only (nothing is written; an unfinished end is left out). */
-export async function dump(source: Source, options: { history?: boolean } = {}): Promise<LedgerDump> {
-    return withStorage(source, async (storage, parsed) => {
-        if (options.history) {
-            const byChange = new Map<number, { version: Version; c: number; i: number }[]>();
-            for (const [c, byId] of parsed.records)
-                for (const [i, versions] of byId) for (const version of versions) byChange.set(version.ch, [...(byChange.get(version.ch) ?? []), { version, c, i }]);
-            const changes: HistoryDump['changes'] = [];
-            for (const id of parsed.order) {
-                const entry = parsed.changes.get(id)!;
-                const blocks: DumpBlock[] = [];
-                for (const { version, c, i } of (byChange.get(id) ?? []).sort((a, b) => a.version.offset - b.version.offset)) {
-                    const block: DumpBlock = { c, i, v: version.v, doc: isDeleted(version) ? null : await stored(storage, version) };
-                    if (version.p !== null) block.p = version.p;
-                    if (version.t === 'bytes') block.t = 'bytes';
-                    blocks.push(block);
+/**
+ * The file as JSON, read only (nothing is written; an unfinished end is left out). `repairFirstLine`: a first line that
+ * fails its checksum is read past (as `LedgerOptions.repairFirstLine`), so a file damaged there can still be dumped.
+ */
+export async function dump(source: Source, options: { history?: boolean; repairFirstLine?: true | { base: number } } = {}): Promise<LedgerDump> {
+    const repair = options.repairFirstLine;
+    return withStorage(
+        source,
+        async (storage, parsed) => {
+            if (options.history) {
+                const byChange = new Map<number, { version: Version; c: number; i: number }[]>();
+                for (const [c, byId] of parsed.records)
+                    for (const [i, versions] of byId) for (const version of versions) byChange.set(version.ch, [...(byChange.get(version.ch) ?? []), { version, c, i }]);
+                const changes: HistoryDump['changes'] = [];
+                for (const id of parsed.order) {
+                    const entry = parsed.changes.get(id)!;
+                    const blocks: DumpBlock[] = [];
+                    for (const { version, c, i } of (byChange.get(id) ?? []).sort((a, b) => a.version.offset - b.version.offset)) {
+                        const block: DumpBlock = { c, i, v: version.v, doc: isDeleted(version) ? null : await stored(storage, version) };
+                        if (version.p !== null) block.p = version.p;
+                        if (version.t === 'bytes') block.t = 'bytes';
+                        blocks.push(block);
+                    }
+                    const change: HistoryDump['changes'][number] = { id, a: entry.a, body: await stored(storage, { ...entry, t: 'json' }), blocks };
+                    if (entry.x) change.x = true;
+                    changes.push(change);
                 }
-                const change: HistoryDump['changes'][number] = { id, a: entry.a, body: await stored(storage, { ...entry, t: 'json' }), blocks };
-                if (entry.x) change.x = true;
-                changes.push(change);
+                return { format: FORMAT, version: FORMAT_VERSION, history: true, base: parsed.base ?? 0, changes };
             }
-            return { format: FORMAT, version: FORMAT_VERSION, history: true, base: parsed.base ?? 0, changes };
-        }
-        const collections: PlainDump['collections'] = [];
-        for (const [n, record] of [...parsed.collections].sort(([a], [b]) => a - b)) {
-            const documents: PlainDump['collections'][number]['documents'] = [];
-            for (const [id, versions] of parsed.records.get(n) ?? []) {
-                const now = versions.at(-1)!;
-                if (!isDeleted(now)) documents.push({ id, v: now.v, s: now.s, doc: await stored(storage, now) });
+            const collections: PlainDump['collections'] = [];
+            for (const [n, record] of [...parsed.collections].sort(([a], [b]) => a - b)) {
+                const documents: PlainDump['collections'][number]['documents'] = [];
+                for (const [id, versions] of parsed.records.get(n) ?? []) {
+                    const now = versions.at(-1)!;
+                    if (!isDeleted(now)) documents.push({ id, v: now.v, s: now.s, doc: await stored(storage, now) });
+                }
+                collections.push({ n, ...record, documents });
             }
-            collections.push({ n, ...record, documents });
-        }
-        return { format: FORMAT, version: FORMAT_VERSION, history: false, collections };
-    });
+            return { format: FORMAT, version: FORMAT_VERSION, history: false, collections };
+        },
+        repair ? { repairFirstLine: repair === true ? {} : repair } : {}
+    );
 }
 
 /** A stored body (as a dump has it) back to its value: typed JSON, or bytes. */
@@ -228,72 +236,78 @@ export interface CheckReport {
 
 /** Every header and body checked, unfinished changes, and the space each collection takes, without writing. */
 export async function check(source: Source, options: { collections?: CollectionDeclaration<any>[] } = {}): Promise<CheckReport> {
-    return withStorage(source, async (storage, parsed) => {
-        const declared = new Map((options.collections ?? []).map((declaration) => [declaration.name, declaration]));
-        const damaged = [...parsed.damaged];
-        // A block the parse already found damaged (the last change's, since recovery keeps it) is said once.
-        const known = new Set(parsed.damaged.map((item) => item.offset));
-        const addDamage = (offset: number, reason: string) => {
-            if (!known.has(offset)) damaged.push({ offset, reason });
-        };
-        const invalid: CheckReport['invalid'] = [];
-        const read = (at: number, length: number) => storage.readAt(at, length);
-        for (const change of parsed.changes.values()) {
-            try {
-                const body = toChangeBody(fromTyped(JSON.parse((await bodyOf(read, change)).toString('utf8'))));
-                if (typeof body === 'string') throw new Error(body);
-            } catch (error) {
-                addDamage(change.offset, `change ${change.id}: ${message(error)}`);
-            }
-        }
-        const collections: CheckReport['collections'] = [];
-        for (const n of [...new Set([...parsed.collections.keys(), ...parsed.records.keys()])].sort((a, b) => a - b)) {
-            const record = parsed.collections.get(n);
-            const name = n === COLLECTIONS ? 'system.collection' : (record?.name ?? `(collection ${n}, not described)`);
-            const report = { n, name, documents: 0, deleted: 0, versions: 0, currentBytes: 0, historyBytes: 0 };
-            let col: ReturnType<typeof colOf> | undefined;
-            try {
-                if (record && n !== COLLECTIONS) col = colOf(n, record, declared.get(record.name));
-            } catch (error) {
-                invalid.push({ collection: name, id: 0, v: 0, reason: message(error) });
-            }
-            for (const [id, versions] of parsed.records.get(n) ?? []) {
-                const now = versions.at(-1)!;
-                report.versions += versions.length;
-                if (isDeleted(now)) report.deleted++;
-                else report.documents++;
-                for (const version of versions) {
-                    const bytes = version.bodyAt + version.n + 1 - version.offset;
-                    if (version === now) report.currentBytes += bytes;
-                    else report.historyBytes += bytes;
-                    let body: Buffer;
-                    try {
-                        body = await bodyOf(read, version);
-                    } catch (error) {
-                        addDamage(version.offset, `${name} ${id} version ${version.v}: ${message(error)}`);
-                        continue;
-                    }
-                    if (version !== now || isDeleted(now) || !col || (!col.schema && !col.migrates)) continue;
-                    try {
-                        decodeDoc(col, id, version.t === 'bytes' ? new Uint8Array(body) : fromTyped(JSON.parse(body.toString('utf8'))), version.s);
-                    } catch (error) {
-                        invalid.push({ collection: name, id, v: version.v, reason: message(error) });
-                    }
+    // A damaged first line is reported and read past: a check says what is wrong, it doesn't stop at it (its base time
+    // only gives the changes' times, which a check doesn't report).
+    return withStorage(
+        source,
+        async (storage, parsed) => {
+            const declared = new Map((options.collections ?? []).map((declaration) => [declaration.name, declaration]));
+            const damaged = [...parsed.damaged];
+            // A block the parse already found damaged (the last change's, since recovery keeps it) is said once.
+            const known = new Set(parsed.damaged.map((item) => item.offset));
+            const addDamage = (offset: number, reason: string) => {
+                if (!known.has(offset)) damaged.push({ offset, reason });
+            };
+            const invalid: CheckReport['invalid'] = [];
+            const read = (at: number, length: number) => storage.readAt(at, length);
+            for (const change of parsed.changes.values()) {
+                try {
+                    const body = toChangeBody(fromTyped(JSON.parse((await bodyOf(read, change)).toString('utf8'))));
+                    if (typeof body === 'string') throw new Error(body);
+                } catch (error) {
+                    addDamage(change.offset, `change ${change.id}: ${message(error)}`);
                 }
             }
-            collections.push(report);
-        }
-        return {
-            size: parsed.size,
-            blocks: parsed.blocks,
-            changes: parsed.order.length,
-            damaged,
-            unfinished: parsed.size - parsed.end,
-            orphans: parsed.orphans,
-            collections,
-            invalid
-        };
-    });
+            const collections: CheckReport['collections'] = [];
+            for (const n of [...new Set([...parsed.collections.keys(), ...parsed.records.keys()])].sort((a, b) => a - b)) {
+                const record = parsed.collections.get(n);
+                const name = n === COLLECTIONS ? 'system.collection' : (record?.name ?? `(collection ${n}, not described)`);
+                const report = { n, name, documents: 0, deleted: 0, versions: 0, currentBytes: 0, historyBytes: 0 };
+                let col: ReturnType<typeof colOf> | undefined;
+                try {
+                    if (record && n !== COLLECTIONS) col = colOf(n, record, declared.get(record.name));
+                } catch (error) {
+                    invalid.push({ collection: name, id: 0, v: 0, reason: message(error) });
+                }
+                for (const [id, versions] of parsed.records.get(n) ?? []) {
+                    const now = versions.at(-1)!;
+                    report.versions += versions.length;
+                    if (isDeleted(now)) report.deleted++;
+                    else report.documents++;
+                    for (const version of versions) {
+                        const bytes = version.bodyAt + version.n + 1 - version.offset;
+                        if (version === now) report.currentBytes += bytes;
+                        else report.historyBytes += bytes;
+                        let body: Buffer;
+                        try {
+                            body = await bodyOf(read, version);
+                        } catch (error) {
+                            addDamage(version.offset, `${name} ${id} version ${version.v}: ${message(error)}`);
+                            continue;
+                        }
+                        if (version !== now || isDeleted(now) || !col || (!col.schema && !col.migrates)) continue;
+                        try {
+                            decodeDoc(col, id, version.t === 'bytes' ? new Uint8Array(body) : fromTyped(JSON.parse(body.toString('utf8'))), version.s);
+                        } catch (error) {
+                            invalid.push({ collection: name, id, v: version.v, reason: message(error) });
+                        }
+                    }
+                }
+                collections.push(report);
+            }
+            return {
+                size: parsed.size,
+                blocks: parsed.blocks,
+                changes: parsed.order.length,
+                damaged,
+                unfinished: parsed.size - parsed.end,
+                orphans: parsed.orphans,
+                collections,
+                invalid
+            };
+        },
+        { repairFirstLine: { base: 0 } }
+    );
 }
 
 export type { ChangeBody };

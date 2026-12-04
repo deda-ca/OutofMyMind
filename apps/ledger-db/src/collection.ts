@@ -9,7 +9,7 @@ import { LedgerError, message } from './errors.ts';
 import type { CollectionRecord, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './log.ts';
 import { fromTyped, isPlain, parseTyped, toTyped, typedBytes } from './typed-json.ts';
 import type { BodyType } from './block.ts';
-import { isCount } from './block.ts';
+import { ID_EPOCH, isCount } from './block.ts';
 
 /** A document as a collection with no schema holds it. */
 export type Document = { _id: number } & Record<string, unknown>;
@@ -343,8 +343,6 @@ function sortRank(value: unknown): number {
 }
 
 // ─── Ids ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-const ID_EPOCH = Date.UTC(2020, 0, 1);
 
 /** How far ahead of now an `_id` the caller gives may be: one made on a computer whose clock is set wrong still fits. */
 export const ID_AHEAD_MS = 12 * 60 * 60 * 1000;
