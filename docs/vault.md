@@ -79,6 +79,18 @@ The third kind of entry, smaller than the other two: a name and a secret, no ser
 - **Undo**: replacing keeps the old value in the history; removing (or deleting the engine) marks it deleted. Neither is on the Vault screen yet: the keys are listed with their engines on AI → Engines.
 - `Vault.setApiKey(id, value)`, `apiKey(id)` (throws `locked`), `hasApiKey(id)`, `removeApiKey(id)`. **Reset the Vault** deletes them with the rest.
 
+### A module's secrets
+
+Built 2026-12-04, for ✈️ [Telegram](telegram.md)'s bot token: the step to **no secret in `.env`**. A module's own secret (not an account's) is an API key named by the module.
+
+- **Declared on its definition**: `secrets: [{ name: 'bot-token', label, hint? }]` ([Modules → A module](modules.md#a-module)): a slug and its i18n label and hint.
+- **Typed on its card on the Tools screen**, as an engine's key is: a password box and **Save**; once set, only "Set, kept in the Vault" with **Replace** and **Remove**. `PUT` and `DELETE /assistant/tool/provider/:id/secret/:name` (`{ value }`); `423 api.tool.secretLocked` while the Vault is locked, `404 api.tool.secretNotFound` for a name the module doesn't declare (or a module that isn't running). Never sent to the client.
+- **Kept as the API key `module-<id>-<name>`** (`module-telegram-bot-token`): encrypted, its history kept, filtered out of tool results and the log, deleted by Reset, as the others.
+- **Read by the module with `host.secrets.get(name)`**, only its own declared names: another is `notAllowed`, and no module can name another's (the id is the module's). A locked Vault throws `locked` (the owner told once, as for accounts); `host.vault.locked()` says so first. `host.secrets.set(name, value)` keeps one: a module moving a secret from the config file in.
+- **A module that declares secrets hears the Vault's events** (`vault.changed`, `vault.unlocked`, `vault.locked`), as one that declares `vault` does: a secret typed or removed is a `vault.changed`.
+
+What is never in the Vault: the key that opens it (the key file, and the passphrase), as a safe's key isn't kept inside it.
+
 ## Adding an account
 
 **System → Vault → Accounts → Add account**:
@@ -335,5 +347,5 @@ modules/mail/src/accounts.ts, try.ts; modules/calendar/src/accounts.ts, try.ts
     - `bw` installed by the module only when turned on, into its data folder.
     - KeePassXC (`keepassxc-cli`) or 1Password (`op`) would be modules of the same shape.
 - **Import** from a password manager's or browser's export (Chrome, Firefox, Bitwarden, 1Password), sites and two-factor secrets included where the export has them.
-- **The other API keys** (now `${NAME}` in `.env`: the gateway's, Telegram's, the web search providers') as [API keys](#api-keys), and the API keys listed on the Vault screen with their history.
+- **The other API keys** (now `${NAME}` in `.env`: the gateway's, the web search providers'; Telegram's moved 2026-12-04, [A module's secrets](#a-modules-secrets)) as [API keys](#api-keys), and the API keys listed on the Vault screen with their history.
 - **Sign in with Microsoft** for Outlook and Microsoft 365, which refuse passwords for mail: the same flow as Google's, with its own registered client.

@@ -67,7 +67,7 @@ interface Notification {
 
 ## Telegram
 
-The owner's own bot, made with @BotFather: the ✈️ [Telegram module](telegram.md) (`modules/telegram/`), turned on and set up in `modules.telegram`. Jarvis talks to Telegram's Bot API with `fetch` (no library).
+The owner's own bot, made with @BotFather: the ✈️ [Telegram module](telegram.md) (`modules/telegram/`), turned on in `modules.telegram`, its token pasted and its chat paired on Assistant → Tools → Telegram ([Telegram → Setting it up](telegram.md#setting-it-up)). Jarvis talks to Telegram's Bot API with `fetch` (no library).
 
 ### Sending
 
@@ -101,7 +101,7 @@ With a webhook, Telegram calls Jarvis instead (`setWebhook`), so no request is h
 
 ### Who it talks to
 
-- **Only the owner.** Jarvis sends only to `chatId`, and nothing a model writes can change that: the tool has no "to". Telegram's user ids can't be faked, so a press from the owner's chat is the owner.
+- **Only the owner.** Jarvis sends only to the chat paired with the code shown on its screen ([Telegram → Pairing](telegram.md#pairing)), and nothing a model writes can change that: the tool has no "to". Telegram's user ids can't be faked, so a press from the owner's chat is the owner.
 - The token is in every Bot API address, so it never goes into a log line, an error message or an API answer. Errors from `fetch` are rewritten without the URL.
 
 ## The Jarvis screen
@@ -156,11 +156,11 @@ In `config.jsonc`, section `notification`: Jarvis's own channels under `channels
 }
 ```
 
-| Path                                    | Default      | Description                                                                                                                                                             |
-| --------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notification.channels.android.enabled` | `true`       | Send to the paired Android phones that are connected ([above](#android-phones)). Off: the phones get no notifications, and their buttons are ignored.                   |
-| `modules.telegram`                      | off          | The Telegram channel, a module: `enabled`, `botToken`, `chatId` ([Telegram](telegram.md#settings)). With no channel on, notifications fail with "No channel is set up". |
-| `notification.repeat.every`, `.times`   | `5min`, `12` | How often a notification is sent again until acknowledged, and how many sends in all, when it doesn't say.                                                              |
+| Path                                    | Default      | Description                                                                                                                                                                                  |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notification.channels.android.enabled` | `true`       | Send to the paired Android phones that are connected ([above](#android-phones)). Off: the phones get no notifications, and their buttons are ignored.                                        |
+| `modules.telegram`                      | off          | The Telegram channel, a module: `enabled`; its token and chat are set up on its card ([Telegram](telegram.md#settings)). With no channel on, notifications fail with "No channel is set up". |
+| `notification.repeat.every`, `.times`   | `5min`, `12` | How often a notification is sent again until acknowledged, and how many sends in all, when it doesn't say.                                                                                   |
 
 ## The tools
 
