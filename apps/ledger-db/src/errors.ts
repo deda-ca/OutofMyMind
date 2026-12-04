@@ -12,6 +12,7 @@ export type LedgerErrorCode =
     | 'damaged'
     | 'broken' // a write failed and couldn't be taken back, or the file was changed by something else: open the file again
     | 'locked' // the file is open to write elsewhere (its process in `<file>.lock`)
+    | 'purge-pending' // a purge is done (the records forgotten), but the rewrite that takes their bytes out of the file failed
     | 'closed';
 
 export class LedgerError extends Error {

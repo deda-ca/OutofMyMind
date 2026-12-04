@@ -6,6 +6,7 @@
  * headers only. Collections are used through handles with MongoDB's names; every write is a change, whole or not at
  * all, with the caller's meta (any object, or none), and can be undone.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { CHANGES, COLLECTIONS, FIRST_COLLECTION, NEWLINE, blockBytes, crc, firstLine, isCount, isDeleted, type BodyType } from './block.ts';
 import {
     checkSteps,
@@ -155,6 +156,12 @@ interface Op {
 /** What a change has staged, before it is written. */
 export class Tx {
     readonly ops = new Map<string, Op>();
+    /** Set when its callback has returned: a write or read through it after is refused, never silently lost. */
+    sealed = false;
+    /** Writes started through it and not yet finished: one still running when the callback returns wasn't awaited. */
+    pending = 0;
+    /** Refused for a write not awaited: every write made through it fails, so none says it was saved. */
+    abandoned = false;
     /** Collections made or changed in this change, by name; `null`: dropped. */
     readonly cols = new Map<string, Col | null>();
     readonly engine: Engine;
@@ -173,6 +180,7 @@ export class Tx {
     }
 
     put(col: Col, id: number, value: unknown, force = false): void {
+        if (this.sealed) throw sealedError();
         let held: unknown = null;
         if (value !== null) {
             try {
@@ -195,6 +203,18 @@ export class Tx {
 /** The bytes from `from` to `to`, a megabyte at a time. */
 async function* chunksOf(storage: LedgerStorage, from: number, to: number): AsyncIterable<Buffer> {
     for (let at = from; at < to; at += 1 << 20) yield await storage.readAt(at, Math.min(1 << 20, to - at));
+}
+
+/** The engine whose write queue the code is running in, if any: a call that would queue behind it is refused. */
+const inQueue = new AsyncLocalStorage<Engine>();
+
+function sealedError(): LedgerError {
+    return new LedgerError('invalid', "A change's collections are used inside its callback: this change is over");
+}
+
+/** An error that is the record's: damaged, or not decoded (by its schema, its migrations, or as JSON). */
+function unreadable(error: unknown): boolean {
+    return (error instanceof LedgerError && (error.code === 'damaged' || error.code === 'invalid' || error.code === 'newer')) || error instanceof SyntaxError;
 }
 
 function copy<T>(value: T): T {
@@ -226,6 +246,8 @@ export class Engine {
     bodies = new Map<number, ChangeBody>();
     private queue: Promise<unknown> = Promise.resolve();
     private lastId = 0;
+    /** A purge whose rewrite failed: its records are forgotten, their bytes still in the file. */
+    purgePending = false;
     private broken: Error | null = null;
     closed = false;
     /** While a compaction moves the file, reads wait; it starts once the reads already running are done (`reads`). */
@@ -235,7 +257,8 @@ export class Engine {
 
     constructor(options: LedgerOptions) {
         this.options = options;
-        this.log = options.log ?? {};
+        // Damage and recovery must not go unseen: with no logger given, warnings and errors go to the console.
+        this.log = options.log ?? { warn: (text, data) => console.warn(text, data ?? ''), error: (text, data) => console.error(text, data ?? '') };
         this.storage = typeof options.storage === 'string' ? new FileStorage(options.storage, { log: this.log, lockWait: options.lockWait }) : options.storage;
         this.newId = options.newId ?? idMaker();
         for (const declaration of options.collections ?? []) {
@@ -271,9 +294,16 @@ export class Engine {
         for (const damage of parsed.damaged) this.log.error?.('Ledger DB: a damaged block was left out', { ...damage });
         if (parsed.orphans) this.log.warn?.("Ledger DB: blocks whose change can't be named stand on their own", { count: parsed.orphans });
         await this.syncCollections();
-        if (parsed.purgedBytes > 0)
-            await this.compactNow(true); // a purge's compaction that a crash stopped: it must finish
-        else if (!parsed.damaged.length && this.wasteful()) {
+        if (parsed.purgedBytes > 0) {
+            // A purge's compaction that a crash, or a full disk, stopped: tried again. If it fails again the database still
+            // opens (the purged records are forgotten all the same); their bytes stay until a compaction finishes.
+            try {
+                await this.compactNow(true);
+            } catch (error) {
+                this.purgePending = true;
+                this.log.error?.("Ledger DB: a purge's rewrite couldn't finish; the records are forgotten, but their bytes stay in the file until a compaction does", { error: message(error) });
+            }
+        } else if (!parsed.damaged.length && this.wasteful()) {
             try {
                 await this.compactNow(false);
             } catch (error) {
@@ -314,6 +344,7 @@ export class Engine {
      * those already running. Never nested: a read inside one that waits for a compaction would never end.
      */
     async reads<T>(read: () => Promise<T>): Promise<T> {
+        if (this.closed) throw new LedgerError('closed', 'The database is closed');
         while (this.gate) await this.gate;
         this.reading++;
         try {
@@ -337,14 +368,25 @@ export class Engine {
         return decodeDoc(col, id, await this.readStored(version), version.s);
     }
 
-    /** As `read`, but a version that can't be read is logged and comes back `undefined`. */
+    /**
+     * As `read`, but a version that can't be read (damaged, or not decoded by its schema) is logged, listed in
+     * `damage()`, and comes back `undefined`. Anything else (the file closed, the disk failing) is thrown: it isn't the
+     * record's fault, and taking it for "not there" would let a write go over the record.
+     */
     async readSafe(col: Col, id: number, version: Version): Promise<unknown> {
         try {
             return await this.read(col, id, version);
         } catch (error) {
-            this.log.error?.("Ledger DB: a record can't be read, and is left out", { collection: col.name, id, v: version.v, error: message(error) });
+            if (!unreadable(error)) throw error;
+            this.unreadableRecord(col, id, version, error, this.damaged);
             return undefined;
         }
+    }
+
+    /** A record that can't be read: logged, and listed in `damage` (once). */
+    unreadableRecord(col: Col, id: number, version: Version, error: unknown, damage: Damage[]): void {
+        this.log.error?.("Ledger DB: a record can't be read, and is left out", { collection: col.name, id, v: version.v, error: message(error) });
+        if (!damage.some((item) => item.offset === version.offset)) damage.push({ offset: version.offset, reason: `${col.name} ${id} version ${version.v} can't be read: ${message(error)}` });
     }
 
     async changeBody(id: number): Promise<ChangeBody | undefined> {
@@ -373,7 +415,7 @@ export class Engine {
         if (!entry || !body) return undefined;
         const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? `(collection ${c})`));
         const info: ChangeInfo = { id, at: this.at(entry.a), records: body.records.map((r) => ({ collection: name(r.c), id: r.i, v: r.v })) };
-        if (body.meta !== undefined) info.meta = body.meta as Meta;
+        if (body.meta !== undefined) info.meta = copy(body.meta) as Meta; // the cache's own stays as written
         if (body.undoes !== undefined) info.undoes = body.undoes;
         if (body.purged) info.purged = body.purged.map((p) => ({ collection: name(p.c), id: p.i }));
         return info;
@@ -383,10 +425,14 @@ export class Engine {
 
     /** `closing`: runs even when broken, so a broken database can still be closed and let go of its lock. */
     enqueue<T>(task: () => Promise<T>, closing = false): Promise<T> {
+        // From inside a queued task (a change's callback, a change listener), it would wait for that task to end: forever.
+        if (inQueue.getStore() === this) {
+            return Promise.reject(new LedgerError('invalid', "Called from inside a change, it would wait for that change to end: write through the change's own collections (tx.collection)"));
+        }
         const run = this.queue.then(() => {
             if (this.closed && !closing) throw new LedgerError('closed', 'The database is closed');
             if (this.broken && !closing) throw new LedgerError('broken', `A write failed and couldn't be taken back; open the file again: ${this.broken.message}`);
-            return task();
+            return inQueue.run(this, task);
         });
         this.queue = run.catch(() => undefined);
         return run;
@@ -397,6 +443,10 @@ export class Engine {
         return this.enqueue(async () => {
             const tx = new Tx(this);
             const result = await build(tx);
+            tx.sealed = true;
+            // A write still running wasn't awaited: committing without it would lose it, and with it half done is worse.
+            if (tx.pending) tx.abandoned = true;
+            if (tx.pending) throw new LedgerError('invalid', `A change's callback returned with ${tx.pending} write${tx.pending === 1 ? '' : 's'} not awaited: nothing is written`);
             return { result, change: await this.commit(meta, tx) };
         });
     }
@@ -440,7 +490,9 @@ export class Engine {
                 if (typeof record === 'string') throw new LedgerError('invalid', record);
                 encoded = { t: 'json', body: typedBytes(record), held: record, p: null };
             } else encoded = encodeDoc(op.col, op.id, op.value);
-            if (!op.force && now && !isDeleted(now) && now.t === encoded.t && now.n === encoded.body.length && now.b === crc(encoded.body)) continue;
+            // Unchanged only if the bytes are: a length and a CRC-32 can match for different content. The body is read
+            // only when both match, which is when the write very likely is the same.
+            if (!op.force && now && !isDeleted(now) && now.t === encoded.t && now.n === encoded.body.length && now.b === crc(encoded.body) && (await this.readBody(now)).equals(encoded.body)) continue;
             writes.push({ op, from, ...encoded, s: op.col.n === COLLECTIONS ? 1 : op.col.version });
         }
         if (!writes.length && !extra.purged?.length) return null;
@@ -466,7 +518,8 @@ export class Engine {
         });
         const changeBlock = blocks.at(-1)!;
         this.changes.set(id, { id, a, x: !!extra.purged?.length, offset, bodyAt: offset + changeBlock.length - changeBody.length - 1, n: changeBody.length, b: crc(changeBody), count: writes.length });
-        this.bodies.set(id, body);
+        // Kept as written, not the caller's own `meta`: changed after, it would change what a compaction writes again.
+        this.bodies.set(id, toChangeBody(parseTyped(changeBody)) as ChangeBody);
         this.order.push(id);
         const events: ChangeEvent[] = writes
             .filter((w) => w.op.col.n !== COLLECTIONS)
@@ -635,6 +688,7 @@ export class Engine {
         const cols = new Map<number, Col>();
         const byName = new Map<string, Col>();
         const family = new Map<number, Map<number, Set<number>>>();
+        const damaged = [...parsed.damaged];
         let lastId = this.lastId;
         for (const id of parsed.order) lastId = Math.max(lastId, id);
         for (const [n, stored] of parsed.collections) {
@@ -654,7 +708,8 @@ export class Engine {
                     col.current.set(id, await this.read(col, id, now));
                 } catch (error) {
                     if (col.strict) throw new LedgerError('damaged', `${col.name} ${id} can't be read: ${message(error)}`, { cause: error });
-                    this.log.error?.("Ledger DB: a record can't be read, and is left out", { collection: col.name, id, v: now.v, error: message(error) });
+                    if (!unreadable(error)) throw error;
+                    this.unreadableRecord(col, id, now, error, damaged);
                 }
             }
         }
@@ -662,7 +717,7 @@ export class Engine {
         this.records = parsed.records;
         this.changes = parsed.changes;
         this.order = parsed.order;
-        this.damaged = parsed.damaged;
+        this.damaged = damaged;
         this.bodies = new Map();
         this.cols = cols;
         this.byName = byName;
@@ -721,7 +776,9 @@ export class Engine {
                 const versions = this.records.get(col.n)?.get(record.i);
                 const now = versions?.at(-1);
                 if (!versions || !now) throw new LedgerError('not-undoable', `${col.name} ${record.i} was purged`);
-                if (now.v !== record.v) {
+                // A schema migration since isn't a change of the record's: it is looked past, and the version from
+                // before is read through the migrations to today's shape.
+                if (now.v !== record.v && !(!isCollection && now.v > record.v && (await this.migratedSince(col, versions, record.v)))) {
                     const since = now.ch ? await this.changeInfo(now.ch) : undefined;
                     throw new LedgerError(
                         'conflict',
@@ -757,6 +814,21 @@ export class Engine {
     }
 
     /** The latest change still in effect whose meta passes `test`: undos are skipped, a redo counts as the change it brought back. */
+    /**
+     * Whether every version after `v` was written by a schema migration: a higher schema version than the one before
+     * it, in a change that also wrote the collection's record (the schema change itself). Undo looks past those.
+     */
+    private async migratedSince(col: Col, versions: Version[], v: number): Promise<boolean> {
+        for (const version of versions) {
+            if (version.v <= v) continue;
+            const before = versions.find((item) => item.v === version.v - 1);
+            if (!before || isDeleted(version) || isDeleted(before) || version.s <= before.s) return false;
+            const body = await this.changeBody(version.ch);
+            if (!body?.records.some((r) => r.c === COLLECTIONS && r.i === col.n)) return false;
+        }
+        return true;
+    }
+
     async latestUndoable(test?: (meta: Meta | undefined) => boolean): Promise<ChangeInfo | null> {
         const undone = new Set<number>();
         for (let k = this.order.length - 1; k >= 0; k--) {
@@ -768,6 +840,7 @@ export class Engine {
             if (entry.x || undone.has(id)) continue;
             if (test && !test(body.meta as Meta | undefined)) continue;
             if (!body.records.some((r) => r.c !== COLLECTIONS && this.cols.get(r.c) && this.cols.get(r.c)!.history !== 'none')) continue; // nothing in it to undo
+            if (body.records.some((r) => r.c === COLLECTIONS && this.cols.get(r.i)?.declared)) continue; // a declared collection's schema change: not undone
             let depth = 0;
             for (let undoes = body.undoes; undoes !== undefined; undoes = (await this.changeBody(undoes))?.undoes) depth++;
             if (depth % 2 === 1) continue; // an undo
@@ -801,7 +874,16 @@ export class Engine {
                 add(c, i);
             }
             const change = await this.commit(meta, new Tx(this), { purged: [...all.values()] });
-            await this.compactNow(true);
+            try {
+                await this.compactNow(true);
+            } catch (error) {
+                this.purgePending = true;
+                throw new LedgerError(
+                    'purge-pending',
+                    `The purge is done and the records are forgotten, but their bytes are still in the file: the rewrite failed (${message(error)}). compact(), or the next open, takes them out`,
+                    { cause: error }
+                );
+            }
             return change;
         });
     }
@@ -936,8 +1018,8 @@ export class Engine {
         return size - this.wantedBytes() > size * (this.options.compactRatio ?? 1 / 3);
     }
 
-    stats(): { size: number; wanted: number } {
-        return { size: this.storage.size(), wanted: this.wantedBytes() };
+    stats(): { size: number; wanted: number; purgePending: boolean } {
+        return { size: this.storage.size(), wanted: this.wantedBytes(), purgePending: this.purgePending };
     }
 
     /**
@@ -964,6 +1046,7 @@ export class Engine {
             this.gate = null;
             open();
         }
+        this.purgePending = false;
         this.log.info?.('Ledger DB: compacted', { before, after: this.storage.size() });
     }
 
@@ -1015,8 +1098,22 @@ export class Collection<T = Document> {
     }
 
     private write<R>(build: (tx: Tx) => Promise<R>): Promise<R> {
-        if (this.tx) return build(this.tx);
-        return this.engine.run(this.meta, build).then(({ result }) => result);
+        const tx = this.tx;
+        if (!tx) return this.engine.run(this.meta, build).then(({ result }) => result);
+        if (tx.sealed) return Promise.reject(sealedError());
+        tx.pending++;
+        return build(tx)
+            .finally(() => tx.pending--)
+            .then((result) => {
+                if (tx.abandoned) throw new LedgerError('invalid', "This write wasn't awaited in its change's callback, so the change was refused: nothing is written");
+                return result;
+            });
+    }
+
+    /** A record in the file that can't be read (see `damage()`) is never written over: only `deleteOne` takes it. */
+    private refuseUnreadable(tx: Tx, col: Col, id: number): void {
+        if (!tx.staged(col, id) && this.engine.current(col, id))
+            throw new LedgerError('damaged', `${this.name} ${id} is there but can't be read (see damage()); it isn't written over: delete it first`);
     }
 
     private async getIn(tx: Tx | null, col: Col, id: number): Promise<T | undefined> {
@@ -1025,19 +1122,21 @@ export class Collection<T = Document> {
         return (await this.engine.get(col, id)) as T | undefined;
     }
 
-    private async allIn(tx: Tx | null, col: Col): Promise<T[]> {
+    /** Every record with its id: by id, not by the document's `_id`, which bytes don't have. */
+    private async allIn(tx: Tx | null, col: Col): Promise<[number, T][]> {
         const ids = new Set(this.engine.ids(col));
         for (const op of tx?.ops.values() ?? []) if (op.col.n === col.n) ids.add(op.id);
-        const out: T[] = [];
+        const out: [number, T][] = [];
         for (const id of ids) {
             const value = await this.getIn(tx, col, id);
-            if (value !== undefined) out.push(value);
+            if (value !== undefined) out.push([id, value]);
         }
         return out;
     }
 
     /** A read: outside a change it waits for a compaction (`Engine.reads`); inside one it is in the write queue already. */
     private reads<R>(read: () => Promise<R>): Promise<R> {
+        if (this.tx?.sealed) return Promise.reject(sealedError());
         return this.tx ? read() : this.engine.reads(read);
     }
 
@@ -1056,7 +1155,7 @@ export class Collection<T = Document> {
         return this.reads(async () => {
             const col = this.col();
             if (!col) return [];
-            let found = (await this.allIn(this.tx, col)).filter((doc) => matches(doc, filter));
+            let found = (await this.allIn(this.tx, col)).map(([, doc]) => doc).filter((doc) => matches(doc, filter));
             if (options.sort) found = found.sort(sorter(options.sort));
             const skip = options.skip ?? 0;
             return found.slice(skip, options.limit === undefined ? undefined : skip + options.limit);
@@ -1077,7 +1176,7 @@ export class Collection<T = Document> {
             const col = this.col();
             if (!col) return [];
             if (!this.tx) return this.engine.ids(col);
-            return (await this.allIn(this.tx, col)).map((doc) => (doc as any)._id);
+            return (await this.allIn(this.tx, col)).map(([id]) => id);
         });
     }
 
@@ -1148,6 +1247,7 @@ export class Collection<T = Document> {
         const given = isPlain(doc) ? doc._id : undefined;
         const id = given === undefined ? this.engine.nextId() : this.engine.newGivenId(this.name, given);
         if ((await this.getIn(tx, col, id)) !== undefined) throw new LedgerError('exists', `${this.name} ${id} is already there`);
+        this.refuseUnreadable(tx, col, id);
         tx.put(col, id, doc instanceof Uint8Array ? doc : { ...(doc as object), _id: id });
         return id;
     }
@@ -1162,7 +1262,7 @@ export class Collection<T = Document> {
             const col = this.col(tx);
             if (!col) return 0;
             let count = 0;
-            for (const doc of (await this.allIn(tx, col)).filter((item) => matches(item, filter))) if (await this.updateIn(tx, (doc as any)._id, change)) count++;
+            for (const [id, doc] of await this.allIn(tx, col)) if (matches(doc, filter) && (await this.updateIn(tx, id, change))) count++;
             return count;
         });
     }
@@ -1170,6 +1270,7 @@ export class Collection<T = Document> {
     private async updateIn(tx: Tx, id: number, change: Partial<T> | ((doc: T) => T)): Promise<boolean> {
         const col = this.col(tx);
         const doc = col && (await this.getIn(tx, col, id));
+        if (col && doc === undefined) this.refuseUnreadable(tx, col, id);
         if (!col || doc === undefined) return false;
         let next: unknown;
         if (typeof change === 'function') {
@@ -1191,6 +1292,7 @@ export class Collection<T = Document> {
     replaceOne(id: number, doc: NewDocument<T>): Promise<boolean> {
         return this.write(async (tx) => {
             const col = this.col(tx);
+            if (col && (await this.getIn(tx, col, id)) === undefined) this.refuseUnreadable(tx, col, id);
             if (!col || (await this.getIn(tx, col, id)) === undefined) return false;
             tx.put(col, id, doc instanceof Uint8Array ? doc : { ...(doc as object), _id: id });
             return true;
@@ -1205,6 +1307,7 @@ export class Collection<T = Document> {
             const given = (doc as { _id?: unknown })._id;
             if (given !== undefined && !isCount(given)) throw new LedgerError('invalid', `${this.name}: an _id is a positive safe integer`);
             // Replacing a record is not making an id: only a new one is held to the 12 hours.
+            if (given !== undefined && (await this.getIn(tx, col, given)) === undefined) this.refuseUnreadable(tx, col, given);
             const id = given === undefined ? this.engine.nextId() : (await this.getIn(tx, col, given)) !== undefined ? given : this.engine.newGivenId(this.name, given);
             tx.put(col, id, { ...(doc as object), _id: id });
             return id;
@@ -1215,7 +1318,8 @@ export class Collection<T = Document> {
     deleteOne(id: number): Promise<boolean> {
         return this.write(async (tx) => {
             const col = this.col(tx);
-            if (!col || (await this.getIn(tx, col, id)) === undefined) return false;
+            // One that can't be read can still be deleted: that is how to be rid of it on purpose.
+            if (!col || ((await this.getIn(tx, col, id)) === undefined && (tx.staged(col, id) || !this.engine.current(col, id)))) return false;
             await deleteWithChildren(this.engine, tx, col, id);
             return true;
         });
@@ -1225,9 +1329,9 @@ export class Collection<T = Document> {
         return this.write(async (tx) => {
             const col = this.col(tx);
             if (!col) return 0;
-            const docs = (await this.allIn(tx, col)).filter((doc) => matches(doc, filter));
-            for (const doc of docs) await deleteWithChildren(this.engine, tx, col, idOf(doc));
-            return docs.length;
+            const ids = (await this.allIn(tx, col)).filter(([, doc]) => matches(doc, filter)).map(([id]) => id);
+            for (const id of ids) await deleteWithChildren(this.engine, tx, col, id);
+            return ids.length;
         });
     }
 
@@ -1259,10 +1363,6 @@ export class Collection<T = Document> {
             ids.map((i) => ({ c: col.n, i }))
         );
     }
-}
-
-function idOf(doc: unknown): number {
-    return (doc as any)._id;
 }
 
 async function deleteWithChildren(engine: Engine, tx: Tx, col: Col, id: number): Promise<void> {
@@ -1516,7 +1616,8 @@ export class LedgerDB {
     }
 
     /** The file's size, and how much of it is still wanted (the rest goes at the next compaction). */
-    stats(): { size: number; wanted: number } {
+    /** `purgePending`: a purge's rewrite failed, so purged bytes are still in the file until a compaction finishes. */
+    stats(): { size: number; wanted: number; purgePending: boolean } {
         return this.engine.stats();
     }
 

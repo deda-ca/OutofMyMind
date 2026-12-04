@@ -30,6 +30,7 @@ console.log(await db.collection(tasks).history(id)); // versions 1, 2 and 3, eac
 - [The calls](#the-calls)
 - [The package](#the-package)
 - [Not built yet](#not-built-yet)
+- [Known problems](#known-problems)
 
 ## Why it is built this way
 
@@ -202,7 +203,8 @@ await db.createCollection('contacts', { schema: ContactSchema }); // kind 'file'
 - **On write: `encode`.** zod checks the record and converts it for the file (a codec turns a `Date` into an ISO string). zod's `encode` takes the schema's output type, so a write must be the whole record: defaults fill in on read, not on write. A record that fails throws, and nothing is written, in memory or on disk; in a change of several records, one that fails stops them all. The stored JSON is decoded again at once, so what is held in memory is exactly what the next open will read.
 - **On read: `decode`.** zod checks again and converts back, so a read always returns the schema's type, never raw JSON.
 - **With no schema** a record is stored and returned as given, values JSON can't hold included. A value that can't be carried is refused.
-- **A record that fails on read** was written by a bug or damaged on disk: it is logged, left out and never overwritten, and `check` lists it. Only a `strict` collection stops the open for it.
+- **A record that fails on read** was written by a bug, damaged on disk, or no longer fits a schema tightened without a new version: it is logged, left out, listed in `damage()`, and never written over (`insertOne`, `upsert`, `replaceOne` and `updateOne` refuse it with `damaged`; `deleteOne` takes it, on purpose). `check` lists it. Only a `strict` collection stops the open for it. Any other failure of a read (the file closed, the disk failing) is thrown, never taken for "not there".
+- **A schema without `_id`** still gives every document its `_id`: it is the header's, put back after decoding.
 - **zod is a peer dependency**, so the app and the package share one zod, and a schema made in the app is the one the package checks with.
 - **A file opened without its code** (no declarations) still works: a `code` collection's records come back as their stored JSON, and a `file` collection's are checked by their JSON Schema.
 
@@ -252,13 +254,13 @@ A small collection held in memory doesn't need a parent to be found (a filter on
 - **`meta`**: the caller's, any plain object, written as typed JSON and never read by the package. **Optional**: a project that doesn't care writes none. Who made a change and why, in whatever shape the project wants; `listChanges` and `latestUndoable` take a test of it.
 - **`undoes`** only on an undo; **`purged`** only on a purge; **`recovered`** only on a change made by compaction for blocks whose change record was damaged.
 
-Writes take their meta from where they are called: `db.as(meta)` gives the same database with every write through it carrying `meta`, and `db.change(meta, async (tx) => …)` makes several writes one change. **Writes queue**: one change at a time, in the order they were called. A change's callback runs inside the queue, so it reads (seeing its own writes), changes and writes with nothing in between. A write that changes nothing writes nothing.
+Writes take their meta from where they are called: `db.as(meta)` gives the same database with every write through it carrying `meta`, and `db.change(meta, async (tx) => …)` makes several writes one change. **Writes queue**: one change at a time, in the order they were called. A change's callback runs inside the queue, so it reads (seeing its own writes), changes and writes with nothing in between. Every write in it is awaited: one left running when the callback returns refuses the whole change, and nothing is written. Its `tx.collection(…)` handles work only inside the callback. A write through `db` itself from inside a change (or from a change listener) would wait for that change to end, so it is refused (`invalid`) rather than left to hang. A write that changes nothing writes nothing: unchanged means the same bytes, compared, not only the same length and checksum. A change's meta is kept as it was written; changing the object after, or the one a read gives, changes nothing kept.
 
 ### Undo and redo
 
 - **Undo** writes, for each record in the change, its version from before it, as a new version, in a new change that `undoes` the first. The old version is found by the index and read from the file. Nothing is rewritten and nothing is lost by undoing: the undo is itself a change, and **redo is undoing the undo**.
 - **A delete is a version too** (one with no body), so a delete is undone like any change. A record whose latest version is a delete is gone from every query but its history, where its value is `null`.
-- **Undo is refused when a record has changed since** (`conflict`), naming the change that changed it, rather than undoing over a later change. It is refused for a purge, for a change to the record of a collection the code declares, and for a change of schema (`not-undoable`).
+- **Undo is refused when a record has changed since** (`conflict`), naming the change that changed it, rather than undoing over a later change. It is refused for a purge, for a change to the record of a collection the code declares, and for a change of schema (`not-undoable`). A schema migration since isn't a change of the record's: undo looks past it, and writes the version from before carried to today's shape. `latestUndoable` skips a declared collection's schema change.
 - **Records in a collection with history `none` are skipped**: they have no version to go back to, and they never block the undo. A change of nothing but such records can't be undone.
 - **`latestUndoable(test?)`** finds the latest change still in effect whose meta passes `test`: it skips undos (so "undo" twice goes two changes back), and counts a redo as the change it brought back. A rule such as "the server's own changes are never undone" is the caller's, in one line: `latestUndoable((meta) => meta?.by !== 'system')`.
 - **Going back to a version** of one record is `revert(id, v)`: that version written again as the newest.
@@ -337,16 +339,16 @@ Every call is async. MongoDB's names, kept small; MongoDB's equivalents are in t
 
 **The database**
 
-| Call                                                                                                          | Does                                                                                                                                                           | MongoDB                   |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `LedgerDB.open({ storage, collections?, newId?, clock?, log?, systemMeta?, compactRatio?, compactMinSize? })` | Opens (creates) the file, cuts back an unfinished end, reads the headers, brings collection 0 in step with the declarations, migrates, compacts when worth it. | `MongoClient.connect`     |
-| `close()`                                                                                                     | Waits for the queued writes, and closes; again, it does nothing.                                                                                               | `client.close()`          |
-| `as(meta)`                                                                                                    | The same database, every write through it a change carrying `meta`.                                                                                            | (none)                    |
-| `change(meta, async (tx) => …)`                                                                               | Several writes, one change: whole or not at all. `tx.collection(…)` has every call below. Resolves with the change, or `null` if nothing changed.              | `session.withTransaction` |
-| `undo(changeId)`, `latestUndoable(test?)`                                                                     | Takes a change back; the latest change that can be, of those whose meta passes `test`.                                                                         | (none)                    |
-| `getChange(id)`, `listChanges({ since?, until?, collection?, id?, test?, limit? })`                           | A change; the changes, newest first.                                                                                                                           | the oplog                 |
-| `watch(listener)`                                                                                             | Called after each change, for each record: collection, id, versions before and after, deleted or purged. Returns the call that stops it.                       | `watch()`                 |
-| `compact({ dropDamaged? })`, `snapshot(target)`, `stats()`, `damage()`                                        | [Compaction](#compaction-and-snapshots); a consistent copy; the file's size and how much is wanted; the damage the last open found.                            | `compact`, `mongodump`    |
+| Call                                                                                                          | Does                                                                                                                                                            | MongoDB                   |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `LedgerDB.open({ storage, collections?, newId?, clock?, log?, systemMeta?, compactRatio?, compactMinSize? })` | Opens (creates) the file, cuts back an unfinished end, reads the headers, brings collection 0 in step with the declarations, migrates, compacts when worth it.  | `MongoClient.connect`     |
+| `close()`                                                                                                     | Waits for the queued writes, and closes; again, it does nothing.                                                                                                | `client.close()`          |
+| `as(meta)`                                                                                                    | The same database, every write through it a change carrying `meta`.                                                                                             | (none)                    |
+| `change(meta, async (tx) => …)`                                                                               | Several writes, one change: whole or not at all. `tx.collection(…)` has every call below. Resolves with the change, or `null` if nothing changed.               | `session.withTransaction` |
+| `undo(changeId)`, `latestUndoable(test?)`                                                                     | Takes a change back; the latest change that can be, of those whose meta passes `test`.                                                                          | (none)                    |
+| `getChange(id)`, `listChanges({ since?, until?, collection?, id?, test?, limit? })`                           | A change; the changes, newest first.                                                                                                                            | the oplog                 |
+| `watch(listener)`                                                                                             | Called after each change, for each record: collection, id, versions before and after, deleted or purged. Returns the call that stops it.                        | `watch()`                 |
+| `compact({ dropDamaged? })`, `snapshot(target)`, `stats()`, `damage()`                                        | [Compaction](#compaction-and-snapshots); a consistent copy; the file's size, how much is wanted, and whether a purge's bytes are still in it; the damage found. | `compact`, `mongodump`    |
 
 **Collections**
 
@@ -377,15 +379,15 @@ The last four refuse a collection the code declares (`declared`): change its dec
 | `upsert(doc)`                                                   | Replaced if its `_id` is there, added if not.                                                                                                                                                                      | `replaceOne(…, { upsert: true })` |
 | `deleteOne(id)`, `deleteMany(filter?)`                          | Deleted, children with them: a version with no body, undone like any change.                                                                                                                                       | the same                          |
 | `history(id)`, `version(id, v)`, `revert(id, v)`                | Every version with its change and time; one version; that version written again as the newest.                                                                                                                     | (none)                            |
-| `purge(ids)`                                                    | Forgotten: every version gone from the file, children with them. None given: nothing happens.                                                                                                                      | (none)                            |
+| `purge(ids)`                                                    | Forgotten: every version gone from the file, children with them. None given: nothing happens. If the rewrite fails (a full disk), `purge-pending`: forgotten, but the bytes stay until `compact()` or an open.     | (none)                            |
 
 **Plain functions**: `dump`, `load`, `check` ([above](#dump-load-and-check)); `toTyped`, `fromTyped` ([typed JSON](#values-json-cant-hold)); `idMaker()`; and `FileStorage` and `MemoryStorage`, for `storage`.
 
 - **Filters, kept small.** An object of fields that must be equal (`{ listId, done: false }`; a `Date` equal by its time, a nested object by its content), or a function of the document (`(task) => task.due < now`). `sort` is `{ field: 1 | -1 }`, in one order the same every time: missing, `null`, `NaN`, then numbers (bigints and dates with them), strings, booleans. MongoDB's operators (`$lt`, `$in`, `$inc`, …) are added one at a time, when something needs them.
 - **`_id` is in the document**, a positive safe integer, and is the header's `i`. `insertOne` sets it when it is missing; one given is kept if it is no more than 12 hours ahead of the id made now (a computer whose clock is set wrong still fits), and refused with `invalid` past that, so ids stay near the time they were made and far below 2^53. The ids made after a given one are past it. `upsert` of a record that is there is a replace, not a new id, and isn't held to the 12 hours. It can't be changed.
 - **The id maker** (`newId`) gives ids that sort by when they were made: milliseconds since 2020 times 1024, plus a counter, below 2^53. The package's own is used unless one is given. Ids handed out only grow, even if the id maker goes back; one that would pass 2^53 is refused before anything is written.
-- **What is injected**: the storage (a path, or any `LedgerStorage`), the id maker, a clock, a logger (`info`, `warn`, `error`, each optional), and `systemMeta`, the meta of the changes the package makes on its own at open.
-- **Errors** it means are a `LedgerError` with a `code`: `invalid`, `parent`, `children`, `conflict`, `not-undoable`, `not-found`, `exists`, `declared`, `newer`, `format`, `damaged`, `broken`, `locked`, `closed`. Anything else thrown is a bug, or the disk's.
+- **What is injected**: the storage (a path, or any `LedgerStorage`), the id maker, a clock, a logger (`info`, `warn`, `error`, each optional; with none given, warnings and errors go to the console), and `systemMeta`, the meta of the changes the package makes on its own at open.
+- **Errors** it means are a `LedgerError` with a `code`: `invalid`, `parent`, `children`, `conflict`, `not-undoable`, `not-found`, `exists`, `declared`, `newer`, `format`, `damaged`, `broken`, `locked`, `purge-pending`, `closed`. Anything else thrown is a bug, or the disk's.
 
 ## The package
 
@@ -421,3 +423,21 @@ Designed so that nothing in the format has to change for them, and built when so
 - **MongoDB's operators**, in filters and updates, one at a time; **unique fields**; **indexes on a field**, if a scan in memory ever shows up as slow.
 - **A smaller index** (typed arrays outside the heap) if millions of versions make it felt.
 - **History rewritten at today's schema** by compaction, so a long chain of migrations can be deleted.
+
+## Known problems
+
+Found by the code review of 2026-12-04 and not fixed yet; the rest of what it found is fixed and tested. Each is the
+problem, then the fix it calls for.
+
+- **A damaged first line makes the file unreadable** (H5). One flipped bit in line 1 makes `open`, `dump` and `check` fail with `format`, though every block after it is whole. Fix: carry on with a base time given or guessed from the blocks.
+- **A schema with a time-based default writes a collection record at every open** (M1). `.default(() => Date.now())` is evaluated into the stored JSON Schema, which then differs at each start. Fix: leave defaults out of the stored schema before comparing, or compare the version only.
+- **`dump` fails on a damaged file and leaves out versions whose change can't be named** (M2), though dump, edit, load is the way to fix a file by hand. Fix: dump damaged blocks as `{ damaged: reason }`, and orphans under a change of their own.
+- **A parent rule added later doesn't link the records already there** (M3): their headers have no `p`, so `children` misses them and deleting the parent leaves them orphaned. Fix: rewrite the current records in the change that adds the rule, as a schema change does.
+- **Searching past a damaged header can take blocks from inside a body of bytes** (M7), such as a Ledger DB file stored as a blob. Fix: keep a block found that way only if a change record names it.
+- **Slow paths** (M8): `find`, `findOne` and `count` copy every document before filtering (over 100 ms at 50,000); every purge rewrites the whole file; `listChanges` and `latestUndoable` read every change body and cache them all, and `since` doesn't stop early. Fix: filter on the held objects and copy the matches; batch purges; bound the cache.
+- **A failed `load` leaves a half-written file** (M9), so a retry fails with `exists`. Fix: load into a file beside it, renamed into place on success.
+- **A new file's folder isn't synced** (M10): a power cut soon after a database is made could lose the file's entry. Fix: sync the folder once after creating the file.
+- **Filters compare nested objects by key order, and treat `$` operators as values** (low): `{ tags: { b: 2, a: 1 } }` doesn't match `{ a: 1, b: 2 }`; `{ $exists: true }` matches nothing. Fix: compare with `canonical()`, and refuse `$` keys until operators are built.
+- **Some values don't come back exactly** (low): an array's holes come back `null`; symbol keys, properties that aren't enumerable, and objects without a prototype are dropped. Fix: refuse them (`invalid`) rather than change them.
+- **`listCollections()` hands out its own `schema` and `parent` objects** (low): a caller changing them changes the database's. Fix: return copies.
+- **`since` and `until` compare whole seconds** (low): a change's time is kept to the second, so bounds in milliseconds can take or miss changes of that second. Fix: say so, or round the bounds the same way.

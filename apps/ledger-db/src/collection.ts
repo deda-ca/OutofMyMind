@@ -220,7 +220,8 @@ export function encodeDoc(col: Col, id: number, value: unknown): Encoded {
         }
         if (!isPlain(encoded)) throw new LedgerError('invalid', `${col.name} ${id}: its schema doesn't encode it to an object`);
         // zod drops fields it doesn't know without a word: a misspelt one would look saved and be lost.
-        const dropped = droppedFields(value, encoded);
+        const { _id: _given, ...fields } = value; // `_id` is the header's, whether the schema has it or not
+        const dropped = droppedFields(fields, encoded);
         if (dropped.length) throw new LedgerError('invalid', `${col.name} ${id}: its schema has no ${dropped.length === 1 ? 'field' : 'fields'} ${dropped.join(', ')}`);
         stored = { ...encoded };
     } else stored = { ...value };
@@ -261,11 +262,14 @@ export function decodeDoc(col: Col, id: number, json: unknown, s: number): unkno
             if (!isPlain(doc)) throw new LedgerError('invalid', `${col.name} ${id}: the migration to version ${v} didn't give an object`);
         }
     if (!col.schema) return doc;
+    let decoded: unknown;
     try {
-        return col.schema.decode(doc);
+        decoded = col.schema.decode(doc);
     } catch (error) {
         throw new LedgerError('invalid', issues(error), { cause: error });
     }
+    // A schema without `_id` strips it: the document is given it back, as every document has one.
+    return isPlain(decoded) && decoded._id !== id ? { ...decoded, _id: id } : decoded;
 }
 
 export function parentOf(col: Col, id: number, doc: unknown): number | null {

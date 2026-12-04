@@ -19,8 +19,17 @@ export function fromTyped(json: unknown): unknown {
     const keys = Object.keys(json);
     if (keys.length === 1 && TAGS.has(keys[0])) return untag(keys[0], json[keys[0]]);
     const out: Record<string, unknown> = {};
-    for (const key of keys) out[key] = fromTyped(json[key]);
+    for (const key of keys) setField(out, key, fromTyped(json[key]));
     return out;
+}
+
+/**
+ * A field set as a field: `out[key] = …` with the key `__proto__` would set the object's prototype instead, losing the
+ * field and handing its value's fields to the object.
+ */
+function setField(out: Record<string, unknown>, key: string, value: unknown): void {
+    if (key === '__proto__') Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+    else out[key] = value;
 }
 
 /** Bytes of typed JSON for a value. */
@@ -67,7 +76,7 @@ function encode(value: unknown, path: string, seen: Set<object>): unknown {
         const out: Record<string, unknown> = {};
         for (const [key, item] of Object.entries(object)) {
             if (item === undefined) continue; // as JSON: left out, and reads back undefined
-            out[key] = encode(item, path ? `${path}.${key}` : key, seen);
+            setField(out, key, encode(item, path ? `${path}.${key}` : key, seen));
         }
         const keys = Object.keys(out);
         return keys.length === 1 && TAGS.has(keys[0]) ? { $literal: out } : out;
@@ -107,7 +116,7 @@ function untag(tag: string, body: unknown): unknown {
             // $literal: an object of the caller's that looks like a tag; its values are typed, it isn't
             if (!isPlain(body)) throw wrong();
             const out: Record<string, unknown> = {};
-            for (const [key, item] of Object.entries(body)) out[key] = fromTyped(item);
+            for (const [key, item] of Object.entries(body)) setField(out, key, fromTyped(item));
             return out;
         }
     }

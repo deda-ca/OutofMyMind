@@ -32,7 +32,7 @@ describe('compaction', () => {
         expect(wanted).toBeLessThan(size);
         await db2.compact();
         expect(storage.size()).toBe(wanted);
-        expect(db2.stats()).toEqual({ size: wanted, wanted });
+        expect(db2.stats()).toEqual({ size: wanted, wanted, purgePending: false });
         await db2.close();
         expect(await everything(storage)).toEqual(before);
         expect(storage.data.toString()).not.toContain('token-3');
