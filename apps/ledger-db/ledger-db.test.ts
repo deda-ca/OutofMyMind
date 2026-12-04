@@ -865,11 +865,13 @@ describe('standalone', () => {
         expect(report.collections.find((collection) => collection.name === 'app.todo')).toMatchObject({ records: 1, deleted: 1, versions: 4 });
     });
 
-    it('imports only Node built-ins', () => {
-        const source = fs.readFileSync(new URL('./ledger-db.ts', import.meta.url), 'utf8');
-        const imports = [...source.matchAll(/^import .* from '([^']+)';$/gm)].map((match) => match[1]);
-        expect(imports.length).toBeGreaterThan(0);
-        expect(imports.every((name) => name.startsWith('node:'))).toBe(true);
+    it("imports only Node built-ins, and the package's own files", () => {
+        for (const file of ['./ledger-db.ts', './format.ts']) {
+            const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+            const imports = [...source.matchAll(/^(?:import|export) [\s\S]*? from '([^']+)';$/gm)].map((match) => match[1]);
+            expect(imports.length).toBeGreaterThan(0);
+            expect(imports.every((name) => name.startsWith('node:') || name === './format.ts')).toBe(true);
+        }
     });
 });
 
