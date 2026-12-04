@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from '../src/markdown.ts';
+import { isClosedFence, renderMarkdown } from '../src/markdown.ts';
 
 describe('renderMarkdown', () => {
     it('formats GitHub-style Markdown, keeping single line breaks', () => {
@@ -83,5 +83,28 @@ describe('renderMarkdown', () => {
         // Raw <img> is still removed, and nothing is loaded from elsewhere.
         expect(page.querySelector('img')).toBeNull();
         expect(html).not.toContain('data:');
+    });
+
+    it('leaves a closed mermaid block as a placeholder holding its code, escaped; other code blocks as they were', () => {
+        const html = renderMarkdown('```mermaid\ngraph TD\n  A["<b>a</b> & b"] --> B\n```\n\n```js\nlet a = 1;\n```');
+        expect(html).toContain('<div class="md-mermaid"><pre><code class="language-mermaid">graph TD\n  A["&lt;b&gt;a&lt;/b&gt; &amp; b"] --&gt; B</code></pre></div>');
+        expect(html).toContain('<pre><code class="language-js">let a = 1;\n</code></pre>');
+        // Any fence, in a file too.
+        expect(renderMarkdown('~~~~ Mermaid\npie\n~~~~', { file: true })).toContain('<div class="md-mermaid">');
+    });
+
+    it('keeps a mermaid block still being written (no closing fence yet) as code, not a diagram', () => {
+        expect(renderMarkdown('Here:\n\n```mermaid\ngraph TD\n  A --> B')).not.toContain('md-mermaid');
+        expect(renderMarkdown('```mermaid\ngraph TD\n```` not yet')).not.toContain('md-mermaid');
+        expect(renderMarkdown('````mermaid\ngraph TD\n```')).not.toContain('md-mermaid');
+        expect(isClosedFence('```mermaid\ngraph TD\n```\n')).toBe(true);
+        expect(isClosedFence('```mermaid\ngraph TD\n~~~')).toBe(false);
+        expect(isClosedFence('```mermaid')).toBe(false);
+    });
+
+    it('still removes SVG written in the text', () => {
+        const html = renderMarkdown('<svg onload="alert(1)"><script>alert(1)</script><circle r="4"/></svg> and ```mermaid``` inline');
+        expect(html).not.toMatch(/svg|circle|script|onload/i);
+        expect(html).not.toContain('md-mermaid');
     });
 });

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, useTemplateRef, watch } from 'vue';
 import { renderMarkdown } from '../markdown.ts';
+import { theme } from '../theme.ts';
 import { MESSAGE_IMAGES } from './message-images.ts';
+import { drawDiagram } from './mermaid-diagrams.ts';
 
 /**
- * Text formatted as Markdown (headings, lists, bold, code, tables, links), sized to sit in a conversation, not read like
- * a document. Under a page that provides `MESSAGE_IMAGES`, an image at a path is shown from the workspace
- * (docs/workspace.md, In a conversation); elsewhere it is a link.
+ * Text formatted as Markdown (headings, lists, bold, code, tables, links, Mermaid diagrams), sized to sit in a
+ * conversation, not read like a document. Under a page that provides `MESSAGE_IMAGES`, an image at a path is shown from
+ * the workspace (docs/workspace.md, In a conversation); elsewhere it is a link.
  */
 const props = defineProps<{ text: string; /** A file's text: images at a path are left as placeholders for the page to fill, tasks can be ticked (docs/workspace.md). */ file?: boolean }>();
 const images = props.file ? null : inject(MESSAGE_IMAGES, null);
@@ -21,8 +23,23 @@ function fillImages(): void {
         images.fill(holder);
     }
 }
-onMounted(fillImages);
-watch(html, fillImages, { flush: 'post' });
+/** Each Mermaid placeholder is drawn in the app's theme (components/mermaid-diagrams.ts); again when the theme changes. */
+function drawDiagrams(): void {
+    for (const holder of root.value?.querySelectorAll<HTMLElement>('.md-mermaid') ?? []) void drawDiagram(holder, theme.value);
+}
+onMounted(() => {
+    fillImages();
+    drawDiagrams();
+});
+watch(
+    html,
+    () => {
+        fillImages();
+        drawDiagrams();
+    },
+    { flush: 'post' }
+);
+watch(theme, drawDiagrams);
 </script>
 
 <template>
@@ -181,6 +198,25 @@ watch(html, fillImages, { flush: 'post' });
 }
 .md.has-images :deep(.md-image.is-missing)::after {
     content: attr(aria-label);
+    opacity: 0.75;
+}
+/* A Mermaid diagram: as wide as the message at most, left-aligned like an image; a wide one scrolls sideways. Until it
+   is drawn (or when it can't be), its code shows as code. */
+.md :deep(.md-mermaid) {
+    margin-block: 0 0.6em;
+    overflow-x: auto;
+}
+.md :deep(.md-mermaid > svg) {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+.md :deep(.md-mermaid > pre) {
+    margin-bottom: 0.25em;
+}
+.md :deep(.md-mermaid-error) {
+    margin: 0;
+    font-size: 0.85em;
     opacity: 0.75;
 }
 .md :deep(hr) {

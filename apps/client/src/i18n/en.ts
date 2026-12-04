@@ -364,6 +364,7 @@ export default {
             turnOffItem: 'Turn hands-free off'
         },
         textSize: { label: 'Text size', smaller: 'Smaller text (−)', bigger: 'Bigger text (+)' },
+        markdown: { diagramError: 'This diagram couldn’t be drawn: {message}' },
         bubbleReading: {
             label: 'Reading aloud',
             untitled: 'Reading aloud',

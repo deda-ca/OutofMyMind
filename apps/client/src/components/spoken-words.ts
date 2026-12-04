@@ -26,8 +26,8 @@ export interface WordSpans {
 const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,tr';
 /** A table cell: the words of a row's next cell follow a comma. */
 const CELL = 'td,th';
-/** Not read. */
-const SKIP = 'pre,script,style';
+/** Not read: code, and Mermaid diagrams (their code or their drawing). */
+const SKIP = 'pre,script,style,.md-mermaid';
 /** A sentence never runs past this (the speech route takes 500 characters). */
 const HARD_LIMIT = 450;
 

@@ -355,10 +355,19 @@ Messages are formatted with **[marked](https://marked.js.org/)** (Markdown to HT
 - **Links** get `target="_blank" rel="noopener noreferrer"` from a DOMPurify hook, on its own DOMPurify instance so other uses aren't changed.
 - **Nothing is loaded from elsewhere.** A Markdown image is written as a link to it (a marked renderer), and DOMPurify removes `img`, media, embeds, SVG and MathML, and `style`, `srcset`, `background` and `poster` attributes, since loading any of them would reach a remote site from a private assistant.
 - **Workspace images are shown.** On this screen an image at a path (`![Soup](recipes/images/soup.jpg)`) is a file in the workspace, from its top: it is left as a placeholder and filled with the image the page fetches itself, with the access token, once per page ([Workspace → In a conversation](workspace.md#in-a-conversation)). An image on the web is still a link. Elsewhere (the bubble, the phone's `/android` page) every image is a link.
+- **Mermaid diagrams are drawn.** A fenced block with the language `mermaid` is shown as the diagram, drawn by **[Mermaid](https://mermaid.js.org/)** in the browser. `markdown.ts` writes it as a placeholder holding its code, escaped (`<div class="md-mermaid"><pre><code>…`), so until it is drawn, or without Mermaid, it reads as code; `MarkdownText` hands each placeholder to `components/mermaid-diagrams.ts`. A block is a diagram only once its closing fence is written (`isClosedFence`): a reply still writing one shows it as code, and it is drawn when the fence closes.
+    - **Loaded only when a diagram shows.** Mermaid is a dynamic `import()`, its own chunks, fetched from Jarvis the first time; the app's main bundle doesn't hold it. A flowchart loads about 2.2 MB (650 kB gzipped: Mermaid's core and the ELK layout, its default); other kinds load their own smaller chunks.
+    - **Nothing is fetched.** `securityLevel: 'strict'`, labels as plain SVG text (`htmlLabels: false`; journey and timeline text as `tspan`), the system fonts (Bootstrap's stack), no icon packs registered (an unknown icon is Mermaid's placeholder). A diagram's own `%%{init}%%` or front matter can't change those (Mermaid's `secure` list, plus `htmlLabels`, `textPlacement`, `fontFamily`, `themeCSS`, `dompurifyConfig`).
+    - **Mermaid's SVG is cleaned again** (`sanitizeSvg`), with its own DOMPurify instance and the SVG profile: no scripts or event handlers, no `foreignObject`, `use`, `image` or `feImage`, no `href` but to `#…` in the drawing, no `@import` and no `url()` but to `#…` in its styles and attributes. SVG written in a message's text is still removed. So a diagram kind that only writes HTML labels (Venn, event modeling, KaTeX math) draws without that text.
+    - **One draw per source and theme**, kept (the last 100): a reply re-rendered as it streams puts the same drawing back. Draws run one at a time, since Mermaid's settings are global.
+    - **The theme** follows the app's (`theme.ts`: Mermaid's `default` in light, `dark` in dark; the `/android` page is dark), drawn again when it changes.
+    - **A diagram Mermaid can't read** keeps its code, with a short note under it ("This diagram couldn't be drawn: Parse error on line 3: Expecting …"), never Mermaid's own error picture (`suppressErrorRendering`).
+    - **Its size:** as wide as the message at most, scaled down, left-aligned like an image; not below 30rem (or its own width), so a wide one scrolls sideways instead of shrinking past reading.
+    - **Not read aloud**, drawn or not, as the server doesn't speak a code block ([Read aloud](read-aloud.md)).
 - Results are cached by text, as in v1, since the transcript re-renders often.
 - Code blocks, tables, lists and quotes get the small stylesheet from v1, in `<style scoped>`.
 
-The [client doc](client.md#stack) lists them as the exception to its UI stack. `tests/markdown.test.ts` checks these rules in `jsdom` (and `tests/message-images.test.ts` the workspace images) (a dev dependency, for that test only).
+The [client doc](client.md#stack) lists them as the exception to its UI stack. `tests/markdown.test.ts` checks these rules in `jsdom` (and `tests/message-images.test.ts` the workspace images, `tests/mermaid-diagrams.test.ts` the diagrams, with Mermaid stood in) (a dev dependency, for that test only).
 
 ### Files
 
@@ -370,7 +379,7 @@ The [client doc](client.md#stack) lists them as the exception to its UI stack. `
 | `pages/assistant/ContextMeter.vue`              | How full the context is: a ring and "used / size".                                                                                                                                                                                    |
 | `pages/assistant/common/conversation.ts`        | The screen's state and actions (list, open, models, send, retry, stop, rename, pin, delete): `createConversationStore(api.conversation, api.engine)`, made by the page when it opens. No components, so it is tested with a fake API. |
 | `pages/assistant/common/conversation-format.ts` | Sorting, labels (Markdown as plain text), time dividers, the short time format, model names, short durations and counts, context use. Tested.                                                                                         |
-| `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache.                                                                                                                                                                   |
+| `components/MarkdownText.vue`, `markdown.ts`    | Markdown to safe HTML (marked, then DOMPurify), with a small cache; `components/mermaid-diagrams.ts` draws Mermaid blocks.                                                                                                            |
 
 All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go under `api.conversation.*`.
 
