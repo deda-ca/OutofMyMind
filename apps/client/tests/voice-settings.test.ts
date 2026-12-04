@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type EngineListView, type VoiceListView } from '@jarvis/api';
-import { createVoiceSettings, ttsCount } from '../src/pages/ai/common/voice-settings.ts';
+import { createVoiceSettings, speedKeyStep, ttsCount } from '../src/pages/ai/common/voice-settings.ts';
+import { nextSpeed } from '../src/pages/assistant/common/conversation.ts';
 import { DEFAULT_WAIT } from '../src/components/waiting-lines.ts';
 
 const view: VoiceListView = { dir: '/v', voices: [], model: null, defaultModel: 'llama/tts', voice: 'zoe', speed: 1.2, stt: null, sttDefault: null, wait: DEFAULT_WAIT };
@@ -30,6 +31,39 @@ function fake() {
         engine: { list: vi.fn(async () => engines) }
     };
 }
+
+describe('reading speed keys', () => {
+    it('Shift+[ slows down and Shift+] speeds up, by the key; anything else is not a step', () => {
+        const key = (code: string, shiftKey: boolean) => ({ code, shiftKey }) as KeyboardEvent;
+        expect(speedKeyStep(key('BracketLeft', true))).toBe(-1);
+        expect(speedKeyStep(key('BracketRight', true))).toBe(1);
+        expect(speedKeyStep(key('BracketRight', false))).toBe(0);
+        expect(speedKeyStep(key('KeyA', true))).toBe(0);
+    });
+
+    it('steps through the offered speeds, stops at either end, and steps from a speed set elsewhere', () => {
+        expect(nextSpeed(1, 1)).toBe(1.1);
+        expect(nextSpeed(1.5, 1)).toBe(1.75);
+        expect(nextSpeed(1, -1)).toBe(0.9);
+        expect(nextSpeed(2, 1)).toBe(2);
+        expect(nextSpeed(0.8, -1)).toBe(0.8);
+        expect(nextSpeed(1.25, 1)).toBe(1.3);
+        expect(nextSpeed(1.25, -1)).toBe(1.2);
+    });
+
+    it('saves the next speed, and calls nothing at the end', async () => {
+        const api = fake();
+        const settings = createVoiceSettings(api);
+        await settings.load();
+        await settings.stepSpeed(1);
+        expect(settings.state.speed).toBe(1.3);
+        expect(api.voice.choose).toHaveBeenLastCalledWith({ speed: 1.3 });
+        settings.state.speed = 2;
+        api.voice.choose.mockClear();
+        await settings.stepSpeed(1);
+        expect(api.voice.choose).not.toHaveBeenCalled();
+    });
+});
 
 describe('createVoiceSettings', () => {
     it('loads what speaks, and the model is the default until one is chosen', async () => {

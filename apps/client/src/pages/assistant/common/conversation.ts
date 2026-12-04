@@ -45,6 +45,12 @@ export function speedChoices(current: number): number[] {
     return SPEEDS.includes(current) ? SPEEDS : [...SPEEDS, current].sort((a, b) => a - b);
 }
 
+/** The speed of `SPEEDS` one step slower (`delta` -1) or faster (1) than `current`; `current` itself at either end. */
+export function nextSpeed(current: number, delta: -1 | 1): number {
+    const next = delta > 0 ? SPEEDS.find((speed) => speed > current) : SPEEDS.findLast((speed) => speed < current);
+    return next ?? current;
+}
+
 /** "1.2×". */
 export function speedLabel(speed: number): string {
     return `${speed}×`;

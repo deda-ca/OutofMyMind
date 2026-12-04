@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import type { ApiClient, VoiceInfo, VoiceWait } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t } from '../../../i18n/index.ts';
-import { disabledEngines, modelGroups, type ModelGroup } from '../../assistant/common/conversation.ts';
+import { disabledEngines, modelGroups, nextSpeed, type ModelGroup } from '../../assistant/common/conversation.ts';
 import { STATUS_LABELS } from './engine.ts';
 import { DEFAULT_WAIT } from '../../../components/waiting-lines.ts';
 
@@ -40,6 +40,12 @@ export function ttsCount(groups: ModelGroup[]): number {
 /** A group of the speech model picker: the engine's name, and its status when it isn't running. */
 export function engineGroupLabel(group: ModelGroup): string {
     return group.status === 'running' ? group.name : t('ai.voicePicker.engineStatus', { name: group.name, status: t(STATUS_LABELS[group.status]) });
+}
+
+/** Shift+[ (-1) slows reading aloud and Shift+] (1) speeds it up, as on YouTube; 0 for any other key. By the key, not the character, which Shift makes `{` and `}`. */
+export function speedKeyStep(event: KeyboardEvent): -1 | 0 | 1 {
+    if (!event.shiftKey) return 0;
+    return event.code === 'BracketLeft' ? -1 : event.code === 'BracketRight' ? 1 : 0;
 }
 
 export type VoiceSettings = ReturnType<typeof createVoiceSettings>;
@@ -116,6 +122,11 @@ export function createVoiceSettings(api: VoiceSettingsApi) {
         load,
         chooseVoice: (name: string | null) => choose('voice', name),
         chooseSpeed: (speed: number) => choose('speed', speed),
+        /** One speed slower (-1) or faster (1), as Shift+[ and Shift+] do; nothing at either end. */
+        stepSpeed: async (delta: -1 | 1) => {
+            const speed = nextSpeed(state.speed, delta);
+            if (speed !== state.speed) await choose('speed', speed);
+        },
         chooseTts: (ref: string | null) => choose('ttsChoice', ref),
         chooseStt: (ref: string | null) => choose('sttChoice', ref)
     };

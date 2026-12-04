@@ -14,6 +14,7 @@ import { t } from '../../i18n/index.ts';
 import { useScreen, type PageAction } from '../../screen.ts';
 import { textSizeActions } from '../../page-actions.ts';
 import { useSpeech } from '../../speech.ts';
+import { speedKeyStep } from '../ai/common/voice-settings.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
 import { readingStats } from '../app/common/reading.ts';
 import TextSizeButtons from '../../components/TextSizeButtons.vue';
@@ -346,6 +347,12 @@ function onKeydown(event: KeyboardEvent): void {
     if (editing.value || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, button, video, audio, [role="checkbox"], [contenteditable="true"]')) return;
+    const speed = state.media ? 0 : speedKeyStep(event);
+    if (speed) {
+        event.preventDefault();
+        void voice.stepSpeed(speed);
+        return;
+    }
     const actions: Record<string, () => void> = state.media
         ? { ' ': playMedia, ArrowLeft: () => seekMedia(-MEDIA_STEP_S), ArrowRight: () => seekMedia(MEDIA_STEP_S) }
         : { ' ': play, ArrowLeft: () => step(-1), ArrowRight: () => step(1), '+': () => setZoom(1), '=': () => setZoom(1), '-': () => setZoom(-1) };

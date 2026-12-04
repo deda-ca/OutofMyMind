@@ -25,6 +25,7 @@ import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import { useSpeech } from '../../speech.ts';
 import VoiceButton from '../ai/VoiceButton.vue';
+import { speedKeyStep } from '../ai/common/voice-settings.ts';
 import TextSizeButtons from '../../components/TextSizeButtons.vue';
 import { useTextSize } from '../../components/text-size.ts';
 import ReadingList from './ReadingList.vue';
@@ -193,11 +194,17 @@ function stopReading(): void {
 // The text size: A− and A+, remembered in this browser.
 const { zoom, setZoom } = useTextSize('jarvis.reading.zoom');
 
-// Keys, outside the text box: Space plays or pauses, ← and → move a sentence, + and − change the text size.
+// Keys, outside the text box: Space plays or pauses, ← and → move a sentence, Shift+[ and Shift+] change the speed, + and − the text size.
 function onKeydown(event: KeyboardEvent): void {
     if (editing.value || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+    const speed = speedKeyStep(event);
+    if (speed) {
+        event.preventDefault();
+        void voice.stepSpeed(speed);
+        return;
+    }
     const actions: Record<string, () => void> = { ' ': play, ArrowLeft: () => step(-1), ArrowRight: () => step(1), '+': () => setZoom(1), '=': () => setZoom(1), '-': () => setZoom(-1) };
     const action = actions[event.key];
     if (!action) return;
