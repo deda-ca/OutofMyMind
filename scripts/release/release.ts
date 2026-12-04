@@ -1,6 +1,7 @@
 /**
  * Cuts a release: works out the next v2.x.y from the commits since the last release, writes its section to
- * docs/changelog.md, bumps every workspace's version, commits and tags. Run it through scripts/release.sh.
+ * docs/changelog.md, bumps every workspace's version, commits and tags, then builds the Android app into .data when the
+ * Android SDK and the release key are there. Run it through scripts/release.sh.
  * See docs/deployment.md.
  *
  *   scripts/release.sh             # cut the release (needs a clean tree)
@@ -9,12 +10,15 @@
  * Push the commit and tag when ready: git push --follow-tags
  */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { commitsSince, nextVersion, section, writeChangelog } from './notes.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const CHANGELOG = path.join(REPO, 'docs/changelog.md');
+/** The data folder the APK goes into: the one `npm run dev` and the owner's Jarvis use. */
+const DATA_DIR = path.join(REPO, '.data');
 
 /** A step that failed: the message is printed in red, exit code 1. */
 class Failure extends Error {}
@@ -50,7 +54,10 @@ function release(dryRun: boolean): void {
     step('Notes');
     const notes = section(tag, date, commits);
     console.log(notes);
-    if (dryRun) return console.log('\n\x1b[32mDry run: nothing changed.\x1b[0m');
+    if (dryRun) {
+        androidApp(true);
+        return console.log('\n\x1b[32mDry run: nothing changed.\x1b[0m');
+    }
 
     //// 3. Commit and tag ////
     step(`Commit and tag ${tag}`);
@@ -60,7 +67,27 @@ function release(dryRun: boolean): void {
     run('git', ['add', 'package.json', 'package-lock.json', 'apps/*/package.json', 'docs/changelog.md']);
     run('git', ['commit', '-q', '-m', `chore(release): ${tag}`]);
     run('git', ['tag', '-a', tag, '-m', tag]);
-    console.log(`\n\x1b[32mTagged ${tag} at ${git('rev-parse', '--short', 'HEAD')}.\x1b[0m\nPush with: git push --follow-tags`);
+    console.log(`\n\x1b[32mTagged ${tag} at ${git('rev-parse', '--short', 'HEAD')}.\x1b[0m`);
+
+    //// 4. The Android app ////
+    androidApp(false);
+    console.log('\nPush with: git push --follow-tags');
+}
+
+/**
+ * Optional: builds Jarvis for Android at the new version, signed, into the data folder, where the server serves it
+ * (scripts/build-android.sh; docs/android.md). Skipped with a note without the Android SDK or the release key. The
+ * release is already tagged, so a failed build doesn't undo it: the command to run again is printed.
+ */
+function androidApp(dryRun: boolean): void {
+    step('Android app');
+    const sdk = process.env.ANDROID_HOME || '/usr/lib/android-sdk';
+    const key = path.join(DATA_DIR, 'system/secrets/android-release.jks');
+    if (!existsSync(path.join(sdk, 'platforms'))) return console.log(`Skipped: no Android SDK at ${sdk} (docs/android.md, One-time setup).`);
+    if (!existsSync(key)) return console.log(`Skipped: no release key at ${key}.`);
+    if (dryRun) return console.log(`Would build it into ${path.join(DATA_DIR, 'system/android')}.`);
+    const result = spawnSync(path.join(REPO, 'scripts/build-android.sh'), [DATA_DIR], { cwd: REPO, stdio: 'inherit' });
+    if (result.status !== 0) console.log(`\x1b[33mThe Android app wasn't built; the release stands. Again with: scripts/build-android.sh .data\x1b[0m`);
 }
 
 try {

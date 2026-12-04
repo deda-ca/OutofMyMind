@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="scan">Scan the pairing code on AI → Devices with the phone\'s camera.</string>
+    <string name="new_conversation">New</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="retry">Load Jarvis\'s page again</string>
+    <string name="turn_off">Turn off</string>
+    <string name="stop">⏹ Stop</string>
+    <string name="snooze">💤 Snooze</string>
+</resources>

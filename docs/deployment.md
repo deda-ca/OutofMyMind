@@ -10,6 +10,7 @@ Two scripts, run from the dev machine, ported from JustWash v4: `scripts/release
 2. Works out the next version from the Conventional Commits since then. The major number stays at 2. A `feat` (or a breaking change, marked by `!` or a `BREAKING CHANGE:` footer) bumps the middle number and resets the last; any other commit bumps the last. Release commits are ignored, and a range with no other commits fails.
 3. Writes the section to the top of [changelog.md](changelog.md): `## vX.Y.Z - date`, then Breaking changes, Features, Fixes and Other, each line `**scope:** text (hash)`.
 4. Sets the version in the root and every workspace `package.json` and the lock file, commits `chore(release): vX.Y.Z` and tags `vX.Y.Z` (annotated).
+5. Builds Jarvis for Android at that version, signed, into `.data/system/android/` (`scripts/build-android.sh .data`, [Building and running](android.md#building-and-running)), where the server serves it to phones. Skipped with a note without the Android SDK or the release key; a failed build doesn't undo the release.
 
 Nothing is pushed: `git push --follow-tags`. The steps are in `scripts/release/release.ts`, the version and notes logic in `scripts/release/notes.ts`.
 

@@ -56,7 +56,7 @@ So the pairing link is `jarvis://pair?host=jarvis.deda.ca&code=123456` and the d
 
 The app phones install is served by Jarvis itself, so nothing comes from a store or another site:
 
-- **The file**: `<dataDir>/system/android/jarvis.apk` (`DATA_PATHS.android`, `config.androidDir`), and beside it `jarvis.json`, `{ "version": "2.1.0", "versionCode": 21 }`. Part 5 (the release) puts them there.
+- **The file**: `<dataDir>/system/android/jarvis.apk` (`DATA_PATHS.android`, `config.androidDir`), and beside it `jarvis.json`, `{ "version": "2.1.0", "versionCode": 2001000 }`. The release puts them there (`scripts/build-android.sh`, [Building and running](android.md#building-and-running)).
 - **`GET /api/v1/android/app.apk`** (public): the file as a download (`application/vnd.android.package-archive`, `jarvis.apk`, ranges allowed); `404 api.device.noApp` until it is there.
 - **`GET /api/v1/android/version`** (public): `{ available, version, versionCode }` for the app's Update; `version` and `versionCode` are null without a valid `jarvis.json`.
 - Both are public because the phone isn't paired when it downloads the app; neither holds a secret.

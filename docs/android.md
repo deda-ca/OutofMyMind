@@ -1,6 +1,6 @@
 # Jarvis for Android
 
-> **Status: spec (2026-12-04); building.** Part 1 of the server work is built: [Devices](devices.md) (pairing, the device token, AI → Devices, the APK's routes) and the last conversation opened on the server ([Server changes](#server-changes), items 1 and 2). No open questions left. Named for the platform: "Phone" is kept for calls over VoIP, later.
+> **Status: spec (2026-12-04); building.** Part 1 of the server work is built: [Devices](devices.md) (pairing, the device token, AI → Devices, the APK's routes) and the last conversation opened on the server ([Server changes](#server-changes), items 1 and 2). **The shell is built** (`apps/android/`, [The shell as built](#the-shell-as-built)): it compiles, signs and passes its unit tests, but hasn't run on the phone yet, and its socket messages wait for the server's ([Waiting on the server](#waiting-on-the-server)). No open questions left. Named for the platform: "Phone" is kept for calls over VoIP, later.
 
 Jarvis on an Android phone, **by voice only**: press a button, talk, press it again to stop. It works with the screen off and the phone in a pocket, through a Bluetooth headset and its play button. And it **stays connected all the time**, so Jarvis's notifications reach the phone: reminders ding, and alarms and timers ring until you stop them. The screen is for glancing at, not typing: no message box.
 
@@ -122,6 +122,42 @@ v1's rules, which worked:
 - A wake lock only while awake or playing.
 - During a phone call the microphone is given up, and Jarvis sleeps.
 
+### The shell as built
+
+Built 2026-12-04 in `apps/android/` (each file in its [README](../apps/android/README.md)). What it does, beyond the spec above:
+
+- **Pairing**: `jarvis://pair?host=…&code=…` (an intent filter; the host must be a bare host name or address with an optional port, the code six digits) → `POST https://<host>/api/v1/ai/device/pair` with `{ code, name, app, kind: 'android' }`; `name` is the phone's model ("Pixel 6"; the maker's name added when the model doesn't say it). The host and the token are kept, the token encrypted with an Android Keystore key. A wrong, used or expired code says so. Then the permissions, each explained first, each once: the microphone, notifications, Bluetooth, full-screen alerts (Android 14+'s settings page), exact alarms (only if not already allowed: `USE_EXACT_ALARM` covers Android 13+), and leaving battery optimisation. Unpaired, the screen says "Scan the pairing code on AI → Devices".
+- **The service** starts with the app (types microphone and mediaPlayback; mediaPlayback alone if Android refuses the microphone type), and runs until **Turn off**. Its notification says Asleep, Listening, Thinking, Speaking or Connecting…, with **Wake** / **Sleep**. After a reboot (or an update), "Tap to start Jarvis" if it was on, and the alarms set ahead are set again. A wake lock while awake or playing (at most 4 hours without being taken again).
+- **The link** sends `Sec-WebSocket-Protocol: jarvis, device.<token>`, pings every 25 s, reconnects after 1, 2, 5, then every 30 s, and at once when the network comes back or changes. Awake, a low tone when it drops and a high one when it is back. Audio made while it is closed (up to a minute) is sent after the greeting once it opens. A `401` at the handshake or a close with `4001` (removed) drops the token, turns Jarvis off and shows "This phone was removed from Jarvis: pair again".
+- **Awake and asleep**: a press (the screen's button, the page's `press`, the notification's Wake / Sleep, a double press on the headset) wakes: the rising chime, the microphone opened (the headset's when connected), `wake` sent. Again, it sleeps: the falling chime, the microphone closed, `sleep` sent. A press **on the screen** while Jarvis speaks stops it instead (`interrupt`). The server's `asleep` puts it to sleep, and a `state` with `awake` from a press elsewhere is followed (not within 2 s of a press here, so an older one doesn't undo it). A phone call ringing or under way puts it to sleep (Android 12+: the audio mode; before: the call state), and it won't wake during one.
+- **The player** plays the binary audio as it comes, between `say` begin and end, on a media `AudioTrack` (so Android counts Jarvis as the app that played last, and the headset's button is Jarvis's), music ducked while it speaks. It is `idle` once nothing has come for half a second after a sentence's end, so the pause between sentences of one reply isn't reported. Pause, resume and stop act at once.
+- **The headset button**: every key event is logged (`adb logcat -s Jarvis`). A **single press** acts at once when it can (stops Jarvis speaking, or a ringing alarm), so a press while Jarvis speaks is quick; a second press within 400 ms still makes it a double press. Otherwise, after 400 ms, it is **passed on**: Jarvis's media session steps aside for a second and the press is sent again (`AudioManager.dispatchMediaKeyEvent`), so Android gives it to the music app that holds the button after Jarvis, or, with none playing, starts the last one played. That is as far as an app can pass a press on; whether the music app takes it is for the phone to show. The assistant gesture (`ACTION_VOICE_COMMAND`) is answered by a windowless activity that wakes Jarvis; Android may ask once which app answers it.
+- **Alerts** (fed by the socket's `notify`, `finished` and `upcoming`, [Waiting on the server](#waiting-on-the-server)): reminders and messages as notifications with a sound (✓ Got it when they ask for it). Timers and alarms ring: a full-screen notification opening the alarm screen over the lock screen, the phone's alarm sound looping on the alarm stream with vibration (the service is started in the foreground for it, even after Turn off, so the ringing isn't cut), ⏹ Stop, 💤 Snooze, and a single headset press stops it. **Set ahead**: each alarm in `upcoming` becomes an `AlarmManager.setAlarmClock` alarm; one no longer in the list is cancelled. **Once**: an alarm that is ringing, or was stopped, doesn't ring again for the same id (the server's notify, its repeats); after a snooze it may ring again when the snooze ends (the phone's own snooze is 10 minutes, set as an alarm, in case the server's doesn't arrive). Stop, Snooze and Got it are sent at once, or kept (across a restart) and sent when the socket opens.
+- **The screen**: `https://<host>/android` in a WebView. Jarvis's client answers any path, so a page that loads isn't proof: if it doesn't speak on the bridge within 6 s (or fails to load, or the WebView is too old for the bridge), the **native screen** shows: the conversation's name and New, the last few messages, the big round button (grey asleep, green awake, pulsing while Jarvis thinks or speaks; it says which), the words heard and the reply, Yes / No when a tool asks, Update when there is one, Load Jarvis's page again, Turn off, and the version. Links off Jarvis open in the browser.
+- **The bridge**: `WebViewCompat.addWebMessageListener` as `jarvis`, allowed only for `https://<host>` and only its main frame. The page posts `jarvis.postMessage(JSON.stringify({ type: 'press' }))` (also `new`, `answer` with `{ id, answer: 'yes' | 'no' }`, `turnOff`, `state?`) and reads `jarvis.onmessage = (e) => JSON.parse(e.data)`: every socket message as the server sent it, and `{ type: 'shell', connection, awake, activity, hearing, heard, reply, conversation: { name, messages }, ask, problem, update, version, ringing }` when the shell's state changes and on `state?`. The page sends `state?` when it loads.
+- **Update**: the newest version comes from `welcome` and from `GET /api/v1/android/version` on each open; when its versionCode is higher than the app's, Update downloads `/api/v1/android/app.apk` into an installer session (`PackageInstaller`), and Android asks to confirm. The first time, Android's "Install unknown apps" page for Jarvis opens first.
+
+#### Waiting on the server
+
+The shell's messages are in one file, `apps/android/app/src/main/kotlin/dev/jarvis/phone/Protocol.kt`, written from [The socket for devices](hands-free.md#the-socket-for-devices) and this doc before the server's side was built; it is brought in line there once the server's are documented. What it assumes now:
+
+| Direction      | Message                                                                                                                                       | Assumed                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| phone → Jarvis | binary                                                                                                                                        | 16 kHz mono 16-bit PCM, 100 ms each, only while awake                                                   |
+| phone → Jarvis | `{ type: 'hello', app, appCode, gated: false }`, then `{ type: 'mode', mode: 'button' }`                                                      | first on every open, then `wake` if awake (a new session starts asleep), then kept alert actions        |
+| phone → Jarvis | `wake`, `sleep`, `interrupt`, `new`, `{ type: 'answer', id, answer }`, `{ type: 'playback', state }`                                          | `interrupt`: a press while Jarvis speaks (stop it and the reply being written)                          |
+| phone → Jarvis | `{ type: 'alert', id, action: 'stop' \| 'snooze' \| 'ack' }`                                                                                  | ⏹ Stop, 💤 Snooze, ✓ Got it                                                                             |
+| Jarvis → phone | binary, `{ type: 'say', what: 'begin' \| 'end' }` (or a `begin` / `end` key)                                                                  | 24 kHz mono 16-bit PCM between them                                                                     |
+| Jarvis → phone | `{ type: 'welcome', app: { version, versionCode } \| null }`                                                                                  | the newest app                                                                                          |
+| Jarvis → phone | `state` (`awake`, `activity`), `asleep`, `light`, `hearing`, `heard`, `playback`, `new`, `warning`, `error`                                   | as to the browser and the satellite; `activity` or `light`: `idle`, `listening`, `thinking`, `speaking` |
+| Jarvis → phone | `{ type: 'reply', text, done }`, `{ type: 'conversation', id, name, messages: [{ role, text }] }`                                             | the reply as written so far; the conversation on connecting and when it changes                         |
+| Jarvis → phone | `{ type: 'ask', id, text }`, `{ type: 'answered', id }`                                                                                       | Yes / No shown until answered                                                                           |
+| Jarvis → phone | `{ type: 'notify', id, kind, title, text, at?, ack? }`, `{ type: 'finished', id }`, `{ type: 'upcoming', alarms: [{ id, kind, title, at }] }` | part 3; `kind`: `reminder`, `message`, `timer`, `alarm`; `at`: epoch ms or an ISO time                  |
+
+#### What needs the phone
+
+Nothing here has run on a phone yet (no emulator on this computer). To try, in the [order of work](#order-of-work): pairing from the camera; the permissions' pages on Android 16; the microphone opening on Wake with the screen off hours after the app was opened (Android 14+'s while-in-use rule); the headset's microphone (call mode) and the reply's sound through it; echo with the phone's speaker; the chimes' sound; the reconnect on Wi-Fi ↔ mobile data and the tones; the media session getting the button after Jarvis has spoken, what a press sends on your headset (the log), the double press, the single press passed on to your music app, the assistant gesture; an alarm set ahead ringing in airplane mode with the phone locked (full screen, sound in silent mode), Stop sent when back online; Update; the battery over a day.
+
 ## Notifications
 
 The phone is a **notification channel**, `android`, beside Telegram and the screens ([Notifications](notifications.md)): every notification goes to every channel, as now.
@@ -161,7 +197,7 @@ Most of this is **the satellite design** ([Hands-free → Satellites](hands-free
 4. **The socket for devices** ([The socket for devices](hands-free.md#the-socket-for-devices)), with for the phone: `hello` also carries `app` (the shell's version) and gets back the newest; the reply's **text** as it is written, and the conversation's **name and last messages** on connecting and when it changes, so the page can show them; and the notifications below.
 5. **The `android` notification channel** (`channels/android.ts`, the `NotificationChannel` interface): `notify` and `finished` to every connected phone, ⏹ Stop, 💤 Snooze and ✓ Got it back from it; what is waiting sent on reconnecting; the next day's timers and alarms sent ahead, and again when they change.
 6. **Sign-in hardened** for the internet ([above](#reached-from-the-internet)): its own piece of work, with its own doc, but before the phone relies on the address.
-7. **The APK with the release**: `scripts/release.sh` builds and signs it, and the server serves it to the QR code and to Update.
+7. **The APK with the release**: `scripts/release.sh` builds and signs it, and the server serves it to the QR code and to Update. ✅ Built: `scripts/build-android.sh <dataDir>`, run by the release after tagging when the SDK and the key are there ([Building and running](#building-and-running)).
 8. **The `/android` page** in the client.
 
 ## Decided
@@ -195,7 +231,7 @@ Each step tried on the phone before the next.
 
 ## Building and running
 
-The app lives in `apps/android/`: a Gradle project, not an npm workspace, so `npm run typecheck`, `npm test` and `npm run build` don't cover it. `scripts/release.sh` builds it too ([Server changes](#server-changes)). No Android Studio, no separate Gradle and no emulator: the project brings its own `./gradlew`, and the app is tried on the real phone.
+The app lives in `apps/android/` ([README](../apps/android/README.md)): a Gradle project, not an npm workspace, so `npm run typecheck`, `npm test` and `npm run build` don't cover it. Its unit tests are `npm run test:android` from the root (`./gradlew test`; skipped without the SDK; not part of `npm test`, being slow): the double press, the protocol's messages, the back-off, the versionCode, the alarms ringing once, the pairing link. No Android Studio, no separate Gradle and no emulator: the project brings its own `./gradlew`, and the app is tried on the real phone.
 
 ### One-time setup of the computer (Ubuntu 26.04)
 
@@ -241,13 +277,15 @@ The SDK is owned by root, so Gradle can't download a missing component itself: i
 
 ### Versions
 
-As v1, held where Ubuntu's SDK packages stop: Gradle 9.8.2 (the wrapper, its checksum pinned in `gradle/wrapper/gradle-wrapper.properties`), the Android Gradle Plugin 9.4.1 with its built-in Kotlin, `compileSdk` and `targetSdk` 36, `minSdk` 29 (Android 10), 64-bit ARM only. OkHttp 5.4.0: 5.5 needs API 37 to compile against, which Ubuntu doesn't package yet. The first build downloads Gradle, the plugin and the libraries; later builds take seconds.
+As v1, held where Ubuntu's SDK packages stop: Gradle 9.8.2 (the wrapper, its checksum pinned in `gradle/wrapper/gradle-wrapper.properties`), the Android Gradle Plugin 9.4.1 with its built-in Kotlin, `compileSdk` and `targetSdk` 36, `minSdk` 29 (Android 10), 64-bit ARM only. OkHttp 5.4.0: 5.5 needs API 37 to compile against, which Ubuntu doesn't package yet. AndroidX WebKit 1.18.0. The first build downloads Gradle, the plugin and the libraries; later builds take seconds. Gradle's configuration cache is off, so the key's password from the environment is never written to disk.
+
+**The app's version is Jarvis's**: `versionName` is the root `package.json`'s version (the release sets it), and `versionCode` is `major * 1 000 000 + minor * 1 000 + patch` (2.1.0 → 2001000; `-PversionCode=<n>` overrides it), so each release's APK updates the last. The release APK is about 4 MB.
 
 ### The signing key
 
 Android installs an update only when it is signed with the same key as the app already there, so the key is made once and never lost:
 
-- **A release key**, made once with `keytool` and kept in the data folder as `system/secrets/android-release.jks` (`.data/system/secrets/android-release.jks` in development, not committed, and in [Jarvis's backups](backup.md)), its password in `.data/.env` (`ANDROID_KEYSTORE_PASSWORD`). The build reads both; without them it makes a debug build only.
+- **A release key**, made once with `keytool` and kept in the data folder as `system/secrets/android-release.jks` (`.data/system/secrets/android-release.jks` in development, not committed, and in [Jarvis's backups](backup.md)), its password in `.data/.env` (`ANDROID_KEYSTORE_PASSWORD`; the key's alias is `jarvis`, with the same password). The build reads them from `ANDROID_KEYSTORE` (the file's path) and `ANDROID_KEYSTORE_PASSWORD` in the environment, which `scripts/build-android.sh` sets from the data folder; without them `assembleRelease` fails and says so, and `assembleDebug` still works.
 - v1's app was signed with the debug key (`~/.android/debug.keystore`), so the first install of this one **removes v1's** (`adb uninstall dev.jarvis.phone`) once. From then on every build, by hand or from the release, is signed with the release key, and Update from Jarvis just works.
 
 ### The phone, once
@@ -264,12 +302,15 @@ Android installs an update only when it is signed with the same key as the app a
 ### Build, install, run
 
 ```bash
+scripts/build-android.sh .data                            # from the root: signed, into .data/system/android/ (jarvis.apk, jarvis.json)
 cd apps/android
-./gradlew assembleRelease                                 # → app/build/outputs/apk/release/app-release.apk
+adb uninstall dev.jarvis.phone                            # once: v1's app was signed with the debug key
 adb install -r app/build/outputs/apk/release/app-release.apk   # -r: update in place, keeping its settings
 adb shell am start -n dev.jarvis.phone/.MainActivity      # open it
 adb logcat -s Jarvis                                      # its log, live (the shell logs under the tag Jarvis)
 ```
+
+`scripts/build-android.sh <dataDir>` reads the key from `<dataDir>/system/secrets/android-release.jks` and its password from `<dataDir>/.env`, builds the release APK (`./gradlew assembleRelease`, with no Gradle daemon left running), checks its signature (`apksigner verify`), and writes `<dataDir>/system/android/jarvis.apk` with `jarvis.json` (`{ "version", "versionCode" }`, read back from the APK) beside it, which the server's [APK routes](devices.md#the-apk) serve. It exits 3 without the SDK. **`scripts/release.sh` runs it** after tagging, into `.data`; without the SDK or the key it says so and skips it, and a failed build leaves the release as it is and prints the command to run again.
 
 `./gradlew assembleDebug` builds faster for trying a change, signed with the debug key: installing it over the release build needs `adb uninstall` first, so stay with one or the other.
 

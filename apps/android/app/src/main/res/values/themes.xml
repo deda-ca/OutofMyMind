@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Jarvis" parent="@android:style/Theme.DeviceDefault.DayNight" />
+    <!-- No window: the headset's assistant gesture wakes Jarvis and goes. -->
+    <style name="Theme.Jarvis.Invisible" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowNoDisplay">true</item>
+    </style>
+</resources>
