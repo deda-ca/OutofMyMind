@@ -1,6 +1,6 @@
 # v3: Plugins
 
-> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has, and Telegram with notification channels on the host (built 2026-12-04, step 3 below, under today's names). It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
+> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has, Telegram with notification channels on the host (built 2026-12-04, step 3 below, under today's names), and the untrusted MCP text of step 2 (built 2026-12-04). It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
 
 ## The principle: the core is data, plugins reach the outside
 
@@ -185,14 +185,14 @@ A plugin says which Jarvis it works with, and one that doesn't fit isn't started
 A native plugin runs inside Jarvis: it can read `.env`, the database, the files and the network, and nothing stops it. So it has to be trusted like Jarvis itself. Before plugins can be added from anywhere, and worth doing now:
 
 - **The Vault, scoped per plugin.** Built (2026-12-04): a module declares `vault: { uses, scopes? }` on its definition and its `host.vault` gives only those; anything else is refused (`notAllowed`), and a module without it gets nothing ([Vault → What the Browser and the modules get](vault.md#what-the-browser-and-the-modules-get)).
-- **MCP instructions and results as untrusted text.** A plugin's MCP `instructions` go into the system prompt as they are, and its results are not wrapped as untrusted: both should be, as the Web's pages are ([Web → Untrusted text](web.md#untrusted-text)).
+- **MCP instructions and results as untrusted text.** Built (2026-12-04): a plugin's results, errors and MCP `instructions` reach the model labelled and wrapped as its text (`<plugin source="…">`), as the Web's pages are; its instructions are no longer the system prompt's own words but a wrapped part after the tools list, and its tool descriptions are cut short with no tag whole ([Tools → What the model sees of a plugin](tools.md#what-the-model-sees-of-a-plugin)).
 - **A native plugin's `external` checked**, not only declared: a plugin whose tools reach the network should taint a reply even if a tool says it doesn't (for instance, every native plugin's tools are external unless the plugin is one of Jarvis's own).
 - **MCP plugins sandboxed**, as Scripts are with `bwrap`: their own folder, the network only when they say they need it. Today they run with the owner's full access.
 
 ## Order of the work
 
 1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
-2. **Vault scoping** (built 2026-12-04) and **untrusted MCP text.** Small, and needed before anything is added from outside.
+2. **Vault scoping** and **untrusted MCP text** (both built 2026-12-04). Small, and needed before anything is added from outside.
 3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (moved from `notification.channels.telegram` by itself); `notify__send` stays external.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.
