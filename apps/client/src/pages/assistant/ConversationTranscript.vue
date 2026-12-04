@@ -49,6 +49,8 @@ const props = defineProps<{
     images: ImageCache;
     /** The spoken message whose recordings are playing, if any. */
     hearing?: Id | null;
+    /** The messages' text size (`components/text-size.ts`), 1 by default; the scroller and Latest button keep theirs. */
+    zoom?: number;
 }>();
 const emit = defineEmits<{ play: [id: Id]; read: [key: ReadKey, word: number]; retry: [goOn: boolean]; saveFile: [attachment: Attachment]; hear: [message: ShownMessage] }>();
 
@@ -140,152 +142,155 @@ function statsTitle(message: ShownMessage): string {
 <template>
     <div class="position-relative flex-grow-1 min-h-0 d-flex flex-column">
         <div ref="scroller" class="flex-grow-1 overflow-auto px-1" aria-live="polite" @scroll.passive="onScroll">
-            <p v-if="state.loading" class="fg-2 text-center my-5"><span class="spinner-border spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.loading') }}</p>
-            <p v-else-if="!state.messages.length" class="fg-2 text-center my-5">{{ t('assistant.conversation.start') }}</p>
+            <!-- The messages, zoomed to the page's text size (A− and A+); inside the scroller, so it scrolls as before. -->
+            <div :style="{ zoom: String(zoom ?? 1) }">
+                <p v-if="state.loading" class="fg-2 text-center my-5"><span class="spinner-border spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.loading') }}</p>
+                <p v-else-if="!state.messages.length" class="fg-2 text-center my-5">{{ t('assistant.conversation.start') }}</p>
 
-            <template v-for="message in shown" :key="message._id">
-                <div v-if="dividers.get(message._id)" class="text-center text-xs fg-2 my-3">{{ dividers.get(message._id) }}</div>
-                <div v-if="message.role === 'user'" class="d-flex justify-content-end mb-3">
-                    <div
-                        class="user-bubble bg-subtle-primary rounded-7 px-5 py-4"
-                        :class="{ 'is-pending': message.pending }"
-                        :title="message.pending ? t('assistant.conversation.sending') : time(message.createdAt)"
-                    >
-                        <span class="visually-hidden">{{ t('assistant.conversation.you') }}:</span>
-                        <ul v-if="imagesOf(message).length" class="list-unstyled d-flex flex-wrap gap-2 mb-1" :aria-label="t('assistant.attachment.imagesLabel')">
-                            <li v-for="attachment in imagesOf(message)" :key="attachment._id">
-                                <AttachmentImage :attachment="attachment" :images="images" />
-                            </li>
-                        </ul>
-                        <ul v-if="filesOf(message).length" class="list-unstyled d-flex flex-wrap gap-1 mb-1" :aria-label="t('assistant.attachment.listLabel')">
-                            <li v-for="attachment in filesOf(message)" :key="attachment._id" class="min-w-0">
-                                <AttachmentChip
-                                    :name="attachment.name"
-                                    :size="attachment.size"
-                                    :kind="attachment.kind"
-                                    :pages="attachment.pages"
-                                    :openable="!message.pending"
-                                    @open="emit('saveFile', attachment)"
-                                />
-                            </li>
-                        </ul>
-                        <div v-if="message.speaker" class="text-xs fw-semibold mb-1">
-                            <i class="fa-solid fa-user me-1" aria-hidden="true"></i>{{ t('assistant.conversation.saidBy', { name: message.speaker.name }) }}
-                        </div>
-                        <details v-if="message.heard?.length" class="text-xs fg-2 mb-1">
-                            <summary><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ t('assistant.conversation.heard', { count: message.heard.length }) }}</summary>
-                            <ul class="list-unstyled mb-0 mt-1">
-                                <li v-for="(line, index) in message.heard" :key="index">
-                                    <span class="fw-semibold">{{ line.name ?? t('assistant.conversation.heardUnknown') }}:</span> {{ line.text
-                                    }}<span v-if="line.score !== undefined" class="ms-1">({{ line.score.toFixed(2) }})</span>
+                <template v-for="message in shown" :key="message._id">
+                    <div v-if="dividers.get(message._id)" class="text-center text-xs fg-2 my-3">{{ dividers.get(message._id) }}</div>
+                    <div v-if="message.role === 'user'" class="d-flex justify-content-end mb-3">
+                        <div
+                            class="user-bubble bg-subtle-primary rounded-7 px-5 py-4"
+                            :class="{ 'is-pending': message.pending }"
+                            :title="message.pending ? t('assistant.conversation.sending') : time(message.createdAt)"
+                        >
+                            <span class="visually-hidden">{{ t('assistant.conversation.you') }}:</span>
+                            <ul v-if="imagesOf(message).length" class="list-unstyled d-flex flex-wrap gap-2 mb-1" :aria-label="t('assistant.attachment.imagesLabel')">
+                                <li v-for="attachment in imagesOf(message)" :key="attachment._id">
+                                    <AttachmentImage :attachment="attachment" :images="images" />
                                 </li>
                             </ul>
-                        </details>
-                        <MarkdownText v-if="message.text" :text="message.text" />
-                        <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
-                        <div v-if="message.voice || screenShown(message.screen) || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
-                            <span v-if="screenShown(message.screen)" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
-                                <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
-                                >{{ screenLine(message.screen) }}
-                            </span>
-                            <span v-if="message.voice" class="text-nowrap" :title="t('assistant.conversation.voiceTitle')">
-                                <i class="fa-solid fa-wave-square me-1" aria-hidden="true"></i>{{ voiceLine(message.voice) }}
-                            </span>
-                            <span v-if="message.dictations?.length" class="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
-                                <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}
-                                <button
-                                    v-if="!message.pending"
-                                    type="button"
-                                    class="btn-text btn-icon btn-sm"
-                                    :class="{ 'fg-primary': hearing === message._id }"
-                                    :title="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
-                                    :aria-label="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
-                                    :aria-pressed="hearing === message._id"
-                                    @click="emit('hear', message)"
-                                >
-                                    <i class="fa-solid" :class="hearing === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
-                                </button>
-                            </span>
+                            <ul v-if="filesOf(message).length" class="list-unstyled d-flex flex-wrap gap-1 mb-1" :aria-label="t('assistant.attachment.listLabel')">
+                                <li v-for="attachment in filesOf(message)" :key="attachment._id" class="min-w-0">
+                                    <AttachmentChip
+                                        :name="attachment.name"
+                                        :size="attachment.size"
+                                        :kind="attachment.kind"
+                                        :pages="attachment.pages"
+                                        :openable="!message.pending"
+                                        @open="emit('saveFile', attachment)"
+                                    />
+                                </li>
+                            </ul>
+                            <div v-if="message.speaker" class="text-xs fw-semibold mb-1">
+                                <i class="fa-solid fa-user me-1" aria-hidden="true"></i>{{ t('assistant.conversation.saidBy', { name: message.speaker.name }) }}
+                            </div>
+                            <details v-if="message.heard?.length" class="text-xs fg-2 mb-1">
+                                <summary><i class="fa-solid fa-ear-listen me-1" aria-hidden="true"></i>{{ t('assistant.conversation.heard', { count: message.heard.length }) }}</summary>
+                                <ul class="list-unstyled mb-0 mt-1">
+                                    <li v-for="(line, index) in message.heard" :key="index">
+                                        <span class="fw-semibold">{{ line.name ?? t('assistant.conversation.heardUnknown') }}:</span> {{ line.text
+                                        }}<span v-if="line.score !== undefined" class="ms-1">({{ line.score.toFixed(2) }})</span>
+                                    </li>
+                                </ul>
+                            </details>
+                            <MarkdownText v-if="message.text" :text="message.text" />
+                            <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
+                            <div v-if="message.voice || screenShown(message.screen) || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
+                                <span v-if="screenShown(message.screen)" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
+                                    <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
+                                    >{{ screenLine(message.screen) }}
+                                </span>
+                                <span v-if="message.voice" class="text-nowrap" :title="t('assistant.conversation.voiceTitle')">
+                                    <i class="fa-solid fa-wave-square me-1" aria-hidden="true"></i>{{ voiceLine(message.voice) }}
+                                </span>
+                                <span v-if="message.dictations?.length" class="d-flex align-items-center gap-1 ms-auto flex-shrink-0">
+                                    <i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ t('assistant.dictation.spoken') }}
+                                    <button
+                                        v-if="!message.pending"
+                                        type="button"
+                                        class="btn-text btn-icon btn-sm"
+                                        :class="{ 'fg-primary': hearing === message._id }"
+                                        :title="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                        :aria-label="hearing === message._id ? t('assistant.dictation.stopPlaying') : t('assistant.dictation.play')"
+                                        :aria-pressed="hearing === message._id"
+                                        @click="emit('hear', message)"
+                                    >
+                                        <i class="fa-solid" :class="hearing === message._id ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                                    </button>
+                                </span>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div v-else class="mb-3">
-                    <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
-                    <ThinkingBlock v-if="message.thinking" :text="message.thinking" :duration-ms="message.stats?.thinkingMs" />
-                    <ToolCallList v-if="message.tools?.length" :calls="message.tools" />
-                    <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
-                    <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
-                        <button
-                            v-if="canSpeak"
-                            type="button"
-                            class="btn-text btn-icon btn-sm play-button"
-                            :class="{ 'fg-primary': readingKey === messageKey(message._id) }"
-                            :title="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.playTitle')"
-                            :aria-label="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.play')"
-                            :aria-pressed="readingKey === messageKey(message._id)"
-                            @click="emit('play', message._id)"
-                        >
-                            <i class="fa-solid" :class="readingKey === messageKey(message._id) ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
-                        </button>
-                        <button
-                            v-if="message.text"
-                            type="button"
-                            class="btn-text btn-icon btn-sm copy-button"
-                            :class="{ 'fg-success': copiedId === message._id }"
-                            :title="copiedId === message._id ? t('assistant.conversation.copied') : t('assistant.conversation.copy')"
-                            :aria-label="t('assistant.conversation.copy')"
-                            @click="copyReply(message)"
-                        >
-                            <i class="fa-regular" :class="copiedId === message._id ? 'fa-check' : 'fa-copy'" aria-hidden="true"></i>
-                        </button>
-                        <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
-                        <span v-if="message.agent"
-                            ><span v-if="message.agent.icon" class="me-1" aria-hidden="true">{{ message.agent.icon }}</span
-                            >{{ message.agent.name }}</span
-                        >
-                        <span v-if="message.model"><i class="fa-solid fa-microchip me-1" aria-hidden="true"></i>{{ modelName(message.model) }}</span>
-                        <span v-if="message.effort" :title="t('assistant.tuning.effortLabel')"><i class="fa-solid fa-brain me-1" aria-hidden="true"></i>{{ t(effortKey(message.effort)) }}</span>
-                        <span v-if="message.temperature !== undefined" :title="t('assistant.tuning.temperatureLabel')"
-                            ><i class="fa-solid fa-temperature-half me-1" aria-hidden="true"></i>{{ formatTemperature(message.temperature) }}</span
-                        >
-                        <span v-if="message.stats?.outputTokens !== undefined">{{ t('assistant.conversation.statsTokens', { count: shortCount(message.stats.outputTokens) }) }}</span>
-                        <span v-if="message.stats?.tokensPerSecond !== undefined">{{ t('assistant.conversation.statsSpeed', { speed: message.stats.tokensPerSecond.toFixed(1) }) }}</span>
-                        <span v-if="message.stats"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>{{ shortDuration(message.stats.durationMs) }}</span>
+                    <div v-else class="mb-3">
+                        <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
+                        <ThinkingBlock v-if="message.thinking" :text="message.thinking" :duration-ms="message.stats?.thinkingMs" />
+                        <ToolCallList v-if="message.tools?.length" :calls="message.tools" />
+                        <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
+                        <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
+                            <button
+                                v-if="canSpeak"
+                                type="button"
+                                class="btn-text btn-icon btn-sm play-button"
+                                :class="{ 'fg-primary': readingKey === messageKey(message._id) }"
+                                :title="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.playTitle')"
+                                :aria-label="readingKey === messageKey(message._id) ? t('assistant.conversation.playStop') : t('assistant.conversation.play')"
+                                :aria-pressed="readingKey === messageKey(message._id)"
+                                @click="emit('play', message._id)"
+                            >
+                                <i class="fa-solid" :class="readingKey === messageKey(message._id) ? 'fa-stop' : 'fa-play'" aria-hidden="true"></i>
+                            </button>
+                            <button
+                                v-if="message.text"
+                                type="button"
+                                class="btn-text btn-icon btn-sm copy-button"
+                                :class="{ 'fg-success': copiedId === message._id }"
+                                :title="copiedId === message._id ? t('assistant.conversation.copied') : t('assistant.conversation.copy')"
+                                :aria-label="t('assistant.conversation.copy')"
+                                @click="copyReply(message)"
+                            >
+                                <i class="fa-regular" :class="copiedId === message._id ? 'fa-check' : 'fa-copy'" aria-hidden="true"></i>
+                            </button>
+                            <span v-if="message.stopped" class="fg-warning"><i class="fa-solid fa-circle-stop me-1" aria-hidden="true"></i>{{ t('assistant.conversation.statsStopped') }}</span>
+                            <span v-if="message.agent"
+                                ><span v-if="message.agent.icon" class="me-1" aria-hidden="true">{{ message.agent.icon }}</span
+                                >{{ message.agent.name }}</span
+                            >
+                            <span v-if="message.model"><i class="fa-solid fa-microchip me-1" aria-hidden="true"></i>{{ modelName(message.model) }}</span>
+                            <span v-if="message.effort" :title="t('assistant.tuning.effortLabel')"><i class="fa-solid fa-brain me-1" aria-hidden="true"></i>{{ t(effortKey(message.effort)) }}</span>
+                            <span v-if="message.temperature !== undefined" :title="t('assistant.tuning.temperatureLabel')"
+                                ><i class="fa-solid fa-temperature-half me-1" aria-hidden="true"></i>{{ formatTemperature(message.temperature) }}</span
+                            >
+                            <span v-if="message.stats?.outputTokens !== undefined">{{ t('assistant.conversation.statsTokens', { count: shortCount(message.stats.outputTokens) }) }}</span>
+                            <span v-if="message.stats?.tokensPerSecond !== undefined">{{ t('assistant.conversation.statsSpeed', { speed: message.stats.tokensPerSecond.toFixed(1) }) }}</span>
+                            <span v-if="message.stats"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>{{ shortDuration(message.stats.durationMs) }}</span>
+                        </div>
                     </div>
-                </div>
-            </template>
+                </template>
 
-            <template v-if="state.sending">
-                <ThinkingBlock v-if="state.streamingThinking" :text="state.streamingThinking" :active="state.thinkingNow" />
-                <ToolCallList v-if="state.streamingTools.length" :calls="state.streamingTools" />
-                <ToolApproval
-                    v-for="call in state.streamingTools.filter((item) => item.status === 'waiting')"
-                    :key="`approval-${call.id}`"
-                    :call="call"
-                    :answered="state.answered.includes(call.id)"
-                    @answer="(allow, always) => store.approve(call, allow, always)"
-                />
-                <div v-if="state.streaming" class="mb-3">
-                    <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
-                    <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />
-                    <span class="spinner-grow spinner-sm fg-2" :title="t('assistant.conversation.writing')" aria-hidden="true"></span>
+                <template v-if="state.sending">
+                    <ThinkingBlock v-if="state.streamingThinking" :text="state.streamingThinking" :active="state.thinkingNow" />
+                    <ToolCallList v-if="state.streamingTools.length" :calls="state.streamingTools" />
+                    <ToolApproval
+                        v-for="call in state.streamingTools.filter((item) => item.status === 'waiting')"
+                        :key="`approval-${call.id}`"
+                        :call="call"
+                        :answered="state.answered.includes(call.id)"
+                        @answer="(allow, always) => store.approve(call, allow, always)"
+                    />
+                    <div v-if="state.streaming" class="mb-3">
+                        <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
+                        <ReadAloudText :text="state.streaming" :reader="reader" :read-key="liveKey" :seekable="canSpeak" @seek="(word) => emit('read', liveKey, word)" />
+                        <span class="spinner-grow spinner-sm fg-2" :title="t('assistant.conversation.writing')" aria-hidden="true"></span>
+                    </div>
+                    <p v-else-if="!state.thinkingNow" class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
+                </template>
+                <div v-else-if="state.replyError || store.unanswered() || store.stoppedLast()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
+                    <span v-if="state.replyError || store.unanswered()" :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>
+                    <button
+                        v-if="store.unanswered() || store.stoppedLast()"
+                        type="button"
+                        class="btn-outline theme-secondary btn-sm"
+                        :title="store.stoppedLast() ? t('assistant.conversation.retryHint') : undefined"
+                        @click="emit('retry', false)"
+                    >
+                        <i class="fa-solid fa-rotate-right me-1" aria-hidden="true"></i>{{ t('assistant.conversation.retry') }}
+                    </button>
+                    <button v-if="store.stoppedLast()" type="button" class="btn-outline theme-secondary btn-sm" :title="t('assistant.conversation.goOnHint')" @click="emit('retry', true)">
+                        <i class="fa-solid fa-forward me-1" aria-hidden="true"></i>{{ t('assistant.conversation.goOn') }}
+                    </button>
                 </div>
-                <p v-else-if="!state.thinkingNow" class="fg-2 mb-3"><span class="spinner-grow spinner-sm me-2" aria-hidden="true"></span>{{ t('assistant.conversation.thinking') }}</p>
-            </template>
-            <div v-else-if="state.replyError || store.unanswered() || store.stoppedLast()" class="d-flex align-items-center flex-wrap gap-2 mb-3 text-sm" role="status">
-                <span v-if="state.replyError || store.unanswered()" :class="state.replyError ? 'fg-danger' : 'fg-2'">{{ state.replyError || t('assistant.conversation.noReply') }}</span>
-                <button
-                    v-if="store.unanswered() || store.stoppedLast()"
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :title="store.stoppedLast() ? t('assistant.conversation.retryHint') : undefined"
-                    @click="emit('retry', false)"
-                >
-                    <i class="fa-solid fa-rotate-right me-1" aria-hidden="true"></i>{{ t('assistant.conversation.retry') }}
-                </button>
-                <button v-if="store.stoppedLast()" type="button" class="btn-outline theme-secondary btn-sm" :title="t('assistant.conversation.goOnHint')" @click="emit('retry', true)">
-                    <i class="fa-solid fa-forward me-1" aria-hidden="true"></i>{{ t('assistant.conversation.goOn') }}
-                </button>
             </div>
         </div>
 

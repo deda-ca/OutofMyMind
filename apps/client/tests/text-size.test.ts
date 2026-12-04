@@ -28,6 +28,10 @@ describe('text size', () => {
         todo.setZoom(1);
         expect(saved.get('jarvis.todo.zoom')).toBe('1.5');
         expect(useTextSize('jarvis.reading.zoom').zoom.value).toBe(1);
+        const conversation = useTextSize('jarvis.conversation.zoom');
+        conversation.setZoom(-1);
+        expect(saved.get('jarvis.conversation.zoom')).toBe('0.85');
+        expect(saved.get('jarvis.todo.zoom')).toBe('1.5');
     });
 
     it('keeps the usual size when storage is refused', () => {

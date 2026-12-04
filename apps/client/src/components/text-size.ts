@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue';
 
-// The text size of a screen (Read aloud, Files, To-do): A− and A+ (TextSizeButtons.vue), the keys + and −, remembered in
+// The text size of a screen (Read aloud, Workspace, To-do, Conversations): A− and A+ (TextSizeButtons.vue), the keys + and −, remembered in
 // this browser under the screen's own key.
 
 /** The text sizes offered: A− and A+ step through them. */

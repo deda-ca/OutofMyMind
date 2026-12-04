@@ -24,6 +24,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch 
 import { useRoute, useRouter } from 'vue-router';
 import type { Attachment } from '@jarvis/api';
 import PageHeader from '../../components/PageHeader.vue';
+import TextSizeButtons from '../../components/TextSizeButtons.vue';
+import { useTextSize, zoomKeyStep } from '../../components/text-size.ts';
 import SidePanel from '../../components/SidePanel.vue';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
 import { ICONS } from '../../icons.ts';
@@ -508,6 +510,22 @@ async function send(): Promise<void> {
     composer.value?.focus();
 }
 
+// The transcript's text size (A− and A+, + and −), remembered in this browser apart from the other pages' (shared with
+// Read aloud, To-do and Workspace, its own key).
+const { zoom, setZoom } = useTextSize('jarvis.conversation.zoom');
+
+/** + and − change the text size; not while typing (the message box, any box) or with a dialog open. */
+function onPageKeydown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('dialog, input, textarea, select, [contenteditable]')) return;
+    const step = zoomKeyStep(event.key);
+    if (!step || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    setZoom(step);
+}
+onMounted(() => window.addEventListener('keydown', onPageKeydown));
+onUnmounted(() => window.removeEventListener('keydown', onPageKeydown));
+
 function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -522,6 +540,7 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
     <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
         <PageHeader :title="title" :icon="ICONS.conversation" truncate>
+            <TextSizeButtons :zoom="zoom" @step="setZoom" />
             <template v-if="state.conversation">
                 <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.conversation.rename')" :aria-label="t('assistant.conversation.rename')" @click="rename">
                     <i class="fa-solid fa-pen" aria-hidden="true"></i>
@@ -539,6 +558,7 @@ function onKeydown(event: KeyboardEvent): void {
             :can-speak="canSpeak"
             :images="images"
             :hearing="hearing"
+            :zoom="zoom"
             @play="play"
             @read="readFrom"
             @retry="retry"
