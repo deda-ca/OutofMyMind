@@ -88,6 +88,7 @@ Models never touch the file: they call `JsonDB`'s queries (`db.auth.user`, `db.a
 
 ## Not done yet
 
+- **⚠️ Important: a second factor at sign-in** (decided 2026-12-04, for a later release). Jarvis is on the internet (`jarvis.deda.ca`, behind a proxy), and the password opens everything. A six-digit code from an authenticator app (TOTP), asked after the password, set up on the Account page from a QR code, with recovery codes. See [Jarvis for Android → Reached from the internet](android.md#reached-from-the-internet), which also lists what to harden in this release (the lock per address, `trustProxy`, `/health`).
 - **Key rotation.** One key signs, forever. `AuthKeys` already holds a list and tokens carry the key id (`kid`), so rotation is: create a new key, keep the old ones verifying until their tokens expire, delete them after.
 - **Session list and "sign out everywhere".** Only a password change ends other sessions. (The stored sessions already have the IP address and user agent for it.)
 - **A set-password flow** to replace the `.admin-password` file (needs email).
