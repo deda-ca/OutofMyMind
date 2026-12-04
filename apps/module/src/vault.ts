@@ -1,14 +1,26 @@
 import { ToolFailure } from './tool.ts';
 
-// What a module sees of the Vault (docs/vault.md, What the Browser and the modules get): the accounts it may use, without
-// their secrets, and a secret only for one of the account's own servers. The host holds the secrets and checks the server
-// each time, so a module can't send a password anywhere else. A module keeps no secret of its own.
+// What a module sees of the Vault (docs/vault.md, What the Browser and the modules get): the accounts of the uses it
+// declares, without their secrets, and a secret only for one of the account's own servers. The host holds the secrets and
+// checks the use, the scope and the server each time, so a module can't reach another's accounts or send a password
+// anywhere else. A module keeps no secret of its own.
 
 /** What an account may be used for: Mail (IMAP and SMTP), Calendar (CalDAV), Contacts (CardDAV). Also the scopes of a Google sign-in. */
 export type VaultUse = 'mail' | 'calendar' | 'contacts';
 
 /** Every use there is, in order. */
 export const VAULT_USES: readonly VaultUse[] = ['mail', 'calendar', 'contacts'];
+
+/**
+ * What a module may have of the Vault: `vault` on its definition (docs/modules.md, The definition). Without it, nothing:
+ * every account, password and token is refused, and it hears none of the Vault's events.
+ */
+export interface ModuleVaultAccess {
+    /** The uses whose accounts it may list, and ask a password or a token for. */
+    uses: readonly VaultUse[];
+    /** The Google scopes it may ask a token for. None: no token. */
+    scopes?: readonly VaultUse[];
+}
 
 /** How a connection is made safe: TLS from the start, STARTTLS after connecting, or none (a server on this machine only). */
 export type ServerSecurity = 'tls' | 'starttls' | 'none';
@@ -53,7 +65,7 @@ export interface VaultAccount {
 }
 
 /** Why the Vault can't give a secret. */
-export type VaultFailureReason = 'locked' | 'notFound' | 'badHost' | 'scope' | 'reconnect' | 'notSetUp' | 'unreachable';
+export type VaultFailureReason = 'locked' | 'notFound' | 'badHost' | 'scope' | 'reconnect' | 'notSetUp' | 'unreachable' | 'notAllowed';
 
 /**
  * The Vault can't give a secret, in words the model can pass on ("The Vault is locked: ask … to unlock it"). A
@@ -80,9 +92,12 @@ export interface VaultSecrets {
     token(account: string, scope: VaultUse, options?: { fresh?: boolean }): Promise<string>;
 }
 
-/** `host.vault`: the accounts a module may use, and their secrets for their own servers. */
+/**
+ * `host.vault`: the accounts of the uses a module declares, and their secrets for their own servers. Anything else (a use
+ * or a scope it didn't declare, an account of another use) fails with a `VaultFailure` `notAllowed`.
+ */
 export interface ModuleVault extends VaultSecrets {
-    /** The accounts a module may use for `use`, deleted ones left out. Known while the Vault is locked too (not secret). */
+    /** The accounts for `use`, one it declared, deleted ones left out. Known while the Vault is locked too (not secret). */
     accounts(use: VaultUse): Promise<VaultAccount[]>;
     /** Whether the Vault is locked now: secrets fail until it is unlocked (a `vault.unlocked` event). */
     locked(): boolean;

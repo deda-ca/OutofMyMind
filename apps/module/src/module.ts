@@ -2,7 +2,7 @@ import type z from 'zod';
 
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
-import type { ModuleAccountHooks, ModuleVault, SignInWindow } from './vault.ts';
+import type { ModuleAccountHooks, ModuleVault, ModuleVaultAccess, SignInWindow } from './vault.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
 // everything it needs comes through `ModuleHost`. The host is built only from what modules use; add to it when one needs
@@ -76,9 +76,9 @@ export interface ModuleHost<Settings> {
     changed(): void;
     /** Tells the open Jarvis screens something (`handoff`: the browser panel opens), as a `module` event. */
     publish(name: string, data?: Record<string, unknown>): void;
-    /** The Vault (docs/vault.md): the accounts it may use, and their secrets only for their own servers. */
+    /** The Vault (docs/vault.md): the accounts of the uses it declares (`vault`), and their secrets only for their own servers. */
     vault: ModuleVault;
-    /** The host's events: `vault.unlocked`, `vault.locked`, `vault.changed`. */
+    /** The host's events: `vault.unlocked`, `vault.locked`, `vault.changed` (the Vault's only for a module that declares `vault`). */
     events: ModuleEvents;
 }
 
@@ -115,6 +115,8 @@ export interface ModuleDefinition<Schema extends z.ZodObject = z.ZodObject> {
     settings: Schema;
     /** What in its data folder is left out of the backups (relative paths; a folder leaves out what is in it). */
     backupExclude?: readonly string[];
+    /** What of the Vault it uses (docs/vault.md): its uses and Google scopes. Without it, `host.vault` refuses everything. */
+    vault?: ModuleVaultAccess;
     create(host: ModuleHost<z.infer<Schema>>): Promise<ModuleInstance> | ModuleInstance;
 }
 
