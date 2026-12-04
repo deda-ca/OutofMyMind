@@ -1,13 +1,17 @@
-import type { Bridge, FromPage, PhoneMessage, PhoneQuestion, PhoneRinging, ShellActivity, ShellConnection, ShellState, ToPage } from './bridge.ts';
+import { has, t } from '../../i18n/index.ts';
+import type { Bridge, FromPage, PhoneConversation, PhoneQuestion, PhoneRinging, ShellActivity, ShellConnection, ShellState, ToPage } from './bridge.ts';
 
 /**
- * What the `/android` page shows, built from the shell's messages one at a time (docs/android.md, The screen and the
- * bridge). The page is a view of the shell: it holds nothing until the shell speaks, and a message the shell sends again
- * (on `state?`) puts it back as it was.
+ * What the `/android` page shows, built from the shell's messages one at a time (docs/android.md, The page as built). The
+ * shell's `shell` message is the state: each one replaces it whole. The socket's own messages, which the shell passes on
+ * too, add only what `shell` doesn't carry (someone talking, the phone's name); before the first `shell` (or from a shell
+ * that never sends one) they build the state themselves, as a fallback.
  */
 export interface AndroidView {
     /** No shell on this page (a normal browser), waiting for its first message, or here. */
     shell: 'none' | 'waiting' | 'here';
+    /** A `shell` message has come: from now on it is the state. */
+    fromShell: boolean;
     connection: ShellConnection;
     /** The microphone open (a press woke Jarvis). */
     awake: boolean;
@@ -16,23 +20,22 @@ export interface AndroidView {
     speech: boolean;
     /** The words of the phrase being said, so far. */
     hearing: string;
-    /** The request Jarvis heard, until its reply is in the conversation. */
+    /** The last phrase heard. */
     heard: string;
     /** The reply as written so far. */
     reply: string;
+    /** The fallback's: the reply has ended. */
     replyDone: boolean;
-    /** The conversation's name; null: a new one to come. */
-    title: string | null;
-    messages: PhoneMessage[];
+    /** The conversation (the last opened); null: a new one to come. */
+    conversation: PhoneConversation | null;
     ask: PhoneQuestion | null;
-    warnings: { id: number; key: string; params: Record<string, string | number> }[];
-    /** Something the shell says is wrong (its own words, or a key). */
+    /** A key from the server, or the shell's own words. */
     problem: string | null;
-    /** The newer app's version (or '' when the shell didn't say which), null: none. */
+    /** The newer app's version name, null: none. */
     update: string | null;
     /** The app's own version. */
     version: string | null;
-    /** This phone's name on AI → Devices. */
+    /** This phone's name on AI → Devices (from `welcome`). */
     device: string | null;
     ringing: PhoneRinging | null;
 }
@@ -40,15 +43,13 @@ export interface AndroidView {
 /** What the big button shows. */
 export type AndroidPhase = 'connecting' | 'removed' | 'asleep' | 'listening' | 'thinking' | 'speaking';
 
-/** At most this many warnings at once; the page takes each down after `WARNING_MS`. */
-export const WARNING_LIMIT = 3;
-export const WARNING_MS = 6000;
-
-let warningId = 0;
+/** How long a problem shows before the page takes it down (it can be dismissed sooner). */
+export const PROBLEM_MS = 6000;
 
 export function initialView(hasShell: boolean): AndroidView {
     return {
         shell: hasShell ? 'waiting' : 'none',
+        fromShell: false,
         connection: 'connecting',
         awake: false,
         activity: 'idle',
@@ -57,10 +58,8 @@ export function initialView(hasShell: boolean): AndroidView {
         heard: '',
         reply: '',
         replyDone: true,
-        title: null,
-        messages: [],
+        conversation: null,
         ask: null,
-        warnings: [],
         problem: null,
         update: null,
         version: null,
@@ -69,85 +68,59 @@ export function initialView(hasShell: boolean): AndroidView {
     };
 }
 
-/** When the reply is over (written, and not being said), Jarvis is listening again if awake. */
+/** The shell's state, whole: every field replaced (one it left out, against the contract, is emptied). */
+function applyShell(view: AndroidView, state: ShellState): void {
+    view.fromShell = true;
+    view.connection = state.connection ?? 'connecting';
+    view.awake = state.awake === true;
+    view.activity = state.activity ?? 'idle';
+    view.hearing = state.hearing ?? '';
+    view.heard = state.heard ?? '';
+    view.reply = state.reply ?? '';
+    view.conversation = state.conversation ?? null;
+    view.ask = state.ask ?? null;
+    view.problem = state.problem || null;
+    view.update = state.update || null;
+    view.version = state.version || null;
+    view.ringing = state.ringing ?? null;
+}
+
+/** The fallback's: when the reply is over (written, and not being said), Jarvis is listening again if awake. */
 function settle(view: AndroidView): void {
     if (view.activity !== 'speaking') view.activity = view.awake ? 'listening' : 'idle';
 }
 
-function warn(view: AndroidView, key: string, params: Record<string, string | number> | undefined): void {
-    view.warnings = [...view.warnings, { id: ++warningId, key, params: params ?? {} }].slice(-WARNING_LIMIT);
-}
-
-function setConversation(view: AndroidView, title: string | null, messages: PhoneMessage[]): void {
-    view.title = title || null;
-    view.messages = messages;
-    // The finished reply is in the conversation now: the words heard and the reply give way to it.
-    if (view.replyDone) {
-        view.reply = '';
-        view.heard = '';
-    }
-}
-
-function updateVersion(update: ShellState['update']): string | null {
-    if (!update) return null;
-    if (typeof update === 'string') return update;
-    if (typeof update === 'object' && typeof update.version === 'string') return update.version;
-    return '';
-}
-
-function applyShell(view: AndroidView, state: ShellState): void {
-    if (state.connection) view.connection = state.connection;
-    if (typeof state.awake === 'boolean') view.awake = state.awake;
-    if (state.activity) view.activity = state.activity;
-    if (state.hearing !== undefined) view.hearing = state.hearing ?? '';
-    if (state.heard !== undefined) view.heard = state.heard ?? '';
-    if (state.reply !== undefined) view.reply = state.reply ?? '';
-    if (state.conversation !== undefined) {
-        const conversation = state.conversation;
-        setConversation(view, conversation?.name ?? conversation?.title ?? null, conversation?.messages ?? []);
-    }
-    if (state.ask !== undefined) view.ask = state.ask;
-    if (state.problem !== undefined) view.problem = state.problem || null;
-    if (state.update !== undefined) view.update = updateVersion(state.update);
-    if (state.version !== undefined) view.version = state.version || null;
-    if (state.ringing !== undefined) view.ringing = state.ringing ? (state.ringing === true ? {} : state.ringing) : null;
-}
-
-/** Take one message from the shell. Unknown messages are ignored. */
-export function applyMessage(view: AndroidView, message: ToPage): void {
-    view.shell = 'here';
+/** The fallback: the socket's messages alone, before (or without) the shell's state. */
+function applySocket(view: AndroidView, message: Exclude<ToPage, ShellState>): void {
     switch (message.type) {
-        case 'shell':
-            applyShell(view, message);
-            return;
         case 'welcome':
             view.connection = 'connected';
-            view.device = message.device.name;
             view.awake = message.awake;
             if (!message.awake && view.activity === 'listening') view.activity = 'idle';
-            setConversation(view, message.conversation?.title ?? null, message.messages);
+            view.conversation = message.conversation ? { ...message.conversation, messages: message.messages } : null;
             return;
-        case 'state':
+        case 'state': {
             view.awake = message.awake;
-            if (message.awake && view.activity === 'idle') view.activity = 'listening';
-            if (!message.awake && view.activity === 'listening') view.activity = 'idle';
+            // The server's activity, once it sends one.
+            const activity = (message as { activity?: ShellActivity }).activity;
+            if (activity) view.activity = activity;
+            else if (message.awake && view.activity === 'idle') view.activity = 'listening';
+            else if (!message.awake && view.activity === 'listening') view.activity = 'idle';
             return;
+        }
         case 'asleep':
             view.awake = false;
-            view.speech = false;
             view.hearing = '';
             if (view.activity === 'listening') view.activity = 'idle';
-            return;
-        case 'speech':
-            view.speech = message.on;
             return;
         case 'hearing':
             view.hearing = message.text;
             return;
         case 'heard':
             view.hearing = '';
+            view.heard = message.text;
+            view.problem = null;
             if (message.use === 'request') {
-                view.heard = message.text;
                 view.reply = '';
                 view.replyDone = false;
                 view.activity = 'thinking';
@@ -163,15 +136,15 @@ export function applyMessage(view: AndroidView, message: ToPage): void {
             if ('begin' in message) view.activity = 'speaking';
             return;
         case 'playback':
-            // The server stopped what is being said: the reply is over too, unless it is still being written.
             if (message.action === 'stop' && view.activity === 'speaking') {
-                view.activity = 'idle';
-                if (view.replyDone) settle(view);
-                else view.activity = 'thinking';
+                if (view.replyDone) {
+                    view.activity = 'idle';
+                    settle(view);
+                } else view.activity = 'thinking';
             }
             return;
         case 'conversation':
-            setConversation(view, message.conversation?.title ?? null, message.messages);
+            view.conversation = message.conversation ? { ...message.conversation, messages: message.messages } : null;
             return;
         case 'ask':
             view.ask = { id: message.id, text: message.text };
@@ -181,11 +154,27 @@ export function applyMessage(view: AndroidView, message: ToPage): void {
             return;
         case 'warning':
         case 'error':
-            warn(view, message.key, message.params);
+            view.problem = message.key;
             return;
         default:
             return;
     }
+}
+
+/** Take one message from the shell. Unknown messages are ignored. */
+export function applyMessage(view: AndroidView, message: ToPage): void {
+    view.shell = 'here';
+    if (message.type === 'shell') return applyShell(view, message);
+    // What `shell` doesn't carry, taken whichever way.
+    if (message.type === 'speech') view.speech = message.on;
+    if (message.type === 'asleep') view.speech = false;
+    if (message.type === 'welcome') view.device = message.device.name;
+    if (!view.fromShell) applySocket(view, message);
+}
+
+/** A problem as shown: a key the catalog knows through `t()`, else the shell's own words as they are. */
+export function problemText(problem: string): string {
+    return has(problem) ? t(problem) : problem;
 }
 
 /** What the big button shows now. */
@@ -197,12 +186,28 @@ export function phaseOf(view: AndroidView): AndroidPhase {
     return view.awake ? 'listening' : 'asleep';
 }
 
-/** What a tap on the big button sends: stop Jarvis while it speaks, else the press (wake or sleep). None once removed. */
+/** What a tap on the big button sends: the press (the shell stops Jarvis speaking at once, else wakes or sleeps). None once removed. */
 export function tapMessage(view: AndroidView): FromPage | null {
-    const phase = phaseOf(view);
-    if (phase === 'removed') return null;
-    if (phase === 'speaking') return { type: 'control', action: 'stop' };
-    return { type: 'press' };
+    return phaseOf(view) === 'removed' ? null : { type: 'press' };
+}
+
+/** The text cut by the server ("…" at its end) as the start of the whole text. */
+function sameText(cut: string, whole: string): boolean {
+    const start = cut.trim().replace(/…$/, '').trimEnd();
+    return start.length > 0 && whole.trim().startsWith(start);
+}
+
+/**
+ * The words to show under the button: the phrase being said, the last heard, and the reply, until the conversation has
+ * them as its last messages (then they are shown there, once).
+ */
+export function wordsOf(view: AndroidView): { hearing: string; heard: string; reply: string } {
+    const messages = view.conversation?.messages ?? [];
+    const last = messages.at(-1);
+    const replySaved = !!view.reply && last?.role === 'assistant' && sameText(last.text, view.reply);
+    // A request saved without its reply yet; once the reply is saved, the words heard go with it.
+    const heardSaved = !!view.heard && last?.role === 'user' && sameText(last.text, view.heard);
+    return { hearing: view.hearing, heard: heardSaved || replySaved ? '' : view.heard, reply: replySaved ? '' : view.reply };
 }
 
 /**

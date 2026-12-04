@@ -1,4 +1,4 @@
-import type { DeviceMessage, DeviceMessageFromServer, ListenMessage } from '@jarvis/api';
+import type { DeviceMessage, DeviceMessageFromServer, Id, ListenMessage } from '@jarvis/api';
 
 /**
  * The bridge between the `/android` page and Jarvis for Android's shell, which holds the socket (docs/android.md, The shell
@@ -12,9 +12,16 @@ export type ShellConnection = 'connecting' | 'connected' | 'removed';
 /** What Jarvis is doing, as the shell's notification says it. */
 export type ShellActivity = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-/** A message of the conversation as the page shows it: the socket's, with the phone it was said on when the data has it. */
+/** A message of the conversation as the page shows it: the socket's, with the phone it was said on (null: not on a phone). */
 export interface PhoneMessage extends DeviceMessage {
     device?: { name: string } | null;
+}
+
+/** The conversation the phone talks into (the last opened), with its last messages. */
+export interface PhoneConversation {
+    id: Id;
+    title: string;
+    messages: PhoneMessage[];
 }
 
 /** A question from a tool that asks first, until it is answered. */
@@ -23,47 +30,48 @@ export interface PhoneQuestion {
     text: string;
 }
 
-/** An alarm or timer ringing on the phone (the shell rings it; the page only shows it). */
+/** A timer or alarm ringing on the phone now. */
 export interface PhoneRinging {
-    id?: string;
-    kind?: string;
-    title?: string;
+    id: string;
+    kind: 'timer' | 'alarm';
+    title: string;
 }
 
 /**
- * The shell's own state, sent when it changes and in answer to `state?`. Every field is optional: what is absent is left
- * as it was. `conversation` is the shell's copy (`name`, or the socket's `title`); `update` is the newer app's version
- * (or `true`) when there is one; `version` is the app's own.
+ * The shell's state (docs/android.md, The shell as built: the `shell` message): every field in every message, posted on
+ * `state?` and whenever a field changes. `problem` is a `warning` or `error` key from the server, or the shell's own
+ * English words; `update` is the newer app's version name; `version` this app's.
  */
 export interface ShellState {
     type: 'shell';
-    connection?: ShellConnection;
-    awake?: boolean;
-    activity?: ShellActivity;
-    hearing?: string | null;
-    heard?: string | null;
-    reply?: string | null;
-    conversation?: { name?: string | null; title?: string | null; messages?: PhoneMessage[] } | null;
-    ask?: PhoneQuestion | null;
-    problem?: string | null;
-    update?: string | boolean | { version?: string } | null;
-    version?: string | null;
-    ringing?: PhoneRinging | boolean | null;
+    connection: ShellConnection;
+    awake: boolean;
+    activity: ShellActivity;
+    hearing: string;
+    heard: string;
+    reply: string;
+    conversation: PhoneConversation | null;
+    ask: PhoneQuestion | null;
+    problem: string | null;
+    update: string | null;
+    version: string;
+    ringing: PhoneRinging | null;
 }
 
 /** What the page reads: the socket's messages as the server sent them, and the shell's state. */
 export type ToPage = ListenMessage | DeviceMessageFromServer | ShellState;
 
 /**
- * What the page sends the shell. `press` is the button (the shell wakes, sleeps, or stops Jarvis speaking); `control`,
- * `new` and `answer` go on to the socket as they are; `turnOff` stops the shell; `update` asks it to install the newer
- * app; `state?` asks for the shell's state (and the conversation) now.
+ * What the page sends the shell. `press` is the button (the shell stops Jarvis speaking at once, else wakes or sleeps);
+ * `control`, `new` and `answer` go on to the socket as they are; `alert` stops or snoozes the alarm ringing; `update`
+ * starts the update; `turnOff` stops the shell; `state?` asks for the shell's state (and the conversation) now.
  */
 export type FromPage =
     | { type: 'press' }
     | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
     | { type: 'new' }
     | { type: 'answer'; id: string; yes: boolean }
+    | { type: 'alert'; id: string; action: 'stop' | 'snooze' }
     | { type: 'turnOff' }
     | { type: 'update' }
     | { type: 'state?' };

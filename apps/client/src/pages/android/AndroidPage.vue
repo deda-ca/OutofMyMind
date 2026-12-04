@@ -1,24 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import MarkdownText from '../../components/MarkdownText.vue';
-import { has, t, type TranslationKey } from '../../i18n/index.ts';
+import { t, type TranslationKey } from '../../i18n/index.ts';
 import { restoreTheme, showTheme } from '../../theme.ts';
-import { WARNING_MS, connect, initialView, phaseOf, tapMessage, type AndroidPhase } from './android-view.ts';
+import { PROBLEM_MS, connect, initialView, phaseOf, problemText, tapMessage, wordsOf, type AndroidPhase } from './android-view.ts';
 import { shellBridge, type Bridge, type FromPage } from './bridge.ts';
 
 /**
- * The screen of Jarvis for Android (docs/android.md, The screen and the bridge): loaded in the app's WebView, without the
- * app's layout and without signing in. Everything on it comes from the shell over the bridge; its buttons send the shell
+ * The screen of Jarvis for Android (docs/android.md, The page as built): loaded in the app's WebView, without the app's
+ * layout and without signing in. Everything on it comes from the shell over the bridge; its buttons send the shell
  * messages. Opened in a normal browser it only says to open it in the app.
  */
 const view = reactive(initialView(false));
 const sheetOpen = ref(false);
 const messagesBox = ref<HTMLElement | null>(null);
+/** The problem on show: each new one for `PROBLEM_MS`, or until dismissed. */
+const shownProblem = ref<string | null>(null);
 let bridge: Bridge | null = null;
 let stop: (() => void) | null = null;
-const timers = new Map<number, ReturnType<typeof setTimeout>>();
+let problemTimer: ReturnType<typeof setTimeout> | null = null;
 
 const phase = computed(() => phaseOf(view));
+const words = computed(() => wordsOf(view));
+const messages = computed(() => view.conversation?.messages ?? []);
 
 const STATE_LINE: Record<AndroidPhase, TranslationKey> = {
     connecting: 'ai.android.connecting',
@@ -48,8 +52,6 @@ const ICON: Record<AndroidPhase, string> = {
 };
 
 const updateLine = computed(() => (view.update ? t('ai.android.updateReadyVersion', { version: view.update }) : t('ai.android.updateReady')));
-const problemLine = computed(() => (view.problem && has(view.problem) ? t(view.problem) : view.problem));
-
 function send(message: FromPage): void {
     bridge?.send(message);
 }
@@ -60,8 +62,11 @@ function tap(): void {
 }
 
 function answer(yes: boolean): void {
-    if (!view.ask) return;
-    send({ type: 'answer', id: view.ask.id, yes });
+    if (view.ask) send({ type: 'answer', id: view.ask.id, yes });
+}
+
+function alarm(action: 'stop' | 'snooze'): void {
+    if (view.ringing) send({ type: 'alert', id: view.ringing.id, action });
 }
 
 function turnOff(): void {
@@ -69,38 +74,28 @@ function turnOff(): void {
     send({ type: 'turnOff' });
 }
 
-function warningText(key: string, params: Record<string, string | number>): string {
-    return has(key) ? t(key, params) : t('api.error.unknown');
+function dismissProblem(): void {
+    if (problemTimer) clearTimeout(problemTimer);
+    problemTimer = null;
+    shownProblem.value = null;
 }
 
-function dismiss(id: number): void {
-    clearTimeout(timers.get(id));
-    timers.delete(id);
-    view.warnings = view.warnings.filter((warning) => warning.id !== id);
-}
-
-// Each warning shows briefly, then goes.
+// A new problem shows briefly, then goes (the shell keeps it until the next phrase; it isn't shown again meanwhile).
 watch(
-    () => view.warnings,
-    (warnings) => {
-        for (const warning of warnings) {
-            if (!timers.has(warning.id))
-                timers.set(
-                    warning.id,
-                    setTimeout(() => dismiss(warning.id), WARNING_MS)
-                );
-        }
+    () => view.problem,
+    (problem) => {
+        dismissProblem();
+        if (!problem) return;
+        shownProblem.value = problemText(problem);
+        problemTimer = setTimeout(dismissProblem, PROBLEM_MS);
     }
 );
 
 // The newest message at the bottom, in sight.
-watch(
-    () => [view.messages, view.title],
-    async () => {
-        await nextTick();
-        if (messagesBox.value) messagesBox.value.scrollTop = messagesBox.value.scrollHeight;
-    }
-);
+watch(messages, async () => {
+    await nextTick();
+    if (messagesBox.value) messagesBox.value.scrollTop = messagesBox.value.scrollHeight;
+});
 
 function onKey(event: KeyboardEvent): void {
     if (event.key === 'Escape') sheetOpen.value = false;
@@ -115,7 +110,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     stop?.();
-    for (const timer of timers.values()) clearTimeout(timer);
+    dismissProblem();
     document.removeEventListener('keydown', onKey);
     restoreTheme();
 });
@@ -132,7 +127,7 @@ onUnmounted(() => {
     <div v-else class="android-page d-flex flex-column">
         <!-- The conversation's name, New, and the gear. -->
         <header class="d-flex align-items-center gap-2 px-3 py-2 border-bottom">
-            <h1 class="text-md fw-semibold text-truncate flex-grow-1 min-w-0 mb-0">{{ view.title ?? t('ai.android.untitled') }}</h1>
+            <h1 class="text-md fw-semibold text-truncate flex-grow-1 min-w-0 mb-0">{{ view.conversation?.title || t('ai.android.untitled') }}</h1>
             <button type="button" class="btn-subtle theme-secondary android-touch" :title="t('ai.android.newTitle')" :disabled="view.connection === 'removed'" @click="send({ type: 'new' })">
                 <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.android.newConversation') }}
             </button>
@@ -141,12 +136,13 @@ onUnmounted(() => {
             </button>
         </header>
 
-        <!-- What needs attention: the phone removed, the shell's problem, a ringing alarm, an update, warnings. -->
+        <!-- What needs attention: the phone removed, a problem, an update. -->
         <div v-if="view.connection === 'removed'" class="alert theme-danger m-2 mb-0" role="alert"><i class="fa-solid fa-link-slash me-2" aria-hidden="true"></i>{{ t('ai.android.removed') }}</div>
-        <div v-else-if="problemLine" class="alert theme-warning m-2 mb-0" role="alert">{{ problemLine }}</div>
-        <div v-if="view.ringing" class="alert theme-danger m-2 mb-0" role="alert">
-            <div class="fw-semibold"><i class="fa-solid fa-bell me-2" aria-hidden="true"></i>{{ view.ringing.title || t('ai.android.ringing') }}</div>
-            <div class="text-sm">{{ t('ai.android.ringingHint') }}</div>
+        <div v-else-if="shownProblem" class="alert theme-warning m-2 mb-0 d-flex align-items-start gap-2 py-2 text-sm" role="alert">
+            <span class="flex-grow-1">{{ shownProblem }}</span>
+            <button type="button" class="btn-text btn-icon btn-sm" :title="t('ai.android.dismiss')" :aria-label="t('ai.android.dismiss')" @click="dismissProblem">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
         </div>
         <div v-if="view.update !== null" class="alert theme-primary m-2 mb-0 d-flex align-items-center gap-2 py-2">
             <span class="flex-grow-1 text-sm">{{ updateLine }}</span>
@@ -154,19 +150,13 @@ onUnmounted(() => {
                 <i class="fa-solid fa-download me-1" aria-hidden="true"></i>{{ t('ai.android.update') }}
             </button>
         </div>
-        <div v-for="warning in view.warnings" :key="warning.id" class="alert theme-warning m-2 mb-0 d-flex align-items-start gap-2 py-2 text-sm" role="alert">
-            <span class="flex-grow-1">{{ warningText(warning.key, warning.params) }}</span>
-            <button type="button" class="btn-text btn-icon btn-sm" :title="t('ai.android.dismiss')" :aria-label="t('ai.android.dismiss')" @click="dismiss(warning.id)">
-                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-            </button>
-        </div>
 
         <!-- The last messages, the newest at the bottom. -->
         <section ref="messagesBox" class="android-messages flex-grow-1 px-3 py-2 text-sm" :aria-label="t('ai.android.messages')">
-            <p v-if="!view.messages.length" class="fg-3 text-center my-3">{{ t('ai.android.noMessages') }}</p>
-            <div v-for="message in view.messages" :key="message.id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
+            <p v-if="!messages.length" class="fg-3 text-center my-3">{{ t('ai.android.noMessages') }}</p>
+            <div v-for="message in messages" :key="message.id" class="mb-2" :class="message.role === 'user' ? 'text-end' : ''">
                 <div v-if="message.role === 'user'" class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start android-said">
-                    <div v-if="message.device?.name" class="text-xs fg-3">📱 {{ message.device.name }}</div>
+                    <div v-if="message.device?.name" class="android-device text-xs fg-3" :title="t('ai.android.phoneLine', { name: message.device.name })">📱 {{ message.device.name }}</div>
                     {{ message.text }}
                 </div>
                 <MarkdownText v-else class="android-md" :text="message.text" />
@@ -194,12 +184,26 @@ onUnmounted(() => {
 
         <!-- The words: being said, heard, and the reply as it is written. -->
         <section class="android-words px-3 pb-3 text-sm">
-            <p v-if="view.hearing" class="fst-italic fg-2 text-center mb-2">{{ view.hearing }}</p>
-            <div v-if="view.heard" class="text-end mb-2">
-                <div class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start android-said">{{ view.heard }}</div>
+            <p v-if="words.hearing" class="fst-italic fg-2 text-center mb-2">{{ words.hearing }}</p>
+            <div v-if="words.heard" class="text-end mb-2">
+                <div class="d-inline-block bg-subtle-primary rounded-3 px-2 py-1 text-start android-said">{{ words.heard }}</div>
             </div>
-            <MarkdownText v-if="view.reply" class="android-md" :text="view.reply" />
+            <MarkdownText v-if="words.reply" class="android-md" :text="words.reply" />
         </section>
+
+        <!-- A timer or alarm ringing: stopped or snoozed here (the shell acts at once and tells Jarvis). -->
+        <div v-if="view.ringing" class="android-ringing bg-2 border-top shadow-lg p-3" role="alertdialog" :aria-label="view.ringing.title || t('ai.android.ringing')">
+            <div class="text-xs fg-2 mb-1"><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>{{ t('ai.android.ringing') }}</div>
+            <p class="text-lg fw-semibold mb-3">{{ view.ringing.title || t('ai.android.ringing') }}</p>
+            <div class="d-flex gap-3">
+                <button type="button" class="btn-solid theme-danger btn-lg flex-grow-1 android-touch" @click="alarm('stop')">
+                    <i class="fa-solid fa-stop me-2" aria-hidden="true"></i>{{ t('ai.android.alarmStop') }}
+                </button>
+                <button type="button" class="btn-subtle theme-secondary btn-lg flex-grow-1 android-touch" @click="alarm('snooze')">
+                    <i class="fa-solid fa-moon me-2" aria-hidden="true"></i>{{ t('ai.android.alarmSnooze') }}
+                </button>
+            </div>
+        </div>
 
         <!-- A tool asks first. -->
         <div v-if="view.ask" class="android-ask bg-2 border-top shadow-lg p-3" role="alertdialog" :aria-label="t('ai.android.question')">
@@ -388,6 +392,19 @@ onUnmounted(() => {
     inset-inline: 0;
     bottom: 0;
     z-index: 10;
+}
+
+/* A ringing alarm comes first, over a question. */
+.android-ringing {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 11;
+}
+
+/* The phone a message was said on: a quiet line above it. */
+.android-device {
+    opacity: 0.8;
 }
 
 .android-backdrop {
