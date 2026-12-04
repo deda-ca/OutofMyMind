@@ -7,6 +7,9 @@
 // - Nothing is loaded from elsewhere: an image on the web becomes a link to it, and media and SVG are removed (this is a
 //   private, local assistant). An image at a path can be left as a placeholder for the page to fill with a workspace
 //   image it fetches itself (`localImages`, docs/workspace.md); raw `<img>` is always removed.
+// - A ```mermaid block, once closed, is a placeholder holding its code, `<div class="md-mermaid">`, which the page draws
+//   as a diagram (components/mermaid-diagrams.ts). Until then, or if it can't be drawn, it reads as code. The drawing
+//   is sanitized there; SVG in the text itself stays removed.
 //
 // The transcript re-renders often, so results are cached.
 
@@ -23,6 +26,18 @@ function escapeHtml(text: string): string {
 /** An image as a link to it: nothing is loaded from elsewhere. */
 function imageLink(href: string, text: string): string {
     return `<a href="${escapeHtml(href)}">${escapeHtml(text || href)}</a>`;
+}
+
+/**
+ * A fenced block whose closing fence has been written: `raw` ends with a line of the opening fence's mark, at least as
+ * long. An unclosed fence (a reply still being written) runs to the end of the text, and stays code until it is closed.
+ */
+export function isClosedFence(raw: string): boolean {
+    const lines = raw.replace(/\n+$/, '').split('\n');
+    const open = /^\s*(`{3,}|~{3,})/.exec(lines[0]!)?.[1];
+    if (!open || lines.length < 2) return false;
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[lines.length - 1]!)?.[1];
+    return close !== undefined && close[0] === open[0] && close.length >= open.length;
 }
 
 /** A path, not an address: no scheme (`https:`, `data:`), not `//host`. */
@@ -56,6 +71,10 @@ function markedFor(localImages: boolean, tickable: boolean): Marked {
             },
             checkbox({ checked }) {
                 return taskBox(checked, tickable);
+            },
+            code({ text, lang, raw }) {
+                if (lang?.trim().toLowerCase() !== 'mermaid' || !isClosedFence(raw)) return false;
+                return `<div class="md-mermaid"><pre><code class="language-mermaid">${escapeHtml(text)}</code></pre></div>\n`;
             }
         }
     });

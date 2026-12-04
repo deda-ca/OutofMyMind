@@ -42,6 +42,12 @@ describe('wrapWords', () => {
         expect(spoken.words).toEqual(['Run', 'it:', 'Done.']);
     });
 
+    it('leaves out a Mermaid diagram, drawn or not: its code is a code block, as the server sees it', () => {
+        const drawn =
+            '<p>Flow:</p><div class="md-mermaid is-drawn"><svg><text>Start</text></svg></div><div class="md-mermaid is-failed"><pre><code>graph</code></pre><p class="md-mermaid-error">Not drawn</p></div><p>Done.</p>';
+        expect(wrapped(drawn).spoken.words).toEqual(['Flow:', 'Done.']);
+    });
+
     it('reads a table row as a line, its cells with a comma between, as the server says it', () => {
         const html =
             '<p>Prices:</p><table><thead><tr><th>Item</th><th>Cost</th></tr></thead>' +
