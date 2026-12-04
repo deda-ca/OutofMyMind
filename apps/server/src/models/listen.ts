@@ -313,6 +313,7 @@ export class ListenModel {
         let timer: ReturnType<typeof setTimeout> | null = null;
         let over = false;
         let lastState = '';
+        let wasAwake = false;
         let count = 0;
 
         const tellState = () => {
@@ -323,6 +324,9 @@ export class ListenModel {
             if (text === lastState) return;
             lastState = text;
             send({ type: 'state', ...snapshot });
+            // Woken: a voice engine that can't be used is said at once, not after the first phrase fails (docs/android.md, Problems).
+            if (shown.awake && !wasAwake) void this.checkVoice(send);
+            wasAwake = shown.awake;
         };
 
         /** Asleep: the phrase under way is dropped (the microphone is closing), and the audio not yet a frame. */
@@ -701,6 +705,18 @@ export class ListenModel {
     }
 
     /** Keeps a phrase: its audio as a WAV (as a dictation is, so a message links it), and its words and what it was beside it. */
+    /** Woken: a voice engine that can't be used now is sent as a `warning` with its own key ("audio.cpp is not running."). */
+    private async checkVoice(send: (message: ListenServerMessage) => void): Promise<void> {
+        try {
+            const problem = await this.voice.problem?.();
+            if (!problem) return;
+            this.logger.warn({ key: problem.key, params: problem.params }, 'Woken, but Jarvis can’t listen or speak.');
+            send({ type: 'warning', key: problem.key, params: problem.params ?? {} });
+        } catch (error) {
+            this.logger.warn({ err: error }, 'The voice engines could not be checked.');
+        }
+    }
+
     private async save(phrase: Heard, text: string, use: PhraseUse, speaker: SpeakerTag | null): Promise<void> {
         const bytes = phrase.audio.reduce((sum, part) => sum + part.byteLength, 0);
         const pcm = Buffer.concat([wavHeader(bytes, DICTATION_SAMPLE_RATE), ...phrase.audio.map((part) => Buffer.from(part.buffer, part.byteOffset, part.byteLength))]);

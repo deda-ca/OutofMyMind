@@ -41,8 +41,17 @@ const ASK_SUFFIX = 'Say yes or no.';
 /** A reply that failed, said briefly: why, as far as the device's owner can act on it. */
 export function sorry(error: AppError): string {
     if (error.key === 'api.conversation.noModel') return 'No model is chosen to answer with.';
+    const name = error.params?.name;
+    if (typeof name === 'string' && name) {
+        // Which engine, and what to do: heard with the screen off, it should be enough to fix it.
+        if (error.key === 'api.engine.notRunning') return `${name} isn’t running. Start it on Engines.`;
+        if (error.key === 'api.engine.starting') return `${name} is still starting. Try again in a moment.`;
+        if (error.key === 'api.engine.disabled') return `${name} is turned off.`;
+        if (error.key === 'api.engine.unreachable') return `I can’t reach ${name}.`;
+        if (error.key.startsWith('api.engine.')) return `${name} failed. The warning on the screen says why.`;
+    }
     if (error.key.startsWith('api.engine.')) return 'I can’t reach the model.';
-    return 'Sorry, the reply failed.';
+    return 'Sorry, the reply failed. The warning on the screen says why.';
 }
 
 /** Speech is sent at most this far ahead of where the device plays, so stop and pause act at once on what is left. */
@@ -558,7 +567,10 @@ export class DeviceSession {
     /** Some words to say after what is being said (`cache`: the same few words, kept in the speech cache). */
     private say(text: string, cache: boolean): void {
         const audio = this.ctx.devices.say(text, AbortSignal.any([this.speech.signal, AbortSignal.timeout(SAY_TIMEOUT_MS)]), cache).catch((error: unknown) => {
-            if (!this.speech.signal.aborted) this.logger.warn({ err: error, text }, 'Words could not be said on the device.');
+            if (this.speech.signal.aborted) return null;
+            this.logger.warn({ err: error, text }, 'Words could not be said on the device.');
+            // Not heard, so shown: why Jarvis is silent ("audio.cpp is not running.").
+            if (error instanceof AppError) this.send({ type: 'warning', key: error.key, params: error.params ?? {} });
             return null;
         });
         this.speech.add({ text, audio, reply: false });

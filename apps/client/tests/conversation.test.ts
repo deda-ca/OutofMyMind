@@ -287,7 +287,7 @@ describe('conversation store', () => {
         await store.open(9);
         expect(await store.send('Hi')).toEqual({ sent: true, createdId: undefined });
         expect(store.state.messages.map((m) => m._id)).toEqual([61]);
-        expect(store.state.replyError).toBe('llama.cpp is not running.');
+        expect(store.state.replyError).toBe('llama.cpp is not running. Start it on AI → Engines.');
         expect(store.unanswered()).toBe(true);
 
         await store.retry();

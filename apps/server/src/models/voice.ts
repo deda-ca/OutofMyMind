@@ -25,6 +25,8 @@ export interface VoiceEngines {
     /** When the waiting lines are said (`ai.voice.wait`), as the config file says now. */
     voiceWait(): VoiceWait;
     speak(text: string, signal: AbortSignal, options: { model?: string | null; voice?: VoiceSample | null }): Promise<PcmAudio>;
+    /** Why a model reference can't be used now; null when its engine can answer. */
+    problem(ref: string): AppError | null;
 }
 
 /** What the voice model receives. */
@@ -167,6 +169,20 @@ export class VoiceModel {
     /** The speech-to-text model to listen with (docs/dictation.md): the one chosen, else `ai.voice.stt`; null when there is none. */
     public async listener(): Promise<string | null> {
         return (await this.db.ai.voiceChoice.get()).stt ?? this.engines.voice().stt;
+    }
+
+    /**
+     * Why Jarvis can't listen or speak now, checked when it wakes (docs/android.md, Problems): the speech-to-text model or the
+     * speech model missing, or its engine off, starting or not running. Null when both can be used.
+     */
+    public async problem(): Promise<AppError | null> {
+        const choice = await this.db.ai.voiceChoice.get();
+        const defaults = this.engines.voice();
+        const stt = choice.stt ?? defaults.stt;
+        const tts = choice.model ?? defaults.tts;
+        if (!stt) return new AppError(StatusCode.Conflict, 'api.dictation.noModel');
+        if (!tts) return new AppError(StatusCode.Conflict, 'api.engine.noVoice');
+        return this.engines.problem(stt) ?? this.engines.problem(tts);
     }
 
     public async speak(text: string, signal: AbortSignal): Promise<PcmAudio> {

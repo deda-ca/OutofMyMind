@@ -207,7 +207,7 @@ export default {
             notFound: 'There is no engine "{id}" in the configuration.',
             unmanaged: '{name} has no command in its settings: Jarvis only talks to it, and cannot start or stop it.',
             alreadyRunning: '{name} is already running.',
-            notRunning: '{name} is not running.',
+            notRunning: '{name} is not running. Start it on AI → Engines.',
             disabled: '{name} is disabled. Turn it on on AI → Engines to use it.',
             portInUse: 'Something is already answering at {url}. Stop it, or give {name} another port.',
             startFailed: '{name} could not be started: {reason}',

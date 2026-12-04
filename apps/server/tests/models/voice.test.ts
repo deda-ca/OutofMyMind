@@ -54,6 +54,9 @@ class FakeEngines implements VoiceEngines {
         this.said.push({ text, model: options.model, voice: options.voice });
         return { rate: 24000, channels: 1, pcm: Buffer.from(text) };
     }
+    problem() {
+        return null;
+    }
 }
 
 const voiceDir = () => path.join(dir, 'voices');

@@ -144,6 +144,10 @@ interface Setup {
     speaker?: SpeakerTag;
     /** The `android` notification channel; absent: it is off. */
     alerts?: DeviceAlerts;
+    /** Why Jarvis can't listen or speak, checked on waking. */
+    voiceProblem?: AppError;
+    /** Each phrase's transcription can't start: this. */
+    listenFails?: AppError;
 }
 
 async function setup(options: Setup) {
@@ -182,9 +186,10 @@ async function setup(options: Setup) {
         logger,
         dir: recordings,
         settings: SETTINGS,
-        voice: { listener: async () => 'audio/nemotron' },
+        voice: { listener: async () => 'audio/nemotron', problem: async () => options.voiceProblem ?? null },
         engines: {
             listen: (_ref: string, handlers: LiveHandlers) => {
+                if (options.listenFails) throw options.listenFails;
                 let resolve!: () => void;
                 const done = new Promise<void>((yes) => (resolve = yes));
                 return {
@@ -430,7 +435,22 @@ describe('a device’s voice turn on the server (docs/android.md)', () => {
         socket.say();
         expect(await socket.next('warning')).toEqual({ type: 'warning', key: 'api.engine.unreachable', params: { name: 'llama' } });
         await socket.next('say', 1);
-        expect(said).toEqual(['I can’t reach the model.']);
+        expect(said).toEqual(['I can’t reach llama.']);
+        socket.close();
+    });
+
+    it('woken while the speech engine isn’t running: says so at once, by its own key', async () => {
+        const { socket } = await setup({ words: [], voiceProblem: new AppError(StatusCode.Conflict, 'api.engine.notRunning', { params: { name: 'audio.cpp' } }) });
+        await wake(socket);
+        expect(await socket.next('warning')).toEqual({ type: 'warning', key: 'api.engine.notRunning', params: { name: 'audio.cpp' } });
+        socket.close();
+    });
+
+    it('a phrase that can’t be transcribed because its engine is down is sent with that engine’s key', async () => {
+        const { socket } = await setup({ words: ['Hello.'], listenFails: new AppError(StatusCode.Conflict, 'api.engine.notRunning', { params: { name: 'audio.cpp' } }) });
+        await wake(socket);
+        socket.say();
+        expect(await socket.next('warning')).toEqual({ type: 'warning', key: 'api.engine.notRunning', params: { name: 'audio.cpp' } });
         socket.close();
     });
 

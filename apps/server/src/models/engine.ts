@@ -754,6 +754,17 @@ export class EngineModel {
         return { transcription, engineName: engine.name };
     }
 
+    /** Why a model reference can't be used now (`notFound`, `disabled`, `starting`, `notRunning`); null when its engine can answer. */
+    public problem(ref: string): AppError | null {
+        try {
+            this.ready(ref);
+            return null;
+        } catch (error) {
+            if (error instanceof AppError) return error;
+            throw error;
+        }
+    }
+
     /** The engine and model id of a reference, when the engine can answer: throws `notFound`, `disabled`, `starting` or `notRunning` otherwise. */
     private ready(ref: string): { engine: EngineEntry; model: string } {
         const { engine: id, model } = splitModelRef(ref);

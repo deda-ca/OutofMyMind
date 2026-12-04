@@ -15,6 +15,8 @@ export interface DictationEngines {
 /** What it needs from the voice model: the speech-to-text model chosen (else the default). */
 export interface DictationVoice {
     listener(): Promise<string | null>;
+    /** Why Jarvis can't listen or speak now (a model missing, its engine not running); null when it can. Hands-free checks it on waking. */
+    problem?(): Promise<AppError | null>;
 }
 
 /** What the dictation model receives. */
