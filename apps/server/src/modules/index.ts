@@ -200,11 +200,6 @@ export class Modules {
         });
     }
 
-    /** A module's section as the config file says now (its settings with `enabled`), or undefined: the config file's accounts, for the Vault's Import. */
-    public section(id: string): unknown {
-        return this.settings[id];
-    }
-
     /** What opens a sign-in page for the owner: the first running module offering it (the Browser), or null. */
     public signInPage(): ((url: string) => Promise<SignInWindow | null>) | null {
         const instance = this.running.find((item) => item.instance.signInPage)?.instance;

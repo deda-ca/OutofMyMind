@@ -37,11 +37,10 @@ export interface VaultModuleHooks {
 export interface VaultModelContext {
     logger: Logger;
     vault: Vault;
-    /** The modules running: their hooks for the accounts, what opens a sign-in page (the Browser), and their sections now. */
+    /** The modules running: their hooks for the accounts, and what opens a sign-in page (the Browser). */
     modules: () => {
         accountHooks(): VaultModuleHooks[];
         signInPage(): ((url: string) => Promise<SignInWindow | null>) | null;
-        section(id: string): unknown;
     };
     /** The config file `reload()` reads `vault` and `accounts` from; null when the configuration was built in code. */
     file?: string | null;
