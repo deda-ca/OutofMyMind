@@ -1,0 +1,139 @@
+import type { DeviceMessage, DeviceMessageFromServer, ListenMessage } from '@jarvis/api';
+
+/**
+ * The bridge between the `/android` page and Jarvis for Android's shell, which holds the socket (docs/android.md, The shell
+ * as built). Inside the app's WebView the shell gives the page a `jarvis` object (`WebViewCompat.addWebMessageListener`):
+ * the page posts JSON strings to it, and reads the shell's in its `onmessage`. Opened in a normal browser there is none.
+ */
+
+/** The shell's link to Jarvis: opening (or reopening), open, or the phone removed on AI → Devices (pair again). */
+export type ShellConnection = 'connecting' | 'connected' | 'removed';
+
+/** What Jarvis is doing, as the shell's notification says it. */
+export type ShellActivity = 'idle' | 'listening' | 'thinking' | 'speaking';
+
+/** A message of the conversation as the page shows it: the socket's, with the phone it was said on when the data has it. */
+export interface PhoneMessage extends DeviceMessage {
+    device?: { name: string } | null;
+}
+
+/** A question from a tool that asks first, until it is answered. */
+export interface PhoneQuestion {
+    id: string;
+    text: string;
+}
+
+/** An alarm or timer ringing on the phone (the shell rings it; the page only shows it). */
+export interface PhoneRinging {
+    id?: string;
+    kind?: string;
+    title?: string;
+}
+
+/**
+ * The shell's own state, sent when it changes and in answer to `state?`. Every field is optional: what is absent is left
+ * as it was. `conversation` is the shell's copy (`name`, or the socket's `title`); `update` is the newer app's version
+ * (or `true`) when there is one; `version` is the app's own.
+ */
+export interface ShellState {
+    type: 'shell';
+    connection?: ShellConnection;
+    awake?: boolean;
+    activity?: ShellActivity;
+    hearing?: string | null;
+    heard?: string | null;
+    reply?: string | null;
+    conversation?: { name?: string | null; title?: string | null; messages?: PhoneMessage[] } | null;
+    ask?: PhoneQuestion | null;
+    problem?: string | null;
+    update?: string | boolean | { version?: string } | null;
+    version?: string | null;
+    ringing?: PhoneRinging | boolean | null;
+}
+
+/** What the page reads: the socket's messages as the server sent them, and the shell's state. */
+export type ToPage = ListenMessage | DeviceMessageFromServer | ShellState;
+
+/**
+ * What the page sends the shell. `press` is the button (the shell wakes, sleeps, or stops Jarvis speaking); `control`,
+ * `new` and `answer` go on to the socket as they are; `turnOff` stops the shell; `update` asks it to install the newer
+ * app; `state?` asks for the shell's state (and the conversation) now.
+ */
+export type FromPage =
+    | { type: 'press' }
+    | { type: 'control'; action: 'stop' | 'continue' | 'repeat' }
+    | { type: 'new' }
+    | { type: 'answer'; id: string; yes: boolean }
+    | { type: 'turnOff' }
+    | { type: 'update' }
+    | { type: 'state?' };
+
+/** One place that posts and receives. */
+export interface Bridge {
+    send(message: FromPage): void;
+    /** Calls `handler` with each message the shell sends, parsed. Returns a function that stops listening. */
+    listen(handler: (message: ToPage) => void): () => void;
+}
+
+/** The object the shell puts on the page (a `JsReplyProxy`-like listener object). */
+interface ShellObject {
+    postMessage(data: string): void;
+    onmessage: ((event: { data: unknown }) => void) | null;
+}
+
+/** A message from the shell, parsed: anything that isn't JSON with a string `type` is dropped. */
+export function parseMessage(data: unknown): ToPage | null {
+    let value: unknown = data;
+    if (typeof data === 'string') {
+        try {
+            value = JSON.parse(data);
+        } catch {
+            return null;
+        }
+    }
+    if (!value || typeof value !== 'object' || typeof (value as { type?: unknown }).type !== 'string') return null;
+    return value as ToPage;
+}
+
+/** The shell's bridge on this page, or null when the page isn't in the app (a normal browser). */
+export function shellBridge(scope: object = globalThis): Bridge | null {
+    const shell = (scope as { jarvis?: unknown }).jarvis as ShellObject | undefined;
+    if (!shell || typeof shell.postMessage !== 'function') return null;
+    return {
+        send: (message) => shell.postMessage(JSON.stringify(message)),
+        listen(handler) {
+            shell.onmessage = (event) => {
+                const message = parseMessage(event.data);
+                if (message) handler(message);
+            };
+            return () => {
+                shell.onmessage = null;
+            };
+        }
+    };
+}
+
+/** A stand-in for the shell, for tests: what the page sent, and `receive` to play the shell's messages to it. */
+export interface FakeBridge extends Bridge {
+    sent: FromPage[];
+    receive(message: ToPage | string): void;
+}
+
+export function fakeBridge(): FakeBridge {
+    let handler: ((message: ToPage) => void) | null = null;
+    const sent: FromPage[] = [];
+    return {
+        sent,
+        send: (message) => void sent.push(message),
+        listen(next) {
+            handler = next;
+            return () => {
+                handler = null;
+            };
+        },
+        receive(data) {
+            const message = parseMessage(data);
+            if (message && handler) handler(message);
+        }
+    };
+}

@@ -37,3 +37,9 @@ export function restoreTheme(): void {
 export function toggleTheme(): void {
     persist(theme.value === 'dark' ? 'light' : 'dark');
 }
+
+/** Show a theme on this page without saving it as the choice (the `/android` page is always dark); `restoreTheme()` puts the choice back. */
+export function showTheme(value: Theme): void {
+    theme.value = value;
+    apply(value);
+}

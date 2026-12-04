@@ -92,6 +92,14 @@ export const router = createRouter({
             component: () => import('./pages/assistant/TimerBoardPage.vue'),
             meta: { signedIn: true, title: 'assistant.schedule.board' }
         },
+        {
+            // The screen of Jarvis for Android (docs/android.md), in the app's WebView: no menu, and no sign-in. It holds no
+            // data until the app's shell sends it over the bridge, and never calls the API.
+            path: '/android',
+            name: 'android',
+            component: () => import('./pages/android/AndroidPage.vue'),
+            meta: { title: 'ai.android.pageTitle' }
+        },
         { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage }
     ],
     scrollBehavior: () => ({ top: 0 })
