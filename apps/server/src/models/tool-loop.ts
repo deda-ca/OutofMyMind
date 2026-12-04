@@ -162,7 +162,7 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                             : `The arguments were not valid JSON, so nothing was done: ${call.function.arguments.slice(0, 200)}. Send the call again with valid JSON.`,
                         isError: true
                     }
-                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed' ? (approval.always ? 'always' : 'once') : false);
+                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed' ? (approval.always ? 'always' : 'once') : false, call.id);
             const done: ToolCallView = { ...base, result: outcome.result, isError: outcome.isError, durationMs: Math.round(performance.now() - started), status: 'done' };
             yield { toolCall: done };
             transcript.push({ role: 'tool', tool_call_id: call.id, content: outcome.isError ? `Error: ${outcome.result}` : outcome.result });

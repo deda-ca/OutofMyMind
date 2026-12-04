@@ -4,7 +4,8 @@ import type { ChatPiece } from '../utility/engine.ts';
 import { replyHistory, runToolLoop, type AskOwner, type LoopPiece } from './tool-loop.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { APPROVAL_WAIT_MS, CONTEXT_PART_KEYS, REPLY_MAX, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine } from '../types/index.ts';
+import { APPROVAL_WAIT_MS, CONTEXT_PART_KEYS, REPLY_MAX, SCREEN_ACTION_WAIT_MS, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine, type ScreenActionOutcome } from '../types/index.ts';
+import type { ScreenAction } from '@jarvis/shared';
 import type {
     Agent,
     Attachment,
@@ -46,6 +47,8 @@ export interface ReplyOptions {
     unattended?: boolean;
     /** Asks the owner about a call that asks first (docs/tools.md, Asking before acting). Absent: no one to ask, so such a call isn't done. */
     askOwner?: AskOwner;
+    /** The actions of the page the message was sent from (docs/bubble.md, Step 5): offered as `screen__act` in this reply only. */
+    actions?: ScreenAction[];
 }
 
 /** Writes the assistant's reply to a conversation, whose last message is the user's, a piece at a time. */
@@ -92,7 +95,7 @@ export interface ReplyTools {
         agent: Pick<Agent, '_id' | 'tools' | 'skills'>,
         fill?: (text: string) => string,
         conversationId?: Id,
-        options?: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; unattended?: boolean }
+        options?: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; actions?: ScreenAction[]; unattended?: boolean }
     ): Promise<Toolset>;
 }
 
@@ -149,6 +152,8 @@ export class EngineResponder implements ConversationResponder {
                   model: ref,
                   // screen__open only for a message sent from a screen: the bubble's tab is the one that moves (docs/bubble.md, Step 3).
                   screen: fromScreen(conversation.messages),
+                  // The page's actions only in the reply to the message that carried them: the tab that sent it runs them (Step 5).
+                  ...(options.actions?.length ? { actions: options.actions } : {}),
                   // A scheduled task's reply: no one to ask (scripts__command is refused there: docs/scripts.md).
                   unattended: options.unattended ?? false
               })
@@ -310,6 +315,12 @@ function heardBlock(heard: HeardLine[]): string {
 function fromScreen(messages: ConversationMessage[]): boolean {
     const latest = lastUserIndex(messages);
     return latest >= 0 && messages[latest]!.screen !== undefined;
+}
+
+/** The actions of the page a message was sent from, for its reply (docs/bubble.md, Step 5); none: no options. */
+function pageActions(message: ConversationMessage): ReplyOptions {
+    const actions = message.screen?.actions;
+    return actions?.length ? { actions } : {};
 }
 
 /** The latest message of the user's was said by someone the owner let in: the reply may only read. */
@@ -508,6 +519,8 @@ export class ConversationModel {
     private readonly writing = new Map<Id, AbortController>();
     /** The calls waiting for the owner's answer (docs/tools.md, Asking before acting), by conversation and call id. */
     private readonly waiting = new Map<string, { answer: (decision: 'allowed' | 'always' | 'denied') => void; always: string | null }>();
+    /** The `screen__act` calls waiting for the tab that sent the message (docs/bubble.md, Step 5), by conversation and call id. */
+    private readonly acting = new Map<string, (outcome: ScreenActionOutcome) => void>();
 
     constructor(ctx: ConversationContext) {
         this.logger = ctx.logger;
@@ -568,7 +581,7 @@ export class ConversationModel {
         this.logger.info({ conversationId: _id }, 'Conversation started.');
         const end = await this.exclusive(_id, () => {
             events.saved?.(message, _id);
-            return this.answer(_id, events, signal, input.speak ?? false);
+            return this.answer(_id, events, signal, input.speak ?? false, undefined, pageActions(message));
         });
         return { _id, ...end };
     }
@@ -626,7 +639,7 @@ export class ConversationModel {
         return this.exclusive(id, async () => {
             if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
             events.saved?.(message, id);
-            return this.answer(id, events, signal, input.speak ?? false);
+            return this.answer(id, events, signal, input.speak ?? false, undefined, pageActions(message));
         });
     }
 
@@ -726,6 +739,40 @@ export class ConversationModel {
                 this.logger.info({ conversationId: id, callId: call.id, summary: call.summary }, 'A tool call is waiting for the owner.');
                 if (signal.aborted) stopped();
             });
+    }
+
+    /**
+     * Waits for the tab that sent the message to run a `screen__act` call and answer (docs/bubble.md, Step 5), at most
+     * `SCREEN_ACTION_WAIT_MS`: then, or when the reply is stopped, the outcome is an error the model is given.
+     */
+    public awaitAction(id: Id, callId: string, signal: AbortSignal): Promise<ScreenActionOutcome> {
+        return new Promise((resolve) => {
+            const key = `${id}:${callId}`;
+            const end = (outcome: ScreenActionOutcome) => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', stopped);
+                this.acting.delete(key);
+                resolve(outcome);
+            };
+            const stopped = () => end({ error: 'Stopped before the page did it.' });
+            const timer = setTimeout(() => {
+                this.logger.info({ conversationId: id, callId }, 'The screen didn’t answer an action in time.');
+                end({ error: 'The screen didn’t answer in time (the page was closed, or the message was sent from elsewhere): nothing was done.' });
+            }, SCREEN_ACTION_WAIT_MS);
+            this.acting.set(key, end);
+            signal.addEventListener('abort', stopped, { once: true });
+            if (signal.aborted) stopped();
+        });
+    }
+
+    /**
+     * The tab's answer to a `screen__act` call waiting for it (docs/bubble.md, Step 5): what it did, or why it didn't. Throws
+     * `api.conversation.actionNotFound` when no call of that id is waiting in the conversation (answered, timed out, stopped).
+     */
+    public actionResult(id: Id, callId: string, outcome: ScreenActionOutcome): void {
+        const end = this.acting.get(`${id}:${callId}`);
+        if (!end) throw new AppError(StatusCode.NotFound, 'api.conversation.actionNotFound');
+        end(outcome);
     }
 
     /** Stops the reply being written, which is saved as it is. False when none is. */

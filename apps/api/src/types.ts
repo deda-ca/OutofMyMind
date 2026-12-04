@@ -1,4 +1,4 @@
-import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
+import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
 
 export const ApiMethod = {
     GET: 'GET',
@@ -613,7 +613,12 @@ export interface ScreenContext {
     selected?: ScreenItem[];
     /** What is on the screen, as short text the page writes (up to `SCREEN_VIEW_MAX`). */
     view?: string;
+    /** What can be done on the page (docs/bubble.md, Step 5): offered to the model as `screen__act` in the reply to this message only. */
+    actions?: ScreenAction[];
 }
+
+/** The tab's answer to a `screen__act` call (docs/bubble.md, Step 5): what the page did, or why it didn't. */
+export type ScreenActionOutcome = { result: string } | { error: string };
 
 /** One message: its text as written (Markdown). The time is an ISO string. */
 export interface ConversationMessage {

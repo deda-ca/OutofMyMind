@@ -1,7 +1,18 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import z from 'zod';
-import { MENU_SCREENS, SCREEN_OPEN_TOOL, SCREEN_PROVIDER_ID, menuScreenName, menuScreensOn, placeFilePath, type MenuScreen } from '@jarvis/shared';
+import {
+    MENU_SCREENS,
+    SCREEN_ACT_TOOL,
+    SCREEN_OPEN_TOOL,
+    SCREEN_PROVIDER_ID,
+    menuScreenName,
+    menuScreensOn,
+    placeFilePath,
+    screenActionProblem,
+    type MenuScreen,
+    type ScreenAction
+} from '@jarvis/shared';
 
 import { FolderPathError, relativeInFolder, resolveInFolder, walkFolder } from '../utility/workspace-folder.ts';
 import type { Id } from '../types/index.ts';
@@ -18,6 +29,11 @@ export interface ScreenBackend {
     conversation(id: Id): Promise<{ title: string } | null>;
     /** The ids of the modules that are on: their screens can be opened. */
     modules(): string[];
+    /**
+     * Waits for the tab that sent the message to run a call of `screen__act` (docs/bubble.md, Step 5): what it did, or why
+     * it didn't (it timed out, the reply was stopped).
+     */
+    act(conversationId: Id, callId: string, signal: AbortSignal): Promise<{ result: string } | { error: string }>;
 }
 
 /** The places that aren't a menu screen. */
@@ -27,7 +43,9 @@ const PLACE_KINDS = ['todo', 'file', 'conversation'];
  * 🧭 Screen (docs/bubble.md, Step 3: opening places): `screen__open` moves the screen the user is talking from (the bubble)
  * to a place: a to-do list or the master to-do, a file, a conversation, or a menu screen. The server checks the place
  * exists and answers; the browser that asked follows the call (`ReplyHandlers.tool`) and opens it. It changes no data.
- * Offered only when the message carries a screen (`ToolModel.toolset`, `screen`).
+ * Offered only when the message carries a screen (`ToolModel.toolset`, `screen`). `screen__act` (Step 5: actions on a
+ * page) does one of the page's own actions, run by that tab, which posts back what it did; it is made for each reply
+ * with the page's actions (`actTool`), and offered only in the reply to a message that carried some.
  */
 export class ScreenProvider extends BuiltInProvider {
     readonly id = SCREEN_PROVIDER_ID;
@@ -35,7 +53,7 @@ export class ScreenProvider extends BuiltInProvider {
     readonly icon = '🧭';
     readonly description = 'Opens a place in Jarvis on the screen the user is talking from: a to-do list, a file, a conversation, a menu screen.';
     readonly instructions =
-        'screen__open moves the Jarvis screen {{user}} is talking from to a place. When you open one, say only a few words ("Opening your shopping list.") or nothing: they see the page change.';
+        'screen__open moves the Jarvis screen {{user}} is talking from to a place, and screen__act does one of that page’s own actions (fold, select, scroll…). When you do, say only a few words ("Opening your shopping list.") or nothing: they see the page change.';
     private readonly dir: string;
     private readonly backend: () => ScreenBackend;
 
@@ -60,8 +78,45 @@ export class ScreenProvider extends BuiltInProvider {
                     id: z.number().int().positive().optional().describe('With "conversation": its id.')
                 }),
                 run: async (args) => `Opened: ${await this.check(args)}.`
+            }),
+            // As the Tools screen shows it; each reply that has actions gets its own (`actTool`).
+            defineTool({
+                name: SCREEN_ACT_TOOL,
+                effect: 'read',
+                description: `${ACT_DESCRIPTION} Offered only with the actions of the page a message was sent from.`,
+                args: ActArgs,
+                run: async () => {
+                    throw new ToolFailure('The page has no actions in this reply.');
+                }
             })
         ];
+    }
+
+    /**
+     * `screen__act` for one reply, with the actions of the page its message was sent from (docs/bubble.md, Step 5): its
+     * description lists them, and `action` is one of their ids. A call is checked (the action, its arguments), then waits
+     * for the tab to run it; its result, or its error, is what the model reads.
+     */
+    public actTool(actions: ScreenAction[]): Tool {
+        const tool = defineTool({
+            name: SCREEN_ACT_TOOL,
+            effect: 'read',
+            description: [`${ACT_DESCRIPTION} The page's actions:`, ...actions.map(actionLine)].join('\n'),
+            args: ActArgs,
+            run: async (args, context) => {
+                const action = actions.find((item) => item.id === args.action);
+                if (!action) throw new ToolFailure(`The page has no action "${args.action}". Its actions: ${actions.map((item) => item.id).join(', ')}.`);
+                const problem = screenActionProblem(action, args.args ?? {});
+                if (problem) throw new ToolFailure(`${problem} Nothing was done.`);
+                if (context.conversationId === undefined || context.callId === undefined) throw new ToolFailure('There is no screen to do it on in this conversation.');
+                const outcome = await this.backend().act(context.conversationId, context.callId, context.signal);
+                if ('error' in outcome) throw new ToolFailure(outcome.error);
+                return outcome.result.trim() || 'Done.';
+            }
+        });
+        // An enum, so an engine that holds a call to its schema (llama.cpp's grammar) writes only an action there is.
+        const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
+        return { ...tool, parameters: { ...tool.parameters, properties: { ...properties, action: { ...properties.action, enum: actions.map((item) => item.id) } } } };
     }
 
     /** The description with the to-do lists and the screens as they are now, so a list or a screen opens in one call. */
@@ -144,6 +199,20 @@ export class ScreenProvider extends BuiltInProvider {
     }
 }
 
+/** `screen__act`'s arguments: the action's id, and its own arguments. */
+const ActArgs = z.object({
+    action: z.string().trim().min(1).max(40).describe('The action’s id, as listed.'),
+    args: z.record(z.string(), z.unknown()).optional().describe('The action’s arguments, by name, when it takes some: {"heading": 3}.')
+});
+
+/** An action, as `screen__act`'s description lists it: `- fold { heading: number, the heading’s id }: Folds one heading.` */
+function actionLine(action: ScreenAction): string {
+    const args = Object.entries(action.args ?? {}).map(([name, arg]) => `${name}${arg.optional ? '?' : ''}: ${arg.type}, ${arg.about}`);
+    return `- ${action.id}${args.length ? ` { ${args.join('; ')} }` : ''}: ${action.about}`;
+}
+
+const ACT_DESCRIPTION =
+    'Does one of the actions of the page the user is talking from, as a click would. It only changes what the screen shows (folding, selecting, scrolling, the text size), never data: change things with the other tools. The page runs it and says what it did.';
 const OPEN_DESCRIPTION =
     'Opens a place in Jarvis on the screen the user is talking from (it only moves the screen, nothing is changed): for "open", "show me", "go to". Then what is there is on the screen.';
 const PLACES_HELP =

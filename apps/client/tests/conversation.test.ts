@@ -68,6 +68,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
         retry: vi.fn(async (id, handlers) => replied(handlers, null, id, ['late reply'], { message: message(71, 'assistant', 'late reply') })),
         stop: vi.fn(async () => ({ success: true as const, stopped: true })),
         approve: vi.fn(async () => ({ success: true as const })),
+        actionResult: vi.fn(async () => ({ success: true as const })),
         speak: vi.fn(async () => ({ message: null, error: null })),
         ...overrides
     };
@@ -404,6 +405,35 @@ describe('conversation store', () => {
         finish({ message: message(62, 'assistant', 'Bought.'), error: null });
         await sending;
         expect(store.state.answered).toEqual([]);
+    });
+
+    it('tells onTool each call of the reply with the conversation it is in (the bubble runs the page’s actions there)', async () => {
+        const act: ToolCallView = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'screen',
+            providerName: 'Screen',
+            providerIcon: '🧭',
+            tool: 'act',
+            args: '{"action":"fold-all"}',
+            result: '',
+            isError: false,
+            durationMs: 0,
+            status: 'running'
+        };
+        const api = fakeApi({
+            create: vi.fn(async ({ text }: { text: string }, handlers?: ReplyHandlers) => {
+                handlers?.saved?.(message(51, 'user', text), 50);
+                handlers?.tool?.(act);
+                return { message: message(52, 'assistant', 'Folded.'), error: null };
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(null);
+        const onTool = vi.fn();
+        await store.send('Fold all', { onTool });
+        expect(onTool).toHaveBeenCalledExactlyOnceWith(act, 50);
     });
 
     it('shows a reply written for a device live in the conversation on screen, its question answered here, then the saved messages', async () => {

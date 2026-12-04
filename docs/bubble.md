@@ -1,10 +1,10 @@
 # The Jarvis bubble
 
-> **Status: steps 1 to 4 built (2026-12-04).** The screen sent with a message and read by the model ([step 1](#step-1-the-screen-on-a-message)), the bubble with selecting on the To-do screen ([step 2](#step-2-the-bubble-and-selecting)), Jarvis opening places in the tab you talk from ([step 3](#step-3-opening-places)), and the bubble as the app's one voice, showing and controlling a text being read, with the floating player retired ([step 4](#step-4-the-apps-one-voice)), are in place. Actions on a page come next, in [the order below](#order-of-work).
+> **Status: steps 1 to 5 built (2026-12-04).** The screen sent with a message and read by the model ([step 1](#step-1-the-screen-on-a-message)), the bubble with selecting on the To-do screen ([step 2](#step-2-the-bubble-and-selecting)), Jarvis opening places in the tab you talk from ([step 3](#step-3-opening-places)), the bubble as the app's one voice, showing and controlling a text being read, with the floating player retired ([step 4](#step-4-the-apps-one-voice)), and actions on a page, run in the tab you talk from ([step 5](#step-5-actions-on-a-page)), are in place. Hands-free comes next, in [the order below](#order-of-work).
 
 Jarvis is meant to be used by voice, **while you look at what it is doing**. Today talking to it means going to Conversations, and Jarvis can't see what you have open. The bubble fixes both: **one bubble on every screen** that you talk to, and every message it sends says **what is on the screen and what is selected**, so "add this note to it", "mark it done" or "move it to Work" mean the to-do you picked. Jarvis does it with the tools it already has, and the screen updates as it does (the event stream), so you see it happen.
 
-Every app added later (notes, a calendar…) joins the same way: it says what it shows and what is selected, and later what can be done on it. Nothing about the bubble is To-do specific.
+Every app added later (notes, a calendar…) joins the same way: it says what it shows, what is selected, and what can be done on it ([step 5](#step-5-actions-on-a-page)). Nothing about the bubble is To-do specific.
 
 ## Using it
 
@@ -95,7 +95,7 @@ A scheduled task's run sends no screen. Nothing is added to the system prompt: t
 
 ## Step 3: opening places
 
-**Built (2026-12-03).** "Open the shopping list file", "show me the to-do lists", "go to the Work list", "open my schedules": Jarvis moves the screen you are talking from. This is the first half of screen actions. Actions on a page ("collapse all") are [later](#later), because only they need the browser to send a result back.
+**Built (2026-12-03).** "Open the shopping list file", "show me the to-do lists", "go to the Work list", "open my schedules": Jarvis moves the screen you are talking from. This is the first half of screen actions; actions on a page ("collapse all") are [step 5](#step-5-actions-on-a-page), the half where the browser sends a result back.
 
 **One tool, `screen__open`**, takes a **place**, not an address. Places are a fixed list, shared by the server and the client:
 
@@ -158,6 +158,75 @@ It **doesn't** go on when the user **stopped** it, **skipped** a sentence or **s
 | `BubbleRing.vue`, `BubbleArc.vue`, `BubbleChip.vue`, `BubbleReadingInfo.vue` (`src/pages/bubble/`) | The ring, the arc of buttons, the title chip, and the panel's reading section. `arc-open.ts`: when the arc is open (hover, a long press, closed by a touch elsewhere).                                      |
 | `JarvisBubble.vue`                                                                                 | Snapping on let-go, and the hold: `hold()` when it starts listening or sends, `giveWay()` before following a reply, `release()` when it is idle again and not about to listen again (`settle`).             |
 
+## Step 5: actions on a page
+
+**Built (2026-12-04).** "Collapse all", "fold the Groceries heading", "show me the milk one", "make the text bigger": things you could do with a click on the page you are looking at, done by voice. A page says what can be done on it, the model is offered those actions **for that reply only**, and **the tab you talk from runs them** and sends back what happened, which the model reads as the call's result.
+
+**Only what is on the screen, never data.** An action changes the view: folding and unfolding, selecting, scrolling to something, the text size. It never adds, changes or deletes anything: data stays with the tools that already do it (`todo__done`, `workspace__write`…), which check, ask first where they must, and publish their events. So an action needs no undo (a fold is one click back), and the tool's **effect is read**: it is offered even when tools that write are off. The tool's description says so to the model.
+
+**A page declares its actions** with its screen, in `useScreen()`: the describe function's `actions`, each
+
+| Field   | What                                                                                                                                                                                                                  | Limit                       |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `id`    | The action's name for the model: `fold-all`. Lower case, digits and `-`.                                                                                                                                              | 40                          |
+| `about` | A few words for the model: "Folds every heading on the list."                                                                                                                                                         | 200                         |
+| `args`  | Optional, kept tiny: each argument's `type` (`string`, `number` or `boolean`), a few words (`about`), and `optional`. `{ heading: { type: 'number', about: 'the heading’s id' } }`.                                   | 4 arguments, 120 an `about` |
+| `run`   | In the browser only: does it, and returns a short text of what was done ("Folded Groceries."), or throws an `Error` whose message the model reads ("There is no heading 12. The headings: Groceries (3), Work (4)."). | 500 chars of result         |
+
+The page writes them from its state as it is now, like the rest of its screen: the master to-do offers no `show-done` (it has no done to-dos), a list with no headings no `fold`. At most 20 actions a screen.
+
+**Sent with the message, saved on it.** `screen.actions` carries each action's `id`, `about` and `args` (not `run`): `ScreenContextSchema` takes them with the limits above, the message keeps them as sent, like the rest of `screen`. The `<screen>` block doesn't list them: the tool's description does.
+
+**One tool, `screen__act { action, args? }`**, offered only in the reply to the message that carried the actions (a send, or a new conversation's first message), **not** in a retry or Go on: by then the page may be gone, and the tab retrying may not be the one that sent. Its description is made for that reply and lists the actions:
+
+```
+Does one of the actions of the page the user is talking from, as a click would. It only changes what the screen shows
+(folding, selecting, scrolling, the text size), never data: change things with the other tools. The page runs it and
+says what it did. The page's actions:
+- fold-all: Folds every heading, so only their names show.
+- fold { heading: number, the heading’s id }: Folds one heading.
+- show-done { heading?: number, the heading’s id; none: every heading }: Shows the done to-dos, hidden under each heading.
+…
+```
+
+and its `action` argument is an `enum` of the ids. **Why one tool, not one per action**: the tool keeps one fixed name, so it is one line on the Tools screen (turned off, or set to ask, like any other), and a saved reply's calls replay with the name they had; the list of tools the model is given doesn't grow and shift with every page (a dozen small tools a page would crowd out the ones that matter, and local models pick worse from long lists); and the `enum` lets an engine that constrains a call to its schema (llama.cpp's grammar) write only an action that exists. The cost is one level of nesting (`args`), which the description's examples show.
+
+**How the result gets back.** The server can't reach a tab on its own, but the tab that sent the message is already reading the reply's stream, and the approvals ([Tools → Asking before acting](tools.md#asking-before-acting)) already wait for a tab's answer. The action does the same:
+
+1. **The server checks the call**: an action the page doesn't have is refused with the list of those it has; arguments that don't fit the action's (`screenActionProblem`, in `@jarvis/shared`) are refused naming the problem. Nothing waits then.
+2. **The call waits**: the tool asks the conversation for the tab's answer to this call (`ConversationModel.awaitAction(id, callId)`, its waiting kept by conversation and call id, as `approve`'s is), at most `SCREEN_ACTION_WAIT_MS` (15 s); stopping the reply stops the wait.
+3. **The tab runs it**: the call reaches the bubble on the reply's stream (`ReplyHandlers.tool`, `status: 'running'`), and `screen-action.ts` runs the action on the page that described the screen when the message was sent, if that page is still the one showing; then it posts the outcome, `POST /assistant/conversation/:id/tool/:callId/action { result } | { error }`.
+4. **The model reads it**: the result as the call's result, an error as a failed one it can explain or work around.
+
+- **Only the tab that sent runs it.** The stream reaches only that tab (not the event stream, which reaches all of them), as `screen__open` moves only that tab. The route takes the first answer; a second gets `404 api.conversation.actionNotFound`, as does an answer to a call that isn't waiting (answered, timed out, stopped) or of another conversation.
+- **Another page now open**: the tab answers at once, "That page isn't open any more: nothing was done." So "open the Work list and fold all" in one reply opens the list, then folds on the list's page (the To-do page is still the one showing, its actions read as they are when the call comes); the model is told when they don't match.
+- **The tab closed, or not listening** (the reply followed elsewhere): no answer comes, and after 15 s the model is told "The screen didn't answer in time (the page was closed, or the message was sent from elsewhere): nothing was done."
+- **What it says.** Only a few words, or nothing: the user sees the page change. That's in the provider's notes.
+
+**The actions each page has.**
+
+| Page      | Actions                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| To-do     | `fold-all`, `unfold-all` (the headings, or the master's parts, as the header's two buttons); `fold` and `unfold` one heading (`heading`: its id) or, on the master, one part (`part`: `pinned`, `overdue`, `today`, `week`, `month`, `later`); `show-done` and `hide-done`, a heading's done to-dos (a list only); `select` a to-do (`todo`: its id), which unfolds its heading and scrolls it into view, and `unselect`; `text-bigger`, `text-smaller`. |
+| Workspace | `expand-folders`, `collapse-folders` (the tree, as its two buttons); `text-bigger`, `text-smaller`.                                                                                                                                                                                                                                                                                                                                                      |
+| Skills    | `select` a skill (`skill`: its id), scrolled into view, and `unselect`.                                                                                                                                                                                                                                                                                                                                                                                  |
+
+Sorting a list isn't an action: a list's order is saved with it (data), so it stays with `todo__list_update`. Opening a list is `screen__open`'s.
+
+| Piece                                                  | What                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/shared/src/screen.ts`                            | `SCREEN_ACT_TOOL`, `ScreenAction` and its limits (`SCREEN_ACTIONS_MAX`, `SCREEN_ACTION_ARGS_MAX`, `SCREEN_ACTION_RESULT_MAX`), and `screenActionProblem` (arguments checked against an action's, the same on both sides). Tested.                                                                                |
+| `apps/server/src/types/screen.ts`                      | `ScreenActionSchema` on `ScreenContextSchema.actions`; the API client's `ScreenContext` takes them too.                                                                                                                                                                                                          |
+| `apps/server/src/tools/screen.ts`                      | `screen__act` (read): `actTool(actions)` makes it for one reply, its description listing the actions and `action` an enum; it checks the action and its arguments, then waits for the tab (`ScreenBackend.act`). The provider's own `act` is what the Tools screen shows. Tested (`tests/tools/screen.test.ts`). |
+| `ToolContext.callId` (`@jarvis/module`)                | The call's id, given to every tool's run: the wait is by call.                                                                                                                                                                                                                                                   |
+| `ToolModel.toolset(…, { actions })`                    | `screen__act` is offered only with actions, made with them (`EngineResponder` passes the reply's `actions`, which `send` and `create` set from the message's screen). Tested (`tests/tool.test.ts`).                                                                                                             |
+| `ConversationModel`                                    | `awaitAction(id, callId, signal)`: the wait, `SCREEN_ACTION_WAIT_MS`, stopped with the reply; `actionResult(id, callId, outcome)`: the tab's answer, `404 api.conversation.actionNotFound` when nothing waits. Tested.                                                                                           |
+| `POST /assistant/conversation/:id/tool/:callId/action` | `{ result } \| { error }`, the answer; `api.conversation.actionResult` in the API client.                                                                                                                                                                                                                        |
+| `src/screen.ts`                                        | `PageAction` (an action with its `run`), `useScreen` taking them, `fitScreen` sending them without `run`, and `capturePage()`: the page showing as a message is sent.                                                                                                                                            |
+| `src/screen-action.ts`                                 | `followActions(page, post)`: given each of the reply's calls, runs a `screen__act` call once, on that page if it is still showing, and posts its result or its error. Tested.                                                                                                                                    |
+| `JarvisBubble.vue`, `conversation.ts`                  | The store's `onTool` is told the conversation too; the bubble's follows the actions as it opens places.                                                                                                                                                                                                          |
+| `TodoPage.vue`, `WorkspacePage.vue`, `SkillPage.vue`   | Their actions, from what their buttons already do: `pages/assistant/common/todo-actions.ts` (folding and done to-dos, tested) for the To-do page; `src/page-actions.ts` for what pages share (`select` and `unselect` by id, the text size, scrolling to what was selected).                                     |
+
 ## Over a dialog
 
 A modal dialog (a skill, a to-do) makes the rest of the page inert and paints over it, which would put the bubble out of reach exactly when you want to talk about what is open. So while one is open the bubble moves **into it** (`components/modal-host.ts`: a `MutationObserver` on the dialogs' `open` attribute finds the top modal one, and the bubble's `<Teleport>` target follows it) and back out when it closes; its state, its panel and a recording in progress are kept, since the elements are moved, not made again. Esc closes the bubble's panel first and leaves the dialog open. A dialog opened with `show()` (not modal) needs none of this.
@@ -166,9 +235,10 @@ A modal dialog (a skill, a to-do) makes the rest of the page inert and paints ov
 
 1. **The screen on a message** (server, then the API client). ✅
 2. **The bubble and selection.** ✅ The bubble in `AppLayout` (dragging, its place remembered, tap to talk with the dictation socket, sending when you stop, the reply spoken, the panel with the last messages, a text box and New); the last-opened conversation shared with Conversations; the screen registry; the To-do screen providing its screen, with select on click and the pencil to edit; the "📍" line on a message in the transcript. After this, "select a to-do, then say _add this note_ or _mark it done_" works.
-3. **Screen actions.** First **opening places** ([step 3](#step-3-opening-places)): `screen__open` and the bubble moving the tab. ✅ Then actions on a page: a page lists what can be done on it ("collapse all", "open the Work list", "show the master"); the bubble sends them with the message, the model is offered them as tools for that reply only, and the browser runs them when called (the call's result goes back through the reply's stream).
+3. **Screen actions.** First **opening places** ([step 3](#step-3-opening-places)): `screen__open` and the bubble moving the tab. ✅
 4. **The app's one voice.** ✅ The floating player folded into the bubble: the ring, the title chip, the arc of buttons, snapping to an edge, and a tap pausing a reading and resuming it after the reply ([step 4](#step-4-the-apps-one-voice)).
-5. **Hands-free.** Voice activity detection on the server's audio stream, so Jarvis hears when you start and stop talking without a tap; then a **wake word** ("Jarvis, …"), so it only reacts when addressed. Only what follows the wake word is kept as a recording. Interrupting Jarvis by speaking over it. ([Engines → Later](engines.md#later) has these on the audio stream already.)
+5. **Actions on a page.** ✅ A page lists what can be done on it ("collapse all", "select this one"); the bubble sends them with the message, the model is offered them as one tool for that reply only, `screen__act`, and the tab that sent runs them and posts the result, which the call waits for ([step 5](#step-5-actions-on-a-page)).
+6. **Hands-free.** Voice activity detection on the server's audio stream, so Jarvis hears when you start and stop talking without a tap; then a **wake word** ("Jarvis, …"), so it only reacts when addressed. Only what follows the wake word is kept as a recording. Interrupting Jarvis by speaking over it. ([Engines → Later](engines.md#later) has these on the audio stream already.)
 
 ## Decided
 
@@ -181,9 +251,10 @@ A modal dialog (a skill, a to-do) makes the rest of the page inert and paints ov
 
 ## Later
 
-- **Actions on a page** ("collapse all", "sort by due date"): offered as tools for that reply only, run in the browser, their result sent back. **Opening a place with no model**: a plain "open X" matched in the browser against the menu and the list names, if waiting for the model feels slow. **Which tab to move** when a satellite or a hands-free message has no screen (the last one used, likely).
-- **Screen actions** and **hands-free listening** ([Order of work](#order-of-work), steps 3 and 5).
-- **Sending by itself** when you finish talking, and listening while Jarvis speaks. Both wait for hands-free (step 5): a pause is not the end of what you mean to say, and until then the microphone would hear Jarvis. Until then it listens again only after the reply is said, and sends only when told.
+- **Opening a place with no model**: a plain "open X" matched in the browser against the menu and the list names, if waiting for the model feels slow. **Which tab to move** when a satellite or a hands-free message has no screen (the last one used, likely); the same tab would run its actions.
+- **More pages with actions**, each from what its own buttons do (Schedules, Memory, Conversations), as they are wanted. **An action that changes data** stays a tool's, never a page's.
+- **Hands-free listening** ([Order of work](#order-of-work), step 6).
+- **Sending by itself** when you finish talking, and listening while Jarvis speaks. Both wait for hands-free (step 6): a pause is not the end of what you mean to say, and until then the microphone would hear Jarvis. Until then it listens again only after the reply is said, and sends only when told.
 - **Undo, and a history of what Jarvis changed.** Today a to-do or heading Jarvis deletes is gone (deleting a list asks first). The plan: each tool call that changes data records what it changed (before and after) in a change log, shown as a history where each change can be undone, and "undo that" by voice. Until then, deleting by voice is as final as deleting by hand. (Memory is the exception: nothing is ever deleted and every change is in its history, so [“forget that”](memory.md#undo-and-history) can be restored.)
 - **A key to talk** (push-to-talk on a keyboard).
 - **Selecting several** (Ctrl/⌘-click) for "mark these done"; `selected` already takes a list.

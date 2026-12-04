@@ -360,4 +360,55 @@ describe('a conversation with tools', () => {
         const plain = ((await (await api('/assistant/agent', 'POST', { name: 'Plain' })).json()) as { _id: number })._id;
         expect(await call({ screen, agent: plain })).toMatchObject({ isError: false });
     });
+
+    it('offers screen__act only with the page’s actions, and the call waits for the tab that sent the message', async () => {
+        const url = await startEngine(['--tool-call', 'screen__act', '{"action":"fold-all"}', '--reply', 'Folded.']);
+        await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
+        const actions = [{ id: 'fold-all', about: 'Folds every heading.' }];
+        /** A reply whose `screen__act` call is answered with `answer` (when given) as soon as it runs: the call as it ended, and the answers' statuses. */
+        const reply = async (body: Record<string, unknown>, answer?: Record<string, unknown>) => {
+            const response = await api('/assistant/conversation', 'POST', { text: 'Fold everything', ...body });
+            const reader = response.body!.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let conversationId = 0;
+            const ended: ToolCallView[] = [];
+            const posted: number[] = [];
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let at: number;
+                while ((at = buffer.indexOf('\n\n')) >= 0) {
+                    const block = buffer.slice(0, at).split('\n');
+                    buffer = buffer.slice(at + 2);
+                    const event = block.find((line) => line.startsWith('event: '))?.slice(7);
+                    const data = block.find((line) => line.startsWith('data: '));
+                    if (!event || !data) continue;
+                    const parsed = JSON.parse(data.slice(6)) as Record<string, unknown>;
+                    if (event === 'message') conversationId = parsed.conversationId as number;
+                    if (event !== 'tool') continue;
+                    const call = parsed.call as ToolCallView;
+                    if (call.status === 'done') ended.push(call);
+                    if (call.status === 'running' && answer) {
+                        // Another conversation's call isn't this one's; once answered, nothing waits.
+                        for (const id of [conversationId + 1, conversationId, conversationId]) posted.push((await api(`/assistant/conversation/${id}/tool/${call.id}/action`, 'POST', answer)).status);
+                    }
+                }
+            }
+            return { call: ended.at(-1), posted };
+        };
+
+        // The tab answers: the model reads what the page did, or why it didn't.
+        const folded = await reply({ screen: { app: 'todo', title: 'To-do › Home', actions } }, { result: 'Folded 3 headings.' });
+        expect(folded.call).toMatchObject({ provider: 'screen', tool: 'act', isError: false, result: 'Folded 3 headings.' });
+        expect(folded.posted).toEqual([404, 200, 404]);
+        const refused = await reply({ screen: { app: 'todo', title: 'To-do › Home', actions } }, { error: 'That page isn’t open any more: nothing was done.' });
+        expect(refused.call).toMatchObject({ isError: true, result: 'That page isn’t open any more: nothing was done.' });
+        // A screen without actions, or none: it isn't offered.
+        expect((await reply({ screen: { app: 'todo', title: 'To-do › Home' } })).call).toMatchObject({ isError: true, result: "screen__act can't be used in this conversation." });
+        expect((await reply({})).call).toMatchObject({ isError: true, result: "screen__act can't be used in this conversation." });
+        // Actions outside the limits are refused with the message.
+        expect(await api('/assistant/conversation', 'POST', { text: 'Fold', screen: { app: 'todo', title: 'To-do', actions: [{ id: 'Fold All', about: 'x' }] } })).toMatchObject({ status: 400 });
+    });
 });

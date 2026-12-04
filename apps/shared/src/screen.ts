@@ -1,6 +1,7 @@
 // The app's menu screens and the places Jarvis can open (docs/bubble.md, Step 3: opening places). One list for both
 // sides: the client builds its menu, the Overview's cards and its routes from `MENU_SCREENS` (with each screen's label
 // and icon), and the server's `screen__open` checks a place against it and lists the screens to the model.
+// The actions a page offers (Step 5: actions on a page) are described here too: `screen__act` and its checks.
 
 /** One screen of the menu: its area and domain (the route name is `<area>-<domain>`, its path `/<area>/<domain>`). */
 export interface MenuScreen {
@@ -80,4 +81,58 @@ export function placeFilePath(path: string): string {
     const name = clean.slice(clean.lastIndexOf('/') + 1);
     // As Node's `path.extname`: a dot after the name's first character.
     return name.lastIndexOf('.') > 0 ? clean : `${clean}.md`;
+}
+
+// ------------------------------------------------------------------ actions on a page (docs/bubble.md, Step 5)
+
+/** The tool that does one of the page's actions: `screen__act`. */
+export const SCREEN_ACT_TOOL = 'act';
+
+/** The most actions a screen offers. */
+export const SCREEN_ACTIONS_MAX = 20;
+/** The most arguments an action takes. */
+export const SCREEN_ACTION_ARGS_MAX = 4;
+/** The longest result an action gives back, in characters. */
+export const SCREEN_ACTION_RESULT_MAX = 500;
+/** An action's id: lower case, digits and `-` (`fold-all`). */
+export const SCREEN_ACTION_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** An argument's name: a word (`heading`, `todoId`). */
+export const SCREEN_ACTION_ARG_NAME = /^[a-zA-Z][a-zA-Z0-9]{0,29}$/;
+
+/** What an action's argument is. */
+export const SCREEN_ACTION_ARG_TYPES = ['string', 'number', 'boolean'] as const;
+export type ScreenActionArgType = (typeof SCREEN_ACTION_ARG_TYPES)[number];
+
+/** One argument of an action: its type, a few words for the model, and whether it may be left out. */
+export interface ScreenActionArg {
+    type: ScreenActionArgType;
+    about: string;
+    optional?: boolean;
+}
+
+/**
+ * Something that can be done on the page open, as a click would (docs/bubble.md, Step 5): its id, a few words for the
+ * model, and its arguments by name. It changes only what the screen shows, never data. The page runs it in the browser.
+ */
+export interface ScreenAction {
+    id: string;
+    about: string;
+    args?: Record<string, ScreenActionArg>;
+}
+
+/** What is wrong with a call's arguments for an action, in words for the model; null when they fit. */
+export function screenActionProblem(action: ScreenAction, args: Record<string, unknown>): string | null {
+    const wanted = action.args ?? {};
+    const unknown = Object.keys(args).filter((name) => !(name in wanted));
+    if (unknown.length) {
+        const names = Object.keys(wanted);
+        return `${action.id} takes ${names.length ? names.join(', ') : 'no arguments'}, not ${unknown.join(', ')}.`;
+    }
+    for (const [name, arg] of Object.entries(wanted)) {
+        const value = args[name];
+        if (value === undefined || value === null) {
+            if (!arg.optional) return `${action.id} needs ${name} (${arg.type}: ${arg.about}).`;
+        } else if (typeof value !== arg.type || (arg.type === 'number' && !Number.isFinite(value))) return `${action.id}'s ${name} must be a ${arg.type} (${arg.about}).`;
+    }
+    return null;
 }

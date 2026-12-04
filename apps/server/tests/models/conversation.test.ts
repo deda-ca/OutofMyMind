@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -807,5 +807,34 @@ describe('speaking a reply', () => {
         const { audio, events } = listener();
         await conversations.retry(_id, events, signal(), { speak: true });
         expect(audio.map((chunk) => chunk.text)).toEqual(['Back now.']);
+    });
+});
+
+describe('a page’s action waiting for the tab (docs/bubble.md, Step 5)', () => {
+    it('gives the tab’s answer to the call it waits for, once, and only in its conversation', async () => {
+        const conversations = model();
+        const waiting = conversations.awaitAction(1, 'call_1', signal());
+        expect(() => conversations.actionResult(2, 'call_1', { result: 'Folded.' })).toThrow(expect.objectContaining({ key: 'api.conversation.actionNotFound' }));
+        expect(() => conversations.actionResult(1, 'call_2', { result: 'Folded.' })).toThrow(expect.objectContaining({ key: 'api.conversation.actionNotFound' }));
+        conversations.actionResult(1, 'call_1', { result: 'Folded.' });
+        expect(await waiting).toEqual({ result: 'Folded.' });
+        expect(() => conversations.actionResult(1, 'call_1', { error: 'Again.' })).toThrow(expect.objectContaining({ statusCode: StatusCode.NotFound }));
+    });
+
+    it('stops waiting after a while, or when the reply is stopped, with an error the model can use', async () => {
+        vi.useFakeTimers();
+        try {
+            const conversations = model();
+            const late = conversations.awaitAction(1, 'call_1', signal());
+            vi.advanceTimersByTime(15_000);
+            expect(await late).toEqual({ error: expect.stringContaining('didn’t answer in time') });
+            const stop = new AbortController();
+            const stopped = conversations.awaitAction(1, 'call_2', stop.signal);
+            stop.abort();
+            expect(await stopped).toEqual({ error: 'Stopped before the page did it.' });
+            expect(() => conversations.actionResult(1, 'call_2', { result: 'Late.' })).toThrow(AppError);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

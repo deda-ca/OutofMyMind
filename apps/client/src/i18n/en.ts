@@ -141,6 +141,7 @@ export default {
             messageNotFound: 'That reply no longer exists.',
             approvalNotFound: 'That action isn’t waiting for an answer any more: it was answered, timed out, or the reply stopped.',
             alwaysNotOffered: 'Always isn’t offered for this action: allow it once, or deny it.',
+            actionNotFound: 'That action on the page isn’t waiting for the screen any more: it was answered, timed out, or the reply stopped.',
             emptyMessage: 'Write a message or add a file first.'
         },
         attachment: {

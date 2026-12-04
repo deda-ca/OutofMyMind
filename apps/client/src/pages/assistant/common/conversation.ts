@@ -148,8 +148,11 @@ export interface SendOptions {
     speaker?: MessageSpeaker;
     voice?: MessageVoice;
     heard?: HeardLine[];
-    /** Each of the reply's tool calls as it starts and ends, even once another conversation is open: the bubble opens the places `screen__open` opened (docs/bubble.md, Step 3). */
-    onTool?(call: ToolCallView): void;
+    /**
+     * Each of the reply's tool calls as it starts and ends, with the conversation it is in, even once another conversation
+     * is open: the bubble opens the places `screen__open` opened (docs/bubble.md, Step 3) and runs the page's actions (Step 5).
+     */
+    onTool?(call: ToolCallView, conversationId: Id): void;
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -527,15 +530,18 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         state.messages.push(pending);
         let saved = false;
         let createdId: Id | undefined;
+        /** The conversation the reply is in, once the message is saved (before any of its calls). */
+        let replyIn: Id | null = null;
         const streamed = streamInto(token);
         const handlers: ReplyHandlers = {
             ...streamed,
             tool: (call) => {
-                options.onTool?.(call);
+                if (replyIn !== null) options.onTool?.(call, replyIn);
                 streamed.tool?.(call);
             },
             saved: (message, conversationId) => {
                 saved = true;
+                replyIn = conversationId;
                 if (token !== openToken) return;
                 state.messages = state.messages.map((shown) => (shown === pending || shown._id === pending._id ? message : shown));
                 if (!state.conversation) {

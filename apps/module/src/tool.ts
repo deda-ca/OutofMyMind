@@ -46,6 +46,8 @@ export interface ToolContext {
     approval?: 'once' | 'always';
     /** No one is there to answer (a scheduled task's reply). */
     unattended?: boolean;
+    /** The call's id, as the model gave it: `screen__act` waits for the tab's answer to this call (docs/bubble.md, Step 5). */
+    callId?: string;
 }
 
 /** One tool, as the model is offered it. */

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { ScreenAction } from '@jarvis/shared';
 import { ScreenProvider, type ScreenBackend } from '../../src/tools/index.ts';
 
 // The Screen tool (docs/bubble.md, Step 3: opening places): screen__open checks a place exists and says what it opened;
@@ -20,8 +21,15 @@ describe('Screen', () => {
             { _id: 2, name: 'Work', icon: '' }
         ],
         conversation: async (id) => (id === 7 ? { title: 'Trip plans' } : id === 8 ? { title: '' } : null),
-        modules: () => modules
+        modules: () => modules,
+        act: async (conversationId, callId) => {
+            acted.push(`${conversationId}:${callId}`);
+            return answer;
+        }
     };
+    /** The calls `act` waited for, and what the tab answers. */
+    let acted: string[];
+    let answer: { result: string } | { error: string };
 
     beforeEach(() => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-screen-'));
@@ -29,6 +37,8 @@ describe('Screen', () => {
         fs.writeFileSync(path.join(dir, 'lists/shopping-list.md'), '- milk\n');
         fs.writeFileSync(path.join(dir, 'notes.txt'), 'hi\n');
         modules = [];
+        acted = [];
+        answer = { result: 'Folded Groceries.' };
         screen = new ScreenProvider(dir, () => backend);
     });
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -38,8 +48,11 @@ describe('Screen', () => {
         return { text: outcome.text, isError: outcome.isError ?? false };
     };
 
-    it('is one tool, open, that only reads', () => {
-        expect(screen.tools().map((tool) => [tool.name, tool.effect, tool.external])).toEqual([['open', 'read', false]]);
+    it('is two tools, open and act, that only read', () => {
+        expect(screen.tools().map((tool) => [tool.name, tool.effect, tool.external])).toEqual([
+            ['open', 'read', false],
+            ['act', 'read', false]
+        ]);
     });
 
     it('describes the to-do lists with their ids and the screens, those of modules turned off left out', async () => {
@@ -83,5 +96,43 @@ describe('Screen', () => {
         expect(unknown.isError).toBe(true);
         expect(unknown.text).toContain('There is no place "schedules". A place is "todo", "file", "conversation", or a screen: assistant-conversation,');
         expect(unknown.text).not.toContain('assistant-browser');
+    });
+
+    describe('act (Step 5: actions on a page)', () => {
+        const actions: ScreenAction[] = [
+            { id: 'fold-all', about: 'Folds every heading.' },
+            { id: 'fold', about: 'Folds one heading.', args: { heading: { type: 'number', about: 'the heading’s id' } } }
+        ];
+        const act = async (args: Record<string, unknown>, context: { conversationId?: number; callId?: string } = { conversationId: 4, callId: 'call_1' }) => {
+            const outcome = await screen.actTool(actions).run(args, { signal, ...context });
+            return { text: outcome.text, isError: outcome.isError ?? false };
+        };
+
+        it('lists the page’s actions in its description, and offers only their ids', () => {
+            const tool = screen.actTool(actions);
+            expect(tool).toMatchObject({ name: 'act', effect: 'read' });
+            expect(tool.description).toContain('never data');
+            expect(tool.description).toContain('- fold-all: Folds every heading.');
+            expect(tool.description).toContain('- fold { heading: number, the heading’s id }: Folds one heading.');
+            expect((tool.parameters.properties as Record<string, { enum?: string[] }>).action!.enum).toEqual(['fold-all', 'fold']);
+        });
+
+        it('waits for the tab that sent the message, and gives its result', async () => {
+            expect(await act({ action: 'fold', args: { heading: 3 } })).toEqual({ text: 'Folded Groceries.', isError: false });
+            expect(acted).toEqual(['4:call_1']);
+            answer = { error: 'There is no heading 3.' };
+            expect(await act({ action: 'fold', args: { heading: 3 } })).toEqual({ text: 'There is no heading 3.', isError: true });
+        });
+
+        it('refuses an action the page doesn’t have, with its list, and arguments that don’t fit, without waiting', async () => {
+            expect(await act({ action: 'sort' })).toEqual({ text: 'The page has no action "sort". Its actions: fold-all, fold.', isError: true });
+            expect(await act({ action: 'fold', args: { heading: 'Groceries' } })).toEqual({ text: "fold's heading must be a number (the heading’s id). Nothing was done.", isError: true });
+            expect(await act({ action: 'fold-all' }, {})).toMatchObject({ isError: true });
+            expect(acted).toEqual([]);
+        });
+
+        it('has no actions as the Tools screen lists it', async () => {
+            expect(await screen.tools()[1]!.run({ action: 'fold-all' }, { signal })).toMatchObject({ isError: true });
+        });
     });
 });
