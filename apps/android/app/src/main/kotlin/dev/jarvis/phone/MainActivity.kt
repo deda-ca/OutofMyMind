@@ -161,6 +161,10 @@ class MainActivity : Activity() {
                 JarvisService.instance?.requestConversation()
             }
 
+            override fun alert(id: String, action: Protocol.AlertAction) = Alerts.of(this@MainActivity).act(id, action)
+
+            override fun update() = this@MainActivity.update()
+
             override fun turnOff() = this@MainActivity.turnOff()
         })
         loadPage()
@@ -265,7 +269,7 @@ class MainActivity : Activity() {
             return
         }
 
-        findViewById<TextView>(R.id.conversation).text = Status.conversationName.ifEmpty { "Jarvis" }
+        findViewById<TextView>(R.id.conversation).text = Status.conversation?.title?.ifEmpty { null } ?: "Jarvis"
         findViewById<TextView>(R.id.connection).text = when {
             Status.problem.isNotEmpty() -> Status.problem
             Status.connection == Status.Connection.CONNECTING -> "Connecting…"

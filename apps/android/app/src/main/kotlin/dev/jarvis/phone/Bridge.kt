@@ -15,8 +15,9 @@ import org.json.JSONObject
  * - **To the page**: every socket message (JSON, as the server sent it), and `{ type: 'shell', … }` (the shell's
  *   state, [Status.toJson]) whenever it changes and when asked.
  * - **From the page**: `press`, `new`, `answer` (`{ id, yes }`, as the socket's), `control` (`{ action }`: `stop`,
- *   `continue`, `repeat`, passed to the socket), `turnOff`, and `state?` (the shell's state at once, and the server is
- *   asked for the conversation, which comes as its own message).
+ *   `continue`, `repeat`, passed to the socket), `alert` (`{ id, action: 'stop' | 'snooze' }`: the ringing alarm, at
+ *   once, and on the socket), `update` (as the native Update button), `turnOff`, and `state?` (the shell's state at
+ *   once, and the server is asked for the conversation, which comes as its own message).
  * - The page posts with `jarvis.postMessage(JSON.stringify({ type: 'press' }))` and listens with
  *   `jarvis.onmessage = (event) => JSON.parse(event.data)`. Only a page from Jarvis's own https origin gets the
  *   `jarvis` object at all (`addWebMessageListener`'s allowed origins).
@@ -28,6 +29,8 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
         fun answer(id: String, yes: Boolean)
         fun control(action: String)
         fun requestConversation()
+        fun alert(id: String, action: Protocol.AlertAction)
+        fun update()
         fun turnOff()
     }
 
@@ -37,7 +40,9 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
     var spoke = false
         private set
     private val onMessage: (String) -> Unit = { post(it) }
-    private val onChange: () -> Unit = { post(Status.toJson()) }
+    /** The last `shell` posted: posted again only when a field changed. */
+    private var lastShell = ""
+    private val onChange: () -> Unit = { postShell(force = false) }
     private val origin = "https://$host"
 
     val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -67,6 +72,7 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
     /** A new page loaded: it says `state?` once ready, which gives the shell its reply proxy again. */
     fun pageChanged() {
         page = null
+        lastShell = ""
         spoke = false
     }
 
@@ -81,9 +87,15 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
             "new" -> actions.newConversation()
             "answer" -> if (json.has("yes")) actions.answer(json.optString("id"), json.optBoolean("yes"))
             "control" -> json.optString("action").takeIf { it in CONTROLS }?.let { actions.control(it) }
+            "alert" -> {
+                val action = Protocol.AlertAction.entries.firstOrNull { it.wire == json.optString("action") }
+                val id = json.optString("id")
+                if (action != null && id.isNotEmpty()) actions.alert(id, action)
+            }
+            "update" -> actions.update()
             "turnOff" -> actions.turnOff()
             "state?" -> {
-                post(Status.toJson())
+                postShell(force = true)
                 actions.requestConversation()
             }
             else -> Log.i(TAG, "Bridge: unknown message from the page: ${json.optString("type")}")
@@ -92,6 +104,13 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
 
     private companion object {
         val CONTROLS = setOf("stop", "continue", "repeat")
+    }
+
+    private fun postShell(force: Boolean) {
+        val shell = Status.toJson()
+        if (!force && shell == lastShell) return
+        lastShell = shell
+        post(shell)
     }
 
     private fun post(text: String) {

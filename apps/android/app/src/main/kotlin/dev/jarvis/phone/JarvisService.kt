@@ -41,6 +41,8 @@ class JarvisService : Service(), Link.Listener {
     /** When the last press here changed awake, so an older `state` from the server isn't taken over it. */
     private var pressedAt = 0L
     private var lostWhileAwake = false
+    /** The server says what Jarvis is doing (`state`'s `activity`): then the shell doesn't guess it. */
+    private var activityFromServer = false
     /** What the ongoing notification says now. */
     private var shown = ""
 
@@ -145,7 +147,7 @@ class JarvisService : Service(), Link.Listener {
 
     /** The screen's button, the page's `press`, the notification's Wake / Sleep: stops Jarvis speaking, else wakes or sleeps. */
     fun press(fromScreen: Boolean = true) {
-        if (fromScreen && player?.state == "playing") {
+        if (fromScreen && speaking()) {
             interrupt()
             return
         }
@@ -203,11 +205,14 @@ class JarvisService : Service(), Link.Listener {
         changed()
     }
 
-    /** A press while Jarvis speaks: `control` `stop`, which holds what is said (the server stops sending it). */
+    /** A press while Jarvis speaks: `control` `stop` stops it for good on the server; dropped here at once. */
     private fun interrupt() {
-        player?.pause()
+        player?.stop()
         control("stop")
     }
+
+    /** Jarvis speaking: the player playing, or the server saying so. */
+    private fun speaking() = player?.state == "playing" || Status.activity == Protocol.Activity.SPEAKING
 
     /** `stop`, `continue`, `repeat`: the press while Jarvis speaks, and the page's buttons. */
     fun control(action: String) {
@@ -220,7 +225,7 @@ class JarvisService : Service(), Link.Listener {
             Alerts.of(this).stop()
             return true
         }
-        if (player?.state == "playing") {
+        if (speaking()) {
             interrupt()
             return true
         }
@@ -256,6 +261,7 @@ class JarvisService : Service(), Link.Listener {
 
     override fun onOpen() {
         Status.connection = Status.Connection.OPEN
+        activityFromServer = false
         Status.problem = ""
         if (lostWhileAwake && Status.awake) Chime.play(Chime.Kind.BACK)
         lostWhileAwake = false
@@ -301,6 +307,10 @@ class JarvisService : Service(), Link.Listener {
                 link?.startAudio()
             }
             is Protocol.Incoming.State -> {
+                m.activity?.let {
+                    activityFromServer = true
+                    Status.activity = it
+                }
                 val awake = m.awake
                 // A press from elsewhere (the computer) wakes it here; an older state than a press here is skipped.
                 if (awake != null && awake != Status.awake && SystemClock.elapsedRealtime() - pressedAt > CATCH_UP_MS) {
@@ -315,12 +325,12 @@ class JarvisService : Service(), Link.Listener {
                 Status.hearing = ""
                 if (m.use == "request") {
                     Status.reply = ""
-                    if (Status.activity != Protocol.Activity.SPEAKING) Status.activity = Protocol.Activity.THINKING
+                    if (!activityFromServer && Status.activity != Protocol.Activity.SPEAKING) Status.activity = Protocol.Activity.THINKING
                 }
             }
             is Protocol.Incoming.Reply -> {
                 Status.reply = m.text
-                if (m.done && Status.activity == Protocol.Activity.THINKING) Status.activity = restingActivity()
+                if (!activityFromServer && m.done && Status.activity == Protocol.Activity.THINKING) Status.activity = restingActivity()
             }
             is Protocol.Incoming.Conversation -> conversation(m.conversation, m.messages)
             is Protocol.Incoming.SayBegin -> {
@@ -348,7 +358,7 @@ class JarvisService : Service(), Link.Listener {
     }
 
     private fun conversation(info: Protocol.ConversationInfo?, messages: List<Protocol.Message>) {
-        Status.conversationName = info?.title.orEmpty()
+        Status.conversation = info
         Status.messages = messages.takeLast(MESSAGES_KEPT)
     }
 
@@ -363,8 +373,10 @@ class JarvisService : Service(), Link.Listener {
     private fun onPlayback(state: String) {
         link?.send(Protocol.playback(state))
         buttons?.playing(state == "playing")
-        if (state == "playing") Status.activity = Protocol.Activity.SPEAKING
-        else if (Status.activity == Protocol.Activity.SPEAKING) Status.activity = restingActivity()
+        if (!activityFromServer) {
+            if (state == "playing") Status.activity = Protocol.Activity.SPEAKING
+            else if (Status.activity == Protocol.Activity.SPEAKING) Status.activity = restingActivity()
+        }
         updateWakeLock()
         changed()
     }

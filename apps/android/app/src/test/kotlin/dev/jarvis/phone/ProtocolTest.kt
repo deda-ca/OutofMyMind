@@ -47,10 +47,10 @@ class ProtocolTest {
     @Test
     fun readsTheWelcome() {
         assertEquals(
-            Incoming.Welcome("Pixel 6", false, "2.1.0", ConversationInfo("c1", "Today"), listOf(Message("m1", "user", "hi"))),
+            Incoming.Welcome("Pixel 6", false, "2.1.0", ConversationInfo("c1", "Today"), listOf(Message("m1", "user", "hi", "Pixel 6"))),
             Protocol.parse(
                 """{"type":"welcome","device":{"id":"d1","name":"Pixel 6"},"mode":"button","awake":false,"appVersion":"2.1.0",""" +
-                    """"conversation":{"id":"c1","title":"Today"},"messages":[{"id":"m1","role":"user","text":"hi"}]}""",
+                    """"conversation":{"id":"c1","title":"Today"},"messages":[{"id":"m1","role":"user","text":"hi","device":{"name":"Pixel 6"}}]}""",
             ),
         )
         assertEquals(
@@ -80,9 +80,11 @@ class ProtocolTest {
     @Test
     fun readsTheStateSpeechAndQuestions() {
         assertEquals(
-            Incoming.State(true),
-            Protocol.parse("""{"type":"state","state":"conversation","nameOnly":false,"followUpEndsAt":null,"mode":"button","awake":true,"key":"F9"}"""),
+            Incoming.State(true, Protocol.Activity.THINKING),
+            Protocol.parse("""{"type":"state","state":"conversation","nameOnly":false,"followUpEndsAt":null,"mode":"button","awake":true,"key":"F9","activity":"thinking"}"""),
         )
+        // A server that doesn't say what Jarvis is doing: the shell guesses.
+        assertEquals(Incoming.State(false, null), Protocol.parse("""{"type":"state","awake":false}"""))
         assertEquals(Incoming.Asleep("dismissed"), Protocol.parse("""{"type":"asleep","why":"dismissed"}"""))
         assertEquals(Incoming.SayBegin(3, "Two meetings."), Protocol.parse("""{"type":"say","begin":{"seq":3,"text":"Two meetings."}}"""))
         assertEquals(Incoming.SayEnd(3), Protocol.parse("""{"type":"say","end":{"seq":3}}"""))
@@ -97,25 +99,33 @@ class ProtocolTest {
 
     @Test
     fun readsNotificationsAndAlarms() {
+        // A reminder that waits for Got it, without Snooze.
         assertEquals(
-            Incoming.Notify(Alert("n1", Alert.Kind.REMINDER, "Pills", "Take your pills", null, true)),
-            Protocol.parse("""{"type":"notify","id":"n1","kind":"reminder","title":"Pills","text":"Take your pills","ack":true}"""),
+            Incoming.Notify(Alert("n:345", Alert.Kind.REMINDER, "Pills", "Take your pills", 1_765_000_800_000, ring = false, ack = true, snooze = null)),
+            Protocol.parse("""{"type":"notify","id":"n:345","kind":"reminder","title":"Pills","text":"Take your pills","ring":false,"ack":true,"snooze":null,"at":1765000800000}"""),
         )
-        // A timer rings, and asks to be stopped, unless it says otherwise.
+        // A timer's run rings, with its own Snooze length.
         assertEquals(
-            Incoming.Notify(Alert("t1", Alert.Kind.TIMER, "Tea", "", 1_764_833_400_000, true)),
-            Protocol.parse("""{"type":"notify","id":"t1","kind":"timer","title":"Tea","at":"2025-12-04T07:30:00Z"}"""),
+            Incoming.Notify(Alert("s:12:1765000800000", Alert.Kind.TIMER, "⏲ Tea", "", 1_765_000_800_000, ring = true, ack = false, snooze = 300_000)),
+            Protocol.parse("""{"type":"notify","id":"s:12:1765000800000","kind":"timer","title":"⏲ Tea","text":"","ring":true,"ack":false,"snooze":300000,"at":1765000800000}"""),
         )
-        assertEquals(Incoming.Finished("t1"), Protocol.parse("""{"type":"finished","id":"t1"}"""))
+        assertEquals(Incoming.Finished("s:12:1765000800000"), Protocol.parse("""{"type":"finished","id":"s:12:1765000800000"}"""))
+        // Set ahead: rings, and offers the phone's own Snooze until its notify says otherwise; one without an id or a time is dropped.
         assertEquals(
             Incoming.Upcoming(
                 listOf(
-                    Alert("a1", Alert.Kind.ALARM, "Wake up", "", 1_764_833_400_000, true),
-                    Alert("a2", Alert.Kind.TIMER, "Oven", "", 1_764_833_460_000, true),
+                    Alert("s:7:1765000800000", Alert.Kind.ALARM, "⏰ Wake up", "", 1_765_000_800_000, ring = true, ack = false, snooze = Alert.SNOOZE_FALLBACK_MS),
+                    Alert("s:12:1765000860000", Alert.Kind.TIMER, "⏲ Oven", "", 1_765_000_860_000, ring = true, ack = false, snooze = Alert.SNOOZE_FALLBACK_MS),
                 ),
             ),
-            Protocol.parse("""{"type":"upcoming","alarms":[{"id":"a1","kind":"alarm","title":"Wake up","at":1764833400000},{"id":"a2","kind":"timer","title":"Oven","at":"2025-12-04T07:31:00.000Z"},{"kind":"alarm"}]}"""),
+            Protocol.parse(
+                """{"type":"upcoming","alarms":[{"id":"s:7:1765000800000","kind":"alarm","title":"⏰ Wake up","at":1765000800000},""" +
+                    """{"id":"s:12:1765000860000","kind":"timer","title":"⏲ Oven","at":1765000860000},{"kind":"alarm","at":1},{"id":"s:1:2","kind":"alarm"}]}""",
+            ),
         )
+        assertEquals(Incoming.Upcoming(emptyList()), Protocol.parse("""{"type":"upcoming","alarms":[]}"""))
+        val ack = json(Protocol.alertAction("n:42", Protocol.AlertAction.ACK))
+        assertEquals(listOf("alert", "n:42", "ack"), listOf(ack.getString("type"), ack.getString("id"), ack.getString("action")))
     }
 
     @Test

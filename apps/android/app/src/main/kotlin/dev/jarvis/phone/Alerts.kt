@@ -48,25 +48,44 @@ class Alerts private constructor(private val context: Context) : AlertSink {
 
     // ── From the server ─────────────────────────────────────────────────────
 
+    /** A notification, or a repeat of one (same id): rung if `ring`, else shown; never again once stopped here. */
     override fun notify(alert: Alert) {
-        if (alert.kind.rings) ring(alert) else show(alert)
+        if (alert.ring) {
+            ring(alert)
+            return
+        }
+        if (book.status(alert.id) == AlarmBook.Status.DONE) {
+            Log.i(TAG, "Alerts: ${alert.id} already acknowledged here, not shown again")
+            return
+        }
+        show(alert)
     }
 
-    /** Stopped or acknowledged elsewhere (Telegram, the computer): quiet here too, without telling the server back. */
+    /**
+     * Ended anywhere (acknowledged, stopped, snoozed, cancelled, expired): quiet here too, without telling the server
+     * back. A snooze made here keeps its own entry: the same id comes back at the snooze's end.
+     */
     override fun finished(id: String) {
         Log.i(TAG, "Alerts: finished $id")
-        book.done(id, now())
+        if (book.status(id) != AlarmBook.Status.SNOOZED) book.done(id, now())
         save()
-        cancelAlarm(id)
         notifications.cancel(id.hashCode())
         if (Status.ringing?.id == id) quiet()
     }
 
+    /**
+     * The timers and alarms of the next day, the whole list each time: each set ahead as an exact alarm, those no longer
+     * in it cancelled. One that ended here and is listed again for later (snoozed elsewhere) may ring then.
+     */
     override fun upcoming(alarms: List<Alert>) {
         val previous = load()
         val future = alarms.filter { (it.at ?: 0) > now() }
         for (old in previous) if (future.none { it.id == old.id }) cancelAlarm(old.id)
-        for (alarm in future) setAlarm(alarm.id, alarm.at!!)
+        for (alarm in future) {
+            if (book.status(alarm.id) == AlarmBook.Status.DONE) book.snoozed(alarm.id, now(), alarm.at!!)
+            setAlarm(alarm.id, alarm.at!!)
+        }
+        save()
         settings.upcoming = toJson(future)
         Log.i(TAG, "Alerts: ${future.size} alarm(s) set ahead")
     }
@@ -75,16 +94,24 @@ class Alerts private constructor(private val context: Context) : AlertSink {
 
     /** An alarm set ahead went off ([AlertReceiver]): rings unless it already has (the server's notify came first). */
     fun fire(id: String) {
-        val alert = load().firstOrNull { it.id == id } ?: snoozed[id] ?: Alert(id, Alert.Kind.ALARM, "Alarm", "", now(), true)
+        val alert = load().firstOrNull { it.id == id } ?: snoozed[id]
+            ?: Alert(id, Alert.Kind.ALARM, "Alarm", "", now(), ring = true, ack = false, snooze = Alert.SNOOZE_FALLBACK_MS)
         ring(alert)
     }
 
     private fun ring(alert: Alert) {
+        if (Status.ringing?.id == alert.id) {
+            // Its notify while the phone's own alarm rings, or a repeat: the same ringing, with the server's details.
+            Status.ringing = alert
+            Status.changed()
+            notifications.notify(alert.id.hashCode(), ringNotification(alert))
+            return
+        }
         if (!book.shouldRing(alert.id, now())) {
             Log.i(TAG, "Alerts: ${alert.id} already rang, not again")
             return
         }
-        Status.ringing?.let { if (it.id != alert.id) stopped(it, Protocol.AlertAction.STOP) }
+        Status.ringing?.let { stopped(it, Protocol.AlertAction.STOP) }
         Log.i(TAG, "Alerts: ringing ${alert.id} (${alert.title})")
         book.ringing(alert.id, now())
         save()
@@ -92,8 +119,12 @@ class Alerts private constructor(private val context: Context) : AlertSink {
         Status.changed()
         ringer.start()
         JarvisService.keepAlive(context)
+        notifications.notify(alert.id.hashCode(), ringNotification(alert))
+    }
+
+    private fun ringNotification(alert: Alert): Notification {
         val screen = PendingIntent.getActivity(context, 0, Intent(context, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(context, CHANNEL_ALARMS)
+        val builder = Notification.Builder(context, CHANNEL_ALARMS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(alert.title.ifEmpty { if (alert.kind == Alert.Kind.TIMER) "Timer" else "Alarm" })
             .setContentText(alert.text)
@@ -102,43 +133,62 @@ class Alerts private constructor(private val context: Context) : AlertSink {
             .setFullScreenIntent(screen, true)
             .setContentIntent(screen)
             .addAction(Notification.Action.Builder(null, "⏹ Stop", action(alert.id, AlertReceiver.ACTION_STOP)).build())
-            .addAction(Notification.Action.Builder(null, "💤 Snooze", action(alert.id, AlertReceiver.ACTION_SNOOZE)).build())
-            .build()
-        notifications.notify(alert.id.hashCode(), notification)
+        if (alert.snooze != null) builder.addAction(Notification.Action.Builder(null, "💤 Snooze", action(alert.id, AlertReceiver.ACTION_SNOOZE)).build())
+        return builder.build()
     }
 
-    /** ⏹ Stop: on the alarm screen, its notification, or a headset press. */
+    /** ⏹ Stop: on the alarm screen, its notification, the page, or a headset press. */
     fun stop() {
         Status.ringing?.let { stopped(it, Protocol.AlertAction.STOP) }
     }
 
-    /** 💤 Snooze: quiet now; the server rings it again, and the phone does itself after [SNOOZE_MS] if offline. */
+    /**
+     * 💤 Snooze (only when it has one): quiet now. The server rings it again under the same id at the snooze's end;
+     * the phone sets its own alarm then too, in case it is offline, and the two ring once.
+     */
     fun snooze() {
         val alert = Status.ringing ?: return
-        stopped(alert, Protocol.AlertAction.SNOOZE)
-        val until = now() + SNOOZE_MS
+        val length = alert.snooze ?: return
+        val until = now() + length
+        quiet()
+        notifications.cancel(alert.id.hashCode())
         book.snoozed(alert.id, now(), until)
         save()
         snoozed[alert.id] = alert
         setAlarm(alert.id, until)
+        tell(alert.id, Protocol.AlertAction.SNOOZE)
     }
 
-    /** ✓ Got it on a reminder. */
+    /** ✓ Got it on a reminder or message. */
     fun acknowledge(id: String) {
         notifications.cancel(id.hashCode())
+        book.done(id, now())
+        save()
         tell(id, Protocol.AlertAction.ACK)
     }
 
-    /** Stop or Snooze from the notification when this process isn't the one ringing (it was restarted). */
-    fun stopById(id: String, action: Protocol.AlertAction) {
+    /** Stop, Snooze or Got it by id: the notification's buttons, the page; the ringing one if it is that id. */
+    fun act(id: String, action: Protocol.AlertAction) {
         if (Status.ringing?.id == id) {
             if (action == Protocol.AlertAction.SNOOZE) snooze() else stop()
             return
         }
-        notifications.cancel(id.hashCode())
-        if (action == Protocol.AlertAction.STOP) book.done(id, now()) else book.snoozed(id, now(), now() + SNOOZE_MS)
-        save()
-        tell(id, action)
+        when (action) {
+            Protocol.AlertAction.ACK -> acknowledge(id)
+            Protocol.AlertAction.STOP -> {
+                notifications.cancel(id.hashCode())
+                book.done(id, now())
+                save()
+                tell(id, action)
+            }
+            Protocol.AlertAction.SNOOZE -> {
+                // Not ringing in this process (restarted): the server's own snooze length applies.
+                notifications.cancel(id.hashCode())
+                book.snoozed(id, now(), now() + Alert.SNOOZE_FALLBACK_MS)
+                save()
+                tell(id, action)
+            }
+        }
     }
 
     private fun stopped(alert: Alert, action: Protocol.AlertAction) {
@@ -181,8 +231,7 @@ class Alerts private constructor(private val context: Context) : AlertSink {
 
     /** After a reboot: Android forgets alarms set, so they are set again from the last list. */
     fun restore() {
-        val list = load()
-        upcoming(list)
+        upcoming(load())
     }
 
     private fun setAlarm(id: String, at: Long) {
@@ -215,13 +264,13 @@ class Alerts private constructor(private val context: Context) : AlertSink {
 
     private fun load(): List<Alert> = try {
         val list = JSONArray(settings.upcoming ?: "[]")
-        (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let { m -> Protocol.alert(m) } }
+        (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let { m -> Protocol.upcomingAlarm(m) } }
     } catch (_: Exception) {
         emptyList()
     }
 
     private fun toJson(list: List<Alert>): String = JSONArray().apply {
-        for (a in list) put(JSONObject().put("id", a.id).put("kind", a.kind.wire).put("title", a.title).put("text", a.text).put("at", a.at).put("ack", a.ack))
+        for (a in list) put(JSONObject().put("id", a.id).put("kind", a.kind.wire).put("title", a.title).put("text", a.text).put("at", a.at))
     }.toString()
 
     private fun save() {
@@ -235,8 +284,6 @@ class Alerts private constructor(private val context: Context) : AlertSink {
     companion object {
         const val CHANNEL_ALARMS = "alarms"
         const val CHANNEL_REMINDERS = "reminders"
-        /** The phone's own snooze, if the server's doesn't reach it. */
-        const val SNOOZE_MS = 10 * 60 * 1000L
 
         private var instance: Alerts? = null
 

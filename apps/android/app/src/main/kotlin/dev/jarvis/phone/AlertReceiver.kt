@@ -11,9 +11,9 @@ class AlertReceiver : BroadcastReceiver() {
         val alerts = Alerts.of(context)
         when (intent.action) {
             ACTION_FIRE -> alerts.fire(id)
-            ACTION_STOP -> alerts.stopById(id, Protocol.AlertAction.STOP)
-            ACTION_SNOOZE -> alerts.stopById(id, Protocol.AlertAction.SNOOZE)
-            ACTION_ACK -> alerts.acknowledge(id)
+            ACTION_STOP -> alerts.act(id, Protocol.AlertAction.STOP)
+            ACTION_SNOOZE -> alerts.act(id, Protocol.AlertAction.SNOOZE)
+            ACTION_ACK -> alerts.act(id, Protocol.AlertAction.ACK)
         }
     }
 

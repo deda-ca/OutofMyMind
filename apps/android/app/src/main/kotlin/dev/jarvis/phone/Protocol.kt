@@ -6,8 +6,7 @@ import org.json.JSONObject
 /**
  * Every message the app sends on the listen socket or reads from it, in this one file, so it can be brought in line
  * with the server in one place. The contract is docs/android.md, "The socket, for the phone" (and `DeviceClientMessage`,
- * `DeviceMessageFromServer` in apps/api). The notifications (`notify`, `finished`, `upcoming`, `alert`) are still
- * this shell's assumption, waiting for the server's part 3.
+ * `DeviceMessageFromServer` in apps/api), with the notifications in "Notifications on the socket".
  *
  * Binary messages: the microphone's audio up (16 kHz mono 16-bit PCM, little-endian, 100 ms each, only while awake)
  * and the reply's voice down (24 kHz mono 16-bit PCM, 100 ms each), between `say` begin and end.
@@ -63,7 +62,7 @@ object Protocol {
     /** Turn off: the server ends the session and closes the socket. */
     fun stop(): String = obj("stop").toString()
 
-    /** ⏹ Stop, 💤 Snooze or ✓ Got it on a notification. Assumed: waiting for part 3. */
+    /** ⏹ Stop, 💤 Snooze or ✓ Got it on a notification (`s:…` or `n:…` id); kept while offline, sent after `hello`. */
     fun alertAction(id: String, action: AlertAction): String = obj("alert").put("id", id).put("action", action.wire).toString()
 
     // ── Received ────────────────────────────────────────────────────────────
@@ -71,8 +70,8 @@ object Protocol {
     sealed interface Incoming {
         /** The answer to `hello`: the device's name, awake (false on a new session), the newest APK's version name. */
         data class Welcome(val name: String, val awake: Boolean, val appVersion: String?, val conversation: ConversationInfo?, val messages: List<Message>) : Incoming
-        /** Awake or asleep (`state` has more; the shell needs only this). */
-        data class State(val awake: Boolean?) : Incoming
+        /** Awake or asleep, and what Jarvis is doing (null from a server that doesn't say). */
+        data class State(val awake: Boolean?, val activity: Activity?) : Incoming
         /** Gone to sleep: `pressed`, `dismissed` ("that's all"), `timer`. */
         data class Asleep(val why: String) : Incoming
         data class Hearing(val text: String) : Incoming
@@ -102,13 +101,20 @@ object Protocol {
     }
 
     /** What the shell shows: idle, listening, thinking (a request is being answered), speaking. */
-    enum class Activity(val wire: String) { IDLE("idle"), LISTENING("listening"), THINKING("thinking"), SPEAKING("speaking") }
+    enum class Activity(val wire: String) {
+        IDLE("idle"), LISTENING("listening"), THINKING("thinking"), SPEAKING("speaking");
+
+        companion object {
+            fun of(wire: String?): Activity? = entries.firstOrNull { it.wire == wire }
+        }
+    }
 
     enum class AlertAction(val wire: String) { STOP("stop"), SNOOZE("snooze"), ACK("ack") }
 
     data class ConversationInfo(val id: String, val title: String)
 
-    data class Message(val id: String, val role: String, val text: String)
+    /** A message of the conversation; `device` is the phone it was said on, when the data has it. */
+    data class Message(val id: String, val role: String, val text: String, val device: String? = null)
 
     /** A text message from the socket; Other when it isn't JSON or isn't known. */
     fun parse(text: String): Incoming {
@@ -125,7 +131,7 @@ object Protocol {
                 conversationInfo(m.optJSONObject("conversation")),
                 messages(m.optJSONArray("messages")),
             )
-            "state" -> Incoming.State(if (m.has("awake")) m.optBoolean("awake") else null)
+            "state" -> Incoming.State(if (m.has("awake")) m.optBoolean("awake") else null, Activity.of(m.optString("activity")))
             "asleep" -> Incoming.Asleep(m.optString("why"))
             "hearing" -> Incoming.Hearing(m.optString("text"))
             "heard" -> Incoming.Heard(m.optString("text"), m.optString("use"))
@@ -143,7 +149,7 @@ object Protocol {
             "playback" -> m.optString("action").ifEmpty { null }?.let { Incoming.Playback(it) } ?: Incoming.Other
             "ask" -> Incoming.Ask(m.optString("id"), m.optString("text"))
             "answered" -> Incoming.Answered(m.optString("id"), if (m.isNull("yes")) null else m.optBoolean("yes"))
-            "notify" -> alert(m)?.let { Incoming.Notify(it) } ?: Incoming.Other
+            "notify" -> notification(m)?.let { Incoming.Notify(it) } ?: Incoming.Other
             "finished" -> m.optString("id").ifEmpty { null }?.let { Incoming.Finished(it) } ?: Incoming.Other
             "upcoming" -> Incoming.Upcoming(alerts(m.optJSONArray("alarms")))
             "warning" -> Incoming.Problem(false, m.optString("key"))
@@ -158,27 +164,47 @@ object Protocol {
         return if (code > 0) AppVersion(m.optString("version"), code) else null
     }
 
-    /** A notification or an alarm set ahead: `{ id, kind, title, text?, at?, ack? }`. Assumed: waiting for part 3. */
-    fun alert(m: JSONObject): Alert? {
+    /**
+     * `notify`: `{ id, kind, title, text, ring, ack, snooze, at }`. `ring`: ring it until stopped; `ack`: it waits for
+     * ✓ Got it; `snooze`: 💤 Snooze's length in ms, null for no Snooze; `at`: epoch ms.
+     */
+    fun notification(m: JSONObject): Alert? {
         val id = m.optString("id").ifEmpty { return null }
         val kind = Alert.Kind.of(m.optString("kind")) ?: Alert.Kind.MESSAGE
-        val time = when (val at = m.opt("at")) {
-            is Number -> at.toLong()
-            is String -> parseTime(at)
-            else -> null
-        }
-        return Alert(id, kind, m.optString("title"), m.optString("text"), time, m.optBoolean("ack", kind.rings))
+        val snooze = if (m.isNull("snooze")) null else m.optLong("snooze").takeIf { it > 0 }
+        return Alert(id, kind, m.optString("title"), m.optString("text"), time(m), m.optBoolean("ring"), m.optBoolean("ack"), snooze)
+    }
+
+    /**
+     * One of `upcoming`'s alarms: `{ id, kind, title, at }`, a timer or alarm to ring at `at`. Its Snooze isn't known
+     * until its `notify`, so it is offered with the phone's own length ([Alert.SNOOZE_FALLBACK_MS]).
+     */
+    fun upcomingAlarm(m: JSONObject): Alert? {
+        val id = m.optString("id").ifEmpty { return null }
+        val at = time(m) ?: return null
+        val kind = Alert.Kind.of(m.optString("kind")) ?: Alert.Kind.ALARM
+        return Alert(id, kind, m.optString("title"), "", at, ring = true, ack = false, snooze = Alert.SNOOZE_FALLBACK_MS)
     }
 
     private fun alerts(list: JSONArray?): List<Alert> =
-        (0 until (list?.length() ?: 0)).mapNotNull { i -> list!!.optJSONObject(i)?.let { alert(it) } }
+        (0 until (list?.length() ?: 0)).mapNotNull { i -> list!!.optJSONObject(i)?.let { upcomingAlarm(it) } }
+
+    /** `at` as epoch ms (or an ISO time, to be lenient); null without one. */
+    private fun time(m: JSONObject): Long? = when (val at = m.opt("at")) {
+        is Number -> at.toLong()
+        is String -> parseTime(at)
+        else -> null
+    }
 
     private fun conversationInfo(m: JSONObject?): ConversationInfo? =
         m?.optString("id")?.ifEmpty { null }?.let { ConversationInfo(it, m.optString("title")) }
 
     private fun messages(list: JSONArray?): List<Message> =
         (0 until (list?.length() ?: 0)).mapNotNull { i ->
-            list!!.optJSONObject(i)?.let { Message(it.optString("id"), it.optString("role"), it.optString("text")) }
+            list!!.optJSONObject(i)?.let {
+                val device = it.optJSONObject("device")?.optString("name")?.ifEmpty { null }
+                Message(it.optString("id"), it.optString("role"), it.optString("text"), device)
+            }
         }
 
     /** A string field; null when missing, null or empty. */
@@ -197,13 +223,31 @@ object Protocol {
 /** A version of the app: what Android compares is the versionCode. */
 data class AppVersion(val version: String, val versionCode: Int)
 
-/** One of Jarvis's notifications on the phone. `at` is when an alarm is due (epoch ms), for the ones set ahead. */
-data class Alert(val id: String, val kind: Kind, val title: String, val text: String, val at: Long?, val ack: Boolean) {
-    enum class Kind(val wire: String, val rings: Boolean) {
-        REMINDER("reminder", false), MESSAGE("message", false), TIMER("timer", true), ALARM("alarm", true);
+/**
+ * One of Jarvis's notifications on the phone, by its id (`s:<schedule>:<due>` or `n:<notification>`, kept opaque).
+ * `at`: when it was due or sent (epoch ms); `ring`: a timer or alarm ringing until stopped; `ack`: it waits for ✓ Got
+ * it; `snooze`: 💤 Snooze's length in ms, null for no Snooze.
+ */
+data class Alert(
+    val id: String,
+    val kind: Kind,
+    val title: String,
+    val text: String,
+    val at: Long?,
+    val ring: Boolean,
+    val ack: Boolean,
+    val snooze: Long?,
+) {
+    enum class Kind(val wire: String) {
+        REMINDER("reminder"), MESSAGE("message"), TIMER("timer"), ALARM("alarm");
 
         companion object {
             fun of(wire: String?): Kind? = entries.firstOrNull { it.wire == wire }
         }
+    }
+
+    companion object {
+        /** Snooze for an alarm rung from `upcoming` before its `notify` said its own length. */
+        const val SNOOZE_FALLBACK_MS = 10 * 60 * 1000L
     }
 }
