@@ -1,6 +1,6 @@
 import { CalculatorProvider } from './calculator.ts';
 import { ClockProvider } from './clock.ts';
-import { FilesProvider, type AttachmentBackend } from './files.ts';
+import { WorkspaceProvider, type AttachmentBackend } from './workspace.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
 import { MemoryProvider, type MemoryBackend } from './memory.ts';
 import { PeopleProvider, type PeopleBackend } from './people.ts';
@@ -15,7 +15,7 @@ import type { ToolProvider } from './tool.ts';
 export * from './tool.ts';
 export * from './clock.ts';
 export * from './calculator.ts';
-export * from './files.ts';
+export * from './workspace.ts';
 export * from './notify.ts';
 export * from './schedule.ts';
 export * from './todo.ts';
@@ -31,11 +31,11 @@ export * from './toolset.ts';
 
 /** What the built-in providers need. */
 export interface BuiltInProviderContext {
-    /** The Files tools' folder. */
-    filesDir: string;
-    /** The files given in conversations, for `files__save_attachment`: a getter too; without it there is no such tool (tests). */
+    /** The Workspace tools' folder. */
+    workspaceDir: string;
+    /** The files given in conversations, for `workspace__save_attachment`: a getter too; without it there is no such tool (tests). */
     attachments?: () => AttachmentBackend;
-    /** A file in the files folder was changed by the Files tools, by its path there: told to the open screens. */
+    /** A file in the workspace was changed by the Workspace tools, by its path there: told to the open screens. */
     onFileChange?: (path: string) => void;
     /** The notifications, for the Notify tools; without it there are none (tests). */
     notify?: NotifyBackend;
@@ -64,7 +64,7 @@ export interface BuiltInProviderContext {
  */
 export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
     return [
-        new FilesProvider(ctx.filesDir, ctx.attachments, ctx.onFileChange),
+        new WorkspaceProvider(ctx.workspaceDir, ctx.attachments, ctx.onFileChange),
         new CalculatorProvider(),
         new ClockProvider(),
         ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),
@@ -74,7 +74,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.memory ? [new MemoryProvider(ctx.memory)] : []),
         ...(ctx.people ? [new PeopleProvider(ctx.people)] : []),
         ...(ctx.transcript ? [new TranscriptProvider(ctx.transcript)] : []),
-        ...(ctx.screen ? [new ScreenProvider(ctx.filesDir, ctx.screen)] : []),
+        ...(ctx.screen ? [new ScreenProvider(ctx.workspaceDir, ctx.screen)] : []),
         ...(ctx.script ? [new ScriptsProvider(ctx.script, ctx.scriptWait)] : [])
     ];
 }

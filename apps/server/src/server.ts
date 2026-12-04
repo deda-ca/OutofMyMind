@@ -79,7 +79,7 @@ export class Server {
         // Create the routes.
         this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model });
 
-        this.lock = new InstanceLock(path.join(this.config.dataDir, 'server.lock'), this.log);
+        this.lock = new InstanceLock(this.config.lockFile, this.log);
 
         this.express = express();
         // Behind a proxy, request.ip is the visitor's address taken from X-Forwarded-For.
@@ -91,8 +91,8 @@ export class Server {
         this.express.use('/api/v1/ai/voice', express.json({ limit: '8mb' }));
         // A text to read aloud: up to READING_TEXT_MAX characters, escaped.
         this.express.use('/api/v1/app/reading', express.json({ limit: '4mb' }));
-        // A file saved from the Files screen: up to 256 KB of text, a little more once escaped as JSON.
-        this.express.use('/api/v1/assistant/file', express.json({ limit: '1mb' }));
+        // A file saved from the Workspace screen: up to 256 KB of text, a little more once escaped as JSON.
+        this.express.use('/api/v1/assistant/workspace', express.json({ limit: '1mb' }));
         // A v1 to-do file brought over whole (docs/todos.md).
         this.express.use('/api/v1/assistant/todo/list/import', express.json({ limit: '1mb' }));
         // A file given in a conversation is sent as it is, whatever its type. A little over the limit, so the model's own
@@ -159,7 +159,7 @@ export class Server {
         await this.model.engine.start();
         await this.model.voice.start();
         this.model.reading.start();
-        this.model.file.start();
+        this.model.workspace.start();
         await this.model.attachment.start();
         await this.model.dictation.start();
         await this.model.listen.start();
@@ -225,7 +225,7 @@ export class Server {
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
         this.model.attachment.stop();
-        this.model.file.stop();
+        this.model.workspace.stop();
         this.model.reading.stop();
         this.model.voice.stop();
         await this.model.engine.stop();

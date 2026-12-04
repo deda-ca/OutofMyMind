@@ -211,7 +211,7 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
             console.error(`Not running ${commit} after ${target.healthTimeout}s. The last log lines:`);
             spawnSync(
                 'ssh',
-                [...sshArgs(target), target.ssh, `tail -n 40 $(ls -t '${target.dataDir}'/logs/*.log 2>/dev/null | head -1) 2>/dev/null; tail -n 20 '${target.appDir}'/stderr.log 2>/dev/null`],
+                [...sshArgs(target), target.ssh, `tail -n 40 $(ls -t '${target.dataDir}'/system/logs/*.log 2>/dev/null | head -1) 2>/dev/null; tail -n 20 '${target.appDir}'/stderr.log 2>/dev/null`],
                 { stdio: 'inherit' }
             );
             throw new Failure(`The deploy to ${target.name} didn't come up.`);

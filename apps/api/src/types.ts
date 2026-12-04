@@ -406,8 +406,8 @@ export interface ScreenEventHandlers {
     vault?(): void;
     /** A module told the screens something (docs/modules.md): the browser's `handoff` opens its panel. */
     module?(module: string, name: string, data: Record<string, unknown>): void;
-    /** Jarvis changed a file in the files folder (wrote, added to or deleted it), by its path there: Files shows it again. */
-    file?(path: string): void;
+    /** Jarvis changed a file in the workspace (wrote, added to or deleted it), by its path there: the Workspace screen shows it again. */
+    workspace?(path: string): void;
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
     transcript?(transcript: Id | null, item: TranscriptItem | null): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
@@ -481,7 +481,7 @@ export interface Agent {
     effort?: Effort;
     /** Its temperature (0 to 2); absent: the model's. */
     temperature?: number;
-    /** The tools it has (full names, `files__write`): exactly these, while each is on and its effect is on (docs/tools.md). Absent: none. */
+    /** The tools it has (full names, `workspace__write`): exactly these, while each is on and its effect is on (docs/tools.md). Absent: none. */
     tools?: string[];
     /** The skills it has, by id (docs/skills.md). They get only its tools. */
     skills: Id[];
@@ -709,7 +709,7 @@ export type ProviderStatus = 'ready' | 'starting' | 'failed';
 
 /** One tool (`GET /assistant/tool`). */
 export interface ToolView {
-    /** Its full name: `files__write`. */
+    /** Its full name: `workspace__write`. */
     name: string;
     /** Its name within its provider: `write`. */
     tool: string;
@@ -1120,7 +1120,7 @@ export interface ScriptNeeds {
 export type ScriptRunKind = 'script' | 'oneoff' | 'command';
 export type ScriptRunStatus = 'queued' | 'running' | 'done' | 'failed' | 'timeout' | 'output' | 'stopped' | 'refused';
 
-/** What a run changed in the allowed folders, by path in the files folder. */
+/** What a run changed in the allowed folders, by path in the workspace. */
 export interface ScriptChanges {
     created: string[];
     changed: string[];
@@ -1171,7 +1171,7 @@ export interface ScriptRule {
     uses: number;
 }
 
-/** An allowed folder, in the files folder; `undoBytes` is the space held by the undo snapshots. */
+/** An allowed folder, in the workspace; `undoBytes` is the space held by the undo snapshots. */
 export interface ScriptFolder {
     _id: Id;
     path: string;
@@ -2196,10 +2196,10 @@ export type ReadingCreate = Partial<Pick<Reading, 'title' | 'text'>>;
 /** Body of `PUT /app/reading/:id`: a new text goes back to the first sentence, unless `sentence` comes with it. */
 export type ReadingUpdate = Partial<Pick<Reading, 'title' | 'text' | 'sentence'>> & { pinned?: boolean };
 
-// Files (docs/files.md): the text files Jarvis keeps in the data folder's files/, browsed, read aloud and edited.
+// Workspace (docs/workspace.md): the text files Jarvis keeps in the data folder's workspace/, browsed, read aloud and edited.
 
-/** A file or folder in the tree, by its path in the files folder: `recipes/soup.md`. */
-export interface FileEntry {
+/** A file or folder in the tree, by its path in the workspace: `recipes/soup.md`. */
+export interface WorkspaceEntry {
     path: string;
     folder: boolean;
     /** A file's size in bytes; 0 for a folder. */
@@ -2208,22 +2208,22 @@ export interface FileEntry {
 }
 
 /** An open file: its text, and when it last changed (sent back when saving). */
-export interface FileContent {
+export interface WorkspaceContent {
     path: string;
     text: string;
     bytes: number;
     updatedAt: string;
 }
 
-/** Body of `PUT /assistant/file/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over whatever is there. */
-export interface FileSave {
+/** Body of `PUT /assistant/workspace/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over whatever is there. */
+export interface WorkspaceSave {
     path: string;
     text: string;
     updatedAt?: string;
 }
 
-/** `GET /assistant/file/media-link`: a URL's token to play one audio or video file, and when it stops working. */
-export interface FileMediaLink {
+/** `GET /assistant/workspace/media-link`: a URL's token to play one audio or video file, and when it stops working. */
+export interface WorkspaceMediaLink {
     token: string;
     expireAt: string;
 }

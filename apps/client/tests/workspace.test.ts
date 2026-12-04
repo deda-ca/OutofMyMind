@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, type FileContent, type FileEntry } from '@jarvis/api';
+import { ApiError, type WorkspaceContent, type WorkspaceEntry } from '@jarvis/api';
 import {
     EXPANDED_KEY,
     FILE_SAVE_MS,
     buildTree,
-    createFileStore,
-    fileScreen,
+    createWorkspaceStore,
+    workspaceScreen,
     fileType,
     folderPaths,
     isImage,
@@ -19,12 +19,12 @@ import {
     toggleTask,
     viewText,
     visibleRows,
-    type FileApi
-} from '../src/pages/assistant/common/file.ts';
+    type WorkspaceApi
+} from '../src/pages/assistant/common/workspace.ts';
 
 const at = '2026-12-02T10:00:00.000Z';
-const file = (path: string, bytes = 5): FileEntry => ({ path, folder: false, bytes, updatedAt: at });
-const folder = (path: string): FileEntry => ({ path, folder: true, bytes: 0, updatedAt: at });
+const file = (path: string, bytes = 5): WorkspaceEntry => ({ path, folder: false, bytes, updatedAt: at });
+const folder = (path: string): WorkspaceEntry => ({ path, folder: true, bytes: 0, updatedAt: at });
 
 describe('the tree', () => {
     const entries = [file('zeta.md'), folder('recipes'), file('recipes/soup.md'), file('recipes/bread.md'), file('notes/deep/idea.md'), file('Alpha.md'), folder('empty')];
@@ -73,7 +73,7 @@ describe('links and images in a file', () => {
 
     it('finds the file from the file’s own folder first, then from the top', () => {
         expect(resolveFilePath('recipes/soup.md', 'images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
-        // As Jarvis writes it: from the top of the files folder.
+        // As Jarvis writes it: from the top of the workspace.
         expect(resolveFilePath('recipes/soup.md', 'recipes/images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
         expect(resolveFilePath('recipes/soup.md', '../notes/hello.md', has)).toBe('notes/hello.md');
         expect(resolveFilePath('recipes/soup.md', './images/soup.jpg', has)).toBe('recipes/images/soup.jpg');
@@ -112,14 +112,14 @@ describe('the viewer', () => {
     });
 
     it('tells the bubble which file is open, by its path', () => {
-        const open: FileContent = { path: 'recipes/soup.md', text: 'Leek.', bytes: 5, updatedAt: at };
-        const screen = fileScreen(open, 'Leek.', false);
-        expect(screen.app).toBe('file');
+        const open: WorkspaceContent = { path: 'recipes/soup.md', text: 'Leek.', bytes: 5, updatedAt: at };
+        const screen = workspaceScreen(open, 'Leek.', false);
+        expect(screen.app).toBe('workspace');
         expect(screen.title).toContain('recipes/soup.md');
         expect(screen.view).toContain('Open file: recipes/soup.md');
         expect(screen.view).toContain('Leek.');
-        expect(fileScreen(null, '', false).view).toBe('No file is open.');
-        const video = fileScreen({ path: 'sandbox/talk.mp4', text: '', bytes: 2048, updatedAt: at }, '', false, true);
+        expect(workspaceScreen(null, '', false).view).toBe('No file is open.');
+        const video = workspaceScreen({ path: 'sandbox/talk.mp4', text: '', bytes: 2048, updatedAt: at }, '', false, true);
         expect(video.view).toContain('Open file: sandbox/talk.mp4');
         expect(video.view).toContain('It isn’t text (MP4, 2048 bytes).');
         expect(fileType('notes')).toBe('');
@@ -152,7 +152,7 @@ describe('the store', () => {
     afterEach(() => vi.useRealTimers());
 
     function fakeApi() {
-        const files = new Map<string, FileContent>([['a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: at }]]);
+        const files = new Map<string, WorkspaceContent>([['a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: at }]]);
         let conflict = false;
         const api = {
             list: vi.fn(async () => [file('a.md', 4), file('pics/cat.jpg', 2048), file('clips/talk.mp4', 9_000_000), file('song.mp3', 4_000_000)]),
@@ -160,23 +160,23 @@ describe('the store', () => {
             mediaUrl: vi.fn(async (path: string) => ({ url: `https://jarvis.test/media?path=${path}`, expireAt: at })),
             read: vi.fn(async (path: string) => {
                 const found = files.get(path);
-                if (!found) throw new ApiError(404, 'api.file.notFound');
+                if (!found) throw new ApiError(404, 'api.workspace.notFound');
                 return { ...found };
             }),
             save: vi.fn(async (input: { path: string; text: string; updatedAt?: string }) => {
-                if (conflict && input.updatedAt) throw new ApiError(409, 'api.file.changed');
+                if (conflict && input.updatedAt) throw new ApiError(409, 'api.workspace.changed');
                 const updatedAt = '2026-12-02T10:05:00.000Z';
                 files.set(input.path, { path: input.path, text: input.text, bytes: input.text.length, updatedAt });
                 return { success: true as const, bytes: input.text.length, updatedAt };
             })
-        } satisfies FileApi;
+        } satisfies WorkspaceApi;
         return { api, files, setConflict: (value: boolean) => (conflict = value) };
     }
 
     it('opens a file, saves edits shortly after the last keystroke, with when it last changed', async () => {
         vi.useFakeTimers();
         const { api } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.loadList();
         await store.open('a.md');
         expect(store.state.text).toBe('One.');
@@ -193,7 +193,7 @@ describe('the store', () => {
 
     it('shows the new text when Jarvis changes the open file, shown with nothing waiting', async () => {
         const { api, files } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.open('a.md');
         files.set('a.md', { path: 'a.md', text: 'One. And two.', bytes: 13, updatedAt: '2026-12-02T10:09:00.000Z' });
         await store.changed('a.md', false);
@@ -214,7 +214,7 @@ describe('the store', () => {
     it('asks Reload or Keep mine at once when Jarvis changes the file being edited, unless the text is the same', async () => {
         vi.useFakeTimers();
         const { api, files } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.open('a.md');
         // The same text: only when it changed is taken.
         files.set('a.md', { path: 'a.md', text: 'One.', bytes: 4, updatedAt: '2026-12-02T10:07:00.000Z' });
@@ -236,7 +236,7 @@ describe('the store', () => {
 
     it('stops saving when the file changed on the server, until Reload or Keep mine', async () => {
         const { api, files, setConflict } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.open('a.md');
         setConflict(true);
         store.edit('Mine.');
@@ -267,7 +267,7 @@ describe('the store', () => {
 
     it('opens an image without reading it as text, and never edits it', async () => {
         const { api } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.loadList();
         await store.open('pics/cat.jpg');
         expect(api.read).not.toHaveBeenCalled();
@@ -282,7 +282,7 @@ describe('the store', () => {
 
     it('opens audio and video to play, without reading them as text, and never edits them', async () => {
         const { api } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.loadList();
         await store.open('clips/talk.mp4');
         expect(api.read).not.toHaveBeenCalled();
@@ -301,10 +301,10 @@ describe('the store', () => {
         const { api } = fakeApi();
         api.list.mockResolvedValue([file('a.md', 4), file('sandbox/notes.zip', 4096)]);
         api.read.mockImplementation(async (path: string) => {
-            if (path === 'sandbox/notes.zip') throw new ApiError(422, 'api.file.notText');
+            if (path === 'sandbox/notes.zip') throw new ApiError(422, 'api.workspace.notText');
             return { path, text: 'One.', bytes: 4, updatedAt: at };
         });
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.loadList();
         await store.open('sandbox/notes.zip');
         expect(store.state.other).toBe(true);
@@ -319,7 +319,7 @@ describe('the store', () => {
 
     it('says when a file is missing', async () => {
         const { api } = fakeApi();
-        const store = createFileStore(api);
+        const store = createWorkspaceStore(api);
         await store.open('gone.md');
         expect(store.state.file).toBeNull();
         expect(store.state.error).not.toBe('');

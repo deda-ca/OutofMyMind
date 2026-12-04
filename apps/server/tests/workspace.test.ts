@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startTestServer, type TestServer } from './helpers.ts';
 
-// The Files screen's routes (docs/files.md) on a real server, over the data folder's files/.
+// The Workspace screen's routes (docs/workspace.md) on a real server, over the data folder's workspace/.
 
 let t: TestServer;
 let jwt: string;
@@ -19,7 +19,7 @@ async function setup(): Promise<void> {
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
     cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
     jwt = ((await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string }).jwt;
-    files = path.join(t.dir, 'files');
+    files = path.join(t.dir, 'workspace');
     fs.mkdirSync(path.join(files, 'recipes/old'), { recursive: true });
     fs.mkdirSync(path.join(files, 'empty'));
     fs.writeFileSync(path.join(files, 'shopping.md'), '# Shopping\n- milk\n');
@@ -28,7 +28,7 @@ async function setup(): Promise<void> {
 }
 
 const call = (route: string, init: { method?: string; body?: unknown; token?: boolean } = {}) =>
-    fetch(`${t.url}/assistant/file${route}`, {
+    fetch(`${t.url}/assistant/workspace${route}`, {
         method: init.method ?? 'GET',
         headers: { 'Content-Type': 'application/json', ...(init.token === false ? {} : { authorization: `Bearer ${jwt}` }) },
         body: init.body === undefined ? undefined : JSON.stringify(init.body)
@@ -36,7 +36,7 @@ const call = (route: string, init: { method?: string; body?: unknown; token?: bo
 const read = (name: string) => call(`/content?path=${encodeURIComponent(name)}`);
 const keyOf = async (response: Response) => ((await response.json()) as { key: string }).key;
 
-describe('/assistant/file', () => {
+describe('/assistant/workspace', () => {
     it('needs the access token', async () => {
         await setup();
         expect((await call('', { token: false })).status).toBe(401);
@@ -75,7 +75,7 @@ describe('/assistant/file', () => {
         fs.utimesSync(path.join(files, 'recipes/soup.md'), later, later);
         const refused = await call('/content', { method: 'PUT', body: { path: 'recipes/soup.md', text: 'Mine.', updatedAt } });
         expect(refused.status).toBe(409);
-        expect(await keyOf(refused)).toBe('api.file.changed');
+        expect(await keyOf(refused)).toBe('api.workspace.changed');
         expect(fs.readFileSync(path.join(files, 'recipes/soup.md'), 'utf8')).toBe('Written by Jarvis.');
 
         // Keep mine: saved without the time, over it.
@@ -90,14 +90,14 @@ describe('/assistant/file', () => {
         expect(((await (await read('shopping.md')).json()) as { text: string }).text).toBe(text);
     });
 
-    it('never leaves the files folder', async () => {
+    it('never leaves the workspace', async () => {
         await setup();
         fs.writeFileSync(path.join(t.dir, 'secret.md'), 'secret');
         fs.symlinkSync(t.dir, path.join(files, 'out'));
         for (const bad of ['../secret.md', '/etc/passwd', 'recipes/../../secret.md', 'out/secret.md', '.hidden.md']) {
             const response = await read(bad);
             expect(response.status, bad).toBe(400);
-            expect(await keyOf(response)).toBe('api.file.badPath');
+            expect(await keyOf(response)).toBe('api.workspace.badPath');
             expect((await call('/content', { method: 'PUT', body: { path: bad, text: 'x' } })).status, bad).toBe(400);
         }
         expect(fs.readFileSync(path.join(t.dir, 'secret.md'), 'utf8')).toBe('secret');
@@ -114,10 +114,10 @@ describe('/assistant/file', () => {
         expect(image.headers.get('x-content-type-options')).toBe('nosniff');
         expect(Buffer.from(await image.arrayBuffer())).toEqual(jpeg);
         fs.writeFileSync(path.join(files, 'evil.svg'), '<svg onload="alert(1)"/>');
-        expect(await keyOf(await call('/image?path=evil.svg'))).toBe('api.file.notImage');
-        expect(await keyOf(await call('/image?path=shopping.md'))).toBe('api.file.notImage');
-        expect(await keyOf(await call('/image?path=nope.png'))).toBe('api.file.notFound');
-        expect(await keyOf(await call(`/image?path=${encodeURIComponent('../x.png')}`))).toBe('api.file.badPath');
+        expect(await keyOf(await call('/image?path=evil.svg'))).toBe('api.workspace.notImage');
+        expect(await keyOf(await call('/image?path=shopping.md'))).toBe('api.workspace.notImage');
+        expect(await keyOf(await call('/image?path=nope.png'))).toBe('api.workspace.notFound');
+        expect(await keyOf(await call(`/image?path=${encodeURIComponent('../x.png')}`))).toBe('api.workspace.badPath');
         expect((await call('/image?path=recipes/images/soup.jpg', { token: false })).status).toBe(401);
     });
 
@@ -129,13 +129,13 @@ describe('/assistant/file', () => {
         fs.writeFileSync(path.join(files, 'song.mp3'), Buffer.from([1, 2, 3]));
         const linkOf = async (name: string) => (await (await call(`/media-link?path=${encodeURIComponent(name)}`)).json()) as { token: string; expireAt: string };
         const media = (name: string, token?: string, headers: Record<string, string> = {}) =>
-            fetch(`${t.url}/assistant/file/media?path=${encodeURIComponent(name)}${token === undefined ? '' : `&token=${encodeURIComponent(token)}`}`, { headers });
+            fetch(`${t.url}/assistant/workspace/media?path=${encodeURIComponent(name)}${token === undefined ? '' : `&token=${encodeURIComponent(token)}`}`, { headers });
 
         // The link needs the access token, and is only for audio and video that is there.
         expect((await call('/media-link?path=clips/talk.mp4', { token: false })).status).toBe(401);
-        expect(await keyOf(await call('/media-link?path=shopping.md'))).toBe('api.file.notMedia');
-        expect(await keyOf(await call('/media-link?path=nope.mp4'))).toBe('api.file.notFound');
-        expect(await keyOf(await call(`/media-link?path=${encodeURIComponent('../x.mp4')}`))).toBe('api.file.badPath');
+        expect(await keyOf(await call('/media-link?path=shopping.md'))).toBe('api.workspace.notMedia');
+        expect(await keyOf(await call('/media-link?path=nope.mp4'))).toBe('api.workspace.notFound');
+        expect(await keyOf(await call(`/media-link?path=${encodeURIComponent('../x.mp4')}`))).toBe('api.workspace.badPath');
 
         const { token, expireAt } = await linkOf('clips/talk.mp4');
         expect(new Date(expireAt).getTime()).toBeGreaterThan(Date.now() + 60 * 60_000);
@@ -159,7 +159,7 @@ describe('/assistant/file', () => {
         expect(await keyOf(await media('song.mp3', token))).toBe('api.auth.invalidToken');
         expect(await keyOf(await media('clips/talk.mp4', jwt))).toBe('api.auth.invalidToken');
         // Nor is a link token taken as an access token.
-        expect((await fetch(`${t.url}/assistant/file`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
+        expect((await fetch(`${t.url}/assistant/workspace`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
 
         // Audio has its own type.
         const song = await media('song.mp3', (await linkOf('song.mp3')).token);
@@ -172,15 +172,15 @@ describe('/assistant/file', () => {
 
     it('says when a file is missing, a folder, too large, or not text', async () => {
         await setup();
-        expect(await keyOf(await read('nope.md'))).toBe('api.file.notFound');
-        expect(await keyOf(await read('recipes'))).toBe('api.file.notFound');
+        expect(await keyOf(await read('nope.md'))).toBe('api.workspace.notFound');
+        expect(await keyOf(await read('recipes'))).toBe('api.workspace.notFound');
         // Saving makes no file: only one that is there.
-        expect(await keyOf(await call('/content', { method: 'PUT', body: { path: 'new.md', text: 'x' } }))).toBe('api.file.notFound');
+        expect(await keyOf(await call('/content', { method: 'PUT', body: { path: 'new.md', text: 'x' } }))).toBe('api.workspace.notFound');
         expect(fs.existsSync(path.join(files, 'new.md'))).toBe(false);
         fs.writeFileSync(path.join(files, 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x10]));
-        expect(await keyOf(await read('photo.jpg'))).toBe('api.file.notText');
+        expect(await keyOf(await read('photo.jpg'))).toBe('api.workspace.notText');
         fs.writeFileSync(path.join(files, 'big.txt'), 'x'.repeat(300 * 1024));
-        expect(await keyOf(await read('big.txt'))).toBe('api.file.tooLarge');
+        expect(await keyOf(await read('big.txt'))).toBe('api.workspace.tooLarge');
         expect((await read('')).status).toBe(400);
     });
 });

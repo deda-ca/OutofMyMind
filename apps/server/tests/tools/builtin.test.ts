@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppError, StatusCode } from '../../src/utility/error.ts';
-import { CalculatorProvider, ClockProvider, FilesProvider, evaluate, formatNumber, moveNotesFolder, type ToolProvider } from '../../src/tools/index.ts';
+import { CalculatorProvider, ClockProvider, WorkspaceProvider, evaluate, formatNumber, type ToolProvider } from '../../src/tools/index.ts';
 
 // The built-in tools (docs/tools.md, Built-in tools), called as the model would: arguments as an object, unchecked.
 
@@ -82,11 +82,11 @@ describe('Clock', () => {
 
 describe('Files', () => {
     let dir: string;
-    let files: FilesProvider;
+    let files: WorkspaceProvider;
 
     beforeEach(() => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-files-'));
-        files = new FilesProvider(path.join(dir, 'files'));
+        files = new WorkspaceProvider(path.join(dir, 'files'));
     });
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -101,7 +101,7 @@ describe('Files', () => {
         ]);
     });
 
-    it('never writes, appends to or deletes a script; reads them (docs/scripts.md, The Files tools and scripts)', async () => {
+    it('never writes, appends to or deletes a script; reads them (docs/scripts.md, The Workspace tools and scripts)', async () => {
         fs.mkdirSync(path.join(dir, 'files', 'scripts'), { recursive: true });
         fs.writeFileSync(path.join(dir, 'files', 'scripts', 'site-check.ts'), '/** Checks. */\n');
         for (const [tool, args] of [
@@ -144,7 +144,7 @@ describe('Files', () => {
         expect(fs.existsSync(path.join(dir, 'files/recipes/soup.md'))).toBe(true);
     });
 
-    it('never leaves the files folder', async () => {
+    it('never leaves the workspace', async () => {
         fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
         fs.writeFileSync(path.join(dir, 'secret.md'), 'secret');
         fs.symlinkSync(dir, path.join(dir, 'files/out'));
@@ -178,9 +178,9 @@ describe('Files', () => {
         expect(fs.existsSync(path.join(dir, 'files/recipes/images/soup.jpg'))).toBe(false);
     });
 
-    it('says which file it changed (the Files screen shows it again), and not for reading', async () => {
+    it('says which file it changed (the Workspace screen shows it again), and not for reading', async () => {
         const changed: string[] = [];
-        const told = new FilesProvider(path.join(dir, 'files'), undefined, (at) => changed.push(at));
+        const told = new WorkspaceProvider(path.join(dir, 'files'), undefined, (at) => changed.push(at));
         await run(told, 'write', { path: 'shopping', content: '- milk' });
         await run(told, 'append', { path: 'lists/todo', content: '- call' });
         await run(told, 'read', { path: 'shopping' });
@@ -195,7 +195,7 @@ describe('Files', () => {
         const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
         const given = new Map([[7, { attachment: { name: 'soup-2026.JPG', type: 'image/jpeg', size: jpeg.length }, bytes: jpeg }]]);
         const withAttachments = () =>
-            new FilesProvider(path.join(dir, 'files'), () => ({
+            new WorkspaceProvider(path.join(dir, 'files'), () => ({
                 content: async (id: number) => {
                     const found = given.get(id);
                     if (!found) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
@@ -244,15 +244,5 @@ describe('Files', () => {
             expect(fs.existsSync(path.join(dir, 'a.jpg'))).toBe(false);
             expect((await run(provider, 'save_attachment', { attachment: 7, path: 'x.jpg', replace: 'yes' })).isError).toBe(true);
         });
-    });
-
-    it('takes over the notes folder of the first version, once', async () => {
-        fs.mkdirSync(path.join(dir, 'notes'));
-        fs.writeFileSync(path.join(dir, 'notes/todo.md'), '- one');
-        expect(await moveNotesFolder(path.join(dir, 'notes'), path.join(dir, 'files'))).toBe(true);
-        expect((await run(files, 'read', { path: 'todo' })).text).toBe('todo.md:\n- one');
-        // There is a files folder now: a notes folder made since is left alone.
-        fs.mkdirSync(path.join(dir, 'notes'));
-        expect(await moveNotesFolder(path.join(dir, 'notes'), path.join(dir, 'files'))).toBe(false);
     });
 });

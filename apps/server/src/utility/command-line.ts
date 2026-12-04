@@ -23,7 +23,7 @@ export interface CommandClass {
     notes: string[];
 }
 
-/** What the classifier may look at: whether a path (as written, from the files folder) exists, and whether a program is installed. */
+/** What the classifier may look at: whether a path (as written, from the workspace) exists, and whether a program is installed. */
 export interface ClassifyOptions {
     exists?: (file: string) => boolean;
     installed?: (program: string) => boolean;

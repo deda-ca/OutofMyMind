@@ -18,7 +18,7 @@ describe('the menu screens', () => {
 });
 
 describe('placeFilePath', () => {
-    it('writes a file’s path as the Files screen names it, adding .md without an extension', () => {
+    it('writes a file’s path as the Workspace screen names it, adding .md without an extension', () => {
         expect(placeFilePath(' shopping ')).toBe('shopping.md');
         expect(placeFilePath('lists\\shopping')).toBe('lists/shopping.md');
         expect(placeFilePath('./recipes/soup.md')).toBe('recipes/soup.md');

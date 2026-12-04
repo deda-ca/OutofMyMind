@@ -83,7 +83,7 @@ describe('/assistant/tool', () => {
         expect(view.issues).toEqual([]);
         expect(view.effects).toEqual({ read: true, write: true, destructive: true, external: true });
         expect(view.providers.map((provider) => [provider.id, provider.source, provider.from, provider.status])).toEqual([
-            ['files', 'builtin', null, 'ready'],
+            ['workspace', 'builtin', null, 'ready'],
             ['calculator', 'builtin', null, 'ready'],
             ['clock', 'builtin', null, 'ready'],
             ['notify', 'builtin', null, 'ready'],
@@ -99,7 +99,7 @@ describe('/assistant/tool', () => {
             ['weather', 'module', null, 'ready'],
             ['fake', 'plugin', 'config.jsonc', 'ready']
         ]);
-        expect(toolOf(view, 'files__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
+        expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
         const fake = view.providers.find((provider) => provider.id === 'fake')!;
         expect(fake).toMatchObject({ name: 'Fake fake', icon: '🧪', description: 'The MCP server "fake-mcp".', error: null });
         // The effects come from the plugin's hints.
@@ -122,7 +122,7 @@ describe('/assistant/tool', () => {
         const missing = await api('/assistant/tool/nope__x', 'PUT', { enabled: false });
         expect(missing.status).toBe(404);
         expect(((await missing.json()) as { key: string }).key).toBe('api.tool.notFound');
-        const builtIn = await api('/assistant/tool/files__delete', 'PUT', { effect: 'read' });
+        const builtIn = await api('/assistant/tool/workspace__delete', 'PUT', { effect: 'read' });
         expect(builtIn.status).toBe(400);
         expect(((await builtIn.json()) as { key: string }).key).toBe('api.tool.builtInEffect');
 
@@ -169,7 +169,7 @@ describe('/assistant/tool', () => {
 
     it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the config file', async () => {
         await setup({});
-        const plugins = path.join(t.dir, 'plugins');
+        const plugins = path.join(t.dir, 'system', 'plugins');
         // A plugin.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
         fs.mkdirSync(path.join(plugins, 'echoes'), { recursive: true });
         fs.writeFileSync(path.join(plugins, 'echoes/plugin.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
@@ -184,7 +184,7 @@ describe('/assistant/tool', () => {
         expect(reloaded.issues.map((issue) => issue.path)).toEqual(['plugins/Bad_Name', 'plugins/empty']);
         const view = await list();
         expect(view.providers.map((provider) => [provider.id, provider.name, provider.from, provider.status])).toEqual([
-            ['files', 'Files', null, 'ready'],
+            ['workspace', 'Workspace', null, 'ready'],
             ['calculator', 'Calculator', null, 'ready'],
             ['clock', 'Clock', null, 'ready'],
             ['notify', 'Notify', null, 'ready'],
@@ -205,9 +205,9 @@ describe('/assistant/tool', () => {
 
         // The config file: a built-in id is refused, and a plugin that fails to start says why.
         const config = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;
-        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('files')] } }));
+        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('workspace')] } }));
         const refused = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(refused.issues).toContainEqual({ path: 'tools.mcp[0].id', message: '"files" is a built-in provider', level: 'error' });
+        expect(refused.issues).toContainEqual({ path: 'tools.mcp[0].id', message: '"workspace" is a built-in provider', level: 'error' });
         fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } }));
         const clash = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
         expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the config file already: rename the folder.', level: 'error' });

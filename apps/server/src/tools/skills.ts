@@ -11,7 +11,7 @@ export interface SkillBackend {
     create(input: SkillCreate): Promise<Id>;
     update(id: Id, input: SkillUpdate): Promise<void>;
     delete(id: Id): Promise<void>;
-    /** Every tool's full name (`files__write`), for what a skill may need. */
+    /** Every tool's full name (`workspace__write`), for what a skill may need. */
     toolNames(): Promise<string[]>;
 }
 
@@ -23,7 +23,7 @@ Fields:
 - icon: one emoji.
 - description: ONE line saying WHEN to use it, starting with "Use for…" or "Use when…". The model sees only this line to decide whether to load the skill, so name the trigger, not the contents.
 - instructions: Markdown, up to ${SKILL_TEXT_MAX.toLocaleString('en-US')} characters. The model reads them whole when it loads the skill.
-- tools: only the tools the task needs, by full name (files__read). A skill never adds tools: it works with the ones its agent has.
+- tools: only the tools the task needs, by full name (workspace__read). A skill never adds tools: it works with the ones its agent has.
 - alwaysLoad: off, nearly always. On puts the whole text in every request: only for a very short skill used all the time.
 
 Writing the instructions (small local models read them, so be short and concrete):
@@ -102,7 +102,7 @@ export class SkillsProvider extends BuiltInProvider {
                     icon: z.string().max(16).optional().describe('One emoji.'),
                     description: z.string().max(300).optional().describe('One line: when to use it ("Use for the shopping list").'),
                     instructions: z.string().max(SKILL_TEXT_MAX).optional().describe('Markdown: the rules, then any templates, each under its name in a fenced block.'),
-                    tools: z.array(z.string().max(120)).max(100).optional().describe('The tools it needs, by full name (files__read).'),
+                    tools: z.array(z.string().max(120)).max(100).optional().describe('The tools it needs, by full name (workspace__read).'),
                     alwaysLoad: z.boolean().optional().describe('Put it whole in every request. Almost never.')
                 }),
                 run: async (args) => {

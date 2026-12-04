@@ -10,7 +10,7 @@ export const ICONS = {
     engine: 'fa-solid fa-brain',
     voice: 'fa-solid fa-microphone-lines',
     reading: 'fa-solid fa-book-open-reader',
-    file: 'fa-solid fa-folder-tree',
+    workspace: 'fa-solid fa-folder-tree',
     transcript: 'fa-solid fa-file-lines',
     notification: 'fa-solid fa-bell',
     schedule: 'fa-solid fa-clock',

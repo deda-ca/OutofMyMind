@@ -129,7 +129,7 @@ describe('/assistant/dictation', () => {
         socket.close();
         for (let i = 0; i < 300 && !seen.ended; i++) await new Promise((resolve) => setTimeout(resolve, 10));
         expect(seen.ended).toBe(true);
-        const file = path.join(t.dir, 'dictations', `${ready.id}.wav`);
+        const file = path.join(t.dir, 'system', 'media', 'dictations', `${ready.id}.wav`);
         for (let i = 0; i < 300 && parseWav(fs.readFileSync(file)).pcm.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
         expect(parseWav(fs.readFileSync(file)).pcm.length).toBe(3200);
     });
@@ -142,15 +142,15 @@ describe('/assistant/dictation', () => {
         socket.send(Buffer.alloc(320));
         expect(await next('error')).toEqual({ type: 'error', key: 'api.dictation.failed', params: { name: 'audio.cpp', reason: 'model r2t2 is not configured for streaming' } });
         await closed;
-        expect(fs.existsSync(path.join(t.dir, 'dictations', `${ready.id}.wav`))).toBe(true);
+        expect(fs.existsSync(path.join(t.dir, 'system', 'media', 'dictations', `${ready.id}.wav`))).toBe(true);
 
         const quiet = open();
         await opened(quiet.socket);
         const second = await quiet.next('ready');
         quiet.socket.send(JSON.stringify({ type: 'stop' }));
         await quiet.closed;
-        for (let i = 0; i < 100 && fs.existsSync(path.join(t.dir, 'dictations', `${second.id}.wav`)); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-        expect(fs.existsSync(path.join(t.dir, 'dictations', `${second.id}.wav`))).toBe(false);
+        for (let i = 0; i < 100 && fs.existsSync(path.join(t.dir, 'system', 'media', 'dictations', `${second.id}.wav`)); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(fs.existsSync(path.join(t.dir, 'system', 'media', 'dictations', `${second.id}.wav`))).toBe(false);
     });
 
     it('says so when there is no speech-to-text model, and listens with the one chosen', async () => {

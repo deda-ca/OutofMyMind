@@ -14,6 +14,7 @@ import { LISTEN_MODES } from './types/listen.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
 import { ModulesSchema, modulesBackupExclude, type ModulesSettings } from './modules/index.ts';
+import { DATA_PATHS } from './utility/data-layout.ts';
 import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
 
 /** The host name used when `domain` isn't set. */
@@ -93,7 +94,7 @@ const UserSchema = z
     .object({
         email: Email.optional().meta({
             description:
-                "The user's email, and what they sign in with. The user is created on the first start; the generated password is written to <dataDir>/.admin-password: sign in, change it, delete the file. The email and names here are applied at every start.",
+                "The user's email, and what they sign in with. The user is created on the first start; the generated password is written to <dataDir>/system/secrets/.admin-password: sign in, change it, delete the file. The email and names here are applied at every start.",
             example: 'you@example.com'
         }),
         firstName: z.string().trim().min(1).max(64).default('Admin').meta({ kind: 'text', description: "The user's first name." }),
@@ -188,8 +189,10 @@ const LogSchema = z
             .default('info')
             .meta({ description: 'The lowest level logged. The log viewer can still ask for lower levels live.' }),
         output: LogOutput,
-        file: Text.default('./logs/logs.log').meta({
-            description: "Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Used when output includes file."
+        file: Text.optional().meta({
+            description:
+                "Base path of the log files, rotated by fileSize and frequency (relative: from the config file's folder). Used when output includes file. Default: <dataDir>/system/logs/logs.log.",
+            example: './system/logs/logs.log'
         }),
         fileSize: size('10m').meta({ description: "Size that triggers a log file rotation, e.g. '500k', '10m', '1g'." }),
         frequency: z.enum(['daily', 'hourly']).default('daily').meta({ description: 'Time-based log file rotation period.' }),
@@ -208,11 +211,11 @@ const BackupSchema = z
             .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected a time as HH:MM, e.g. "03:30"')
             .default('03:30')
             .meta({ kind: 'time', description: "The time of the daily backup, HH:MM in the server's time zone." }),
-        dir: Text.optional().meta({ description: "Where the zips go (relative: from the config file's folder). Default: <dataDir>/backups.", example: './backups' }),
+        dir: Text.optional().meta({ description: "Where the zips go (relative: from the config file's folder). Default: <dataDir>/system/backups.", example: './system/backups' }),
         configDir: Text.optional().meta({
             description:
-                "Where the config editor keeps a copy of the config file before each save (relative: from the config file's folder). Default: the config folder inside dir, <dataDir>/backups/config.",
-            example: './backups/config'
+                "Where the config editor keeps a copy of the config file before each save (relative: from the config file's folder). Default: the config folder inside dir, <dataDir>/system/backups/config.",
+            example: './system/backups/config'
         }),
         keep: z
             .object({
@@ -225,7 +228,7 @@ const BackupSchema = z
             .meta({ description: 'How many copies are kept. A copy stays if any tier keeps it.' }),
         exclude: z
             .array(Text)
-            .default(['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp'])
+            .default(['system/logs', 'system/backups', 'system/server.lock', 'system/secrets/.admin-password', 'system/data/db.json.tmp'])
             .meta({ kind: 'json', description: 'Paths in the data folder left out of the zip (a folder leaves out what is in it). The backup folder is always left out.' })
     })
     .strict();
@@ -574,7 +577,8 @@ export const ConfigFileSchema = z
                 description: "Express's trust proxy: how many proxies sit in front of the server, or true/false. Sets request.ip to the visitor's address. Off: the direct peer."
             }),
         dataDir: Text.default('.').meta({
-            description: 'Folder for secrets, TLS files and logs. Back it up. Relative paths are from the config file\'s folder, and "." (the default) is that folder.'
+            description:
+                'The data folder: the workspace (your files) and everything Jarvis keeps to run (system/). Back it up. Relative paths are from the config file\'s folder, and "." (the default) is that folder.'
         }),
         domain: Domain.default(DEFAULT_DOMAIN).meta({ description: 'Host name of the site. No scheme or path.' }),
         restart: z.enum(['auto', 'relaunch', 'exit']).default('auto').meta({
@@ -601,7 +605,7 @@ export const ConfigFileSchema = z
             description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.'
         }),
         tools: ToolsSchema.prefault({}).meta({
-            description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/plugins (docs/tools.md). Applied on save.'
+            description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/system/plugins (docs/tools.md). Applied on save.'
         }),
         modules: ModulesSchema.prefault({}).meta({
             description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
@@ -703,50 +707,8 @@ export function hasReference(value: string): boolean {
     return /\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(value.replace(/\$\$/g, ''));
 }
 
-/** Where things live in the data folder. */
-const DATA_PATHS = {
-    /** The database: the user's password hash and the signing keys. */
-    db: 'db.json',
-    /** The conversations, one JSON file each (docs/conversations.md). */
-    conversations: 'conversations',
-    /** The texts kept to read aloud, one JSON file each (docs/reading.md). */
-    readings: 'readings',
-    /** The transcripts' lines, one JSON-lines file each (docs/scribe.md). */
-    transcripts: 'transcripts',
-    /** The secret that encrypts the private signing keys in the database. Created on first start. */
-    keyEncryptionFile: '.key-encryption.key',
-    /** The user's generated password, written when the server creates them. Delete it after signing in. */
-    adminPasswordFile: '.admin-password',
-    /** Path prefix of the TLS files: <prefix>-key.pem and <prefix>-cert.pem. */
-    tls: 'tls/server',
-    /** The backup zips, unless `backup.dir` is set. */
-    backups: 'backups',
-    /** The engines' output, one log file each (docs/engines.md). */
-    engineLogs: 'logs/engines',
-    /** The voices Jarvis speaks with: a folder each, with the recording and its transcript (docs/voices.md). */
-    voices: 'voices',
-    /** The files given to Jarvis in conversations: a folder each (docs/attachments.md). */
-    attachments: 'attachments',
-    /** What the user said to the microphone: a WAV per dictation (docs/dictation.md). */
-    dictations: 'dictations',
-    /** The clips of known voices: a WAV and a voiceprint each (docs/hands-free.md, Who is speaking). */
-    people: 'people',
-    /** Model files Jarvis runs itself, kept with the data so they never depend on a download: the voiceprint model (docs/hands-free.md). */
-    models: 'models',
-    /** The Files tools' files (docs/tools.md, Built-in tools). */
-    files: 'files',
-    /** The first version's notes: renamed to `files` at the first start. */
-    notes: 'notes',
-    /** The plugins: an MCP server per folder (docs/tools.md, The plugins folder). */
-    plugins: 'plugins',
-    /** The files Jarvis writes for the engines: llama.cpp router presets (docs/engines.md). */
-    engineFiles: 'engines',
-    /** Scripts and commands (docs/scripts.md): the runs' output, the scripts' state and versions, and the undo snapshots. */
-    script: 'script'
-} as const;
-
 /** What the backups leave out of the scripts' folder: the runs' output and the undo snapshots (docs/scripts.md, Undo and history). */
-const SCRIPT_BACKUP_EXCLUDE = ['script/runs', 'script/undo'];
+const SCRIPT_BACKUP_EXCLUDE = [`${DATA_PATHS.scripts}/runs`, `${DATA_PATHS.scripts}/undo`];
 
 /** The minimum length of the key encryption secret. */
 const MIN_SECRET_LENGTH = 32;
@@ -922,12 +884,16 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         dictationDir: path.join(dataDir, DATA_PATHS.dictations),
         peopleDir: path.join(dataDir, DATA_PATHS.people),
         modelsDir: path.join(dataDir, DATA_PATHS.models),
-        /** The Files tools' folder (docs/tools.md). */
-        filesDir: path.join(dataDir, DATA_PATHS.files),
-        /** The first version's Notes folder, renamed to `filesDir` at the first start. */
-        notesDir: path.join(dataDir, DATA_PATHS.notes),
+        /** The workspace: the user's files, kept with the Workspace tools and shown on Assistant → Workspace (docs/workspace.md). */
+        workspaceDir: path.join(dataDir, DATA_PATHS.workspace),
         /** The plugins folder (docs/tools.md, The plugins folder). */
         pluginsDir: path.join(dataDir, DATA_PATHS.plugins),
+        /** The modules' folders: each module's own is `<modulesDir>/<id>/` (docs/modules.md). */
+        modulesDir: path.join(dataDir, DATA_PATHS.modules),
+        /** Keeps a second server off the data folder (`InstanceLock`). */
+        lockFile: path.join(dataDir, DATA_PATHS.lock),
+        /** What a relaunched server printed (docs/restart.md). */
+        restartLog: path.join(dataDir, DATA_PATHS.restartLog),
         auth: Object.freeze({
             keyEncryptionFile,
             keyEncryptionSecret: secret,
@@ -950,7 +916,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         log: Object.freeze({
             level: e.log.level,
             console: e.log.output.includes('console'),
-            file: e.log.output.includes('file') ? fromBase(e.log.file) : undefined,
+            file: e.log.output.includes('file') ? (e.log.file ? fromBase(e.log.file) : path.join(dataDir, DATA_PATHS.logs, 'logs.log')) : undefined,
             fileSize: e.log.fileSize,
             frequency: e.log.frequency,
             fileLimit: e.log.fileLimit,
@@ -969,7 +935,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         }),
         restart: e.restart,
         /** Scripts and commands (docs/scripts.md): their folder in the data folder, and the settings (durations in milliseconds). */
-        script: Object.freeze({ ...e.script, keepRuns: Object.freeze({ ...e.script.keepRuns }), dir: path.join(dataDir, DATA_PATHS.script) }),
+        script: Object.freeze({ ...e.script, keepRuns: Object.freeze({ ...e.script.keepRuns }), dir: path.join(dataDir, DATA_PATHS.scripts) }),
         /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */
         schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
         /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */

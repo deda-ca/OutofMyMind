@@ -68,9 +68,9 @@ import {
     VoicePrepareSchema,
     VoiceUpdateSchema,
     ReadingCreateSchema,
-    FileMediaQuerySchema,
-    FileReadQuerySchema,
-    FileSaveSchema,
+    WorkspaceMediaQuerySchema,
+    WorkspaceReadQuerySchema,
+    WorkspaceSaveSchema,
     ReadingUpdateSchema,
     AttachmentUploadQuerySchema,
     LogStreamQuerySchema,
@@ -164,9 +164,9 @@ export class Routes {
         router.get('/auth/profile', this.auth.profile);
         router.get('/auth/refresh', authLimiter, this.auth.refresh);
 
-        // An audio or video file played on the Files screen: a `<video src>` can't send the access token, so the URL
+        // An audio or video file played on the Workspace screen: a `<video src>` can't send the access token, so the URL
         // carries a link token for that one file (docs/auth.md, Link tokens), checked by the handler.
-        router.get('/assistant/file/media', this.file.media);
+        router.get('/assistant/workspace/media', this.workspace.media);
 
         // Everything below needs the signed-in user's access token (`Authorization: Bearer <jwt>`). There is one user,
         // who is the admin: no roles or permissions to check.
@@ -354,12 +354,12 @@ export class Routes {
         authed.put('/app/reading/:id', this.reading.update);
         authed.delete('/app/reading/:id', this.reading.delete);
 
-        // Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md).
-        authed.get('/assistant/file', this.file.list);
-        authed.get('/assistant/file/content', this.file.read);
-        authed.get('/assistant/file/image', this.file.image);
-        authed.get('/assistant/file/media-link', this.file.mediaLink);
-        authed.put('/assistant/file/content', this.file.save);
+        // Assistant → Workspace: the files Jarvis keeps, browsed, read aloud and edited (docs/workspace.md).
+        authed.get('/assistant/workspace', this.workspace.list);
+        authed.get('/assistant/workspace/content', this.workspace.read);
+        authed.get('/assistant/workspace/image', this.workspace.image);
+        authed.get('/assistant/workspace/media-link', this.workspace.mediaLink);
+        authed.put('/assistant/workspace/content', this.workspace.save);
 
         return router;
     }
@@ -1076,42 +1076,42 @@ export class Routes {
         }
     };
 
-    /** The files Jarvis keeps, for the Files screen (docs/files.md). */
-    private readonly file = {
-        /** GET /assistant/file: every file and folder, by path. */
+    /** The files Jarvis keeps, for the Workspace screen (docs/workspace.md). */
+    private readonly workspace = {
+        /** GET /assistant/workspace: every file and folder, by path. */
         list: async (_request: Request, response: Response): Promise<void> => {
-            response.json(await this.model.file.list());
+            response.json(await this.model.workspace.list());
         },
 
-        /** GET /assistant/file/content?path=: a file's text, and when it last changed. */
+        /** GET /assistant/workspace/content?path=: a file's text, and when it last changed. */
         read: async (request: Request, response: Response): Promise<void> => {
-            response.json(await this.model.file.read(FileReadQuerySchema.parse(request.query).path));
+            response.json(await this.model.workspace.read(WorkspaceReadQuerySchema.parse(request.query).path));
         },
 
-        /** GET /assistant/file/image?path=: an image's bytes, to show in a file. */
+        /** GET /assistant/workspace/image?path=: an image's bytes, to show in a file. */
         image: async (request: Request, response: Response): Promise<void> => {
-            const { type, bytes } = await this.model.file.image(FileReadQuerySchema.parse(request.query).path);
+            const { type, bytes } = await this.model.workspace.image(WorkspaceReadQuerySchema.parse(request.query).path);
             response.set('X-Content-Type-Options', 'nosniff');
             response.type(type).send(bytes);
         },
 
-        /** GET /assistant/file/media-link?path=: a link token to play an audio or video file. `422 api.file.notMedia`, `404 api.file.notFound`. */
+        /** GET /assistant/workspace/media-link?path=: a link token to play an audio or video file. `422 api.workspace.notMedia`, `404 api.workspace.notFound`. */
         mediaLink: async (request: Request, response: Response): Promise<void> => {
-            const { path } = FileReadQuerySchema.parse(request.query);
-            await this.model.file.media(path);
-            response.json(this.model.auth.linkToken(request.ctx!, `file:${path}`));
+            const { path } = WorkspaceReadQuerySchema.parse(request.query);
+            await this.model.workspace.media(path);
+            response.json(this.model.auth.linkToken(request.ctx!, `workspace:${path}`));
         },
 
         /**
-         * GET /assistant/file/media?path=&token=: an audio or video file, played in the page. Public, but the link token
+         * GET /assistant/workspace/media?path=&token=: an audio or video file, played in the page. Public, but the link token
          * must be for this file and a session still signed in. Sent in pieces as the player asks (`Range`), so a long
          * film starts at once and seeks; only audio and video types, with `nosniff` and a sandbox, so nothing else can
          * be served from here as a page.
          */
         media: async (request: Request, response: Response): Promise<void> => {
-            const { path, token } = FileMediaQuerySchema.parse(request.query);
-            await this.model.auth.checkLink(token, `file:${path}`);
-            const { file, type } = await this.model.file.media(path);
+            const { path, token } = WorkspaceMediaQuerySchema.parse(request.query);
+            await this.model.auth.checkLink(token, `workspace:${path}`);
+            const { file, type } = await this.model.workspace.media(path);
             response.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-cache' });
             response.type(type);
             await new Promise<void>((resolve, reject) => {
@@ -1123,9 +1123,9 @@ export class Routes {
             });
         },
 
-        /** PUT /assistant/file/content: `{ path, text, updatedAt? }`; `409 api.file.changed` when it changed since `updatedAt`. */
+        /** PUT /assistant/workspace/content: `{ path, text, updatedAt? }`; `409 api.workspace.changed` when it changed since `updatedAt`. */
         save: async (request: Request, response: Response): Promise<void> => {
-            const saved = await this.model.file.save(FileSaveSchema.parse(request.body));
+            const saved = await this.model.workspace.save(WorkspaceSaveSchema.parse(request.body));
             response.json({ success: true, ...saved });
         }
     };

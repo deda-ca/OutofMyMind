@@ -4,7 +4,7 @@ import z from 'zod';
 
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 import { isAppError, StatusCode } from '../utility/error.ts';
-import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FolderPathError, exists, isText, relativeInFolder, resolveInFolder, walkFolder, writeAtomic, type FolderEntry } from '../utility/files-folder.ts';
+import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FolderPathError, exists, isText, relativeInFolder, resolveInFolder, walkFolder, writeAtomic, type FolderEntry } from '../utility/workspace-folder.ts';
 
 export { FILE_MAX_BYTES };
 /** The most files `list` names. */
@@ -12,35 +12,35 @@ const LIST_MAX = 200;
 /** The most matching lines `search` gives. */
 const SEARCH_MAX = 40;
 
-/** A file given in a conversation, as the Files tools need it (the attachment model's `content`). */
+/** A file given in a conversation, as the Workspace tools need it (the attachment model's `content`). */
 export interface AttachmentBackend {
     /** Its description and bytes; throws `AppError` 404 when it isn't kept. */
     content(id: number): Promise<{ attachment: { name: string; type: string; size: number }; bytes: Buffer }>;
 }
 
-const FilePath = z.string().trim().min(1).max(200).describe('The file, relative to the files folder: "shopping" or "recipes/soup.md". Without an extension, ".md" is added.');
+const FilePath = z.string().trim().min(1).max(200).describe('The file, relative to the workspace: "shopping" or "recipes/soup.md". Without an extension, ".md" is added.');
 
 /**
- * 📁 Files (docs/tools.md, Built-in tools): text files in the data folder's `files/` (a sub-folder each is fine). A path
+ * 📁 Workspace (docs/tools.md, Built-in tools): text files in the data folder's `workspace/` (a sub-folder each is fine). A path
  * from the model is relative to that folder and can't leave it: no `..`, no absolute path, no symbolic link out, no
  * name starting with a dot. Only text (UTF-8) is read and written, except by `save_attachment`, which copies a file given
  * in the conversation (a photo, a PDF) into the folder as it is: `write` and `append` refuse an image's name, so the
  * model can't leave a note where an image should be.
  */
-export class FilesProvider extends BuiltInProvider {
-    readonly id = 'files';
-    readonly name = 'Files';
+export class WorkspaceProvider extends BuiltInProvider {
+    readonly id = 'workspace';
+    readonly name = 'Workspace';
     readonly icon = '📁';
-    readonly description = 'Text files Jarvis keeps for you: lists, notes, plans. In the data folder, under files/.';
+    readonly description = 'Text files Jarvis keeps for you: lists, notes, plans. In the data folder, under workspace/.';
     readonly instructions =
-        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the files folder: ![Soup](recipes/images/soup.jpg).';
+        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the workspace: ![Soup](recipes/images/soup.jpg).';
     private readonly dir: string;
     private readonly attachments: (() => AttachmentBackend) | null;
     private readonly onChange: (path: string) => void;
 
     /**
      * `attachments`: the files given in conversations, for `save_attachment`; without it there is no such tool (tests).
-     * `onChange`: a file was written, added to or deleted, by its path in the folder (the Files screen shows it again).
+     * `onChange`: a file was written, added to or deleted, by its path in the folder (the Workspace screen shows it again).
      */
     constructor(dir: string, attachments?: () => AttachmentBackend, onChange?: (path: string) => void) {
         super();
@@ -62,10 +62,10 @@ export class FilesProvider extends BuiltInProvider {
             name: 'save_attachment',
             effect: 'write',
             description:
-                'Saves a file the user gave in the conversation (an image, a PDF, any file) into the files folder exactly as it is: name it by the id in its <file> block. Use it to keep a photo with a recipe or note, then link it in Markdown. Creates the folder if needed.',
+                'Saves a file the user gave in the conversation (an image, a PDF, any file) into the workspace exactly as it is: name it by the id in its <file> block. Use it to keep a photo with a recipe or note, then link it in Markdown. Creates the folder if needed.',
             args: z.object({
                 attachment: z.number().int().positive().describe('The id in the file\'s <file id="…"> block.'),
-                path: z.string().trim().min(1).max(200).describe('Where to save it, relative to the files folder: "recipes/images/soup.jpg". Without an extension, the file\'s own is used.'),
+                path: z.string().trim().min(1).max(200).describe('Where to save it, relative to the workspace: "recipes/images/soup.jpg". Without an extension, the file\'s own is used.'),
                 replace: z.boolean().optional().describe('Replace a file already there. Only when asked to: the file there is lost.')
             }),
             run: async ({ attachment: id, path: name, replace }) => {
@@ -201,7 +201,7 @@ export class FilesProvider extends BuiltInProvider {
         ];
     }
 
-    /** A file's or folder's path from the model, as a path in the files folder. Throws `ToolFailure` for one outside it. */
+    /** A file's or folder's path from the model, as a path in the workspace. Throws `ToolFailure` for one outside it. */
     private async resolve(name: string, options: { folder?: boolean } = {}): Promise<string> {
         const clean = name.replace(/\\/g, '/').replace(/^\.\/+/, '');
         const withExt = options.folder || path.extname(clean) !== '' ? clean : `${clean}.md`;
@@ -210,8 +210,8 @@ export class FilesProvider extends BuiltInProvider {
         } catch (error) {
             if (!(error instanceof FolderPathError)) throw error;
             if (error.problem === 'dot') throw new ToolFailure(`"${name}": names can't start with a dot.`);
-            if (error.problem === 'link') throw new ToolFailure(`"${name}" leads outside the files folder.`);
-            throw new ToolFailure(`"${name}" is outside the files folder: use a path like "shopping" or "recipes/soup".`);
+            if (error.problem === 'link') throw new ToolFailure(`"${name}" leads outside the workspace.`);
+            throw new ToolFailure(`"${name}" is outside the workspace: use a path like "shopping" or "recipes/soup".`);
         }
     }
 
@@ -233,13 +233,13 @@ export class FilesProvider extends BuiltInProvider {
     }
 
     /**
-     * The scripts are changed only with `scripts__save` (docs/scripts.md, The Files tools and scripts): otherwise a reply
+     * The scripts are changed only with `scripts__save` (docs/scripts.md, The Workspace tools and scripts): otherwise a reply
      * that read a web page could write code into a script that a schedule runs. Reading them is fine.
      */
     private checkNotScript(file: string): void {
         const name = this.relative(file);
         if (name === 'scripts' || name.startsWith('scripts/'))
-            throw new ToolFailure(`${name} is in scripts/: scripts are changed with scripts__save, never with the Files tools. Nothing was changed.`);
+            throw new ToolFailure(`${name} is in scripts/: scripts are changed with scripts__save, never with the Workspace tools. Nothing was changed.`);
     }
 
     /** Text can't be an image: the model is pointed at `save_attachment` instead. */
@@ -257,16 +257,6 @@ export class FilesProvider extends BuiltInProvider {
     private walk(base: string): Promise<FolderEntry[]> {
         return walkFolder(this.dir, base);
     }
-}
-
-/**
- * The files folder at its place: the first version's `notes/` is renamed to `files/` when there is no `files/` yet
- * (docs/tools.md, Built-in tools).
- */
-export async function moveNotesFolder(notesDir: string, filesDir: string): Promise<boolean> {
-    if ((await exists(filesDir)) || !(await exists(notesDir))) return false;
-    await fs.rename(notesDir, filesDir);
-    return true;
 }
 
 function lineCount(text: string): number {

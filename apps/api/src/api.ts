@@ -120,10 +120,10 @@ import {
     type ReadingCreate,
     type ReadingSummary,
     type ReadingUpdate,
-    type FileContent,
-    type FileEntry,
-    type FileSave,
-    type FileMediaLink,
+    type WorkspaceContent,
+    type WorkspaceEntry,
+    type WorkspaceSave,
+    type WorkspaceMediaLink,
     type FileSaved
 } from './types.ts';
 
@@ -348,7 +348,7 @@ export default class ApiClient {
                 else if (name === 'tool') handlers.tool?.();
                 else if (name === 'vault') handlers.vault?.();
                 else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
-                else if (name === 'file') handlers.file?.(json.path as string);
+                else if (name === 'workspace') handlers.workspace?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
             });
@@ -798,26 +798,26 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/app/reading/${id}`)
     };
 
-    /** Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md). */
-    file = {
+    /** Assistant → Workspace: the files Jarvis keeps, browsed, read aloud and edited (docs/workspace.md). */
+    workspace = {
         /** Every file and folder, by path. */
-        list: (): Promise<FileEntry[]> => this.fetch<FileEntry[]>('GET', '/assistant/file'),
-        /** A file's text. `404 api.file.notFound`, `422 api.file.tooLarge` or `api.file.notText`. */
-        read: (path: string): Promise<FileContent> => this.fetch<FileContent>('GET', '/assistant/file/content', undefined, { query: { path } }),
-        /** An image's bytes, to show in a file. `422 api.file.notImage`. */
-        image: (path: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', '/assistant/file/image', undefined, { query: { path }, binary: true }),
+        list: (): Promise<WorkspaceEntry[]> => this.fetch<WorkspaceEntry[]>('GET', '/assistant/workspace'),
+        /** A file's text. `404 api.workspace.notFound`, `422 api.workspace.tooLarge` or `api.workspace.notText`. */
+        read: (path: string): Promise<WorkspaceContent> => this.fetch<WorkspaceContent>('GET', '/assistant/workspace/content', undefined, { query: { path } }),
+        /** An image's bytes, to show in a file. `422 api.workspace.notImage`. */
+        image: (path: string): Promise<ArrayBuffer> => this.fetch<ArrayBuffer>('GET', '/assistant/workspace/image', undefined, { query: { path }, binary: true }),
         /**
          * A URL that plays an audio or video file, for a `<video src>` or `<audio src>`: it carries a link token for that
          * one file, since the element can't send the access token (docs/auth.md, Link tokens). The server sends it in
-         * pieces, so it starts at once and seeks. `422 api.file.notMedia`, `404 api.file.notFound`.
+         * pieces, so it starts at once and seeks. `422 api.workspace.notMedia`, `404 api.workspace.notFound`.
          */
         mediaUrl: async (path: string): Promise<{ url: string; expireAt: string }> => {
-            const { token, expireAt } = await this.fetch<FileMediaLink>('GET', '/assistant/file/media-link', undefined, { query: { path } });
-            const url = new URL(this.options.baseUrl + '/assistant/file/media' + queryString({ path, token }), globalThis.location?.href).href;
+            const { token, expireAt } = await this.fetch<WorkspaceMediaLink>('GET', '/assistant/workspace/media-link', undefined, { query: { path } });
+            const url = new URL(this.options.baseUrl + '/assistant/workspace/media' + queryString({ path, token }), globalThis.location?.href).href;
             return { url, expireAt };
         },
-        /** Saves its text. `409 api.file.changed` when it changed since `updatedAt`. */
-        save: (input: FileSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/file/content', input)
+        /** Saves its text. `409 api.workspace.changed` when it changed since `updatedAt`. */
+        save: (input: WorkspaceSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/workspace/content', input)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */

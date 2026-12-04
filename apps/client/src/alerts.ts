@@ -46,13 +46,13 @@ const listeners = {
     vault: new Set<Listener>()
 };
 
-type FileListener = (path: string) => void;
-const fileListeners = new Set<FileListener>();
+type WorkspaceListener = (path: string) => void;
+const workspaceListeners = new Set<WorkspaceListener>();
 
-/** Calls `listener` when Jarvis changes a file in the files folder, with its path there (docs/files.md). Returns how to stop. */
-export function onFileEvent(listener: FileListener): () => void {
-    fileListeners.add(listener);
-    return () => fileListeners.delete(listener);
+/** Calls `listener` when Jarvis changes a file in the workspace, with its path there (docs/workspace.md). Returns how to stop. */
+export function onWorkspaceEvent(listener: WorkspaceListener): () => void {
+    workspaceListeners.add(listener);
+    return () => workspaceListeners.delete(listener);
 }
 
 type TranscriptListener = (transcript: number | null, item: TranscriptItem | null) => void;
@@ -354,8 +354,8 @@ export function startAlerts(): void {
                         module: (module, name, data) => {
                             for (const listener of moduleListeners) listener(module, name, data);
                         },
-                        file: (path) => {
-                            for (const listener of fileListeners) listener(path);
+                        workspace: (path) => {
+                            for (const listener of workspaceListeners) listener(path);
                         },
                         transcript: (transcript, item) => {
                             for (const listener of transcriptListeners) listener(transcript, item);

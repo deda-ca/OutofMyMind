@@ -22,7 +22,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'ai-person': () => import('./pages/ai/PeoplePage.vue'),
     'ai-tool': () => import('./pages/assistant/ToolPage.vue'),
     'assistant-reading': () => import('./pages/app/ReadingPage.vue'),
-    'assistant-file': () => import('./pages/assistant/FilePage.vue'),
+    'assistant-workspace': () => import('./pages/assistant/WorkspacePage.vue'),
     'assistant-transcript': () => import('./pages/assistant/TranscriptPage.vue'),
     'assistant-notification': () => import('./pages/assistant/NotificationPage.vue'),
     'assistant-schedule': () => import('./pages/assistant/SchedulePage.vue'),
@@ -69,6 +69,8 @@ export const router = createRouter({
             children: [
                 // Talking to Jarvis is the main screen.
                 { path: '', redirect: { name: 'assistant-conversation' } },
+                // Assistant → Files was renamed Workspace: its old links still open it.
+                { path: 'assistant/file', redirect: (to) => ({ name: 'assistant-workspace', query: to.query }) },
                 // The signed-in user's own page: in the account menu, not the side menu.
                 { path: 'auth/account', name: 'auth-account', component: AccountPage, meta: { title: 'auth.account.title' } },
                 // A screen for each item in the side menu: its page from PAGES, or the placeholder until it's built.

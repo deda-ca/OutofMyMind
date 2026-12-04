@@ -151,9 +151,9 @@ export default {
         reading: {
             notFound: 'That text no longer exists.'
         },
-        file: {
+        workspace: {
             notFound: 'There is no file “{name}” any more.',
-            badPath: '“{name}” is not in the files folder.',
+            badPath: '“{name}” is not in the workspace.',
             tooLarge: 'That file is too large: a file can be up to {size} KB.',
             notText: 'That is not a text file, so it can’t be shown.',
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
@@ -250,7 +250,7 @@ export default {
             engine: 'Engines',
             voice: 'Voices',
             reading: 'Read aloud',
-            file: 'Files',
+            workspace: 'Workspace',
             transcript: 'Transcripts',
             browser: 'Browser',
             notification: 'Notifications',
@@ -274,7 +274,7 @@ export default {
             engine: 'The AI engines: start and stop them, their models and their output.',
             voice: 'The voices Jarvis speaks with, and the model that speaks.',
             reading: 'Paste in a text and have Jarvis read it to you, sentence by sentence.',
-            file: 'The files Jarvis keeps for you: browse them, read them aloud, and edit them.',
+            workspace: 'Your workspace: the files Jarvis keeps for you. Browse them, read them aloud, and edit them.',
             transcript: 'Everything Jarvis heard while it listened, day by day, with who said it.',
             browser: 'Jarvis’s browser, live: watch it work, and take over to sign in.',
             notification: 'What Jarvis sent to your phone, and whether you got it.',
@@ -507,7 +507,7 @@ export default {
             confirm: 'Restart the server now? It stops for a few seconds, and live log views reconnect.',
             waiting: 'Restarting… waiting for the server to answer again.',
             done: 'The server has restarted.',
-            timeout: 'The server did not answer within {seconds} seconds. Check that it is running, and look at logs/restart.log and the server log in the data folder.',
+            timeout: 'The server did not answer within {seconds} seconds. Check that it is running, and look at system/logs/restart.log and the server log in the data folder.',
             close: 'Close',
             row: 'Restart',
             modeWatch: 'node --watch reloads it',
@@ -704,9 +704,9 @@ export default {
         }
     },
     assistant: {
-        file: {
-            treeTitle: 'Files',
-            treeLabel: 'The files',
+        workspace: {
+            treeTitle: 'Workspace',
+            treeLabel: 'The workspace',
             noFiles: 'No files yet. Jarvis keeps them here when you ask it to write something down.',
             pick: 'Pick a file on the right to open it.',
             empty: 'This file is empty. Edit it to write in it.',
@@ -724,13 +724,13 @@ export default {
             conflictChoice: 'Reload it (what you typed is dropped), or keep yours (saved over it).',
             reload: 'Reload',
             keepMine: 'Keep mine',
-            imageMissing: 'The image “{path}” isn’t in the files folder.',
+            imageMissing: 'The image “{path}” isn’t in the workspace.',
             otherType: '{type} file',
             mediaHint: 'Keys: Space plays or pauses, ← and → go back or forward 5 seconds.',
             mediaFailed: 'This browser can’t play this {type} file. Ask Jarvis to convert it: “make this an MP4”.',
             otherNoType: 'A file',
             otherHint: 'This file isn’t text, so it isn’t shown here. Ask Jarvis to work on it: “extract the audio from this”, “how long is this video”.',
-            linkMissing: 'There is no file “{path}” in the files folder.'
+            linkMissing: 'There is no file “{path}” in the workspace.'
         },
         conversation: {
             listTitle: 'Conversations',
@@ -1038,7 +1038,7 @@ export default {
             close: 'Close'
         },
         script: {
-            intro: 'Scripts and commands run in a sandbox that sees only files/sandbox/ (scripts/ read-only). Ask Jarvis to write a script, run one, or run a command; what it needs is asked once, and Always saves it here.',
+            intro: 'Scripts and commands run in a sandbox that sees only workspace/sandbox/ (scripts/ read-only). Ask Jarvis to write a script, run one, or run a command; what it needs is asked once, and Always saves it here.',
             settings: 'Settings',
             settingsTitle: 'The script settings in the configuration: time and memory limits, how many runs at once, what is kept',
             noSandbox: 'Scripts and commands can’t run here: {reason}',
@@ -1066,7 +1066,7 @@ export default {
             code: 'Code',
             line: 'Command',
             args: 'Arguments',
-            editInFiles: 'Edit in Files',
+            editInWorkspace: 'Edit in Workspace',
             versions: 'Earlier versions',
             changed: 'changed {at}',
             show: 'Show',
@@ -1109,7 +1109,7 @@ export default {
             readWrite: 'read and write',
             readOnly: 'read only',
             undoSpace: 'undo snapshots: {size}',
-            foldersHint: 'Scripts and commands see only these folders. In this version there is one, files/sandbox/: drop in what you want Jarvis to work on.',
+            foldersHint: 'Scripts and commands see only these folders. In this version there is one, workspace/sandbox/: drop in what you want Jarvis to work on.',
             rules: 'Rules',
             noRules: 'No rules yet. When Jarvis asks to run a program or use the network, Always saves the answer here.',
             ruleScript: '{name}’s network',

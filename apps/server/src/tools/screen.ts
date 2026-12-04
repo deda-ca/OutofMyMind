@@ -3,7 +3,7 @@ import path from 'node:path';
 import z from 'zod';
 import { MENU_SCREENS, SCREEN_OPEN_TOOL, SCREEN_PROVIDER_ID, menuScreenName, menuScreensOn, placeFilePath, type MenuScreen } from '@jarvis/shared';
 
-import { FolderPathError, relativeInFolder, resolveInFolder, walkFolder } from '../utility/files-folder.ts';
+import { FolderPathError, relativeInFolder, resolveInFolder, walkFolder } from '../utility/workspace-folder.ts';
 import type { Id } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 
@@ -39,7 +39,7 @@ export class ScreenProvider extends BuiltInProvider {
     private readonly dir: string;
     private readonly backend: () => ScreenBackend;
 
-    /** `dir`: the files folder. `backend` is a getter: the to-do and conversation models are made after the tools. */
+    /** `dir`: the workspace. `backend` is a getter: the to-do and conversation models are made after the tools. */
     constructor(dir: string, backend: () => ScreenBackend) {
         super();
         this.dir = path.resolve(dir);
@@ -56,7 +56,7 @@ export class ScreenProvider extends BuiltInProvider {
                 args: z.object({
                     place: z.string().trim().min(1).max(60).describe('"todo", "file", "conversation", or a screen’s name ("assistant-schedule").'),
                     list: z.number().int().positive().optional().describe('With "todo": the list’s id. Without: the master to-do.'),
-                    path: z.string().trim().min(1).max(200).optional().describe('With "file": its path in the files folder, as the Files tools give it ("lists/shopping.md").'),
+                    path: z.string().trim().min(1).max(200).optional().describe('With "file": its path in the workspace, as the Workspace tools give it ("lists/shopping.md").'),
                     id: z.number().int().positive().optional().describe('With "conversation": its id.')
                 }),
                 run: async (args) => `Opened: ${await this.check(args)}.`
@@ -88,7 +88,7 @@ export class ScreenProvider extends BuiltInProvider {
                 return `the to-do list ${list.name}`;
             }
             case 'file':
-                if (!args.path) throw new ToolFailure('Give the file’s path with place "file": find it with the Files tools first.');
+                if (!args.path) throw new ToolFailure('Give the file’s path with place "file": find it with the Workspace tools first.');
                 return this.checkFile(args.path);
             case 'conversation': {
                 if (args.id === undefined) throw new ToolFailure('Give the conversation’s id with place "conversation".');
@@ -104,26 +104,26 @@ export class ScreenProvider extends BuiltInProvider {
         throw new ToolFailure(`There is no place "${args.place}". A place is ${PLACE_KINDS.map((kind) => `"${kind}"`).join(', ')}, or a screen: ${open.map(menuScreenName).join(', ')}.`);
     }
 
-    /** A file in the files folder, by the path the client will open; else an error naming files with a name like it. */
+    /** A file in the workspace, by the path the client will open; else an error naming files with a name like it. */
     private async checkFile(asked: string): Promise<string> {
         const wanted = placeFilePath(asked);
         let file: string;
         try {
             file = await resolveInFolder(this.dir, wanted);
         } catch (error) {
-            if (error instanceof FolderPathError) throw new ToolFailure(`"${asked}" is not in the files folder: use a path like "shopping.md" or "recipes/soup.md".`);
+            if (error instanceof FolderPathError) throw new ToolFailure(`"${asked}" is not in the workspace: use a path like "shopping.md" or "recipes/soup.md".`);
             throw error;
         }
         const stat = await fs.lstat(file).catch(() => null);
         if (stat?.isFile()) {
             // The client opens the path as written: it must be the file's own (no "a//b").
             const own = relativeInFolder(this.dir, file);
-            if (own !== wanted) throw new ToolFailure(`Use the file’s path as the Files tools give it: "${own}".`);
+            if (own !== wanted) throw new ToolFailure(`Use the file’s path as the Workspace tools give it: "${own}".`);
             return own;
         }
         if (stat) throw new ToolFailure(`"${wanted}" is a folder: give a file in it.`);
         const similar = await this.similarFiles(wanted);
-        const hint = similar.length ? `Files with a name like it: ${similar.join(', ')}.` : 'Find it with files__search or files__list.';
+        const hint = similar.length ? `Files with a name like it: ${similar.join(', ')}.` : 'Find it with workspace__search or workspace__list.';
         throw new ToolFailure(`There is no file "${wanted}". ${hint}`);
     }
 
@@ -147,4 +147,4 @@ export class ScreenProvider extends BuiltInProvider {
 const OPEN_DESCRIPTION =
     'Opens a place in Jarvis on the screen the user is talking from (it only moves the screen, nothing is changed): for "open", "show me", "go to". Then what is there is on the screen.';
 const PLACES_HELP =
-    'place "todo" with list (its id) opens a to-do list, "todo" alone the master to-do; "file" with path opens a file (find its path with the Files tools first); "conversation" with id; or a screen by its name.';
+    'place "todo" with list (its id) opens a to-do list, "todo" alone the master to-do; "file" with path opens a file (find its path with the Workspace tools first); "conversation" with id; or a screen by its name.';

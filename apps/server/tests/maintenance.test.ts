@@ -37,10 +37,17 @@ describe('GET /system/maintenance', () => {
         const response = await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } });
         expect(response.status).toBe(200);
         const view = (await response.json()) as MaintenanceView;
-        expect(view.backup).toMatchObject({ enabled: true, running: false, lastRun: null, dir: path.join(t.dir, 'backups'), keep: { daily: 14, weekly: 8, monthly: 12 }, copies: { count: 0 } });
+        expect(view.backup).toMatchObject({
+            enabled: true,
+            running: false,
+            lastRun: null,
+            dir: path.join(t.dir, 'system', 'backups'),
+            keep: { daily: 14, weekly: 8, monthly: 12 },
+            copies: { count: 0 }
+        });
         expect(view.server).toMatchObject({ env: 'test', domain: 'localhost', node: process.versions.node, logLevel: 'info' });
         expect(typeof view.server.version).toBe('string');
-        expect(view.storage.database.bytes).toBe(fs.statSync(path.join(t.dir, 'db.json')).size);
+        expect(view.storage.database.bytes).toBe(fs.statSync(path.join(t.dir, 'system', 'data', 'db.json')).size);
         expect(view.storage.dataDir).toMatchObject({ complete: true });
         expect(view.storage.logs).not.toBeNull();
     });
@@ -59,11 +66,11 @@ describe('POST /system/maintenance/backup', () => {
         expect(response.status).toBe(200);
         const run = (await response.json()) as BackupRun;
         expect(run.archive).toMatch(/^data-.*\.zip$/);
-        const zip = path.join(t.dir, 'backups', run.archive);
+        const zip = path.join(t.dir, 'system', 'backups', run.archive);
         const names = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n');
-        expect(names).toEqual(expect.arrayContaining(['manifest.json', 'db.json', '.key-encryption.key']));
+        expect(names).toEqual(expect.arrayContaining(['manifest.json', 'system/data/db.json', 'system/secrets/.key-encryption.key']));
         // The generated password is left out.
-        expect(names).not.toContain('.admin-password');
+        expect(names).not.toContain('system/secrets/.admin-password');
 
         const view = (await (await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
         expect(view.backup).toMatchObject({ lastRun: { ok: true, archive: run.archive }, copies: { count: 1 } });
@@ -93,13 +100,22 @@ describe('config', () => {
                 enabled: true,
                 interval: 86_400_000,
                 time: '03:30',
-                dir: path.join(base, 'data', 'backups'),
-                configDir: path.join(base, 'data', 'backups', 'config'),
+                dir: path.join(base, 'data', 'system', 'backups'),
+                configDir: path.join(base, 'data', 'system', 'backups', 'config'),
                 keep: { daily: 14, weekly: 8, monthly: 12 },
                 // The modules' own: the browser's Chromium and profile, not its sign-ins (docs/browser.md, Backups).
-                exclude: ['logs', 'backups', 'server.lock', '.admin-password', 'db.json.tmp', 'browser/chromium', 'browser/profile', 'browser/cdp.json', 'script/runs', 'script/undo'].map((item) =>
-                    path.join(base, 'data', item)
-                )
+                exclude: [
+                    'system/logs',
+                    'system/backups',
+                    'system/server.lock',
+                    'system/secrets/.admin-password',
+                    'system/data/db.json.tmp',
+                    'system/modules/browser/chromium',
+                    'system/modules/browser/profile',
+                    'system/modules/browser/cdp.json',
+                    'system/scripts/runs',
+                    'system/scripts/undo'
+                ].map((item) => path.join(base, 'data', item))
             });
             // A backup folder set in the file is from the file's folder.
             const moved = buildConfig({ log: { output: [] }, dataDir: './data', backup: { dir: '/mnt/backups' } }, { baseDir: base }).backup;

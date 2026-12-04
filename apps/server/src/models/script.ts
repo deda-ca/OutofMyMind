@@ -7,7 +7,7 @@ import { describeRepeat, type Repeat } from '@jarvis/shared';
 
 import type { JsonDB } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
-import { FolderPathError, resolveInFolder, writeAtomic } from '../utility/files-folder.ts';
+import { FolderPathError, resolveInFolder, writeAtomic } from '../utility/workspace-folder.ts';
 import { classifyCommand } from '../utility/command-line.ts';
 import { parseHeader, type ScriptHeader } from '../utility/script-header.ts';
 import { checkSandbox, cleanErrors, programInstalled, startSandbox, type SandboxCheck, type SandboxProcess, type SandboxResult, type SandboxSpec } from '../utility/script-sandbox.ts';
@@ -40,7 +40,7 @@ import {
     type ScriptView
 } from '../types/index.ts';
 
-// Scripts and commands (docs/scripts.md): one runner, two ways in. Saved scripts in the files folder's `scripts/`, shell
+// Scripts and commands (docs/scripts.md): one runner, two ways in. Saved scripts in the workspace's `scripts/`, shell
 // lines run once, and read-only one-offs, all in the same sandbox, with the same limits, queue, Stop, run records,
 // rules and undo. What a run needs is worked out before it runs (`plan`): the programs (from a script's header, or by
 // classifying a command), the network, whether it destroys; what has no rule yet; and so whether it asks you. The rules
@@ -54,7 +54,7 @@ export interface ScriptSandbox {
 
 /** The settings (docs/config.md, `script`): durations in milliseconds. */
 export interface ScriptSettings {
-    /** `<dataDir>/script`: `runs/`, `state/`, `versions/`, `undo/`. */
+    /** `<dataDir>/system/scripts`: `runs/`, `state/`, `versions/`, `undo/`. */
     dir: string;
     timeout: number;
     timeoutMax: number;
@@ -70,8 +70,8 @@ export interface ScriptSettings {
 export interface ScriptContext {
     logger: Logger;
     db: JsonDB;
-    /** The files folder: the sandbox folder and the scripts are in it. */
-    filesDir: string;
+    /** The workspace: the sandbox folder and the scripts are in it. */
+    workspaceDir: string;
     settings: ScriptSettings;
     /** A run handed to the background, or a schedule's, says how it ended. */
     notifier: { send(input: NotificationSend, source: NotificationSource): Promise<Notification> };
@@ -83,7 +83,7 @@ export interface ScriptContext {
     cancelSchedule?: (id: Id) => Promise<void>;
     /** Something changed (a run queued, started or ended, a script saved, a rule changed): the open screens reload. */
     onChange?: () => void;
-    /** A run changed a file in the files folder, by its path there. */
+    /** A run changed a file in the workspace, by its path there. */
     onFileChange?: (path: string) => void;
     sandbox?: ScriptSandbox;
     installed?: (program: string) => boolean;
@@ -112,7 +112,7 @@ export interface RunRequest {
     network?: boolean;
     /** A command's time, in milliseconds. */
     timeoutMs?: number;
-    /** A one-off's files to read, from the files folder. */
+    /** A one-off's files to read, from the workspace. */
     read?: string[];
     by: ScriptBy;
     /** The reply had read from outside (docs/scripts.md, Untrusted input). */
@@ -169,13 +169,13 @@ interface Queued {
 const LIB = 'lib';
 
 /**
- * Scripts and commands (docs/scripts.md). Started with Jarvis: makes `files/sandbox/` and the data folders, checks the
+ * Scripts and commands (docs/scripts.md). Started with Jarvis: makes `workspace/sandbox/` and the data folders, checks the
  * sandbox once, and marks runs a previous Jarvis left as stopped.
  */
 export class ScriptModel {
     private readonly logger: Logger;
     private readonly db: JsonDB;
-    private readonly filesDir: string;
+    private readonly workspaceDir: string;
     private readonly scriptsDir: string;
     private readonly settings: ScriptSettings;
     private readonly notifier: ScriptContext['notifier'];
@@ -196,8 +196,8 @@ export class ScriptModel {
     constructor(ctx: ScriptContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
-        this.filesDir = path.resolve(ctx.filesDir);
-        this.scriptsDir = path.join(this.filesDir, 'scripts');
+        this.workspaceDir = path.resolve(ctx.workspaceDir);
+        this.scriptsDir = path.join(this.workspaceDir, 'scripts');
         this.settings = ctx.settings;
         this.notifier = ctx.notifier;
         this.filter = ctx.filter ?? ((text) => text);
@@ -213,7 +213,7 @@ export class ScriptModel {
     public async start(): Promise<void> {
         for (const dir of ['runs', 'state', 'versions', 'undo']) await fs.mkdir(path.join(this.settings.dir, dir), { recursive: true, mode: 0o700 });
         await fs.mkdir(this.scriptsDir, { recursive: true });
-        await fs.mkdir(path.join(this.filesDir, 'sandbox'), { recursive: true });
+        await fs.mkdir(path.join(this.workspaceDir, 'sandbox'), { recursive: true });
         if (!(await this.db.assistant.scriptFolder.findAll()).some((folder) => folder.path === 'sandbox'))
             await this.db.assistant.scriptFolder.insertOne({ _id: generateId(), path: 'sandbox', access: 'write', at: this.now() });
         this.check = this.sandbox.check();
@@ -421,13 +421,13 @@ export class ScriptModel {
             if (Buffer.byteLength(plan.code) > SCRIPT_MAX_BYTES) plan.refused = `A one-off can be at most ${SCRIPT_MAX_BYTES / 1024} KB.`;
             for (const name of request.read ?? []) {
                 try {
-                    const file = await resolveInFolder(this.filesDir, name.replace(/^\.\/+/, ''));
+                    const file = await resolveInFolder(this.workspaceDir, name.replace(/^\.\/+/, ''));
                     const stat = await fs.stat(file).catch(() => null);
-                    if (!stat?.isFile()) plan.refused ??= `There is no file ${name} to read: files__list shows them.`;
+                    if (!stat?.isFile()) plan.refused ??= `There is no file ${name} to read: workspace__list shows them.`;
                     else plan.readFiles.push(file);
                 } catch (error) {
                     if (!(error instanceof FolderPathError)) throw error;
-                    plan.refused ??= `${name} isn’t in the files folder.`;
+                    plan.refused ??= `${name} isn’t in the workspace.`;
                 }
             }
             plan.summary = 'Work something out (read-only).';
@@ -477,7 +477,7 @@ export class ScriptModel {
             plan.codeHash = hash(line);
             if (request.timeoutMs) plan.timeoutMs = request.timeoutMs;
             if (line.length > COMMAND_MAX) plan.refused = `A command can be at most ${COMMAND_MAX} characters: save a script instead.`;
-            const found = classifyCommand(line, { exists: (file) => fsSync.existsSync(path.resolve(this.filesDir, file)), installed: this.installed });
+            const found = classifyCommand(line, { exists: (file) => fsSync.existsSync(path.resolve(this.workspaceDir, file)), installed: this.installed });
             plan.needs = { programs: found.programs, network: request.network === true, destructive: found.destructive, classified: found.classified };
             if (found.refused) plan.refused ??= found.refused;
             for (const program of found.programs) {
@@ -693,7 +693,7 @@ export class ScriptModel {
     /** Undoes a run's changes in the allowed folders (docs/scripts.md, Undo and history). Throws `api.script.runNotFound`, `api.script.undoGone`, `api.script.running`. */
     public async undo(id: Id): Promise<ScriptUndoView & { cannot: string[] }> {
         const run = await this.undoable(id);
-        const result = await undoSnapshot(this.filesDir, this.undoDir(id), run.changes);
+        const result = await undoSnapshot(this.workspaceDir, this.undoDir(id), run.changes);
         await dropSnapshot(this.undoDir(id));
         await this.db.assistant.scriptRun.replaceOne({ ...run, undo: { ...run.undo, kept: false, undoneAt: this.now() } });
         for (const file of [...result.restored, ...result.deleted]) this.onFileChange(file);
@@ -748,7 +748,7 @@ export class ScriptModel {
             const folders = await this.folders();
             const writes = run.kind !== 'oneoff';
             if (writes) {
-                const taken = await takeSnapshot(this.filesDir, folders, this.undoDir(run._id), SCRIPT_SNAPSHOT_MAX);
+                const taken = await takeSnapshot(this.workspaceDir, folders, this.undoDir(run._id), SCRIPT_SNAPSHOT_MAX);
                 run.undo = { ...run.undo, kept: taken.taken, note: taken.note, files: taken.files, ms: taken.ms };
                 this.logger.debug({ runId: run._id, files: taken.files, ms: taken.ms, taken: taken.taken }, 'Undo snapshot taken.');
             }
@@ -756,7 +756,7 @@ export class ScriptModel {
             if (stateDir) await fs.mkdir(stateDir, { recursive: true });
             const spec: SandboxSpec = {
                 kind: run.kind,
-                filesDir: this.filesDir,
+                workspaceDir: this.workspaceDir,
                 folders,
                 scriptsDir: this.scriptsDir,
                 args: run.args,
@@ -782,7 +782,7 @@ export class ScriptModel {
             }
             run = { ...run, ...this.outcome(result) };
             if (writes && run.undo.kept) {
-                run.changes = await compareSnapshot(this.filesDir, folders, this.undoDir(run._id));
+                run.changes = await compareSnapshot(this.workspaceDir, folders, this.undoDir(run._id));
                 const undoable = run.changes.created.length + run.changes.changed.length + run.changes.deleted.length > 0;
                 if (!undoable) {
                     await dropSnapshot(this.undoDir(run._id));
@@ -909,7 +909,7 @@ export class ScriptModel {
         const folders = await this.db.assistant.scriptFolder.findAll();
         const out: string[] = [];
         for (const folder of folders.filter((item) => item.access === 'write')) {
-            const full = path.join(this.filesDir, folder.path);
+            const full = path.join(this.workspaceDir, folder.path);
             await fs.mkdir(full, { recursive: true });
             out.push(full);
         }

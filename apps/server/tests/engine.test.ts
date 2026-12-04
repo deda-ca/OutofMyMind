@@ -129,7 +129,7 @@ describe('/ai/engine', () => {
     it("reads and saves a llama.cpp engine's preset: name and alias apart, a header kept in place", async () => {
         await setup(await freePort());
         const empty = (await (await call('/llama/preset')).json()) as { file: string; models: unknown[]; text: string };
-        expect(empty).toMatchObject({ file: path.join(t.dir, 'engines/llama.ini'), models: [] });
+        expect(empty).toMatchObject({ file: path.join(t.dir, 'system/engines/llama.ini'), models: [] });
 
         const model = { name: ' Qwen3.6 ', alias: ' fast ', model: '/m/q.gguf', mmproj: '', notes: '', enabled: true, params: [{ key: '', value: 'Context', enabled: true, header: true }] };
         const body = { global: [{ key: '--ctx-size', value: ' 8192 ', enabled: true }], models: [model] };
@@ -138,7 +138,7 @@ describe('/ai/engine', () => {
         const result = (await saved.json()) as { text: string; warnings: { path: string }[]; restart: boolean };
         expect(result.text).toContain('[*]\nctx-size = 8192\n\n[Qwen3.6]\nmodel = /m/q.gguf\nalias = fast\n## Context');
         expect(result.warnings.map((warning) => warning.path)).toEqual(['models[0].model']);
-        expect(fs.readFileSync(path.join(t.dir, 'engines/llama.ini'), 'utf8')).toBe(result.text);
+        expect(fs.readFileSync(path.join(t.dir, 'system/engines/llama.ini'), 'utf8')).toBe(result.text);
         const read = (await (await call('/llama/preset')).json()) as { global: unknown[]; models: { name: string; alias: string }[] };
         expect(read.global).toEqual([{ key: 'ctx-size', value: '8192', enabled: true }]);
         expect(read.models.map((item) => [item.name, item.alias])).toEqual([['Qwen3.6', 'fast']]);

@@ -1,14 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-// The files folder's rules (docs/files.md, docs/tools.md Built-in tools), shared by the Files tool and the Files screen
+// The workspace's rules (docs/workspace.md, docs/tools.md Built-in tools), shared by the Workspace tool and the Workspace screen
 // so both keep to the same folder: a path is relative to it and can't leave it (no `..`, no absolute path, no symbolic
 // link out), and no name starts with a dot. Only text (UTF-8) is read and written.
 
 /** The largest file, in bytes. */
 export const FILE_MAX_BYTES = 256 * 1024;
 
-/** The images a file can show, by extension (docs/files.md, Images and links). Not SVG: it can carry a script. */
+/** The images a file can show, by extension (docs/workspace.md, Images and links). Not SVG: it can carry a script. */
 export const FILE_IMAGE_TYPES: Record<string, string> = {
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
@@ -20,8 +20,8 @@ export const FILE_IMAGE_TYPES: Record<string, string> = {
 };
 
 /**
- * The audio and video the Files screen plays, by extension (docs/files.md, Audio and video): what browsers play
- * themselves. Kept in step with `MEDIA_TYPES` in the client's `common/file.ts`.
+ * The audio and video the Workspace screen plays, by extension (docs/workspace.md, Audio and video): what browsers play
+ * themselves. Kept in step with `MEDIA_TYPES` in the client's `common/workspace.ts`.
  */
 export const FILE_MEDIA_TYPES: Record<string, string> = {
     '.mp4': 'video/mp4',
@@ -49,7 +49,7 @@ export class FolderPathError extends Error {
     readonly problem: FolderPathProblem;
 
     constructor(problem: FolderPathProblem, name: string) {
-        super(`"${name}" is not in the files folder (${problem}).`);
+        super(`"${name}" is not in the workspace (${problem}).`);
         this.problem = problem;
     }
 }

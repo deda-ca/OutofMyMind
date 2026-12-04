@@ -50,9 +50,9 @@ describe('agent drafts', () => {
     });
 
     it('sends exactly its tools and skills; an agent saved before tools has none', () => {
-        const draft = agentDraft(agent(2, { tools: ['files__read'], skills: [7] }));
-        expect(draft).toMatchObject({ tools: ['files__read'], skills: [7] });
-        expect(createBody(draft)).toMatchObject({ tools: ['files__read'], skills: [7] });
+        const draft = agentDraft(agent(2, { tools: ['workspace__read'], skills: [7] }));
+        expect(draft).toMatchObject({ tools: ['workspace__read'], skills: [7] });
+        expect(createBody(draft)).toMatchObject({ tools: ['workspace__read'], skills: [7] });
         expect(updateBody({ ...draft, tools: [] })).toMatchObject({ tools: [], skills: [7] });
         expect(agentDraft(agent(3)).tools).toEqual([]);
     });

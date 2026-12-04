@@ -1,7 +1,7 @@
 // The relaunch helper (docs/restart.md): started by the server, detached, when "Restart server" is used and nothing else
 // would start the server again (plain `node`). It waits for the old server to exit, waits a moment, starts the same
 // command again (detached, so it doesn't depend on this helper), waits until the new server holds the data folder lock,
-// then exits. Its one argument is a RelaunchPlan as JSON. Its output goes to <dataDir>/logs/restart.log.
+// then exits. Its one argument is a RelaunchPlan as JSON. Its output goes to <dataDir>/system/logs/restart.log.
 
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';

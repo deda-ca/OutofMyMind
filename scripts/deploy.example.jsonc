@@ -9,7 +9,7 @@
 //   ssh            user@host, or a Host from ~/.ssh/config.
 //   sshPort        [22]
 //   appRoot        the app root, relative to the SSH user's home folder (or absolute). It holds app/ (the code, replaced
-//                  by each deploy) and data/ (never touched: db.json, .env, config, logs).
+//                  by each deploy) and data/ (never touched: .env, config.jsonc, workspace/, system/).
 //   url            the site's address: the deploy waits for <url>/api/v1/health to report the new commit.
 //   nodeSetup      ["true"] shell commands that put node and npm on the PATH before npm install.
 //   restart        shell commands that restart the server, run in the app root.

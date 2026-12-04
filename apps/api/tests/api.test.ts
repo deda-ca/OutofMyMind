@@ -441,7 +441,7 @@ describe('conversation', () => {
             id: 'c1',
             round: 1,
             at: 0,
-            provider: 'files',
+            provider: 'workspace',
             tool: 'list',
             args: '{}',
             result: '',
@@ -524,13 +524,13 @@ describe('tool', () => {
         await api.tool.list();
         await api.tool.update('weather__forecast', { enabled: true, effect: null });
         await api.tool.setEffects({ external: false });
-        await api.tool.setProvider('files', false);
+        await api.tool.setProvider('workspace', false);
         await api.tool.reload();
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/tool`, undefined],
             ['PUT', `${BASE}/assistant/tool/weather__forecast`, JSON.stringify({ enabled: true, effect: null })],
             ['PUT', `${BASE}/assistant/tool/effects`, JSON.stringify({ external: false })],
-            ['PUT', `${BASE}/assistant/tool/provider/files`, JSON.stringify({ enabled: false })],
+            ['PUT', `${BASE}/assistant/tool/provider/workspace`, JSON.stringify({ enabled: false })],
             ['POST', `${BASE}/assistant/tool/reload`, undefined]
         ]);
     });
@@ -543,12 +543,12 @@ describe('skill', () => {
         const seen = withToken(() => json({ success: true, _id: 7 }));
         const api = client();
         await api.skill.list();
-        await api.skill.create({ name: 'Shopping list', tools: ['files__read'] });
+        await api.skill.create({ name: 'Shopping list', tools: ['workspace__read'] });
         await api.skill.update(7, { alwaysLoad: true });
         await api.skill.delete(7);
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/skill`, undefined],
-            ['POST', `${BASE}/assistant/skill`, JSON.stringify({ name: 'Shopping list', tools: ['files__read'] })],
+            ['POST', `${BASE}/assistant/skill`, JSON.stringify({ name: 'Shopping list', tools: ['workspace__read'] })],
             ['PUT', `${BASE}/assistant/skill/7`, JSON.stringify({ alwaysLoad: true })],
             ['DELETE', `${BASE}/assistant/skill/7`, undefined]
         ]);
@@ -812,15 +812,15 @@ describe('file', () => {
     it('calls each route with its method and body, the path in the query', async () => {
         const seen = withToken(() => json({ success: true }));
         const api = client();
-        await api.file.list();
-        await api.file.read('recipes/soup & bread.md');
-        await api.file.image('recipes/images/soup.jpg');
-        await api.file.save({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' });
+        await api.workspace.list();
+        await api.workspace.read('recipes/soup & bread.md');
+        await api.workspace.image('recipes/images/soup.jpg');
+        await api.workspace.save({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' });
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
-            ['GET', `${BASE}/assistant/file`, undefined],
-            ['GET', `${BASE}/assistant/file/content?path=recipes%2Fsoup%20%26%20bread.md`, undefined],
-            ['GET', `${BASE}/assistant/file/image?path=recipes%2Fimages%2Fsoup.jpg`, undefined],
-            ['PUT', `${BASE}/assistant/file/content`, JSON.stringify({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' })]
+            ['GET', `${BASE}/assistant/workspace`, undefined],
+            ['GET', `${BASE}/assistant/workspace/content?path=recipes%2Fsoup%20%26%20bread.md`, undefined],
+            ['GET', `${BASE}/assistant/workspace/image?path=recipes%2Fimages%2Fsoup.jpg`, undefined],
+            ['PUT', `${BASE}/assistant/workspace/content`, JSON.stringify({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' })]
         ]);
     });
 });

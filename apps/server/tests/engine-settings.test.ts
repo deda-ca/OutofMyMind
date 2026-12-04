@@ -137,7 +137,7 @@ describe('engines on the screen', () => {
         expect(text).toContain('// My engines.');
         expect(text).toContain('"vaultKey": "claude"');
         expect(text).not.toContain(KEY);
-        expect(fs.readdirSync(path.join(t.dir, 'backups', 'config')).length).toBe(1);
+        expect(fs.readdirSync(path.join(t.dir, 'system', 'backups', 'config')).length).toBe(1);
 
         // The list and the settings say a key is set, never what it is.
         const listed = await call('');

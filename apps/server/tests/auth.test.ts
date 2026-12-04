@@ -31,12 +31,12 @@ describe('the user', () => {
     it('is created from the config, with the password in .admin-password and a hash in db.json', async () => {
         t = await startTestServer();
         expect(t.password.length).toBeGreaterThanOrEqual(20);
-        expect(fs.statSync(path.join(t.dir, '.admin-password')).mode & 0o777).toBe(0o600);
-        const db = JSON.parse(fs.readFileSync(path.join(t.dir, 'db.json'), 'utf8'));
+        expect(fs.statSync(path.join(t.dir, 'system', 'secrets', '.admin-password')).mode & 0o777).toBe(0o600);
+        const db = JSON.parse(fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8'));
         expect(db.user).toMatchObject({ email: t.email, firstName: 'Ada', lastName: 'Lovelace' });
         expect(JSON.stringify(db)).not.toContain(t.password);
         expect(db.keys).toHaveLength(1);
-        expect(fs.statSync(path.join(t.dir, 'db.json')).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(path.join(t.dir, 'system', 'data', 'db.json')).mode & 0o777).toBe(0o600);
     });
 });
 
@@ -197,7 +197,7 @@ describe('restarting', () => {
         t = await startTestServer();
         await signIn();
         await t.server.db.disconnect();
-        const file = path.join(t.dir, 'db.json');
+        const file = path.join(t.dir, 'system', 'data', 'db.json');
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
         data.sessions[0].expireAt = new Date(Date.now() - 1000).toISOString();
         fs.writeFileSync(file, JSON.stringify(data));
@@ -216,13 +216,13 @@ describe('restarting', () => {
         for (let i = 1; i < MAX_SESSIONS + 5; i++) await sessions.create(userId, '127.0.0.1', 'node');
         expect(sessions.size).toBe(MAX_SESSIONS);
         expect(sessions.get(first.sessionId)).toBeNull();
-        expect(JSON.parse(fs.readFileSync(path.join(t.dir, 'db.json'), 'utf8')).sessions).toHaveLength(MAX_SESSIONS);
+        expect(JSON.parse(fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8')).sessions).toHaveLength(MAX_SESSIONS);
     });
 
     it('stores a hash of the session id, never the id', async () => {
         t = await startTestServer();
         const { cookie } = await signIn();
-        const text = fs.readFileSync(path.join(t.dir, 'db.json'), 'utf8');
+        const text = fs.readFileSync(path.join(t.dir, 'system', 'data', 'db.json'), 'utf8');
         expect(text).not.toContain(sessionIdOf(cookie));
         expect(text).toContain(AuthSessions.hashToken(sessionIdOf(cookie)));
     });

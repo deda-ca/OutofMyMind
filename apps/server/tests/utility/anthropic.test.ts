@@ -144,7 +144,7 @@ describe('AnthropicReply', () => {
         for (const event of [
             { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
             { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'opaque' } },
-            { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_9', name: 'files__write', input: {} } },
+            { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_9', name: 'workspace__write', input: {} } },
             { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"text": "a very lo' } },
             { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 8192 } },
             { type: 'message_stop' }
@@ -155,7 +155,7 @@ describe('AnthropicReply', () => {
         expect(end.toolCalls[0]!.function.arguments).toBe('{"text": "a very lo');
         expect(end.replay).toEqual([
             { type: 'redacted_thinking', data: 'opaque' },
-            { type: 'tool_use', id: 'toolu_9', name: 'files__write', input: {} }
+            { type: 'tool_use', id: 'toolu_9', name: 'workspace__write', input: {} }
         ]);
     });
 

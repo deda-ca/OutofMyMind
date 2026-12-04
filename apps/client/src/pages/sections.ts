@@ -38,7 +38,7 @@ const HEADERS: Record<MenuArea, TranslationKey> = { assistant: 'menu.area.assist
 const LOOKS: Record<MenuScreenName, ScreenLook> = {
     'assistant-conversation': { label: 'menu.item.conversation', icon: ICONS.conversation, description: 'menu.card.conversation' },
     'assistant-reading': { label: 'menu.item.reading', icon: ICONS.reading, description: 'menu.card.reading' },
-    'assistant-file': { label: 'menu.item.file', icon: ICONS.file, description: 'menu.card.file' },
+    'assistant-workspace': { label: 'menu.item.workspace', icon: ICONS.workspace, description: 'menu.card.workspace' },
     'assistant-todo': { label: 'menu.item.todo', icon: ICONS.todo, description: 'menu.card.todo' },
     'assistant-schedule': { label: 'menu.item.schedule', icon: ICONS.schedule, description: 'menu.card.schedule' },
     'assistant-script': { label: 'menu.item.script', icon: ICONS.script, description: 'menu.card.script' },

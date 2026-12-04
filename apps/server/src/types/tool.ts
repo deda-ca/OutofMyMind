@@ -10,14 +10,14 @@ import { MODULE_IDS } from '../modules/registry.ts';
 // `src/tools/`; modules bring theirs (docs/modules.md); plugins are MCP servers, from the plugins folder or the config file (`tools.mcp`). What you changed about
 // each tool (on or off, a plugin tool's effect) and the effects' switches are kept in db.json.
 
-/** A provider's id: a slug. It starts its tools' names (`files__write`), so no `_` and no `/`. */
+/** A provider's id: a slug. It starts its tools' names (`workspace__write`), so no `_` and no `/`. */
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "stocks"');
 
 /** `POST /assistant/tool/provider/:id/action/:action`. */
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['files', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = ['workspace', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
 /** The People tools (docs/hands-free.md): every agent has them too, as it has the Memory tools. */
@@ -39,11 +39,11 @@ export const APPROVAL_WAIT_MS = 5 * 60_000;
 /** How a tool is named for the model: `<provider>__<tool>`. */
 export const TOOL_NAME_SEPARATOR = '__';
 
-/** A tool's full name, as agents and skills list it: `files__write`. Within OpenAI's `^[a-zA-Z0-9_-]{1,64}$`. */
+/** A tool's full name, as agents and skills list it: `workspace__write`. Within OpenAI's `^[a-zA-Z0-9_-]{1,64}$`. */
 export const ToolNameSchema = z
     .string()
     .max(64)
-    .regex(/^[a-z0-9][a-z0-9-]{0,29}__[A-Za-z0-9_-]+$/, 'Expected a tool name: <provider>__<tool>, e.g. "files__write"');
+    .regex(/^[a-z0-9][a-z0-9-]{0,29}__[A-Za-z0-9_-]+$/, 'Expected a tool name: <provider>__<tool>, e.g. "workspace__write"');
 
 /** What a tool does to data (docs/tools.md, Effects). Whether it leaves the machine is `external`, apart. */
 export const ToolEffectSchema = z.enum(['read', 'write', 'destructive']);
@@ -186,7 +186,7 @@ export interface ToolNature {
 
 /** One tool, as the Tools screen shows it. */
 export interface ToolView extends ToolNature {
-    /** Its full name: `files__write`. */
+    /** Its full name: `workspace__write`. */
     name: string;
     /** Its name within its provider: `write`. */
     tool: string;

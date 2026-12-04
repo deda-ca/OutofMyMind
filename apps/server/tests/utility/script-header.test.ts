@@ -12,7 +12,7 @@ describe('parseHeader', () => {
  * Extracts the audio of a video into an audio file beside it (talk.mp4 → talk.mp3),
  * never overwriting.
  *
- * @arg video     The video, as its path in the files folder:
+ * @arg video     The video, as its path in the workspace:
  *                sandbox/videos/talk.mp4.
  * @arg [format]  mp3 (default), m4a, wav or flac.
  * @programs ffmpeg ffprobe
@@ -26,7 +26,7 @@ import fs from 'node:fs';
         expect(header.problems).toEqual([]);
         expect(header.description).toBe('Extracts the audio of a video into an audio file beside it (talk.mp4 → talk.mp3),\nnever overwriting.');
         expect(header.args).toEqual([
-            { name: 'video', description: 'The video, as its path in the files folder: sandbox/videos/talk.mp4.', optional: false },
+            { name: 'video', description: 'The video, as its path in the workspace: sandbox/videos/talk.mp4.', optional: false },
             { name: 'format', description: 'mp3 (default), m4a, wav or flac.', optional: true }
         ]);
         expect(header.needs).toEqual({ programs: ['ffmpeg', 'ffprobe'], network: false, timeoutMs: 1_800_000, memoryMb: 256 });

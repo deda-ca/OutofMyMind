@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
 /** The API server's TLS files: `<JW_DATA_DIR>/tls/server-key.pem` and `server-cert.pem`. */
-const tlsPrefix = new URL('../../.data/tls/server', import.meta.url);
+const tlsPrefix = new URL('../../.data/system/secrets/tls/server', import.meta.url);
 const keyUrl = new URL(`${tlsPrefix}-key.pem`);
 const certUrl = new URL(`${tlsPrefix}-cert.pem`);
 /** Whether the API server runs with TLS (its certificate files exist); otherwise it runs over plain HTTP. */

@@ -55,7 +55,7 @@ beforeEach(async () => {
     model = new ScriptModel({
         logger: createLogger({ console: false }),
         db,
-        filesDir: path.join(dir, 'files'),
+        workspaceDir: path.join(dir, 'files'),
         settings: {
             dir: path.join(dir, 'script'),
             timeout: 60_000,
@@ -234,7 +234,7 @@ describe('in a scheduled task', () => {
 describe('undo', () => {
     it('asks, saying what it will do', async () => {
         sandbox.start = (spec) => {
-            fs.writeFileSync(path.join(spec.filesDir, 'sandbox', 'made.txt'), 'x');
+            fs.writeFileSync(path.join(spec.workspaceDir, 'sandbox', 'made.txt'), 'x');
             return { result: Promise.resolve({ exitCode: 0, signal: null, ended: 'exit', ms: 1, stdout: '', stderr: '' }), stop: () => undefined };
         };
         const ran = await reply([call('c1', 'scripts__run', { name: 'count' })], null);

@@ -13,7 +13,8 @@ let dir: string;
 beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-cli-'));
     fs.writeFileSync(path.join(dir, 'config.jsonc'), '{ "log": { "console": false }, "backup": { "keep": { "daily": 2 } } }\n');
-    fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ version: 1 }));
+    fs.mkdirSync(path.join(dir, 'system', 'data'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'system', 'data', 'db.json'), JSON.stringify({ version: 1 }));
 });
 
 afterEach(() => {
@@ -39,7 +40,7 @@ it('backs up with the config file, and the flags change this run only', () => {
 it('uses ./config.jsonc and the backup folder in the data folder by default', () => {
     const result = run();
     expect(result.status).toBe(0);
-    expect(fs.readdirSync(path.join(dir, 'backups')).filter((name) => name.endsWith('.zip'))).toHaveLength(1);
+    expect(fs.readdirSync(path.join(dir, 'system', 'backups')).filter((name) => name.endsWith('.zip'))).toHaveLength(1);
 });
 
 it('a bad flag fails with the usage', () => {

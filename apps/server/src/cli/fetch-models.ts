@@ -1,4 +1,4 @@
-// Puts the voiceprint model in the data folder's `models` (docs/hands-free.md, Voiceprints), checked against its published
+// Puts the voiceprint model in the data folder's `system/models` (docs/hands-free.md, Voiceprints), checked against its published
 // SHA-256. The server reads it only from there, so Jarvis never depends on a download to run, and the backups keep it.
 //
 //   node src/cli/fetch-models.ts [--env <file>] [--config <file>] [--from <file>]

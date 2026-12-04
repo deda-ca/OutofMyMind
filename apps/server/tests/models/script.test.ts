@@ -100,7 +100,7 @@ beforeEach(async () => {
     model = new ScriptModel({
         logger: createLogger({ console: false }),
         db,
-        filesDir: files,
+        workspaceDir: files,
         settings: settings(path.join(dir, 'script')),
         notifier,
         filter: (text) => text.replaceAll('hunter2', '[secret]'),
@@ -233,11 +233,11 @@ describe('what asks (docs/scripts.md, Permissions)', () => {
         expect(sandbox.specs.at(-1)).toMatchObject({ kind: 'oneoff', code: 'console.log(1 + 1)' });
     });
 
-    it('a one-off may read files it names from the files folder', async () => {
+    it('a one-off may read files it names from the workspace', async () => {
         fs.writeFileSync(path.join(files, 'weight.md'), '80\n81\n');
         const plan = await model.plan(conversation({ kind: 'oneoff', code: 'x', read: ['weight.md'] }));
         expect(plan.readFiles).toEqual([path.join(files, 'weight.md')]);
-        expect((await model.plan(conversation({ kind: 'oneoff', code: 'x', read: ['../db.json'] }))).refused).toMatch(/isn’t in the files folder/);
+        expect((await model.plan(conversation({ kind: 'oneoff', code: 'x', read: ['../db.json'] }))).refused).toMatch(/isn’t in the workspace/);
         expect((await model.plan(conversation({ kind: 'oneoff', code: 'x', read: ['nope.md'] }))).refused).toMatch(/no file nope.md/);
     });
 
@@ -309,8 +309,8 @@ describe('running', () => {
     it('keeps the output filtered, its errors without Node’s internals, the whole output in a log, and what it changed', async () => {
         fs.writeFileSync(path.join(files, 'sandbox', 'old.tmp'), 'old\n');
         sandbox.behave = async (spec) => {
-            fs.writeFileSync(path.join(spec.filesDir, 'sandbox', 'made.txt'), 'made\n');
-            fs.rmSync(path.join(spec.filesDir, 'sandbox', 'old.tmp'));
+            fs.writeFileSync(path.join(spec.workspaceDir, 'sandbox', 'made.txt'), 'made\n');
+            fs.rmSync(path.join(spec.workspaceDir, 'sandbox', 'old.tmp'));
             return { stdout: 'the key is hunter2\n', stderr: 'Error: boom hunter2\n    at x (node:internal/modules/run_main:1:1)\nNode.js v26.0.0\n', exitCode: 1 };
         };
         const run = await runToEnd(conversation({ kind: 'command', command: 'rm sandbox/old.tmp' }), 'once');
@@ -394,7 +394,7 @@ describe('running', () => {
         sandbox.behave = () => 'hold';
         const run = await model.run(await model.plan(conversation({ kind: 'oneoff', code: '1' })), { how: null });
         await until(() => sandbox.held.length === 1);
-        const other = new ScriptModel({ logger: createLogger({ console: false }), db, filesDir: files, settings: settings(path.join(dir, 'script')), notifier, sandbox });
+        const other = new ScriptModel({ logger: createLogger({ console: false }), db, workspaceDir: files, settings: settings(path.join(dir, 'script')), notifier, sandbox });
         await other.start();
         expect((await db.assistant.scriptRun.findOne(run._id))?.status).toBe('stopped');
         sandbox.held[0]!.end();

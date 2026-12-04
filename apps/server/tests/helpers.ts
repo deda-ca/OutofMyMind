@@ -13,7 +13,7 @@ export interface TestServer {
     url: string;
     /** The data folder. */
     dir: string;
-    /** The user's generated password, read from `.admin-password`. */
+    /** The user's generated password, read from `system/secrets/.admin-password`. */
     password: string;
     /** The user's email. */
     email: string;
@@ -56,7 +56,7 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
         dir,
         email,
         configFile: file,
-        password: fs.readFileSync(path.join(dir, '.admin-password'), 'utf8').split('\n')[1]!,
+        password: fs.readFileSync(path.join(dir, 'system/secrets/.admin-password'), 'utf8').split('\n')[1]!,
         close: async () => {
             await server.model.dictation.stop();
             await server.model.script.stop();

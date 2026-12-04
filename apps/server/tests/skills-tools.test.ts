@@ -55,7 +55,7 @@ describe('Skill editor tools', () => {
         const { provider } = await setup();
         const guide = (await tool(provider, 'guide')).text;
         expect(guide).toMatch(/ONE line saying WHEN to use it/);
-        expect(guide).toMatch(/Tools a skill may list: .*files__read/);
+        expect(guide).toMatch(/Tools a skill may list: .*workspace__read/);
     });
 
     it('creates, lists, reads and changes a skill, telling the open screens each time', async () => {
@@ -66,29 +66,29 @@ describe('Skill editor tools', () => {
             icon: '🛒',
             description: 'Use for the shopping list.',
             instructions: 'Read the file first.\nNever add an item twice.',
-            tools: ['files__read', 'files__read', 'files__write']
+            tools: ['workspace__read', 'workspace__read', 'workspace__write']
         });
         expect(made.isError).toBeFalsy();
         expect(made.text).toMatch(/^Made the skill "Shopping list" \[id \d+\]\. Instructions: 45 of 20,000 characters\.$/);
         expect(events).toEqual(['skill']);
 
-        expect((await tool(provider, 'list')).text).toMatch(/^1 skills:\n- 🛒 Shopping list \[id \d+\] · Use for the shopping list\. · needs files__read, files__write$/);
+        expect((await tool(provider, 'list')).text).toMatch(/^1 skills:\n- 🛒 Shopping list \[id \d+\] · Use for the shopping list\. · needs workspace__read, workspace__write$/);
         expect((await tool(provider, 'read', { skill: 'shopping' })).text).toMatch(
-            /Tools: files__read, files__write\nAlways loaded: no\n.*\nInstructions:\nRead the file first\.\nNever add an item twice\.$/
+            /Tools: workspace__read, workspace__write\nAlways loaded: no\n.*\nInstructions:\nRead the file first\.\nNever add an item twice\.$/
         );
 
         const changed = await tool(provider, 'change', {
             skill: 'Shopping list',
             edits: [{ find: 'Never add an item twice.', replace: 'Add to the quantity instead of twice.' }],
             append: 'Say what you changed.',
-            removeTools: ['files__write'],
+            removeTools: ['workspace__write'],
             addTools: ['clock__now'],
             alwaysLoad: true
         });
         expect(changed.text).toMatch(/^Changed alwaysLoad, instructions, tools\.\n/);
         const saved = (await t!.server.model.skill.list()).skills[0]!;
         expect(saved.instructions).toBe('Read the file first.\nAdd to the quantity instead of twice.\n\nSay what you changed.');
-        expect(saved.tools).toEqual(['files__read', 'clock__now']);
+        expect(saved.tools).toEqual(['workspace__read', 'clock__now']);
         expect(saved.alwaysLoad).toBe(true);
         expect(events).toEqual(['skill', 'skill']);
     });
@@ -122,7 +122,7 @@ describe('Skill editor tools', () => {
 
     it('passes on what it can’t do: an unknown tool, a name taken, no such skill, several matches', async () => {
         const { provider } = await setup();
-        expect(await tool(provider, 'create', { name: 'A', tools: ['files__read', 'nope__nothing'] })).toMatchObject({
+        expect(await tool(provider, 'create', { name: 'A', tools: ['workspace__read', 'nope__nothing'] })).toMatchObject({
             isError: true,
             text: expect.stringMatching(/^Not done: there is no tool nope__nothing\. skills__guide lists/)
         });

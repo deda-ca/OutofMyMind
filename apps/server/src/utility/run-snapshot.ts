@@ -17,13 +17,13 @@ interface FileState {
 
 /** A snapshot's record, beside its links: `<dir>/manifest.json`. */
 interface Manifest {
-    /** The files before the run, by their path in the files folder. */
+    /** The files before the run, by their path in the workspace. */
     before: Record<string, FileState>;
     /** After the run: the files it created or replaced, as it left them (to tell whether they changed since). */
     after: Record<string, FileState>;
 }
 
-/** What a run changed in the allowed folders, by path in the files folder. */
+/** What a run changed in the allowed folders, by path in the workspace. */
 export interface RunChanges {
     created: string[];
     changed: string[];
@@ -56,8 +56,8 @@ export interface SnapshotTaken {
 const MANIFEST = 'manifest.json';
 const LINKS = 'files';
 
-/** Every file under the folders (symbolic links aren't followed), by its path in `filesDir`. */
-async function walk(filesDir: string, folders: string[], max: number): Promise<Map<string, FileState> | null> {
+/** Every file under the folders (symbolic links aren't followed), by its path in `workspaceDir`. */
+async function walk(workspaceDir: string, folders: string[], max: number): Promise<Map<string, FileState> | null> {
     const found = new Map<string, FileState>();
     const visit = async (dir: string, depth: number): Promise<boolean> => {
         if (depth > 40) return true;
@@ -72,7 +72,7 @@ async function walk(filesDir: string, folders: string[], max: number): Promise<M
             } else if (entry.isFile()) {
                 const stat = await fs.lstat(file).catch(() => null);
                 if (!stat) continue;
-                found.set(path.relative(filesDir, file).split(path.sep).join('/'), { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs });
+                found.set(path.relative(workspaceDir, file).split(path.sep).join('/'), { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs });
                 if (found.size > max) return false;
             }
         }
@@ -86,17 +86,17 @@ async function walk(filesDir: string, folders: string[], max: number): Promise<M
  * Takes the snapshot into `dir` (made here): every file of the folders linked under `dir/files/`, and the record.
  * Not taken past `max` files, or when a link fails (another disk): the run then has no undo, and says why.
  */
-export async function takeSnapshot(filesDir: string, folders: string[], dir: string, max = 20_000): Promise<SnapshotTaken> {
+export async function takeSnapshot(workspaceDir: string, folders: string[], dir: string, max = 20_000): Promise<SnapshotTaken> {
     const started = performance.now();
     const ms = () => Math.round(performance.now() - started);
-    const files = await walk(filesDir, folders, max);
+    const files = await walk(workspaceDir, folders, max);
     if (!files) return { taken: false, files: 0, ms: ms(), note: 'no undo (too many files)' };
     await fs.mkdir(path.join(dir, LINKS), { recursive: true });
     try {
         for (const name of files.keys()) {
             const link = path.join(dir, LINKS, name);
             await fs.mkdir(path.dirname(link), { recursive: true });
-            await fs.link(path.join(filesDir, name), link).catch((error: NodeJS.ErrnoException) => {
+            await fs.link(path.join(workspaceDir, name), link).catch((error: NodeJS.ErrnoException) => {
                 // Gone since it was listed: nothing to keep.
                 if (error.code !== 'ENOENT') throw error;
                 files.delete(name);
@@ -115,9 +115,9 @@ export async function takeSnapshot(filesDir: string, folders: string[], dir: str
  * Compares the folders with the snapshot, after the run: what it created, replaced (a new file renamed over: another
  * inode), deleted, and changed in place (the same inode, another size or time). Records how it left them, for Undo.
  */
-export async function compareSnapshot(filesDir: string, folders: string[], dir: string): Promise<RunChanges> {
+export async function compareSnapshot(workspaceDir: string, folders: string[], dir: string): Promise<RunChanges> {
     const manifest = await readManifest(dir);
-    const now = (await walk(filesDir, folders, Number.MAX_SAFE_INTEGER)) ?? new Map<string, FileState>();
+    const now = (await walk(workspaceDir, folders, Number.MAX_SAFE_INTEGER)) ?? new Map<string, FileState>();
     const changes: RunChanges = { created: [], changed: [], deleted: [], inPlace: [] };
     for (const [name, state] of now) {
         const before = manifest.before[name];
@@ -138,11 +138,11 @@ export async function compareSnapshot(filesDir: string, folders: string[], dir: 
 }
 
 /** Undoes a run's changes (see `UndoResult`). A file changed again since the run is left alone and named. */
-export async function undoSnapshot(filesDir: string, dir: string, changes: RunChanges): Promise<UndoResult> {
+export async function undoSnapshot(workspaceDir: string, dir: string, changes: RunChanges): Promise<UndoResult> {
     const manifest = await readManifest(dir);
     const result: UndoResult = { restored: [], deleted: [], skipped: [], cannot: [...changes.inPlace] };
     const current = async (name: string): Promise<FileState | null> => {
-        const stat = await fs.lstat(path.join(filesDir, name)).catch(() => null);
+        const stat = await fs.lstat(path.join(workspaceDir, name)).catch(() => null);
         return stat?.isFile() ? { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs } : stat ? { ino: -1, size: -1, mtimeMs: -1 } : null;
     };
     const asLeft = (name: string, state: FileState | null) => {
@@ -154,7 +154,7 @@ export async function undoSnapshot(filesDir: string, dir: string, changes: RunCh
         if (state === null) continue;
         if (!asLeft(name, state)) result.skipped.push(name);
         else {
-            await fs.rm(path.join(filesDir, name));
+            await fs.rm(path.join(workspaceDir, name));
             result.deleted.push(name);
         }
     }
@@ -165,7 +165,7 @@ export async function undoSnapshot(filesDir: string, dir: string, changes: RunCh
             result.skipped.push(name);
             continue;
         }
-        const target = path.join(filesDir, name);
+        const target = path.join(workspaceDir, name);
         const link = path.join(dir, LINKS, name);
         await fs.mkdir(path.dirname(target), { recursive: true });
         const temporary = `${target}.undo-${process.pid}`;

@@ -15,7 +15,7 @@ const HOP = 160; // 10 ms
 const NFFT = 512;
 const NMEL = 80;
 
-/** The model file's name, in the data folder's `models` (`npm run fetch-models`). 3D-Speaker CAM++ (VoxCeleb, English, Apache-2.0). */
+/** The model file's name, in the data folder's `system/models` (`npm run fetch-models`). 3D-Speaker CAM++ (VoxCeleb, English, Apache-2.0). */
 export const VOICEPRINT_MODEL = '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx';
 /** Its SHA-256, as sherpa-onnx publishes it. */
 export const VOICEPRINT_SHA256 = '357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b';

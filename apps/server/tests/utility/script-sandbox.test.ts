@@ -17,7 +17,7 @@ let files: string;
 let base: Omit<SandboxSpec, 'kind'>;
 
 beforeEach(() => {
-    // A data folder as Jarvis's: secrets beside the files folder, a note beside sandbox/.
+    // A data folder as Jarvis's: secrets beside the workspace, a note beside sandbox/.
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-test-'));
     files = path.join(root, 'files');
     fs.mkdirSync(path.join(files, 'sandbox'), { recursive: true });
@@ -26,7 +26,7 @@ beforeEach(() => {
     fs.writeFileSync(path.join(root, 'db.json'), '{"secret":"hunter2"}\n');
     fs.writeFileSync(path.join(files, 'note.md'), 'my secret note\n');
     fs.writeFileSync(path.join(files, 'sandbox', 'data.csv'), 'item,price\nmilk,3.49\neggs,5.25\n');
-    base = { filesDir: files, folders: [path.join(files, 'sandbox')], scriptsDir: path.join(files, 'scripts'), args: [], network: false, programs: false, timeoutMs: 10_000, memoryMb: 256 };
+    base = { workspaceDir: files, folders: [path.join(files, 'sandbox')], scriptsDir: path.join(files, 'scripts'), args: [], network: false, programs: false, timeoutMs: 10_000, memoryMb: 256 };
 });
 
 afterEach(() => {
@@ -40,7 +40,7 @@ function script(name: string, code: string): string {
 }
 
 describe.skipIf(skip)('the sandbox', () => {
-    it('runs TypeScript as it is, with its arguments, in the files folder that holds only sandbox/ and scripts/', async () => {
+    it('runs TypeScript as it is, with its arguments, in the workspace that holds only sandbox/ and scripts/', async () => {
         const file = script(
             'total.ts',
             `import fs from 'node:fs';
@@ -123,7 +123,7 @@ for (const [name, attempt] of Object.entries({
         expect(fs.existsSync(path.join(files, 'sandbox', 'x.txt'))).toBe(false);
     });
 
-    it('a one-off reads the files it names from the files folder, read-only', async () => {
+    it('a one-off reads the files it names from the workspace, read-only', async () => {
         const note = path.join(files, 'note.md');
         const code = `import fs from 'node:fs'; console.log(fs.readFileSync('note.md', 'utf8').trim()); try { fs.appendFileSync('note.md', 'x'); console.log('ALLOWED'); } catch { console.log('blocked'); }`;
         const result = await startSandbox({ ...base, kind: 'oneoff', code, readFiles: [note] }, check).result;

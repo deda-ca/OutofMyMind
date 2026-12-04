@@ -16,7 +16,7 @@ import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
 import { VoiceModel } from './voice.ts';
 import { ReadingModel } from './reading.ts';
-import { FileModel } from './file.ts';
+import { WorkspaceModel } from './workspace.ts';
 import { AttachmentModel } from './attachment.ts';
 import { DictationModel } from './dictation.ts';
 import { ListenModel } from './listen.ts';
@@ -54,7 +54,7 @@ export * from './engine.ts';
 export * from './agent.ts';
 export * from './voice.ts';
 export * from './reading.ts';
-export * from './file.ts';
+export * from './workspace.ts';
 export * from './attachment.ts';
 export * from './dictation.ts';
 export * from './listen.ts';
@@ -102,8 +102,8 @@ export interface Model {
     voice: VoiceModel;
     /** Applications → Read aloud: the texts kept to read aloud (docs/reading.md). */
     reading: ReadingModel;
-    /** Assistant → Files: the files Jarvis keeps, browsed, read aloud and edited (docs/files.md). */
-    file: FileModel;
+    /** Assistant → Workspace: the files Jarvis keeps, browsed, read aloud and edited (docs/workspace.md). */
+    workspace: WorkspaceModel;
     /** The files given to Jarvis in conversations (docs/attachments.md). */
     attachment: AttachmentModel;
     /** The microphone in the message box: speech typed as it is said, and kept as recordings (docs/dictation.md). */
@@ -124,7 +124,7 @@ export interface Model {
     notification: NotificationModel;
     /** Timers, alarms, reminders and tasks (docs/schedules.md). */
     schedule: ScheduleModel;
-    /** Scripts and commands, run in the sandbox that sees only files/sandbox/ (docs/scripts.md). */
+    /** Scripts and commands, run in the sandbox that sees only workspace/sandbox/ (docs/scripts.md). */
     script: ScriptModel;
     /** The open Jarvis screens and what they are told (the app-wide event stream). */
     event: EventModel;
@@ -217,7 +217,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         // Work no reply waits on (Mail's triage) uses the model a scheduled task with no agent does (docs/schedules.md).
         model: async () => (await agent.resolve()).model ?? engine.defaultModel() ?? null,
         settings: config.modules,
-        dataDir: config.dataDir,
+        modulesDir: config.modulesDir,
         // The browser's handoff ("take over to sign in"): to the screens, and Telegram.
         notify: async (text, title) => {
             await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
@@ -231,14 +231,13 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const tool: ToolModel = new ToolModel({
         logger: log('Tool'),
         db,
-        filesDir: config.filesDir,
+        workspaceDir: config.workspaceDir,
         // The Vault's secrets never reach the model (docs/vault.md, Never to the model).
         filter: (text: string) => filter?.apply(text) ?? text,
-        // A file given in a conversation, saved into the files folder by files__save_attachment.
+        // A file given in a conversation, saved into the workspace by workspace__save_attachment.
         attachments: () => attachment,
-        // Jarvis changed a file: the Files screen showing it shows it again (docs/files.md, A change made meanwhile).
-        onFileChange: (path) => event.publish({ type: 'file', path }),
-        notesDir: config.notesDir,
+        // Jarvis changed a file: the Workspace screen showing it shows it again (docs/workspace.md, A change made meanwhile).
+        onFileChange: (path) => event.publish({ type: 'workspace', path }),
         pluginsDir: config.pluginsDir,
         mcp: config.tools.mcp,
         file: config.file,
@@ -311,8 +310,8 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     // Every sentence is spoken through it, with the chosen model and voice.
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
-    // The files Jarvis keeps with its Files tool, for the Files screen: the same folder.
-    const file = new FileModel({ logger: log('File'), dir: config.filesDir });
+    // The files Jarvis keeps with its Workspace tool, for the Workspace screen: the same folder.
+    const workspace = new WorkspaceModel({ logger: log('Workspace'), dir: config.workspaceDir });
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
     // Who is speaking: the owner's clips (trained from dictations), and Jarvis's own voice, learned from its speech model.
@@ -384,11 +383,11 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         onChange: () => event.publish({ type: 'schedule' })
     });
     // Scripts and commands (docs/scripts.md): in the sandbox; the switches as the Tools screen has them; a run handed to the
-    // background notifies; a run's changes are told to the screens as the Files tools' are; a deleted script's schedules go.
+    // background notifies; a run's changes are told to the screens as the Workspace tools' are; a deleted script's schedules go.
     const script: ScriptModel = new ScriptModel({
         logger: log('Script'),
         db,
-        filesDir: config.filesDir,
+        workspaceDir: config.workspaceDir,
         settings: config.script,
         notifier: notification,
         filter: (text: string) => filter?.apply(text) ?? text,
@@ -401,7 +400,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             await schedule.delete(id);
         },
         onChange: () => event.publish({ type: 'script' }),
-        onFileChange: (path) => event.publish({ type: 'file', path })
+        onFileChange: (path) => event.publish({ type: 'workspace', path })
     });
     const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'vault' }) });
     // A save applies the engines and the plugins at once; the rest of the file at the next start.
@@ -433,7 +432,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         engine,
         voice,
         reading: new ReadingModel({ logger: log('Reading'), db }),
-        file,
+        workspace,
         attachment,
         // Streams to the speech-to-text model chosen on the voice model, on its engine.
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),

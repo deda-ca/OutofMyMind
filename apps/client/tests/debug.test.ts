@@ -28,7 +28,7 @@ describe('a request', () => {
             }
         ],
         tools: [
-            { type: 'function', function: { name: 'files__read' } },
+            { type: 'function', function: { name: 'workspace__read' } },
             { type: 'function', function: { name: 'clock__now' } }
         ]
     };
@@ -36,7 +36,7 @@ describe('a request', () => {
     it('reads its system prompt, last user message (on one line) and tools', () => {
         expect(systemPrompt(request(1, body))).toBe('Be brief.');
         expect(lastUserText(request(1, body))).toBe('What is this? {"type":"image_url","image_url":{"url":"[image/jpeg, 3 KB]"}}');
-        expect(requestTools(request(1, body))).toEqual(['files__read', 'clock__now']);
+        expect(requestTools(request(1, body))).toEqual(['workspace__read', 'clock__now']);
         expect(requestTools(request(1))).toEqual([]);
         expect(contentText(null)).toBe('');
     });

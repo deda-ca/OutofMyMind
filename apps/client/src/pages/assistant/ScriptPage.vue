@@ -322,8 +322,8 @@ useScreen(() => (view.value ? scriptScreen(tab.value, scripts.value, runs.value,
                 <div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                         <h3 class="h6 mb-0 me-auto">{{ t('assistant.script.code') }}</h3>
-                        <RouterLink :to="{ name: 'assistant-file', query: { path: selected.path } }" class="btn-outline theme-secondary btn-sm">
-                            <i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>{{ t('assistant.script.editInFiles') }}
+                        <RouterLink :to="{ name: 'assistant-workspace', query: { path: selected.path } }" class="btn-outline theme-secondary btn-sm">
+                            <i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>{{ t('assistant.script.editInWorkspace') }}
                         </RouterLink>
                         <template v-if="detail?.versions.length">
                             <select v-model="version" class="form-control form-control-sm version-select" :aria-label="t('assistant.script.versions')">
@@ -378,7 +378,7 @@ useScreen(() => (view.value ? scriptScreen(tab.value, scripts.value, runs.value,
             <h2 class="h6">{{ t('assistant.script.folders') }}</h2>
             <ul class="list-group">
                 <li v-for="folder in view.folders" :key="folder._id" class="list-group-item d-flex flex-wrap align-items-center gap-2">
-                    <RouterLink :to="{ name: 'assistant-file' }" class="font-monospace">{{ folder.path }}/</RouterLink>
+                    <RouterLink :to="{ name: 'assistant-workspace' }" class="font-monospace">{{ folder.path }}/</RouterLink>
                     <span class="text-sm fg-2">{{ folder.access === 'write' ? t('assistant.script.readWrite') : t('assistant.script.readOnly') }}</span>
                     <span class="text-xs fg-2 ms-auto">{{ t('assistant.script.undoSpace', { size: formatBytes(folder.undoBytes) }) }}</span>
                 </li>
@@ -474,13 +474,13 @@ useScreen(() => (view.value ? scriptScreen(tab.value, scripts.value, runs.value,
                 <h3 class="h6">{{ t('assistant.script.changesTitle') }}</h3>
                 <ul class="list-unstyled text-sm mb-0 d-grid gap-1">
                     <li v-for="path in opened.run.changes.created" :key="`c:${path}`">
-                        <span class="fg-success">+</span> <RouterLink :to="{ name: 'assistant-file', query: { path } }">{{ path }}</RouterLink>
+                        <span class="fg-success">+</span> <RouterLink :to="{ name: 'assistant-workspace', query: { path } }">{{ path }}</RouterLink>
                     </li>
                     <li v-for="path in opened.run.changes.changed" :key="`m:${path}`">
-                        <span class="fg-warning">~</span> <RouterLink :to="{ name: 'assistant-file', query: { path } }">{{ path }}</RouterLink>
+                        <span class="fg-warning">~</span> <RouterLink :to="{ name: 'assistant-workspace', query: { path } }">{{ path }}</RouterLink>
                     </li>
                     <li v-for="path in opened.run.changes.inPlace" :key="`i:${path}`">
-                        <span class="fg-warning">~</span> <RouterLink :to="{ name: 'assistant-file', query: { path } }">{{ path }}</RouterLink>
+                        <span class="fg-warning">~</span> <RouterLink :to="{ name: 'assistant-workspace', query: { path } }">{{ path }}</RouterLink>
                         <span class="fg-2"> ({{ t('assistant.script.inPlace') }})</span>
                     </li>
                     <li v-for="path in opened.run.changes.deleted" :key="`d:${path}`"><span class="fg-danger">−</span> {{ path }}</li>

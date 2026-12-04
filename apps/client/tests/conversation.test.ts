@@ -219,7 +219,7 @@ describe('conversation store', () => {
         const store = createConversationStore(api);
         await store.open(9);
         const sending = store.send('Add milk');
-        const call = { id: 'c1', round: 1, at: 0, provider: 'files', tool: 'append', args: '{}', result: '', isError: false, durationMs: 0, providerName: 'Files', providerIcon: '📁' };
+        const call = { id: 'c1', round: 1, at: 0, provider: 'workspace', tool: 'append', args: '{}', result: '', isError: false, durationMs: 0, providerName: 'Workspace', providerIcon: '📁' };
         handlers.tool!({ ...call, status: 'running' });
         expect(store.state.streamingTools).toEqual([{ ...call, status: 'running' }]);
         handlers.tool!({ ...call, status: 'done', result: 'Added.', durationMs: 3 });

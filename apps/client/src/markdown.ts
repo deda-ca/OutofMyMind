@@ -3,7 +3,7 @@
 //
 // - Scripts, event handlers, `javascript:` links, styles, forms and embedded content are removed.
 // - Links open in a new tab, without access to this page.
-// - A task (`- [ ] eggs`) shows a box: a span, since forms are removed. In a file it can be ticked (docs/files.md).
+// - A task (`- [ ] eggs`) shows a box: a span, since forms are removed. In a file it can be ticked (docs/workspace.md).
 // - Nothing is loaded from elsewhere: an image becomes a link to it, and media and SVG are removed (this is a private,
 //   local assistant).
 //
@@ -31,7 +31,7 @@ export function isLocalPath(href: string): boolean {
 
 /**
  * A task's box (`- [ ]`, `- [x]`): a span, as `<input>` is removed. `tickable`: it can be focused, and the page ticks
- * it (in a file, docs/files.md); else it only shows.
+ * it (in a file, docs/workspace.md); else it only shows.
  */
 function taskBox(checked: boolean, tickable: boolean): string {
     return `<span class="md-task" role="checkbox" aria-checked="${checked}"${tickable ? ' tabindex="0"' : ' aria-disabled="true"'}></span> `;
@@ -53,7 +53,7 @@ const marked = new Marked({
 });
 
 /**
- * The same, for a file in the files folder (docs/files.md): an image at a path there is left as an empty placeholder,
+ * The same, for a file in the workspace (docs/workspace.md): an image at a path there is left as an empty placeholder,
  * `<span class="md-image" data-src="…">`, which the page fills with the image it fetches itself. An image on the web is
  * still a link. A task's box can be ticked: the page changes its line.
  */

@@ -68,7 +68,7 @@ export interface ModuleHost<Settings> {
      * the owner may change it.
      */
     model(): Promise<string | null>;
-    /** Its own folder in the data folder, `<dataDir>/<id>/`, made before `create`. Backed up, but for `backupExclude`. */
+    /** Its own folder in the data folder, `<dataDir>/system/modules/<id>/`, made before `create`. Backed up, but for `backupExclude`. */
     dataDir: string;
     /** Sends the owner a notification (the Jarvis screens, and Telegram when set up), as `notify__send` does. */
     notify(text: string, title?: string): Promise<void>;

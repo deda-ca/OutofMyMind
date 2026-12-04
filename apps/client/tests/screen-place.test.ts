@@ -44,7 +44,7 @@ describe('openedPlace', () => {
         expect(openedPlace(call())).toEqual({ place: 'todo', list: 3 });
         expect(openedPlace(call({ status: 'running' }))).toBeNull();
         expect(openedPlace(call({ isError: true }))).toBeNull();
-        expect(openedPlace(call({ provider: 'files', tool: 'read' }))).toBeNull();
+        expect(openedPlace(call({ provider: 'workspace', tool: 'read' }))).toBeNull();
     });
 });
 
@@ -52,7 +52,7 @@ describe('placeRoute', () => {
     it('turns a place into the route that shows it', () => {
         expect(placeRoute({ place: 'todo', list: 3 }, null)).toEqual({ name: 'assistant-todo', params: { id: '3' } });
         expect(placeRoute({ place: 'todo' }, null)).toEqual({ name: 'assistant-todo' });
-        expect(placeRoute({ place: 'file', path: 'lists/shopping.md' }, null)).toEqual({ name: 'assistant-file', query: { path: 'lists/shopping.md' } });
+        expect(placeRoute({ place: 'file', path: 'lists/shopping.md' }, null)).toEqual({ name: 'assistant-workspace', query: { path: 'lists/shopping.md' } });
         expect(placeRoute({ place: 'conversation', id: 12 }, 4)).toEqual({ name: 'assistant-conversation', params: { id: '12' } });
         expect(placeRoute({ place: 'assistant-schedule' }, 4)).toEqual({ name: 'assistant-schedule' });
     });

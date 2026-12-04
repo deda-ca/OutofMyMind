@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from 'vue';
 import { t } from '../../i18n/index.ts';
-import { buildTree, isImage, mediaKind, visibleRows, type FileNode, type FileStore } from './common/file.ts';
+import { buildTree, isImage, mediaKind, visibleRows, type FileNode, type WorkspaceStore } from './common/workspace.ts';
 
 /**
- * The files folder as a tree, in the Files page's right-hand panel (docs/files.md): folders first, then files. A click on
+ * The workspace as a tree, in the Files page's right-hand panel (docs/workspace.md): folders first, then files. A click on
  * a folder opens or closes it (the page remembers which are open); a click on a file opens it.
  */
-const props = defineProps<{ store: FileStore; expanded: ReadonlySet<string>; activePath: string | null }>();
+const props = defineProps<{ store: WorkspaceStore; expanded: ReadonlySet<string>; activePath: string | null }>();
 /** `open`: a file was picked. `toggle`: a folder was opened or closed. */
 const emit = defineEmits<{ open: [path: string]; toggle: [path: string] }>();
 
@@ -39,8 +39,8 @@ function icon(node: FileNode): string {
 
 <template>
     <div v-if="store.state.listError" class="alert theme-danger m-2 text-sm" role="alert">{{ store.state.listError }}</div>
-    <p v-else-if="store.state.listLoaded && !rows.length" class="text-sm fg-2 m-3">{{ t('assistant.file.noFiles') }}</p>
-    <ul ref="list" class="list-unstyled m-0 py-1" role="tree" :aria-label="t('assistant.file.treeLabel')">
+    <p v-else-if="store.state.listLoaded && !rows.length" class="text-sm fg-2 m-3">{{ t('assistant.workspace.noFiles') }}</p>
+    <ul ref="list" class="list-unstyled m-0 py-1" role="tree" :aria-label="t('assistant.workspace.treeLabel')">
         <li v-for="row in rows" :key="row.node.path" role="treeitem" :aria-expanded="row.node.folder ? expanded.has(row.node.path) : undefined" :aria-level="row.depth + 1">
             <button
                 type="button"

@@ -58,12 +58,12 @@ describe('Screen', () => {
         expect(await open({ place: 'todo', list: 9 })).toEqual({ text: 'There is no to-do list 9. The lists: Home (1), Work (2).', isError: true });
     });
 
-    it('opens a file by its path, adding .md as the Files tools do, and names files like one that isn’t there', async () => {
+    it('opens a file by its path, adding .md as the Workspace tools do, and names files like one that isn’t there', async () => {
         expect(await open({ place: 'file', path: 'lists/shopping-list' })).toEqual({ text: 'Opened: lists/shopping-list.md.', isError: false });
         expect(await open({ place: 'file', path: './notes.txt' })).toEqual({ text: 'Opened: notes.txt.', isError: false });
         expect(await open({ place: 'file', path: 'shopping.md' })).toEqual({ text: 'There is no file "shopping.md". Files with a name like it: lists/shopping-list.md.', isError: true });
-        expect((await open({ place: 'file', path: 'nothing-like-it' })).text).toBe('There is no file "nothing-like-it.md". Find it with files__search or files__list.');
-        expect((await open({ place: 'file', path: 'lists//shopping-list.md' })).text).toBe('Use the file’s path as the Files tools give it: "lists/shopping-list.md".');
+        expect((await open({ place: 'file', path: 'nothing-like-it' })).text).toBe('There is no file "nothing-like-it.md". Find it with workspace__search or workspace__list.');
+        expect((await open({ place: 'file', path: 'lists//shopping-list.md' })).text).toBe('Use the file’s path as the Workspace tools give it: "lists/shopping-list.md".');
         expect((await open({ place: 'file', path: '../secret.md' })).isError).toBe(true);
         expect((await open({ place: 'file', path: 'lists.md' })).isError).toBe(true);
         expect((await open({ place: 'file' })).isError).toBe(true);

@@ -15,6 +15,7 @@ import {
 } from '@jarvis/module';
 import type { Logger } from '../utility/logger.ts';
 import { MODULES } from './registry.ts';
+import { DATA_PATHS } from '../utility/data-layout.ts';
 
 export * from './registry.ts';
 
@@ -38,9 +39,9 @@ export function modulesSchema(modules: readonly ModuleDefinition[] = MODULES) {
 
 export const ModulesSchema = modulesSchema();
 
-/** What the modules leave out of the backups, from the data folder (`browser/profile`): each one's `backupExclude`, on or off. */
+/** What the modules leave out of the backups, from the data folder (`system/modules/browser/profile`): each one's `backupExclude`, on or off. */
 export function modulesBackupExclude(modules: readonly ModuleDefinition[] = MODULES): string[] {
-    return modules.flatMap((module) => (module.backupExclude ?? []).map((item) => path.join(module.id, item)));
+    return modules.flatMap((module) => (module.backupExclude ?? []).map((item) => `${DATA_PATHS.modules}/${module.id}/${item}`));
 }
 
 /** The `modules` section as read: by module id, its settings with `enabled`. */
@@ -54,8 +55,8 @@ export interface ModulesContext {
     ask: ModuleHost<unknown>['ask'];
     /** The model for work with no reply: a scheduled task's (the default agent's, else the default model). */
     model: ModuleHost<unknown>['model'];
-    /** The data folder: each module's own is `<dataDir>/<id>/`. */
-    dataDir: string;
+    /** The modules' folder (`system/modules/` in the data folder): each module's own is `<modulesDir>/<id>/`. */
+    modulesDir: string;
     notify: ModuleHost<unknown>['notify'];
     /** A module's state changed: the Tools screens load again. */
     changed: () => void;
@@ -180,7 +181,7 @@ export class Modules {
 
     private async startOne(definition: ModuleDefinition): Promise<Running | null> {
         const logger = this.ctx.logger(definition);
-        const dataDir = path.join(this.ctx.dataDir, definition.id);
+        const dataDir = path.join(this.ctx.modulesDir, definition.id);
         const unsubscribe: (() => void)[] = [];
         const host: ModuleHost<unknown> = {
             logger,

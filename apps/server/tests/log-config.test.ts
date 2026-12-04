@@ -19,9 +19,9 @@ afterEach(() => {
 });
 
 describe('the log defaults', () => {
-    it('log to the console and to ./logs/logs.log, at info, with nothing in the config file', () => {
+    it('log to the console and to <dataDir>/system/logs/logs.log, at info, with nothing in the config file', () => {
         const { dir, config: built } = config({});
-        expect(built.log).toEqual({ level: 'info', console: true, file: path.join(dir, 'logs', 'logs.log'), fileSize: '10m', frequency: 'daily', fileLimit: 14, bufferSize: 5000 });
+        expect(built.log).toEqual({ level: 'info', console: true, file: path.join(dir, 'system', 'logs', 'logs.log'), fileSize: '10m', frequency: 'daily', fileLimit: 14, bufferSize: 5000 });
     });
 
     it('resolve a relative file from the config file folder', () => {

@@ -17,7 +17,7 @@ const props = defineProps<{
     readKey: ReadKey;
     /** A double click reads from the word clicked. Off: a double click selects, as usual. */
     seekable?: boolean;
-    /** Images at a path are left as placeholders for the page to fill (docs/files.md). */
+    /** Images at a path are left as placeholders for the page to fill (docs/workspace.md). */
     localImages?: boolean;
 }>();
 /** `seek`: a word was double-clicked. `rendered`: the text is on screen again (its HTML was replaced). */

@@ -16,9 +16,67 @@ describe('config', () => {
         const c = buildConfig({}, { baseDir: dir });
         expect(c.port).toBe(6080);
         expect(c.dataDir).toBe(dir);
-        expect(c.tlsPath).toBe(path.join(dir, 'tls/server'));
-        expect(c.dbFile).toBe(path.join(dir, 'db.json'));
+        expect(c.tlsPath).toBe(path.join(dir, 'system/secrets/tls/server'));
+        expect(c.dbFile).toBe(path.join(dir, 'system', 'data', 'db.json'));
         expect(c.auth.token.accessTokenExpiresIn).toBe(10 * 60_000);
+        fs.rmSync(dir, { recursive: true });
+    });
+
+    it('lays out the data folder: workspace/ for the user, system/ for Jarvis, grouped by what it is', () => {
+        const dir = temp();
+        const c = buildConfig({}, { baseDir: dir });
+        const at = (...parts: string[]) => path.join(dir, ...parts);
+        expect({
+            workspace: c.workspaceDir,
+            db: c.dbFile,
+            conversations: c.conversationDir,
+            readings: c.readingDir,
+            transcripts: c.transcriptDir,
+            attachments: c.attachmentDir,
+            dictations: c.dictationDir,
+            people: c.peopleDir,
+            voices: c.voiceDir,
+            modules: c.modulesDir,
+            scripts: c.script.dir,
+            plugins: c.pluginsDir,
+            models: c.modelsDir,
+            engines: c.ai.presetDir,
+            key: c.auth.keyEncryptionFile,
+            password: c.auth.adminPasswordFile,
+            tls: c.tlsPath,
+            log: c.log.file,
+            engineLogs: c.ai.logDir,
+            restartLog: c.restartLog,
+            backups: c.backup.dir,
+            configCopies: c.backup.configDir,
+            lock: c.lockFile
+        }).toEqual({
+            workspace: at('workspace'),
+            db: at('system/data/db.json'),
+            conversations: at('system/data/conversations'),
+            readings: at('system/data/readings'),
+            transcripts: at('system/data/transcripts'),
+            attachments: at('system/media/attachments'),
+            dictations: at('system/media/dictations'),
+            people: at('system/media/people'),
+            voices: at('system/media/voices'),
+            modules: at('system/modules'),
+            scripts: at('system/scripts'),
+            plugins: at('system/plugins'),
+            models: at('system/models'),
+            engines: at('system/engines'),
+            key: at('system/secrets/.key-encryption.key'),
+            password: at('system/secrets/.admin-password'),
+            tls: at('system/secrets/tls/server'),
+            log: at('system/logs/logs.log'),
+            engineLogs: at('system/logs/engines'),
+            restartLog: at('system/logs/restart.log'),
+            backups: at('system/backups'),
+            configCopies: at('system/backups/config'),
+            lock: at('system/server.lock')
+        });
+        // Only the key is made: nothing else at the top but what the config file names.
+        expect(fs.readdirSync(dir)).toEqual(['system']);
         fs.rmSync(dir, { recursive: true });
     });
 

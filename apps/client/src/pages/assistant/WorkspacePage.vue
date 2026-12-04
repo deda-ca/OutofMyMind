@@ -6,7 +6,7 @@ import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import SidePanel from '../../components/SidePanel.vue';
 import ReadAloudText from '../../components/ReadAloudText.vue';
-import { onFileEvent } from '../../alerts.ts';
+import { onWorkspaceEvent } from '../../alerts.ts';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
 import type { ReadKey, ReadSource } from '../../components/read-aloud.ts';
 import { ICONS } from '../../icons.ts';
@@ -18,7 +18,7 @@ import { readingStats } from '../app/common/reading.ts';
 import TextSizeButtons from '../../components/TextSizeButtons.vue';
 import { useTextSize } from '../../components/text-size.ts';
 import { formatBytes } from '../system/common/maintenance.ts';
-import FileTree from './FileTree.vue';
+import WorkspaceTree from './WorkspaceTree.vue';
 import {
     FILE_MAX_BYTES,
     LAST_KEY,
@@ -26,9 +26,9 @@ import {
     baseName,
     buildTree,
     createFileImages,
-    createFileStore,
+    createWorkspaceStore,
     fileKey,
-    fileScreen,
+    workspaceScreen,
     fileType,
     folderPaths,
     isMarkdown,
@@ -39,32 +39,32 @@ import {
     saveExpanded,
     toggleTask,
     viewText
-} from './common/file.ts';
+} from './common/workspace.ts';
 
 /**
- * Assistant → Files (docs/files.md): the files Jarvis keeps (the data folder's `files/`), as a tree in the right-hand
+ * Assistant → Workspace (docs/workspace.md): the files Jarvis keeps (the data folder's `workspace/`), as a tree in the right-hand
  * panel, and the one open shown as on Read aloud: read aloud with the sentence and word highlighted, a double click to
- * read from a word, and Edit to change it (saved as you go). `/assistant/file?path=recipes/soup.md` opens a file;
+ * read from a word, and Edit to change it (saved as you go). `/assistant/workspace?path=recipes/soup.md` opens a file;
  * coming back opens the last one, and the folders open stay open.
  */
 const route = useRoute();
 const router = useRouter();
-const store = createFileStore(api.file);
+const store = createWorkspaceStore(api.workspace);
 const state = store.state;
 const { reader, voice } = useSpeech();
 onUnmounted(() => void store.flush());
-const images = createFileImages((at) => api.file.image(at));
+const images = createFileImages((at) => api.workspace.image(at));
 onUnmounted(images.clear);
-// Jarvis changed a file: the tree, and the open file if it is the one (docs/files.md, A change made meanwhile).
-const stopFileEvents = onFileEvent((at) => {
+// Jarvis changed a file: the tree, and the open file if it is the one (docs/workspace.md, A change made meanwhile).
+const stopFileEvents = onWorkspaceEvent((at) => {
     images.forget(at);
     void store.changed(at, editing.value);
 });
 onUnmounted(stopFileEvents);
 
 const path = computed(() => state.file?.path ?? null);
-// The header shows the open file's path in the files folder: its folders quieter and cut first, then its name.
-const title = computed(() => path.value ?? t('menu.item.file'));
+// The header shows the open file's path in the workspace: its folders quieter and cut first, then its name.
+const title = computed(() => path.value ?? t('menu.item.workspace'));
 const folders = computed(() => (path.value ? path.value.slice(0, path.value.length - baseName(path.value).length) : ''));
 
 // A button by the path copies it (a check for a moment after).
@@ -109,7 +109,7 @@ function source(): ReadSource {
     return {
         key: fileKey(at),
         title: baseName(at),
-        route: { name: 'assistant-file', query: { path: at } },
+        route: { name: 'assistant-workspace', query: { path: at } },
         error: (error) => (speechError.value = errorMessage(error))
     };
 }
@@ -172,7 +172,7 @@ function stopReading(): void {
     if (reading.value) reader.stop();
 }
 
-// Images and links in a file (docs/files.md, Images and links): a path in the files folder, from the file's own folder or
+// Images and links in a file (docs/workspace.md, Images and links): a path in the workspace, from the file's own folder or
 // from the top. An image is fetched and shown in place; a link to a file opens it here.
 const fileSet = computed(() => new Set(state.entries.filter((entry) => !entry.folder).map((entry) => entry.path)));
 const resolve = (href: string): string | null => (state.file ? resolveFilePath(state.file.path, href, (at) => fileSet.value.has(at)) : null);
@@ -187,13 +187,13 @@ function fillImages(root: HTMLElement): void {
         const found = resolve(src);
         if (!found) {
             holder.classList.add('is-missing');
-            holder.title = t('assistant.file.imageMissing', { path: src });
+            holder.title = t('assistant.workspace.imageMissing', { path: src });
             continue;
         }
         const media = mediaKind(found);
         if (media) {
-            // `![Talk](talk.mp4)`: a player in place, streamed from its link (docs/files.md, Audio and video).
-            api.file.mediaUrl(found).then(
+            // `![Talk](talk.mp4)`: a player in place, streamed from its link (docs/workspace.md, Audio and video).
+            api.workspace.mediaUrl(found).then(
                 ({ url }) => {
                     const player = document.createElement(media);
                     player.controls = true;
@@ -205,7 +205,7 @@ function fillImages(root: HTMLElement): void {
                 },
                 () => {
                     holder.classList.add('is-missing');
-                    holder.title = t('assistant.file.imageMissing', { path: src });
+                    holder.title = t('assistant.workspace.imageMissing', { path: src });
                 }
             );
             continue;
@@ -219,7 +219,7 @@ function fillImages(root: HTMLElement): void {
             },
             () => {
                 holder.classList.add('is-missing');
-                holder.title = t('assistant.file.imageMissing', { path: src });
+                holder.title = t('assistant.workspace.imageMissing', { path: src });
             }
         );
     }
@@ -242,7 +242,7 @@ watch(
 );
 
 /**
- * An audio or video file open on its own (docs/files.md, Audio and video): played from a URL with a link token for it,
+ * An audio or video file open on its own (docs/workspace.md, Audio and video): played from a URL with a link token for it,
  * which the server sends in pieces, so it starts at once and seeks. A refused request (the token ran out during a long
  * pause) gets a new URL once, from where it was; a second failure is the browser not playing this type.
  */
@@ -251,7 +251,7 @@ const player = useTemplateRef<HTMLMediaElement>('player');
 let mediaRetried = false;
 async function loadMedia(at: string, resumeAt = 0): Promise<void> {
     try {
-        const { url } = await api.file.mediaUrl(at);
+        const { url } = await api.workspace.mediaUrl(at);
         if (state.file?.path !== at) return;
         mediaUrl.value = url;
         if (resumeAt > 0) {
@@ -278,7 +278,7 @@ function onMediaError(): void {
         void loadMedia(at, player.value?.currentTime ?? 0);
         return;
     }
-    state.error = t('assistant.file.mediaFailed', { type: fileType(at) });
+    state.error = t('assistant.workspace.mediaFailed', { type: fileType(at) });
 }
 
 /** A task's box (`- [ ] eggs`) was clicked: its line is ticked or unticked, and saved as an edit is. */
@@ -287,7 +287,7 @@ function tick(box: HTMLElement, viewer: HTMLElement): void {
     const boxes = [...viewer.querySelectorAll<HTMLElement>('.md-task')];
     const text = toggleTask(state.text, boxes.indexOf(box), boxes.length);
     if (text === null) {
-        notice.value = t('assistant.file.taskMismatch');
+        notice.value = t('assistant.workspace.taskMismatch');
         return;
     }
     notice.value = '';
@@ -320,7 +320,7 @@ function onViewerClick(event: MouseEvent): void {
     if (href.startsWith('#')) return;
     const found = resolve(href);
     if (found) openFile(found);
-    else notice.value = t('assistant.file.linkMissing', { path: href });
+    else notice.value = t('assistant.workspace.linkMissing', { path: href });
 }
 
 // Editing: the text in a box, saved as you go.
@@ -404,7 +404,7 @@ async function openLast(): Promise<void> {
     } catch {
         // No storage: nothing opens.
     }
-    if (last && state.entries.some((entry) => !entry.folder && entry.path === last)) void router.replace({ name: 'assistant-file', query: { path: last } });
+    if (last && state.entries.some((entry) => !entry.folder && entry.path === last)) void router.replace({ name: 'assistant-workspace', query: { path: last } });
 }
 onMounted(() => {
     void openLast();
@@ -413,7 +413,7 @@ onMounted(() => {
 
 function openFile(at: string): void {
     closeNarrowPanel();
-    if (at !== routePath.value) void router.push({ name: 'assistant-file', query: { path: at } });
+    if (at !== routePath.value) void router.push({ name: 'assistant-workspace', query: { path: at } });
 }
 
 /** The list again, from the server (a file Jarvis just wrote), and the open file if nothing waits to be saved. */
@@ -426,12 +426,12 @@ async function refresh(): Promise<void> {
     }
 }
 
-useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editing.value, state.other, state.media)));
+useScreen(() => (state.loading ? null : workspaceScreen(state.file, state.text, editing.value, state.other, state.media)));
 </script>
 
 <template>
     <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-hidden">
-        <PageHeader :title="title" :icon="ICONS.file" truncate>
+        <PageHeader :title="title" :icon="ICONS.workspace" truncate>
             <template v-if="path" #title>
                 <span v-if="folders" class="file-folders text-truncate fw-normal fg-3">{{ folders }}</span><span class="text-truncate">{{ baseName(path) }}</span>
             </template>
@@ -439,8 +439,8 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                 <button
                     type="button"
                     class="btn-text btn-icon btn-sm flex-shrink-0"
-                    :aria-label="t('assistant.file.copyPath')"
-                    :title="pathCopied ? t('assistant.file.pathCopied') : t('assistant.file.copyPath')"
+                    :aria-label="t('assistant.workspace.copyPath')"
+                    :title="pathCopied ? t('assistant.workspace.pathCopied') : t('assistant.workspace.copyPath')"
                     @click="copyPath"
                 >
                     <i class="fa-solid" :class="pathCopied ? 'fa-check fg-success' : 'fa-copy'" aria-hidden="true"></i>
@@ -488,10 +488,10 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
             </div>
             <span class="text-sm fg-2" role="status">{{ statsText }}</span>
             <span class="flex-grow-1"></span>
-            <span v-if="state.file && state.dirty" class="text-sm fg-2">{{ t('assistant.file.saving') }}</span>
+            <span v-if="state.file && state.dirty" class="text-sm fg-2">{{ t('assistant.workspace.saving') }}</span>
             <VoiceButton id-prefix="file" placement="bottom-end" />
             <TextSizeButtons :zoom="zoom" @step="setZoom" />
-            <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.file.doneTitle')" @click="doneEditing">
+            <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.workspace.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>
             <button
@@ -499,7 +499,7 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                 type="button"
                 class="btn-outline theme-primary btn-sm"
                 :disabled="!state.file || state.image || !!state.media || state.other"
-                :title="t('assistant.file.editTitle')"
+                :title="t('assistant.workspace.editTitle')"
                 @click="startEditing"
             >
                 <i class="fa-solid fa-pen me-1" aria-hidden="true"></i>{{ t('app.reading.edit') }}
@@ -507,9 +507,9 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
         </div>
 
         <div v-if="state.conflict" class="alert theme-warning py-2 mt-2 mb-0 d-flex flex-wrap align-items-center gap-2" role="alert">
-            <span class="flex-grow-1">{{ t('api.file.changed', { name: state.file?.path ?? '' }) }} {{ t('assistant.file.conflictChoice') }}</span>
-            <button type="button" class="btn-outline theme-secondary btn-sm" @click="store.reload">{{ t('assistant.file.reload') }}</button>
-            <button type="button" class="btn-solid theme-warning btn-sm" @click="store.keepMine">{{ t('assistant.file.keepMine') }}</button>
+            <span class="flex-grow-1">{{ t('api.workspace.changed', { name: state.file?.path ?? '' }) }} {{ t('assistant.workspace.conflictChoice') }}</span>
+            <button type="button" class="btn-outline theme-secondary btn-sm" @click="store.reload">{{ t('assistant.workspace.reload') }}</button>
+            <button type="button" class="btn-solid theme-warning btn-sm" @click="store.keepMine">{{ t('assistant.workspace.keepMine') }}</button>
         </div>
         <div v-if="state.error" class="alert theme-danger py-2 mt-2 mb-0" role="alert">{{ state.error }}</div>
         <div v-if="notice" class="alert theme-warning py-2 mt-2 mb-0" role="status">{{ notice }}</div>
@@ -520,9 +520,9 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
 
         <div class="flex-grow-1 min-h-0 overflow-auto pt-3" :style="{ fontSize: `${zoom}rem` }">
             <p v-if="state.loading" class="fg-2">{{ t('app.reading.loading') }}</p>
-            <p v-else-if="!state.file && !state.error" class="fg-2">{{ state.entries.length ? t('assistant.file.pick') : t('assistant.file.noFiles') }}</p>
+            <p v-else-if="!state.file && !state.error" class="fg-2">{{ state.entries.length ? t('assistant.workspace.pick') : t('assistant.workspace.noFiles') }}</p>
             <template v-else-if="state.file && editing">
-                <label for="file-text" class="visually-hidden">{{ t('assistant.file.textLabel', { name: state.file.path }) }}</label>
+                <label for="file-text" class="visually-hidden">{{ t('assistant.workspace.textLabel', { name: state.file.path }) }}</label>
                 <textarea
                     id="file-text"
                     ref="editor"
@@ -540,12 +540,12 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                     <div>
                         <div class="fw-semibold">{{ baseName(state.file.path) }}</div>
                         <div class="text-sm fg-2">
-                            {{ fileType(state.file.path) ? t('assistant.file.otherType', { type: fileType(state.file.path) }) : t('assistant.file.otherNoType') }} ·
+                            {{ fileType(state.file.path) ? t('assistant.workspace.otherType', { type: fileType(state.file.path) }) : t('assistant.workspace.otherNoType') }} ·
                             {{ formatBytes(state.file.bytes) }}
                         </div>
                     </div>
                 </div>
-                <p class="form-text mt-3">{{ t('assistant.file.otherHint') }}</p>
+                <p class="form-text mt-3">{{ t('assistant.workspace.otherHint') }}</p>
             </div>
             <div v-else-if="state.file && state.media" class="file-media">
                 <video
@@ -560,33 +560,33 @@ useScreen(() => (state.loading ? null : fileScreen(state.file, state.text, editi
                     @error="onMediaError"
                 ></video>
                 <audio v-else-if="mediaUrl" ref="player" :src="mediaUrl" :title="state.file.path" class="file-audio" controls preload="metadata" @play="stopReading" @error="onMediaError"></audio>
-                <p class="form-text mt-3">{{ t('assistant.file.mediaHint') }}</p>
+                <p class="form-text mt-3">{{ t('assistant.workspace.mediaHint') }}</p>
             </div>
             <div v-else-if="state.file && state.image" class="file-text">
                 <img v-if="imageUrl" :src="imageUrl" :alt="state.file.path" class="file-image" />
             </div>
             <div v-else-if="state.file" class="file-text" @click="onViewerClick" @keydown="onViewerKeydown">
-                <p v-if="!state.text.trim()" class="fg-2 fst-italic">{{ t('assistant.file.empty') }}</p>
+                <p v-if="!state.text.trim()" class="fg-2 fst-italic">{{ t('assistant.workspace.empty') }}</p>
                 <ReadAloudText v-else :text="viewText(state.file.path, state.text)" :reader="reader" :read-key="key" seekable local-images @seek="seek" @rendered="fillImages" />
-                <p class="form-text mt-4">{{ t('assistant.file.hint') }}</p>
+                <p class="form-text mt-4">{{ t('assistant.workspace.hint') }}</p>
             </div>
         </div>
 
-        <SidePanel :title="t('assistant.file.treeTitle')">
+        <SidePanel :title="t('assistant.workspace.treeTitle')">
             <template #actions>
                 <div class="btn-group" role="group">
-                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.file.expandAll')" :aria-label="t('assistant.file.expandAll')" @click="expandAll">
+                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.workspace.expandAll')" :aria-label="t('assistant.workspace.expandAll')" @click="expandAll">
                         <i class="fa-solid fa-angles-down" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.file.collapseAll')" :aria-label="t('assistant.file.collapseAll')" @click="collapseAll">
+                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.workspace.collapseAll')" :aria-label="t('assistant.workspace.collapseAll')" @click="collapseAll">
                         <i class="fa-solid fa-angles-up" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.file.refresh')" :aria-label="t('assistant.file.refresh')" @click="refresh">
+                    <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.workspace.refresh')" :aria-label="t('assistant.workspace.refresh')" @click="refresh">
                         <i class="fa-solid fa-rotate" aria-hidden="true"></i>
                     </button>
                 </div>
             </template>
-            <FileTree :store="store" :expanded="expanded" :active-path="path" @open="openFile" @toggle="toggle" />
+            <WorkspaceTree :store="store" :expanded="expanded" :active-path="path" @open="openFile" @toggle="toggle" />
         </SidePanel>
     </div>
 </template>

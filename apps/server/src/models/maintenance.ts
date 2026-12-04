@@ -44,7 +44,7 @@ export class MaintenanceModel {
         this.config = ctx.config;
         this.backup = ctx.backup;
         this.system = ctx.system;
-        const options = { lockFile: path.join(ctx.config.dataDir, 'server.lock'), logFile: path.join(ctx.config.dataDir, 'logs', 'restart.log') };
+        const options = { lockFile: ctx.config.lockFile, logFile: ctx.config.restartLog };
         this.restartProcess = ctx.restart ?? ((mode) => restartProcess(mode, options));
         this.checkStart = ctx.checkStart ?? (() => checkStart());
     }

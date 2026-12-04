@@ -27,6 +27,6 @@ describe('screenShown', () => {
         expect(screenShown(undefined)).toBe(false);
         expect(screenShown({ app: 'conversation', title: 'Conversations' })).toBe(false);
         expect(screenShown({ app: 'todo', title: 'To-do › Home' })).toBe(true);
-        expect(screenShown({ app: 'file', title: 'Files' })).toBe(true);
+        expect(screenShown({ app: 'workspace', title: 'Files' })).toBe(true);
     });
 });

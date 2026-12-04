@@ -2,8 +2,8 @@ import z from 'zod';
 
 import { IdSchema, IsoDate } from './common.ts';
 
-// Scripts and commands (docs/scripts.md): saved TypeScript or JavaScript files in the files folder's `scripts/`, and
-// shell lines run once, both in one sandbox that sees `files/sandbox/` and nothing else of yours. What is kept in
+// Scripts and commands (docs/scripts.md): saved TypeScript or JavaScript files in the workspace's `scripts/`, and
+// shell lines run once, both in one sandbox that sees `workspace/sandbox/` and nothing else of yours. What is kept in
 // db.json: the runs' records, the rules you gave with Always, the allowed folders, and per script when you last allowed
 // it. The scripts themselves are files.
 
@@ -42,7 +42,7 @@ export type ScriptNeeds = z.infer<typeof ScriptNeedsSchema>;
 export const ScriptBySchema = z.object({ kind: z.enum(['conversation', 'screen', 'schedule']), id: IdSchema.optional() });
 export type ScriptBy = z.infer<typeof ScriptBySchema>;
 
-/** What a run changed in the allowed folders, by path in the files folder. */
+/** What a run changed in the allowed folders, by path in the workspace. */
 export const ScriptChangesSchema = z.object({
     created: z.array(z.string()),
     changed: z.array(z.string()),
@@ -54,7 +54,7 @@ export type ScriptChanges = z.infer<typeof ScriptChangesSchema>;
 export const ScriptRunStatusSchema = z.enum(['queued', 'running', 'done', 'failed', 'timeout', 'output', 'stopped', 'refused']);
 export type ScriptRunStatus = z.infer<typeof ScriptRunStatusSchema>;
 
-/** A run's record (docs/scripts.md, The run's record). The whole output is a file beside it, `<dataDir>/script/runs/<id>.log`. */
+/** A run's record (docs/scripts.md, The run's record). The whole output is a file beside it, `<dataDir>/system/scripts/runs/<id>.log`. */
 export const ScriptRunSchema = z.object({
     _id: IdSchema,
     kind: z.enum(['script', 'oneoff', 'command']),
@@ -90,7 +90,7 @@ export const ScriptRunSchema = z.object({
 });
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;
 
-/** A rule you gave with Always (docs/scripts.md, The rules): out of the files folder, where no script can reach it. */
+/** A rule you gave with Always (docs/scripts.md, The rules): out of the workspace, where no script can reach it. */
 export const ScriptRuleSchema = z.object({
     _id: IdSchema,
     /** A program by name, for commands and scripts' @programs; or a saved script, for its network. */
@@ -106,10 +106,10 @@ export const ScriptRuleSchema = z.object({
 });
 export type ScriptRule = z.infer<typeof ScriptRuleSchema>;
 
-/** An allowed folder: in this version `sandbox`, in the files folder, read-write; only you add to the list (Later). */
+/** An allowed folder: in this version `sandbox`, in the workspace, read-write; only you add to the list (Later). */
 export const ScriptFolderSchema = z.object({
     _id: IdSchema,
-    /** Its path in the files folder. */
+    /** Its path in the workspace. */
     path: z.string().max(200),
     access: z.enum(['read', 'write']),
     at: IsoDate

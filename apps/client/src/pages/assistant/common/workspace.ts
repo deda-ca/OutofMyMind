@@ -1,29 +1,29 @@
 import { reactive } from 'vue';
-import { ApiError, type ApiClient, type FileContent, type FileEntry, type ScreenContext } from '@jarvis/api';
+import { ApiError, type ApiClient, type WorkspaceContent, type WorkspaceEntry, type ScreenContext } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t } from '../../../i18n/index.ts';
 
-// Assistant → Files (docs/files.md): the files Jarvis keeps, as a tree in the right-hand panel, the one open, read aloud
+// Assistant → Workspace (docs/workspace.md): the files Jarvis keeps, as a tree in the right-hand panel, the one open, read aloud
 // and edited (saved as you go). No Vue components here, so it can be tested with a fake API.
 
-/** The calls this screen makes: `api.file`. */
-export type FileApi = ApiClient['file'];
+/** The calls this screen makes: `api.workspace`. */
+export type WorkspaceApi = ApiClient['workspace'];
 
-/** The largest file, in bytes (as the server's Files tool). */
+/** The largest file, in bytes (as the server's Workspace tool). */
 export const FILE_MAX_BYTES = 256 * 1024;
 /** How long after the last keystroke the file is saved. */
 export const FILE_SAVE_MS = 800;
 
 /** Where this browser keeps the folders open, the last file, and the text size. */
-export const EXPANDED_KEY = 'jarvis.file.expanded';
-export const LAST_KEY = 'jarvis.file.last';
-export const ZOOM_KEY = 'jarvis.file.zoom';
+export const EXPANDED_KEY = 'jarvis.workspace.expanded';
+export const LAST_KEY = 'jarvis.workspace.last';
+export const ZOOM_KEY = 'jarvis.workspace.zoom';
 
 /** A file or folder in the tree. */
 export interface FileNode {
     /** The last part of its path: `soup.md`. */
     name: string;
-    /** Its path in the files folder: `recipes/soup.md`. */
+    /** Its path in the workspace: `recipes/soup.md`. */
     path: string;
     folder: boolean;
     bytes: number;
@@ -40,7 +40,7 @@ export interface FileRow {
 
 /** A file, to the app's reader: its path. */
 export function fileKey(path: string): string {
-    return `file:${path}`;
+    return `workspace:${path}`;
 }
 
 /** The last part of a path: `recipes/soup.md` → `soup.md`. */
@@ -49,7 +49,7 @@ export function baseName(path: string): string {
 }
 
 /** The tree of a flat list of files and folders. A folder missing from the list (a file's parent) is made. */
-export function buildTree(entries: FileEntry[]): FileNode[] {
+export function buildTree(entries: WorkspaceEntry[]): FileNode[] {
     const root: FileNode = { name: '', path: '', folder: true, bytes: 0, updatedAt: '', children: [] };
     const folders = new Map<string, FileNode>([['', root]]);
 
@@ -130,7 +130,7 @@ function safeStorage(): Storage | undefined {
     }
 }
 
-/** The images the server shows (`GET /assistant/file/image`), by extension. Not SVG: it can carry a script. */
+/** The images the server shows (`GET /assistant/workspace/image`), by extension. Not SVG: it can carry a script. */
 export const IMAGE_TYPES: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
@@ -153,7 +153,7 @@ export function isImage(path: string): boolean {
 }
 
 /**
- * The audio and video the page plays (`GET /assistant/file/media`), by extension, and in which player: what browsers
+ * The audio and video the page plays (`GET /assistant/workspace/media`), by extension, and in which player: what browsers
  * play themselves. Kept in step with `FILE_MEDIA_TYPES` on the server.
  */
 export const MEDIA_TYPES: Record<string, MediaKind> = {
@@ -181,7 +181,7 @@ export function mediaKind(path: string): MediaKind | null {
     return MEDIA_TYPES[extension(path)] ?? null;
 }
 
-/** A path with `.` and `..` worked out: `a/./b/../c.md` → `a/c.md`. Null when it goes above the files folder. */
+/** A path with `.` and `..` worked out: `a/./b/../c.md` → `a/c.md`. Null when it goes above the workspace. */
 export function normalizePath(path: string): string | null {
     const parts: string[] = [];
     for (const part of path.split('/')) {
@@ -196,7 +196,7 @@ export function normalizePath(path: string): string | null {
 
 /**
  * The file a link or image in file `from` points to, if it is in the folder (`has`): first from `from`'s own folder, as
- * Markdown means it (`images/soup.jpg` beside `recipes/soup.md`), then from the top of the files folder, as Jarvis often
+ * Markdown means it (`images/soup.jpg` beside `recipes/soup.md`), then from the top of the workspace, as Jarvis often
  * writes it (`recipes/images/soup.jpg`). `/recipes/soup.md` is from the top only. The `#part` and `?query` are dropped,
  * `%20` read as a space. Null for an address (`https:`) or a path that isn't there.
  */
@@ -307,38 +307,38 @@ export function fileType(path: string): string {
 }
 
 /** The open file, for the bubble (docs/bubble.md): which file, by its path, and its text; a file that isn't text, by its type and size. */
-export function fileScreen(file: FileContent | null, text: string, editing: boolean, other = false, media: MediaKind | null = null): ScreenContext {
-    if (!file) return { app: 'file', title: t('menu.item.file'), view: 'No file is open.' };
+export function workspaceScreen(file: WorkspaceContent | null, text: string, editing: boolean, other = false, media: MediaKind | null = null): ScreenContext {
+    if (!file) return { app: 'workspace', title: t('menu.item.workspace'), view: 'No file is open.' };
     if (media) {
         const lines = [
-            `Open file: ${file.path} (its path in the files folder, as the Files tools and scripts take it).`,
-            `It is ${media === 'video' ? 'a video' : 'audio'} (${fileType(file.path)}, ${file.bytes} bytes), shown in a player on the page. The Files tools can’t read it; a script or a command can work on it.`
+            `Open file: ${file.path} (its path in the workspace, as the Workspace tools and scripts take it).`,
+            `It is ${media === 'video' ? 'a video' : 'audio'} (${fileType(file.path)}, ${file.bytes} bytes), shown in a player on the page. The Workspace tools can’t read it; a script or a command can work on it.`
         ];
-        return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
+        return { app: 'workspace', title: `${t('menu.item.workspace')} › ${file.path}`, view: lines.join('\n') };
     }
     if (other) {
         const type = fileType(file.path);
         const lines = [
-            `Open file: ${file.path} (its path in the files folder, as the Files tools and scripts take it).`,
-            `It isn’t text (${type ? `${type}, ` : ''}${file.bytes} bytes). The Files tools can’t read it; a script or a command can work on it.`
+            `Open file: ${file.path} (its path in the workspace, as the Workspace tools and scripts take it).`,
+            `It isn’t text (${type ? `${type}, ` : ''}${file.bytes} bytes). The Workspace tools can’t read it; a script or a command can work on it.`
         ];
-        return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
+        return { app: 'workspace', title: `${t('menu.item.workspace')} › ${file.path}`, view: lines.join('\n') };
     }
-    const lines = [`Open file: ${file.path} (its path in the files folder, as the Files tools take it).`, editing ? 'It is open in the editor.' : 'It is shown, ready to read aloud.', '', text];
-    return { app: 'file', title: `${t('menu.item.file')} › ${file.path}`, view: lines.join('\n') };
+    const lines = [`Open file: ${file.path} (its path in the workspace, as the Workspace tools take it).`, editing ? 'It is open in the editor.' : 'It is shown, ready to read aloud.', '', text];
+    return { app: 'workspace', title: `${t('menu.item.workspace')} › ${file.path}`, view: lines.join('\n') };
 }
 
-export type FileStore = ReturnType<typeof createFileStore>;
+export type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;
 
 /** One screen's state. Made by the page when it opens. */
-export function createFileStore(api: FileApi) {
+export function createWorkspaceStore(api: WorkspaceApi) {
     const state = reactive({
         /** The files and folders, as the server lists them. */
-        entries: [] as FileEntry[],
+        entries: [] as WorkspaceEntry[],
         listError: '',
         listLoaded: false,
         /** The open file, as last read or saved. An image has no text: the page shows it. */
-        file: null as FileContent | null,
+        file: null as WorkspaceContent | null,
         /** The open file is an image. */
         image: false,
         /** The open file is audio or video, played in the page; null for anything else. */
@@ -409,7 +409,7 @@ export function createFileStore(api: FileApi) {
         } catch (error) {
             if (token !== openToken) return;
             state.text = '';
-            if (error instanceof ApiError && (error.key === 'api.file.notText' || error.key === 'api.file.tooLarge')) {
+            if (error instanceof ApiError && (error.key === 'api.workspace.notText' || error.key === 'api.workspace.tooLarge')) {
                 // Not text, or too large to show: shown by its name, type and size; a script can work on it.
                 const entry = state.entries.find((item) => item.path === path);
                 state.file = { path, text: '', bytes: entry?.bytes ?? 0, updatedAt: entry?.updatedAt ?? '' };
@@ -454,7 +454,7 @@ export function createFileStore(api: FileApi) {
             if (!pending) state.dirty = false;
             state.error = '';
         } catch (error) {
-            if (error instanceof ApiError && error.key === 'api.file.changed' && state.file?.path === change.path) {
+            if (error instanceof ApiError && error.key === 'api.workspace.changed' && state.file?.path === change.path) {
                 // Kept to save once the user says which text to keep.
                 pending ??= change;
                 state.conflict = true;
@@ -488,7 +488,7 @@ export function createFileStore(api: FileApi) {
     }
 
     /**
-     * Jarvis changed file `path` (docs/files.md, A change made meanwhile): the list is read again, and so is the open
+     * Jarvis changed file `path` (docs/workspace.md, A change made meanwhile): the list is read again, and so is the open
      * file if it is the one. Shown, with nothing waiting to be saved: its new text is shown. Being edited, or with a change
      * waiting: nothing more is saved and the page asks Reload or Keep mine at once, before more is typed over it; unless
      * its text is what is here already.
@@ -498,7 +498,7 @@ export function createFileStore(api: FileApi) {
         if (state.file?.path !== path || state.image || state.media || state.conflict) return;
         const token = openToken;
         const still = () => token === openToken && state.file?.path === path && !state.conflict;
-        let fresh: FileContent;
+        let fresh: WorkspaceContent;
         try {
             fresh = await api.read(path);
         } catch (error) {

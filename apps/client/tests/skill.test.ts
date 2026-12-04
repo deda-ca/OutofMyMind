@@ -39,7 +39,7 @@ const view: ToolListView = {
     issues: [],
     providers: [
         {
-            id: 'files',
+            id: 'workspace',
             name: 'Files',
             icon: '📁',
             description: '',
@@ -50,7 +50,7 @@ const view: ToolListView = {
             enabled: true,
             notices: [],
             actions: [],
-            tools: [tool('files__read'), tool('files__write', { effect: 'write' }), tool('files__delete', { effect: 'destructive' })]
+            tools: [tool('workspace__read'), tool('workspace__write', { effect: 'write' }), tool('workspace__delete', { effect: 'destructive' })]
         },
         {
             id: 'weather',
@@ -83,7 +83,7 @@ describe('skill drafts', () => {
     it('sends a skill trimmed, its instructions as typed', () => {
         expect(skillDraft()).toEqual({ name: '', icon: '', description: '', instructions: '', tools: [], alwaysLoad: false });
         const draft = {
-            ...skillDraft(skill(1, { tools: ['files__read'] })),
+            ...skillDraft(skill(1, { tools: ['workspace__read'] })),
             name: ' Shopping list ',
             instructions: '  keep spaces '
         };
@@ -92,16 +92,16 @@ describe('skill drafts', () => {
             icon: '',
             description: '',
             instructions: '  keep spaces ',
-            tools: ['files__read'],
+            tools: ['workspace__read'],
             alwaysLoad: false
         });
     });
 
     it('edits a copy: changing the draft leaves the skill as it was', () => {
-        const original = skill(1, { tools: ['files__read'] });
+        const original = skill(1, { tools: ['workspace__read'] });
         const draft = skillDraft(original);
-        draft.tools.push('files__write');
-        expect(original).toMatchObject({ tools: ['files__read'] });
+        draft.tools.push('workspace__write');
+        expect(original).toMatchObject({ tools: ['workspace__read'] });
     });
 });
 
@@ -125,36 +125,36 @@ describe('skill store', () => {
 
 describe('tools', () => {
     it('tells which tools are offered: on, with their effect on, and external only when external is on', () => {
-        expect(isOffered(tool('files__read'), view.effects)).toBe(true);
-        expect(isOffered(tool('files__read', { enabled: false }), view.effects)).toBe(false);
+        expect(isOffered(tool('workspace__read'), view.effects)).toBe(true);
+        expect(isOffered(tool('workspace__read', { enabled: false }), view.effects)).toBe(false);
         expect(effectAllowed({ effect: 'destructive', external: false }, view.effects)).toBe(false);
         expect(effectAllowed({ effect: 'read', external: true }, view.effects)).toBe(false);
         expect(effectAllowed({ effect: 'read', external: true }, { ...view.effects, external: true })).toBe(true);
     });
 
     it('gives the shortcuts, the tools a skill lacks, and the ones that are gone', () => {
-        expect(shortcutTools(view, 'read')).toEqual(['files__read', 'weather__forecast']);
-        expect(shortcutTools(view, 'all')).toEqual(['files__read', 'files__write', 'files__delete', 'weather__forecast']);
+        expect(shortcutTools(view, 'read')).toEqual(['workspace__read', 'weather__forecast']);
+        expect(shortcutTools(view, 'all')).toEqual(['workspace__read', 'workspace__write', 'workspace__delete', 'weather__forecast']);
         expect(toolsMode(view, [])).toBe('none');
         expect(toolsMode(view, shortcutTools(view, 'all'))).toBe('all');
         expect(toolsMode(view, [...shortcutTools(view, 'all'), 'mail__send'])).toBe('all');
-        expect(toolsMode(view, ['files__read'])).toBe('only');
-        expect(toolsMode(null, ['files__read'])).toBe('only');
-        expect(missingTools(['files__read', 'files__write'], ['files__read'])).toEqual(['files__write']);
-        expect(goneTools(view, ['files__read', 'mail__send'])).toEqual(['mail__send']);
+        expect(toolsMode(view, ['workspace__read'])).toBe('only');
+        expect(toolsMode(null, ['workspace__read'])).toBe('only');
+        expect(missingTools(['workspace__read', 'workspace__write'], ['workspace__read'])).toEqual(['workspace__write']);
+        expect(goneTools(view, ['workspace__read', 'mail__send'])).toEqual(['mail__send']);
         expect(goneTools(null, ['mail__send'])).toEqual([]);
         expect(findTool(view, 'weather__forecast')?.provider.name).toBe('Weather');
     });
 });
 
 describe('the Skills screen for Jarvis', () => {
-    const shopping = skill(7, { name: 'Shopping list', icon: '🛒', description: 'Use for the shopping list.', tools: ['files__read'], alwaysLoad: true });
+    const shopping = skill(7, { name: 'Shopping list', icon: '🛒', description: 'Use for the shopping list.', tools: ['workspace__read'], alwaysLoad: true });
     const notes = skill(8, { name: 'Notes' });
 
     it('lists the skills with their ids, and says which is selected', () => {
         const screen = skillScreen([shopping, notes], notes, null);
         expect(screen).toMatchObject({ app: 'skill', title: 'Skills', selected: [{ kind: 'skill', _id: 8, label: 'Notes' }] });
-        expect(screen.view).toBe('Skills: 2.\n- 🛒 Shopping list (skill 7): Use for the shopping list. · needs files__read · always loaded\n- Notes (skill 8)');
+        expect(screen.view).toBe('Skills: 2.\n- 🛒 Shopping list (skill 7): Use for the shopping list. · needs workspace__read · always loaded\n- Notes (skill 8)');
     });
 
     it('names the skill open in the editor, and gives a draft that is not saved', () => {

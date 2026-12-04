@@ -17,7 +17,6 @@ import {
     type ScriptBackend,
     builtInProviders,
     findPlugins,
-    moveNotesFolder,
     toolName,
     type ToolProvider,
     type Tool,
@@ -45,16 +44,14 @@ import {
 export interface ToolContext {
     logger: Logger;
     db: JsonDB;
-    /** The Files tools' folder. */
-    filesDir: string;
+    /** The Workspace tools' folder. */
+    workspaceDir: string;
     /** Applied to every tool result: the Vault's secrets replaced by their names (docs/vault.md). */
     filter?: (text: string) => string;
-    /** The files given in conversations, for `files__save_attachment`: a getter, as they are made after the tools. */
+    /** The files given in conversations, for `workspace__save_attachment`: a getter, as they are made after the tools. */
     attachments?: () => AttachmentBackend;
-    /** A file in the files folder was changed by the Files tools, by its path there (docs/files.md). */
+    /** A file in the workspace was changed by the Workspace tools, by its path there (docs/workspace.md). */
     onFileChange?: (path: string) => void;
-    /** The first version's Notes folder: renamed to `filesDir` at the first start (docs/tools.md, Built-in tools). */
-    notesDir?: string;
     /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
     pluginsDir: string;
     /** The plugins in the config file, as it said at start. */
@@ -107,9 +104,8 @@ export class ToolModel {
     private readonly db: JsonDB;
     private readonly file: string | null;
     private readonly env: NodeJS.ProcessEnv;
-    private readonly filesDir: string;
+    private readonly workspaceDir: string;
     private readonly filter: ((text: string) => string) | undefined;
-    private readonly notesDir: string | null;
     private readonly pluginsDir: string;
     private readonly skills: () => Promise<Skill[]>;
     private readonly builtIn: ToolProvider[];
@@ -127,16 +123,15 @@ export class ToolModel {
         this.db = ctx.db;
         this.file = ctx.file;
         this.env = ctx.env ?? process.env;
-        this.filesDir = ctx.filesDir;
+        this.workspaceDir = ctx.workspaceDir;
         this.filter = ctx.filter;
-        this.notesDir = ctx.notesDir ?? null;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
         this.modules = ctx.modules ?? null;
         this.builtIn =
             ctx.builtIn ??
             builtInProviders({
-                filesDir: ctx.filesDir,
+                workspaceDir: ctx.workspaceDir,
                 ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
                 ...(ctx.onFileChange ? { onFileChange: ctx.onFileChange } : {}),
                 ...(ctx.notify ? { notify: ctx.notify } : {}),
@@ -156,7 +151,6 @@ export class ToolModel {
     /** Finds the plugins and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
     public start(): void {
         this.launching = (async () => {
-            if (this.notesDir && (await moveNotesFolder(this.notesDir, this.filesDir))) this.logger.info({ from: this.notesDir, to: this.filesDir }, 'The notes folder is now the files folder.');
             await Promise.all([this.modules?.start(), this.apply(this.mcpEntries)]);
         })();
         this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');

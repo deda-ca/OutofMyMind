@@ -28,11 +28,11 @@ const ONEOFF_FILE = '/run/jarvis/oneoff.ts';
 export interface SandboxSpec {
     /** A saved script (`file`), a one-off (`code`, read-only), or a command (`command`, under bash). */
     kind: 'script' | 'oneoff' | 'command';
-    /** The files folder: the working folder, so `sandbox/…` paths are the Files tools' paths. */
-    filesDir: string;
-    /** The allowed folders (`files/sandbox/`): read-write, but read-only for a one-off. */
+    /** The workspace: the working folder, so `sandbox/…` paths are the Workspace tools' paths. */
+    workspaceDir: string;
+    /** The allowed folders (`workspace/sandbox/`): read-write, but read-only for a one-off. */
     folders: string[];
-    /** `files/scripts/`, read-only. */
+    /** `workspace/scripts/`, read-only. */
     scriptsDir: string;
     /** A script's file (under `scriptsDir`). */
     file?: string;
@@ -49,7 +49,7 @@ export interface SandboxSpec {
     memoryMb: number;
     /** A script's own folder, kept between runs, read-write (`JARVIS_STATE`). */
     stateDir?: string;
-    /** A one-off's files to read from the files folder, read-only, for this run only. */
+    /** A one-off's files to read from the workspace, read-only, for this run only. */
     readFiles?: string[];
     /** Added to the environment (`JARVIS_SCRIPT`, `JARVIS_RUN`, `JARVIS_BY`). */
     env?: Record<string, string>;
@@ -152,8 +152,8 @@ export function sandboxArgs(spec: SandboxSpec, scratch: string): string[] {
     // Node's own folder (~/.nvm/versions/node/v26…), unless it is under /usr already.
     const nodeHome = path.dirname(path.dirname(findNode()));
     if (!nodeHome.startsWith('/usr/')) args.push('--ro-bind', nodeHome, nodeHome);
-    // The files folder holds only the allowed folders and the scripts.
-    args.push('--dir', spec.filesDir);
+    // The workspace holds only the allowed folders and the scripts.
+    args.push('--dir', spec.workspaceDir);
     const readOnly = spec.kind === 'oneoff';
     for (const folder of spec.folders) args.push(readOnly ? '--ro-bind' : '--bind', folder, folder);
     if (fs.existsSync(spec.scriptsDir)) args.push('--ro-bind', spec.scriptsDir, spec.scriptsDir);
@@ -173,7 +173,7 @@ export function sandboxArgs(spec: SandboxSpec, scratch: string): string[] {
         ...spec.env
     };
     for (const [name, value] of Object.entries(env)) args.push('--setenv', name, value);
-    args.push('--chdir', spec.filesDir);
+    args.push('--chdir', spec.workspaceDir);
     return args;
 }
 

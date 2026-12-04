@@ -20,7 +20,7 @@ export type MenuArea = (typeof MENU_AREAS)[number];
 export const MENU_SCREENS = [
     { area: 'assistant', domain: 'conversation', about: 'conversations with Jarvis' },
     { area: 'assistant', domain: 'reading', about: 'texts read aloud' },
-    { area: 'assistant', domain: 'file', about: 'the files folder' },
+    { area: 'assistant', domain: 'workspace', about: 'the workspace: the user’s files' },
     { area: 'assistant', domain: 'todo', about: 'the master to-do' },
     { area: 'assistant', domain: 'schedule', about: 'timers, alarms, reminders and tasks' },
     { area: 'assistant', domain: 'script', about: 'scripts and commands: runs, undo, what is allowed' },
@@ -61,14 +61,14 @@ export const SCREEN_PROVIDER_ID = 'screen';
 export const SCREEN_OPEN_TOOL = 'open';
 
 /**
- * A place `screen__open` opens: a to-do list by its id (none: the master to-do), a file in the files folder by its path,
+ * A place `screen__open` opens: a to-do list by its id (none: the master to-do), a file in the workspace by its path,
  * a conversation by its id, or a menu screen by its route name.
  */
 export type ScreenPlace = { place: 'todo'; list?: number } | { place: 'file'; path: string } | { place: 'conversation'; id: number } | { place: MenuScreenName };
 
 /**
- * A file's path in the files folder as the Files screen names it, from what the model wrote: `/` between folders, no
- * leading `./`, and `.md` added when there is no extension (as the Files tools do). The server checks it, and the
+ * A file's path in the workspace as the Workspace screen names it, from what the model wrote: `/` between folders, no
+ * leading `./`, and `.md` added when there is no extension (as the Workspace tools do). The server checks it, and the
  * client opens it, with this same path.
  */
 export function placeFilePath(path: string): string {

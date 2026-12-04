@@ -35,21 +35,21 @@ const Args = z
     .array(z.string().max(SCRIPT_ARG_MAX))
     .max(SCRIPT_ARGS_MAX)
     .optional()
-    .describe('Its arguments, in order, as its header lists them: paths as in the files folder (sandbox/videos/talk.mp4).');
+    .describe('Its arguments, in order, as its header lists them: paths as in the workspace (sandbox/videos/talk.mp4).');
 const Wait = z.number().int().min(1).max(WAIT_MAX_S).optional().describe('How many seconds to wait for it before it goes on in the background (default 30).');
 
 /**
  * 📜 Scripts (docs/scripts.md, The tools): saved scripts, commands and one-offs, all in the sandbox that sees only
- * `files/sandbox/` (and `files/scripts/`, read-only). Whether a run asks is the model's plan: the programs and the
+ * `workspace/sandbox/` (and `workspace/scripts/`, read-only). Whether a run asks is the model's plan: the programs and the
  * network you haven't allowed, destructive and unreadable lines, and anything after reading from outside.
  */
 export class ScriptsProvider extends BuiltInProvider {
     readonly id = 'scripts';
     readonly name = 'Scripts';
     readonly icon = '📜';
-    readonly description = 'Scripts and commands, run in a sandbox that sees only the files folder’s sandbox/: the machine’s programs (ffmpeg, curl…) once you allow them.';
+    readonly description = 'Scripts and commands, run in a sandbox that sees only the workspace’s sandbox/: the machine’s programs (ffmpeg, curl…) once you allow them.';
     readonly instructions =
-        'You can act on files in the sandbox folder (sandbox/ in the files folder) with the machine’s programs. A saved script (scripts__run) for what is done again or on a schedule: scripts__list first, it may exist. A command (scripts__command) for a one-off action: one bash line, paths like sandbox/videos/a.mp4. A one-off (scripts__run with code) for an exact answer: sums, counts, dates. Nothing outside sandbox/ can be reached: if {{user}} points at a file elsewhere, say to move it into sandbox/ (for a text file, offer to copy it, and do it only if they say yes). Never overwrite or delete unless asked; prefer -n and new names. Ask for the network only when the task needs it. The first use of a program asks {{user}}; that is expected. If a run fails, read the error, fix it, try again two or three times at most, then say plainly. Never say something was done without the run’s result.';
+        'You can act on files in the sandbox folder (sandbox/ in the workspace) with the machine’s programs. A saved script (scripts__run) for what is done again or on a schedule: scripts__list first, it may exist. A command (scripts__command) for a one-off action: one bash line, paths like sandbox/videos/a.mp4. A one-off (scripts__run with code) for an exact answer: sums, counts, dates. Nothing outside sandbox/ can be reached: if {{user}} points at a file elsewhere, say to move it into sandbox/ (for a text file, offer to copy it, and do it only if they say yes). Never overwrite or delete unless asked; prefer -n and new names. Ask for the network only when the task needs it. The first use of a program asks {{user}}; that is expected. If a run fails, read the error, fix it, try again two or three times at most, then say plainly. Never say something was done without the run’s result.';
     private readonly backend: () => ScriptBackend;
     private readonly waitMs: number;
 
@@ -122,12 +122,12 @@ export class ScriptsProvider extends BuiltInProvider {
                 effect: 'write',
                 asksByRule: true,
                 description:
-                    'Runs a saved script by name with its args; or, with code, a one-off: JavaScript/TypeScript for an exact answer (sums, counts, dates), read-only, no network, no programs, which never asks. A one-off can read files from sandbox/, and the files it names in read. Paths are as in the files folder (sandbox/…). Answers how it ended, what it printed, its errors and the files it changed; or that it is still running.',
+                    'Runs a saved script by name with its args; or, with code, a one-off: JavaScript/TypeScript for an exact answer (sums, counts, dates), read-only, no network, no programs, which never asks. A one-off can read files from sandbox/, and the files it names in read. Paths are as in the workspace (sandbox/…). Answers how it ended, what it printed, its errors and the files it changed; or that it is still running.',
                 args: z.object({
                     name: ScriptName.optional().describe('A saved script’s name.'),
                     code: z.string().max(SCRIPT_MAX_BYTES).optional().describe('A one-off’s code (instead of name): print the answer with console.log.'),
                     args: Args,
-                    read: z.array(z.string().max(200)).max(20).optional().describe('A one-off’s files to read from the files folder ("weight.md"), read-only, for this run only.'),
+                    read: z.array(z.string().max(200)).max(20).optional().describe('A one-off’s files to read from the workspace ("weight.md"), read-only, for this run only.'),
                     wait: Wait
                 }),
                 ask: async (args, context) => this.ask(() => this.request(args, context.readOutside, null)),
@@ -138,7 +138,7 @@ export class ScriptsProvider extends BuiltInProvider {
                 effect: 'write',
                 asksByRule: true,
                 description:
-                    'Runs a bash line (or a few) in the sandbox, for a one-off action with the machine’s programs: ffmpeg, du, convert, curl… The working folder is the files folder, so paths are sandbox/…; nothing else of the user’s is there. It has no network unless network is true. Every program’s first use asks the user; destructive lines ask every time.',
+                    'Runs a bash line (or a few) in the sandbox, for a one-off action with the machine’s programs: ffmpeg, du, convert, curl… The working folder is the workspace, so paths are sandbox/…; nothing else of the user’s is there. It has no network unless network is true. Every program’s first use asks the user; destructive lines ask every time.',
                 args: z.object({
                     command: z.string().trim().min(1).max(COMMAND_MAX).describe('The bash line: ffmpeg -hide_banner -n -i sandbox/videos/talk.mp4 -vn sandbox/videos/talk.mp3'),
                     network: z.boolean().optional().describe('It needs the network (default false).'),

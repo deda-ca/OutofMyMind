@@ -78,7 +78,7 @@ const SHOPPING = {
     icon: '🛒',
     description: 'Use for anything about the shopping list.',
     instructions: 'The list is shopping.md. Never add an item twice, {{user}}.\n\nTemplate "shopping.md":\n```\n# Shopping\n## Produce\n```',
-    tools: ['files__read', 'files__write']
+    tools: ['workspace__read', 'workspace__write']
 };
 
 describe('/assistant/skill', () => {
@@ -95,9 +95,9 @@ describe('/assistant/skill', () => {
         expect(skills[0]).toMatchObject({ icon: '', description: '', instructions: '', tools: [], alwaysLoad: false });
         expect(skills[1]).toMatchObject({ ...SHOPPING, alwaysLoad: false });
 
-        expect((await api(`/assistant/skill/${notes}`, 'PUT', { alwaysLoad: true, tools: ['files__append', 'files__append'] })).status).toBe(200);
+        expect((await api(`/assistant/skill/${notes}`, 'PUT', { alwaysLoad: true, tools: ['workspace__append', 'workspace__append'] })).status).toBe(200);
         skills = ((await (await api('/assistant/skill')).json()) as SkillListView).skills;
-        expect(skills[0]).toMatchObject({ alwaysLoad: true, tools: ['files__append'] });
+        expect(skills[0]).toMatchObject({ alwaysLoad: true, tools: ['workspace__append'] });
         expect((await api('/assistant/skill/999', 'PUT', { alwaysLoad: true })).status).toBe(404);
         expect((await api('/assistant/skill', 'POST', { name: 'Bad', tools: ['not a tool'] })).status).toBe(400);
 
@@ -119,7 +119,7 @@ describe('a reply with skills', () => {
         await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
         const shopping = await created(await api('/assistant/skill', 'POST', SHOPPING));
         const always = await created(await api('/assistant/skill', 'POST', { name: 'Tone', instructions: 'Call {{user}} by name.', alwaysLoad: true }));
-        const agent = await created(await api('/assistant/agent', 'POST', { name: 'Shopper', tools: ['files__read'], skills: [shopping, always] }));
+        const agent = await created(await api('/assistant/agent', 'POST', { name: 'Shopper', tools: ['workspace__read'], skills: [shopping, always] }));
 
         const reply = await events(await api('/assistant/conversation', 'POST', { text: 'Hi', agent }));
         const system = (reply.at(-1)!.data.message as { text: string }).text;
@@ -133,8 +133,8 @@ describe('a reply with skills', () => {
         const url = await startEngine(['--tool-call', 'skill__load', '{"name":"shopping list"}']);
         await setup({ ai: { defaultModel: 'fake/fake-model', engines: [{ id: 'fake', name: 'Fake', kind: 'llamacpp', url }] } });
         const shopping = await created(await api('/assistant/skill', 'POST', SHOPPING));
-        // It has files__read, not files__write.
-        const agent = await created(await api('/assistant/agent', 'POST', { name: 'Shopper', tools: ['files__read'], skills: [shopping] }));
+        // It has workspace__read, not workspace__write.
+        const agent = await created(await api('/assistant/agent', 'POST', { name: 'Shopper', tools: ['workspace__read'], skills: [shopping] }));
 
         const reply = await events(await api('/assistant/conversation', 'POST', { text: 'Add milk', agent }));
         const call = reply.filter((item) => item.event === 'tool').at(-1)!.data.call as ToolCallView;
@@ -143,12 +143,12 @@ describe('a reply with skills', () => {
             [
                 '# 🛒 Shopping list',
                 'The list is shopping.md. Never add an item twice, Ada.\n\nTemplate "shopping.md":\n```\n# Shopping\n## Produce\n```',
-                "You can't use these tools here: files__write. If the task needs them, tell Ada it can't be done in this conversation."
+                "You can't use these tools here: workspace__write. If the task needs them, tell Ada it can't be done in this conversation."
             ].join('\n\n')
         );
 
         // An agent without skills isn't offered skill__load.
-        const plain = await created(await api('/assistant/agent', 'POST', { name: 'Plain', tools: ['files__read'] }));
+        const plain = await created(await api('/assistant/agent', 'POST', { name: 'Plain', tools: ['workspace__read'] }));
         const other = await events(await api('/assistant/conversation', 'POST', { text: 'Add milk', agent: plain }));
         expect((other.filter((item) => item.event === 'tool').at(-1)!.data.call as ToolCallView).result).toMatch(/^There is no tool "skill__load"/);
     });

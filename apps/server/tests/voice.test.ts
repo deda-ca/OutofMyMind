@@ -82,7 +82,7 @@ describe('voice routes', () => {
     it('adds a voice, lists it, serves its recording, and deletes it', async () => {
         await setup();
         expect(await (await call('')).json()).toEqual({
-            dir: path.join(t.dir, 'voices'),
+            dir: path.join(t.dir, 'system', 'media', 'voices'),
             voices: [],
             model: null,
             defaultModel: 'fake/tts',
@@ -99,7 +99,7 @@ describe('voice routes', () => {
         expect(added.status).toBe(201);
         const list = (await (await call('')).json()) as { voices: { name: string; transcript: string; seconds: number }[] };
         expect(list.voices).toEqual([{ name: 'Zoe Bright', transcript: 'I am Zoe.', bytes: big.length, seconds: 87.4, rate: 24000, channels: 1 }]);
-        expect(fs.existsSync(path.join(t.dir, 'voices', 'Zoe Bright', 'reference.wav'))).toBe(true);
+        expect(fs.existsSync(path.join(t.dir, 'system', 'media', 'voices', 'Zoe Bright', 'reference.wav'))).toBe(true);
 
         const audio = await call('/Zoe%20Bright/audio');
         expect(audio.headers.get('content-type')).toBe('audio/wav');

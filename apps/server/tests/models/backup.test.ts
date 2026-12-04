@@ -12,7 +12,8 @@ let models: BackupModel[] = [];
 
 beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-backup-model-'));
-    fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ version: 1 }));
+    fs.mkdirSync(path.join(dir, 'system', 'data'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'system', 'data', 'db.json'), JSON.stringify({ version: 1 }));
     fs.writeFileSync(path.join(dir, 'config.jsonc'), '{}');
 });
 

@@ -19,8 +19,8 @@ export type ScreenEvent =
     | { type: 'vault' }
     /** A module told the screens something (docs/modules.md): the browser's `handoff`. */
     | { type: 'module'; module: string; name: string; data: Record<string, unknown> }
-    /** Jarvis changed a file in the files folder (wrote, added to, deleted it), by its path there. */
-    | { type: 'file'; path: string }
+    /** Jarvis changed a file in the workspace (wrote, added to, deleted it), by its path there. */
+    | { type: 'workspace'; path: string }
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
     | { type: 'transcript'; transcript: number | null; item: unknown }
     | { type: 'away'; notifications: unknown[] };

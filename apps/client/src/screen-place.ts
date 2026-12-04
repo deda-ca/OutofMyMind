@@ -45,7 +45,7 @@ export function placeRoute(place: ScreenPlace, conversation: Id | null): RouteLo
         case 'todo':
             return place.list !== undefined ? { name: 'assistant-todo', params: { id: String(place.list) } } : { name: 'assistant-todo' };
         case 'file':
-            return { name: 'assistant-file', query: { path: place.path } };
+            return { name: 'assistant-workspace', query: { path: place.path } };
         case 'conversation':
             return { name: 'assistant-conversation', params: { id: String(place.id) } };
         case 'assistant-conversation':

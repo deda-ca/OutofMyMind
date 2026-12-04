@@ -43,7 +43,7 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         store: () => ({ get: async (key) => values.get(key), set: async (key, value) => void values.set(key, value) }),
         ask: async () => '',
         model: async () => null,
-        dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-modules-')),
+        modulesDir: fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-modules-')),
         notify: async () => undefined,
         changed: () => undefined,
         publish: () => undefined,
@@ -181,7 +181,7 @@ describe('Modules', () => {
         expect(seen.sockets).toBe(1);
         expect(running.socket('nope')).toBeNull();
         expect(running.ids()).toEqual(['keeper']);
-        expect(modulesBackupExclude([definition])).toEqual([path.join('keeper', 'cache'), path.join('keeper', 'big/file')]);
+        expect(modulesBackupExclude([definition])).toEqual(['system/modules/keeper/cache', 'system/modules/keeper/big/file']);
         await running.stop();
     });
 
