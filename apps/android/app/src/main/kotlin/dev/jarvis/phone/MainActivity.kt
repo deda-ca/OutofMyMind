@@ -153,6 +153,14 @@ class MainActivity : Activity() {
                 JarvisService.instance?.answer(id, yes)
             }
 
+            override fun control(action: String) {
+                JarvisService.instance?.control(action)
+            }
+
+            override fun requestConversation() {
+                JarvisService.instance?.requestConversation()
+            }
+
             override fun turnOff() = this@MainActivity.turnOff()
         })
         loadPage()

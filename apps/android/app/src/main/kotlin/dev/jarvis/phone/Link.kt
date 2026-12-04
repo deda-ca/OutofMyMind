@@ -21,12 +21,13 @@ import java.util.concurrent.TimeUnit
  * timeout), opens again after a drop with [Backoff] and at once on a network change. A 401, or the server closing
  * it with 4001, means the phone was removed: it stops for good. Callbacks run on the main thread.
  *
- * Audio sent while it is closed (a press while it reconnects) is kept, up to a minute, and sent once it opens, after
- * [greeting]: so the first words aren't lost.
+ * Audio is sent only once the session is ready for it ([startAudio]: after `welcome`, and `wake` when awake, since a new
+ * session starts asleep and drops audio). Until then (a press while it reconnects) it is kept, up to a minute, so the
+ * first words aren't lost.
  */
 class Link(context: Context, private val host: String, private val token: String, private val listener: Listener) {
     interface Listener {
-        /** The messages to send first on every open (hello, the mode, wake if awake), before what was kept. */
+        /** The messages to send first on every open (hello, then alert actions kept while it was closed). */
         fun greeting(): List<String>
         fun onOpen()
         fun onText(text: String)
@@ -50,6 +51,8 @@ class Link(context: Context, private val host: String, private val token: String
     @Volatile
     var isOpen = false
         private set
+    /** The session takes audio: set by [startAudio], cleared on every open. Guarded by [kept]. */
+    private var audioReady = false
 
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -86,13 +89,18 @@ class Link(context: Context, private val host: String, private val token: String
     /** A JSON message; dropped while closed (the [greeting] brings the server up to date on the next open). */
     fun send(text: String): Boolean = isOpen && socket?.send(text) == true
 
-    /** 100 ms of the microphone. Kept while closed, then sent after the greeting. */
-    fun sendAudio(bytes: ByteArray) {
-        if (isOpen && socket?.send(bytes.toByteString()) == true) return
-        synchronized(kept) {
-            kept.addLast(bytes)
-            while (kept.size > KEEP_CHUNKS) kept.removeFirst()
-        }
+    /** 100 ms of the microphone (its thread). Kept until the session takes audio, then sent in order. */
+    fun sendAudio(bytes: ByteArray) = synchronized(kept) {
+        if (isOpen && audioReady && socket?.send(bytes.toByteString()) == true) return@synchronized
+        kept.addLast(bytes)
+        while (kept.size > KEEP_CHUNKS) kept.removeFirst()
+    }
+
+    /** The session takes audio now (after `welcome`, and `wake` if awake): what was kept goes first. */
+    fun startAudio() = synchronized(kept) {
+        val ws = socket ?: return@synchronized
+        audioReady = true
+        while (kept.isNotEmpty()) ws.send(kept.removeFirst().toByteString())
     }
 
     /** Forget kept audio (Jarvis went to sleep before the socket opened). */
@@ -107,11 +115,8 @@ class Link(context: Context, private val host: String, private val token: String
         Log.i(TAG, "Link: opening wss://$host${Protocol.LISTEN_PATH}")
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                // Sent here, on OkHttp's thread, before anything kept, so the order holds.
+                synchronized(kept) { audioReady = false }
                 for (text in listener.greeting()) webSocket.send(text)
-                synchronized(kept) {
-                    while (kept.isNotEmpty()) webSocket.send(kept.removeFirst().toByteString())
-                }
                 main.post {
                     if (webSocket !== socket) return@post
                     isOpen = true

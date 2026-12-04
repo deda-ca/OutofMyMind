@@ -14,7 +14,9 @@ import org.json.JSONObject
  *
  * - **To the page**: every socket message (JSON, as the server sent it), and `{ type: 'shell', … }` (the shell's
  *   state, [Status.toJson]) whenever it changes and when asked.
- * - **From the page**: `press`, `new`, `answer` (`{ id, answer: 'yes' | 'no' }`), `turnOff`, and `state?`.
+ * - **From the page**: `press`, `new`, `answer` (`{ id, yes }`, as the socket's), `control` (`{ action }`: `stop`,
+ *   `continue`, `repeat`, passed to the socket), `turnOff`, and `state?` (the shell's state at once, and the server is
+ *   asked for the conversation, which comes as its own message).
  * - The page posts with `jarvis.postMessage(JSON.stringify({ type: 'press' }))` and listens with
  *   `jarvis.onmessage = (event) => JSON.parse(event.data)`. Only a page from Jarvis's own https origin gets the
  *   `jarvis` object at all (`addWebMessageListener`'s allowed origins).
@@ -24,6 +26,8 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
         fun press()
         fun newConversation()
         fun answer(id: String, yes: Boolean)
+        fun control(action: String)
+        fun requestConversation()
         fun turnOff()
     }
 
@@ -75,11 +79,19 @@ class Bridge(webView: WebView, host: String, private val actions: Actions) {
         when (json.optString("type")) {
             "press" -> actions.press()
             "new" -> actions.newConversation()
-            "answer" -> actions.answer(json.optString("id"), json.optString("answer") == "yes")
+            "answer" -> if (json.has("yes")) actions.answer(json.optString("id"), json.optBoolean("yes"))
+            "control" -> json.optString("action").takeIf { it in CONTROLS }?.let { actions.control(it) }
             "turnOff" -> actions.turnOff()
-            "state?" -> post(Status.toJson())
+            "state?" -> {
+                post(Status.toJson())
+                actions.requestConversation()
+            }
             else -> Log.i(TAG, "Bridge: unknown message from the page: ${json.optString("type")}")
         }
+    }
+
+    private companion object {
+        val CONTROLS = setOf("stop", "continue", "repeat")
     }
 
     private fun post(text: String) {

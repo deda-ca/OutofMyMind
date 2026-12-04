@@ -1,68 +1,98 @@
 package dev.jarvis.phone
 
+import dev.jarvis.phone.Protocol.ConversationInfo
 import dev.jarvis.phone.Protocol.Incoming
+import dev.jarvis.phone.Protocol.Message
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** The messages as docs/android.md, "The socket, for the phone", gives them. */
 class ProtocolTest {
     private fun json(text: String) = JSONObject(text)
 
     @Test
     fun theSocketSignsInWithTheDeviceToken() {
         assertEquals(listOf("jarvis", "device.abc_DEF-123"), Protocol.protocols("abc_DEF-123"))
+        assertEquals(4001, Protocol.CLOSE_REMOVED)
     }
 
     @Test
     fun encodesWhatThePhoneSends() {
-        val hello = json(Protocol.hello("2.1.0", 2_001_000))
+        val hello = json(Protocol.hello("2.1.0"))
         assertEquals("hello", hello.getString("type"))
         assertEquals("2.1.0", hello.getString("app"))
-        assertEquals(false, hello.getBoolean("gated"))
-        assertEquals("button", json(Protocol.mode()).getString("mode"))
-        assertEquals("wake", json(Protocol.wake()).getString("type"))
-        assertEquals("sleep", json(Protocol.sleep()).getString("type"))
+        assertEquals(40, json(Protocol.hello("x".repeat(50))).getString("app").length)
+        assertEquals("""{"type":"wake"}""", Protocol.wake())
+        assertEquals("""{"type":"sleep"}""", Protocol.sleep())
+        assertEquals("""{"type":"new"}""", Protocol.newConversation())
+        assertEquals("""{"type":"conversation"}""", Protocol.conversation())
+        assertEquals("""{"type":"stop"}""", Protocol.stop())
+        val control = json(Protocol.control("stop"))
+        assertEquals("control", control.getString("type"))
+        assertEquals("stop", control.getString("action"))
         assertEquals("idle", json(Protocol.playback("idle")).getString("state"))
-        assertEquals("new", json(Protocol.newConversation()).getString("type"))
-        val answer = json(Protocol.answer("q1", false))
-        assertEquals("q1", answer.getString("id"))
-        assertEquals("no", answer.getString("answer"))
-        val stop = json(Protocol.alertAction("t1", Protocol.AlertAction.SNOOZE))
-        assertEquals("alert", stop.getString("type"))
-        assertEquals("snooze", stop.getString("action"))
+        val answer = json(Protocol.answer("call_1", true))
+        assertEquals("answer", answer.getString("type"))
+        assertEquals("call_1", answer.getString("id"))
+        assertEquals(true, answer.getBoolean("yes"))
+        assertFalse(json(Protocol.answer("call_1", false)).getBoolean("yes"))
+        val alert = json(Protocol.alertAction("t1", Protocol.AlertAction.SNOOZE))
+        assertEquals("alert", alert.getString("type"))
+        assertEquals("snooze", alert.getString("action"))
+    }
+
+    @Test
+    fun readsTheWelcome() {
+        assertEquals(
+            Incoming.Welcome("Pixel 6", false, "2.1.0", ConversationInfo("c1", "Today"), listOf(Message("m1", "user", "hi"))),
+            Protocol.parse(
+                """{"type":"welcome","device":{"id":"d1","name":"Pixel 6"},"mode":"button","awake":false,"appVersion":"2.1.0",""" +
+                    """"conversation":{"id":"c1","title":"Today"},"messages":[{"id":"m1","role":"user","text":"hi"}]}""",
+            ),
+        )
+        assertEquals(
+            Incoming.Welcome("Pixel 6", false, null, null, emptyList()),
+            Protocol.parse("""{"type":"welcome","device":{"id":"d1","name":"Pixel 6"},"mode":"button","awake":false,"appVersion":null,"conversation":null,"messages":[]}"""),
+        )
+        assertNull(Protocol.appVersion(json("""{"available":false,"version":null,"versionCode":null}""")))
     }
 
     @Test
     fun readsTheConversationAndTheWords() {
         assertEquals(Incoming.Hearing("what's on"), Protocol.parse("""{"type":"hearing","text":"what's on"}"""))
-        assertEquals(Incoming.Heard("what's on today"), Protocol.parse("""{"type":"heard","text":"what's on today","use":"request"}"""))
-        assertEquals(Incoming.Reply("Two meetings.", true), Protocol.parse("""{"type":"reply","text":"Two meetings.","done":true}"""))
         assertEquals(
-            Incoming.Conversation("c1", "Today", listOf(Protocol.Message("user", "hi"), Protocol.Message("assistant", "Hello."))),
-            Protocol.parse("""{"type":"conversation","id":"c1","name":"Today","messages":[{"role":"user","text":"hi"},{"role":"assistant","text":"Hello."}]}"""),
+            Incoming.Heard("what's on today", "request"),
+            Protocol.parse("""{"type":"heard","text":"what's on today","use":"request","recording":null,"speaker":null}"""),
         )
-        assertEquals(Incoming.New, Protocol.parse("""{"type":"new"}"""))
+        assertEquals(Incoming.Reply("c1", "Two meetings.", true), Protocol.parse("""{"type":"reply","conversation":"c1","text":"Two meetings.","done":true}"""))
+        assertEquals(
+            Incoming.Conversation(ConversationInfo("c1", "Today"), listOf(Message("m1", "user", "hi"), Message("m2", "assistant", "Hello."))),
+            Protocol.parse(
+                """{"type":"conversation","conversation":{"id":"c1","title":"Today"},"messages":[{"id":"m1","role":"user","text":"hi"},{"id":"m2","role":"assistant","text":"Hello."}]}""",
+            ),
+        )
+        assertEquals(Incoming.Conversation(null, emptyList()), Protocol.parse("""{"type":"conversation","conversation":null,"messages":[]}"""))
     }
 
     @Test
-    fun readsTheStateAndThePlayback() {
-        assertEquals(Incoming.State(true, null), Protocol.parse("""{"type":"state","state":"conversation","awake":true,"mode":"button"}"""))
-        assertEquals(Incoming.State(null, Protocol.Activity.THINKING), Protocol.parse("""{"type":"state","activity":"thinking"}"""))
+    fun readsTheStateSpeechAndQuestions() {
+        assertEquals(
+            Incoming.State(true),
+            Protocol.parse("""{"type":"state","state":"conversation","nameOnly":false,"followUpEndsAt":null,"mode":"button","awake":true,"key":"F9"}"""),
+        )
         assertEquals(Incoming.Asleep("dismissed"), Protocol.parse("""{"type":"asleep","why":"dismissed"}"""))
-        assertEquals(Incoming.Light(Protocol.Activity.SPEAKING), Protocol.parse("""{"type":"light","state":"speaking"}"""))
-        assertEquals(Incoming.Say(true), Protocol.parse("""{"type":"say","what":"begin"}"""))
-        assertEquals(Incoming.Say(false), Protocol.parse("""{"type":"say","end":true}"""))
-        assertEquals(Incoming.Playback("pause"), Protocol.parse("""{"type":"playback","action":"pause"}"""))
-        assertEquals(Incoming.Ask("q1", "Send it?"), Protocol.parse("""{"type":"ask","id":"q1","text":"Send it?"}"""))
-        assertEquals(Incoming.Problem(true, "api.listen.failed"), Protocol.parse("""{"type":"error","key":"api.listen.failed"}"""))
-    }
-
-    @Test
-    fun readsTheWelcome() {
-        assertEquals(Incoming.Welcome(AppVersion("2.1.0", 2_001_000)), Protocol.parse("""{"type":"welcome","app":{"version":"2.1.0","versionCode":2001000}}"""))
-        assertEquals(Incoming.Welcome(null), Protocol.parse("""{"type":"welcome","app":null}"""))
-        assertNull(Protocol.appVersion(json("""{"available":false,"version":null,"versionCode":null}""")))
+        assertEquals(Incoming.SayBegin(3, "Two meetings."), Protocol.parse("""{"type":"say","begin":{"seq":3,"text":"Two meetings."}}"""))
+        assertEquals(Incoming.SayEnd(3), Protocol.parse("""{"type":"say","end":{"seq":3}}"""))
+        assertEquals(Incoming.Playback("stop"), Protocol.parse("""{"type":"playback","action":"stop"}"""))
+        assertEquals(Incoming.Ask("call_1", "Send the mail to Bob"), Protocol.parse("""{"type":"ask","id":"call_1","text":"Send the mail to Bob"}"""))
+        assertEquals(Incoming.Answered("call_1", true), Protocol.parse("""{"type":"answered","id":"call_1","yes":true}"""))
+        assertEquals(Incoming.Answered("call_1", false), Protocol.parse("""{"type":"answered","id":"call_1","yes":false}"""))
+        assertEquals(Incoming.Answered("call_1", null), Protocol.parse("""{"type":"answered","id":"call_1","yes":null}"""))
+        assertEquals(Incoming.Problem(false, "api.listen.phraseFailed"), Protocol.parse("""{"type":"warning","key":"api.listen.phraseFailed","params":{}}"""))
+        assertEquals(Incoming.Problem(true, "api.listen.failed"), Protocol.parse("""{"type":"error","key":"api.listen.failed","params":{}}"""))
     }
 
     @Test
@@ -91,6 +121,7 @@ class ProtocolTest {
     @Test
     fun anythingElseIsOther() {
         assertEquals(Incoming.Other, Protocol.parse("not json"))
+        assertEquals(Incoming.Other, Protocol.parse("""{"type":"ready","model":"whisper/base"}"""))
         assertEquals(Incoming.Other, Protocol.parse("""{"type":"speech","on":true}"""))
         assertEquals(Incoming.Other, Protocol.parse("""{"type":"notify"}"""))
         assertEquals(Incoming.Other, Protocol.parse("""{"type":"say","what":"yes"}"""))

@@ -32,6 +32,13 @@ class VersionsTest {
     }
 
     @Test
+    fun aVersionNameFromJarvis() {
+        assertEquals(AppVersion("2.1.0", 2_001_000), Versions.of("2.1.0"))
+        assertNull(Versions.of(null))
+        assertNull(Versions.of("latest"))
+    }
+
+    @Test
     fun newerOnlyWhenTheCodeIsHigher() {
         assertTrue(Versions.isNewer(AppVersion("2.1.0", 2_001_000), 2_000_000))
         assertFalse(Versions.isNewer(AppVersion("2.0.0", 2_000_000), 2_000_000))

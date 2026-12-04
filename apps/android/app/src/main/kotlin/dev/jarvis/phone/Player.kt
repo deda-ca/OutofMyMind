@@ -51,11 +51,20 @@ class Player(context: Context, private val onState: (String) -> Unit) {
 
     private val worker = Thread({ loop() }, "jarvis-player").apply { start() }
 
+    /** False after a stop until the next `say` begin: audio still on its way for the sentence cut short is dropped. */
+    @Volatile
+    private var accepting = true
+
     /** `say` begin. */
-    fun begin() = queue.put(Item.Begin)
+    fun begin() {
+        accepting = true
+        queue.put(Item.Begin)
+    }
 
     /** Audio from the socket (any thread). */
-    fun audio(pcm: ByteArray) = queue.put(Item.Audio(pcm))
+    fun audio(pcm: ByteArray) {
+        if (accepting) queue.put(Item.Audio(pcm))
+    }
 
     /** `say` end. */
     fun end() = queue.put(Item.End)
@@ -79,6 +88,7 @@ class Player(context: Context, private val onState: (String) -> Unit) {
 
     /** Stops what is said now, and drops what was sent for it. */
     fun stop() = synchronized(lock) {
+        accepting = false
         generation++
         queue.clear()
         open = 0

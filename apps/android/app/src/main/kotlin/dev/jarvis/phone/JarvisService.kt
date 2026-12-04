@@ -99,6 +99,8 @@ class JarvisService : Service(), Link.Listener {
     /** Turn off: everything stops until the app is opened again. */
     fun turnOff() {
         settings.on = false
+        // Ends the session on the server (it closes the socket); otherwise a close is enough.
+        link?.send(Protocol.stop())
         shutDown()
         stopForeground(STOP_FOREGROUND_REMOVE)
         foreground = false
@@ -201,10 +203,15 @@ class JarvisService : Service(), Link.Listener {
         changed()
     }
 
-    /** A press while Jarvis speaks: stopped here at once, and on the server (the reply being written too). */
+    /** A press while Jarvis speaks: `control` `stop`, which holds what is said (the server stops sending it). */
     private fun interrupt() {
-        player?.stop()
-        link?.send(Protocol.interrupt())
+        player?.pause()
+        control("stop")
+    }
+
+    /** `stop`, `continue`, `repeat`: the press while Jarvis speaks, and the page's buttons. */
+    fun control(action: String) {
+        link?.send(Protocol.control(action))
     }
 
     /** A single press of the headset: stops a ringing alarm, or Jarvis speaking; else it is passed on (false). */
@@ -232,6 +239,11 @@ class JarvisService : Service(), Link.Listener {
         link?.send(Protocol.newConversation())
     }
 
+    /** The page opened: the server answers with `conversation`, which reaches the page as it comes. */
+    fun requestConversation() {
+        link?.send(Protocol.conversation())
+    }
+
     fun answer(id: String, yes: Boolean) {
         link?.send(Protocol.answer(id, yes))
         if (Status.ask?.first == id) Status.ask = null
@@ -240,13 +252,7 @@ class JarvisService : Service(), Link.Listener {
 
     // ── The link ────────────────────────────────────────────────────────────
 
-    override fun greeting(): List<String> {
-        val messages = mutableListOf(Protocol.hello(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), Protocol.mode())
-        // A new session starts asleep: if Jarvis is awake here (a press while it reconnected), it wakes there too.
-        if (Status.awake) messages += Protocol.wake()
-        messages += settings.takeOutbox()
-        return messages
-    }
+    override fun greeting(): List<String> = listOf(Protocol.hello(BuildConfig.VERSION_NAME)) + settings.takeOutbox()
 
     override fun onOpen() {
         Status.connection = Status.Connection.OPEN
@@ -286,9 +292,15 @@ class JarvisService : Service(), Link.Listener {
     override fun onText(text: String) {
         Status.message(text)
         when (val m = Protocol.parse(text)) {
-            is Protocol.Incoming.Welcome -> if (Versions.isNewer(m.app, BuildConfig.VERSION_CODE)) setUpdate(m.app)
+            is Protocol.Incoming.Welcome -> {
+                Versions.of(m.appVersion)?.let { if (Versions.isNewer(it, BuildConfig.VERSION_CODE)) setUpdate(it) }
+                conversation(m.conversation, m.messages)
+                // A new session starts asleep: if the phone is awake (a press while it reconnected), it wakes there too,
+                // and then the audio kept meanwhile goes.
+                if (Status.awake) link?.send(Protocol.wake())
+                link?.startAudio()
+            }
             is Protocol.Incoming.State -> {
-                m.activity?.let { Status.activity = it }
                 val awake = m.awake
                 // A press from elsewhere (the computer) wakes it here; an older state than a press here is skipped.
                 if (awake != null && awake != Status.awake && SystemClock.elapsedRealtime() - pressedAt > CATCH_UP_MS) {
@@ -296,20 +308,26 @@ class JarvisService : Service(), Link.Listener {
                 }
             }
             is Protocol.Incoming.Asleep -> sleep(tellServer = false)
-            is Protocol.Incoming.Light -> Status.activity = m.activity
             is Protocol.Incoming.Hearing -> Status.hearing = m.text
             is Protocol.Incoming.Heard -> {
                 Status.problem = ""
                 Status.heard = m.text
                 Status.hearing = ""
-                Status.reply = ""
+                if (m.use == "request") {
+                    Status.reply = ""
+                    if (Status.activity != Protocol.Activity.SPEAKING) Status.activity = Protocol.Activity.THINKING
+                }
             }
-            is Protocol.Incoming.Reply -> Status.reply = m.text
-            is Protocol.Incoming.Conversation -> {
-                Status.conversationName = m.name
-                Status.messages = m.messages.takeLast(MESSAGES_KEPT)
+            is Protocol.Incoming.Reply -> {
+                Status.reply = m.text
+                if (m.done && Status.activity == Protocol.Activity.THINKING) Status.activity = restingActivity()
             }
-            is Protocol.Incoming.Say -> if (m.begin) player?.begin() else player?.end()
+            is Protocol.Incoming.Conversation -> conversation(m.conversation, m.messages)
+            is Protocol.Incoming.SayBegin -> {
+                Log.i(TAG, "Say ${m.seq}: ${m.text}")
+                player?.begin()
+            }
+            is Protocol.Incoming.SayEnd -> player?.end()
             is Protocol.Incoming.Playback -> when (m.action) {
                 "pause" -> player?.pause()
                 "resume" -> player?.resume()
@@ -317,11 +335,6 @@ class JarvisService : Service(), Link.Listener {
             }
             is Protocol.Incoming.Ask -> Status.ask = m.id to m.text
             is Protocol.Incoming.Answered -> if (Status.ask?.first == m.id) Status.ask = null
-            Protocol.Incoming.New -> {
-                Status.heard = ""
-                Status.reply = ""
-                Status.messages = emptyList()
-            }
             is Protocol.Incoming.Notify -> Alerts.of(this).notify(m.alert)
             is Protocol.Incoming.Finished -> Alerts.of(this).finished(m.id)
             is Protocol.Incoming.Upcoming -> Alerts.of(this).upcoming(m.alarms)
@@ -334,6 +347,14 @@ class JarvisService : Service(), Link.Listener {
         changed()
     }
 
+    private fun conversation(info: Protocol.ConversationInfo?, messages: List<Protocol.Message>) {
+        Status.conversationName = info?.title.orEmpty()
+        Status.messages = messages.takeLast(MESSAGES_KEPT)
+    }
+
+    /** Not thinking or speaking: listening when awake, else idle. */
+    private fun restingActivity() = if (Status.awake) Protocol.Activity.LISTENING else Protocol.Activity.IDLE
+
     private fun setUpdate(newest: AppVersion?) {
         Status.update = newest
         Status.changed()
@@ -343,7 +364,7 @@ class JarvisService : Service(), Link.Listener {
         link?.send(Protocol.playback(state))
         buttons?.playing(state == "playing")
         if (state == "playing") Status.activity = Protocol.Activity.SPEAKING
-        else if (Status.activity == Protocol.Activity.SPEAKING) Status.activity = if (Status.awake) Protocol.Activity.LISTENING else Protocol.Activity.IDLE
+        else if (Status.activity == Protocol.Activity.SPEAKING) Status.activity = restingActivity()
         updateWakeLock()
         changed()
     }

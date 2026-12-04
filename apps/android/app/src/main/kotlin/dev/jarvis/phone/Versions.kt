@@ -13,6 +13,9 @@ object Versions {
         return major * 1_000_000 + minor * 1_000 + patch
     }
 
+    /** A version name from Jarvis (`welcome`'s `appVersion`, "2.1.0") with its versionCode; null if it isn't one. */
+    fun of(name: String?): AppVersion? = name?.let { n -> code(n)?.let { AppVersion(n, it) } }
+
     /** Whether [newest] (from Jarvis) is newer than the app running ([current], its versionCode). */
     fun isNewer(newest: AppVersion?, current: Int): Boolean = newest != null && newest.versionCode > current
 }
