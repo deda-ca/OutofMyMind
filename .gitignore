@@ -5,3 +5,4 @@ dist
 apps/server/config.jsonc
 *.log
 scripts/deploy.jsonc
+.claude/worktrees/
