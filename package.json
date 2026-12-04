@@ -26,6 +26,7 @@
     "workspaces": [
         "apps/shared",
         "apps/module",
+        "apps/ledger-db",
         "modules/*",
         "apps/api",
         "apps/server",
