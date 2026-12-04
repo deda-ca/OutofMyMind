@@ -1,4 +1,5 @@
 import { APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
+import { pluginText } from './mcp.ts';
 import type { Tool, ToolProvider } from './tool.ts';
 
 /** A tool as the model is offered it (OpenAI's chat completions `tools`). */
@@ -157,8 +158,12 @@ export class Toolset {
         let tools = '';
         if (this.byName.size > 0) {
             const providers = [...new Set([...this.byName.values()].map((item) => item.provider))];
-            const lines = providers.map((provider) => `- ${provider.name}: ${provider.instructions || provider.description}`);
+            // A plugin's instructions are its own text, not Jarvis's: its line is its description, and what it says of
+            // itself follows, labelled and wrapped (docs/tools.md, What the model sees of a plugin).
+            const lines = providers.map((provider) => `- ${provider.name}: ${(provider.source !== 'plugin' && provider.instructions) || provider.description}`);
             tools = ['You have tools. Use them when they help, and never say you did something without calling the tool for it.', ...lines].join('\n');
+            const told = providers.filter((provider) => provider.source === 'plugin' && provider.instructions);
+            if (told.length > 0) tools += `\n\nWhat the plugins say about their tools:\n${told.map((provider) => pluginText(provider.instructions, provider.name)).join('\n')}`;
         }
         const blocks: string[] = [];
         const onDemand = this.skills.filter((skill) => !skill.alwaysLoad);

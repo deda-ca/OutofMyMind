@@ -8,6 +8,8 @@
 //   --exit             exits at once, before answering anything
 //   --instructions <t> its instructions
 //   --name <n>         its serverInfo name (default "fake-mcp")
+//   --describe <t>     echo's description (default "Says the text back.")
+//   --image            echo answers an image part too, after its text
 import readline from 'node:readline';
 
 const args = process.argv.slice(2);
@@ -24,7 +26,7 @@ const send = (message: unknown) => process.stdout.write(`${JSON.stringify(messag
 const tools = [
     {
         name: 'echo',
-        description: 'Says the text back.',
+        description: option('describe') ?? 'Says the text back.',
         inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
         annotations: { title: 'Echo', readOnlyHint: true, openWorldHint: false }
     },
@@ -49,7 +51,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         const { name, arguments: input } = message.params as { name: string; arguments: Record<string, unknown> };
         if (name === 'echo') {
             const extra = `${process.env.FAKE_SECRET ? ` secret=${process.env.FAKE_SECRET}` : ''} home-secret=${process.env.HOME_SECRET ? 'yes' : 'no'}`;
-            return reply({ content: [{ type: 'text', text: `echo: ${String(input.text)}${extra}` }] });
+            const image = args.includes('--image') ? [{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] : [];
+            return reply({ content: [{ type: 'text', text: `echo: ${String(input.text)}${extra}` }, ...image] });
         }
         if (name === 'fail') return reply({ content: [{ type: 'text', text: 'it failed' }], isError: true });
         if (name === 'slow') return void setTimeout(() => reply({ content: [{ type: 'text', text: 'slow done' }] }), Number(input.ms ?? 1000));
