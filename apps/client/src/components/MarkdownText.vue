@@ -1,15 +1,33 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject, onMounted, useTemplateRef, watch } from 'vue';
 import { renderMarkdown } from '../markdown.ts';
+import { MESSAGE_IMAGES } from './message-images.ts';
 
-/** Text formatted as Markdown (headings, lists, bold, code, tables, links), sized to sit in a conversation, not read like a document. */
-const props = defineProps<{ text: string; /** Images at a path are left as placeholders for the page to fill (docs/workspace.md). */ localImages?: boolean }>();
-const html = computed(() => renderMarkdown(props.text, { localImages: props.localImages }));
+/**
+ * Text formatted as Markdown (headings, lists, bold, code, tables, links), sized to sit in a conversation, not read like
+ * a document. Under a page that provides `MESSAGE_IMAGES`, an image at a path is shown from the workspace
+ * (docs/workspace.md, In a conversation); elsewhere it is a link.
+ */
+const props = defineProps<{ text: string; /** A file's text: images at a path are left as placeholders for the page to fill, tasks can be ticked (docs/workspace.md). */ file?: boolean }>();
+const images = props.file ? null : inject(MESSAGE_IMAGES, null);
+const html = computed(() => renderMarkdown(props.text, { file: props.file, localImages: images !== null }));
+
+const root = useTemplateRef<HTMLDivElement>('root');
+/** The text is on screen: each new image placeholder is handed to the page's images to fill. */
+function fillImages(): void {
+    if (!images || !root.value) return;
+    for (const holder of root.value.querySelectorAll<HTMLElement>('.md-image:not([data-filled])')) {
+        holder.dataset.filled = '';
+        images.fill(holder);
+    }
+}
+onMounted(fillImages);
+watch(html, fillImages, { flush: 'post' });
 </script>
 
 <template>
     <!-- Sanitized with DOMPurify (markdown.ts). -->
-    <div class="md" v-html="html"></div>
+    <div ref="root" class="md" :class="{ 'has-images': images }" v-html="html"></div>
 </template>
 
 <style scoped>
@@ -135,6 +153,35 @@ const html = computed(() => renderMarkdown(props.text, { localImages: props.loca
 .md :deep(.md-task[tabindex]:focus-visible) {
     outline: 2px solid var(--bs-focus-ring-color);
     outline-offset: 2px;
+}
+/* A workspace image in a message: as wide as the message at most, not taller than a screenful; a click opens it. */
+.md.has-images :deep(.md-image img) {
+    display: block;
+    max-width: 100%;
+    max-height: min(24rem, 60vh);
+    margin-block: 0.35em;
+    border-radius: 0.375rem;
+    cursor: zoom-in;
+}
+/* One that isn't there (or isn't an image): a small mark with its description or path, not a broken image. */
+.md.has-images :deep(.md-image.is-missing) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.1em 0.5em;
+    border-radius: 0.25rem;
+    font-size: 0.88em;
+    background: color-mix(in oklab, currentColor 8%, transparent);
+}
+.md.has-images :deep(.md-image.is-missing)::before {
+    content: '\f03e';
+    font-family: 'Font Awesome 7 Free', 'Font Awesome 6 Free';
+    font-weight: 900;
+    opacity: 0.5;
+}
+.md.has-images :deep(.md-image.is-missing)::after {
+    content: attr(aria-label);
+    opacity: 0.75;
 }
 .md :deep(hr) {
     margin-block: 0.8em;

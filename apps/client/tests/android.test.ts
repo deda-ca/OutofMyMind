@@ -272,6 +272,15 @@ describe('the page', () => {
         expect(posted.at(-1)).toBe('{"type":"answer","id":"call_2","yes":true}');
     });
 
+    it('shows a workspace image in a reply as a link: the page has no credential to fetch it', async () => {
+        const { root, receive } = inApp();
+        const messages = [{ id: 3, role: 'assistant' as const, text: 'Saved: ![Soup](recipes/images/soup.jpg)', device: null }];
+        await receive(shell({ conversation: { ...conversation, messages } }));
+        expect(root.querySelector('.md-image')).toBeNull();
+        expect(root.querySelector('img')).toBeNull();
+        expect(root.querySelector('.md a')?.getAttribute('href')).toBe('recipes/images/soup.jpg');
+    });
+
     it('stops and snoozes a ringing alarm', async () => {
         const { posted, root, receive, button } = inApp();
         await receive(shell({ ringing: { id: 's:7:1700000000000', kind: 'alarm', title: 'Wake up' } }));

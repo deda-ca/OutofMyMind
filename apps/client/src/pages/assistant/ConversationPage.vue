@@ -21,7 +21,7 @@ let readingIn: Id | null = null;
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Attachment } from '@jarvis/api';
 import PageHeader from '../../components/PageHeader.vue';
@@ -53,6 +53,9 @@ import { routeToSpeaker } from '../../components/speakers.ts';
 import SpeakerButton from './SpeakerButton.vue';
 import { addText, caret, placeCaret, edited, moveCursor, setPartial, startDictation, type DictationText } from './common/dictation-text.ts';
 import { plainSpokenWords } from '../../components/spoken-words.ts';
+import { MESSAGE_IMAGES } from '../../components/message-images.ts';
+import { createMessageImages } from './common/workspace.ts';
+import { onWorkspaceEvent } from '../../alerts.ts';
 
 /**
  * Assistant → Conversations (docs/conversations.md): the open conversation and the message box, with the model picker
@@ -247,6 +250,12 @@ const files = createDraftFiles(api.attachment);
 // The images in the transcript, fetched once each for their thumbnails, and freed when the page closes.
 const images = createImageCache((id) => api.attachment.content(id));
 onUnmounted(() => images.clear());
+// Workspace images in the messages (`![Soup](recipes/images/soup.jpg)`, docs/workspace.md, In a conversation): fetched once
+// each, again when Jarvis changes the file, and freed when the page closes.
+const workspaceImages = createMessageImages((at) => api.workspace.image(at));
+provide(MESSAGE_IMAGES, workspaceImages);
+onUnmounted(workspaceImages.clear);
+onUnmounted(onWorkspaceEvent(workspaceImages.forget));
 const filePicker = useTemplateRef<HTMLInputElement>('filePicker');
 
 // The last conversation opened changed elsewhere (the bubble on another screen, the phone): this page moves to it only if

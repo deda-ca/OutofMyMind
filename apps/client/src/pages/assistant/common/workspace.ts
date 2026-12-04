@@ -256,6 +256,45 @@ export function createFileImages(load: (path: string) => Promise<ArrayBuffer>) {
     return { url, forget, clear };
 }
 
+/** An image placeholder (`.md-image`, markdown.ts) whose image isn't there: a small mark, its path in the title. */
+export function markMissing(holder: HTMLElement): void {
+    holder.classList.add('is-missing');
+    holder.title = t('assistant.workspace.imageMissing', { path: holder.dataset.src ?? '' });
+}
+
+/**
+ * Fills an image placeholder with its image once `url` (an object URL) comes, or marks it missing if it doesn't (null:
+ * not in the workspace). `open`: a click opens it full size in a new tab.
+ */
+export function fillImage(holder: HTMLElement, url: Promise<string> | null, open = false): void {
+    if (!url) return markMissing(holder);
+    url.then(
+        (url) => {
+            const image = document.createElement('img');
+            image.src = url;
+            image.alt = holder.getAttribute('aria-label') ?? '';
+            if (open) image.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
+            holder.replaceChildren(image);
+        },
+        () => markMissing(holder)
+    );
+}
+
+/**
+ * The workspace images in a conversation's messages (docs/workspace.md, In a conversation), for `MESSAGE_IMAGES`: an
+ * image at a path is a file in the workspace, from its top (`![Soup](recipes/images/soup.jpg)`, as Jarvis links what it
+ * saved; `/recipes/…` and `./recipes/…` too). Only an image file is fetched; anything else, or one that isn't there,
+ * shows as missing. Each is fetched once (`createFileImages`); the page clears them when it closes.
+ */
+export function createMessageImages(load: (path: string) => Promise<ArrayBuffer>) {
+    const images = createFileImages(load);
+    function fill(holder: HTMLElement): void {
+        const path = resolveFilePath('', holder.dataset.src ?? '', () => true);
+        fillImage(holder, path && isImage(path) ? images.url(path) : null, true);
+    }
+    return { fill, forget: images.forget, clear: images.clear };
+}
+
 /** Markdown (shown formatted, read aloud): `.md`, `.markdown`, `.txt`, or no extension. Anything else is shown as it is. */
 export function isMarkdown(path: string): boolean {
     return ['', 'md', 'markdown', 'txt'].includes(extension(path));
