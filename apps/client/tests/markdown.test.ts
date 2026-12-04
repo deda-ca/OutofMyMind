@@ -26,7 +26,8 @@ describe('renderMarkdown', () => {
         expect(html).toContain('aria-checked="true"');
         expect(html).not.toContain('tabindex');
         expect(html).toContain('<li>bread</li>');
-        const file = renderMarkdown('- [ ] eggs', { localImages: true });
+        expect(renderMarkdown('- [ ] eggs', { localImages: true })).not.toContain('tabindex');
+        const file = renderMarkdown('- [ ] eggs', { file: true });
         expect(file).toContain('<span class="md-task" role="checkbox" aria-checked="false" tabindex="0"></span> eggs');
     });
 
@@ -57,16 +58,30 @@ describe('renderMarkdown', () => {
     });
 
     it('leaves an image at a path as a placeholder for a file, and one on the web as a link', () => {
-        const local = renderMarkdown('![Soup](recipes/images/soup.jpg) and ![web](https://example.com/a.png)', { localImages: true });
+        const local = renderMarkdown('![Soup](recipes/images/soup.jpg) and ![web](https://example.com/a.png)', { file: true });
         expect(local).toContain('<span class="md-image" data-src="recipes/images/soup.jpg" role="img" aria-label="Soup"></span>');
         expect(local).toContain('<a href="https://example.com/a.png"');
         expect(local).not.toContain('<img');
-        // Messages keep every image a link.
+        // A message keeps every image a link, unless its page shows workspace images.
         expect(renderMarkdown('![Soup](recipes/images/soup.jpg)')).toContain('<a href="recipes/images/soup.jpg"');
         // A quote in the path can't end the attribute.
-        const quoted = renderMarkdown('![x](<a" onerror="b.png>)', { localImages: true });
+        const quoted = renderMarkdown('![x](<a" onerror="b.png>)', { file: true });
         const holder = new DOMParser().parseFromString(quoted, 'text/html').querySelector('.md-image')!;
         expect(holder.getAttributeNames().sort()).toEqual(['aria-label', 'class', 'data-src', 'role']);
         expect(holder.getAttribute('data-src')).toBe('a" onerror="b.png');
+    });
+
+    it('in a message whose page shows workspace images, leaves an image at a path as a placeholder and one on the web a link', () => {
+        const html = renderMarkdown(
+            '![Soup](recipes/images/soup.jpg) ![top](/photos/cat.png) ![web](https://example.com/a.png) ![other](//example.com/b.png) ![data](data:image/png;base64,AAAA) <img src="photos/cat.png">',
+            { localImages: true }
+        );
+        const page = new DOMParser().parseFromString(html, 'text/html');
+        expect([...page.querySelectorAll<HTMLElement>('.md-image')].map((holder) => holder.dataset.src)).toEqual(['recipes/images/soup.jpg', '/photos/cat.png']);
+        // A `data:` image is a link without its address (DOMPurify drops it).
+        expect([...page.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['https://example.com/a.png', '//example.com/b.png', null]);
+        // Raw <img> is still removed, and nothing is loaded from elsewhere.
+        expect(page.querySelector('img')).toBeNull();
+        expect(html).not.toContain('data:');
     });
 });

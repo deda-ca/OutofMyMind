@@ -17,8 +17,8 @@ const props = defineProps<{
     readKey: ReadKey;
     /** A double click reads from the word clicked. Off: a double click selects, as usual. */
     seekable?: boolean;
-    /** Images at a path are left as placeholders for the page to fill (docs/workspace.md). */
-    localImages?: boolean;
+    /** A file's text: images at a path are left as placeholders for the page to fill, tasks can be ticked (docs/workspace.md). */
+    file?: boolean;
 }>();
 /** `seek`: a word was double-clicked. `rendered`: the text is on screen again (its HTML was replaced). */
 const emit = defineEmits<{ seek: [word: number]; rendered: [root: HTMLElement] }>();
@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
 
 <template>
     <div ref="root" class="read-aloud" @dblclick="onDblclick">
-        <MarkdownText :text="text" :local-images="localImages" />
+        <MarkdownText :text="text" :file="file" />
     </div>
 </template>
 

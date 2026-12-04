@@ -353,10 +353,11 @@ Messages are formatted with **[marked](https://marked.js.org/)** (Markdown to HT
 - **DOMPurify always runs on marked's output**, because marked passes raw HTML through and a reply can quote anything (a web page, a file). Scripts, event handlers, `javascript:` links, `style`, forms and inputs are removed.
 - **Links** get `target="_blank" rel="noopener noreferrer"` from a DOMPurify hook, on its own DOMPurify instance so other uses aren't changed.
 - **Nothing is loaded from elsewhere.** A Markdown image is written as a link to it (a marked renderer), and DOMPurify removes `img`, media, embeds, SVG and MathML, and `style`, `srcset`, `background` and `poster` attributes, since loading any of them would reach a remote site from a private assistant.
+- **Workspace images are shown.** On this screen an image at a path (`![Soup](recipes/images/soup.jpg)`) is a file in the workspace, from its top: it is left as a placeholder and filled with the image the page fetches itself, with the access token, once per page ([Workspace → In a conversation](workspace.md#in-a-conversation)). An image on the web is still a link. Elsewhere (the bubble, the phone's `/android` page) every image is a link.
 - Results are cached by text, as in v1, since the transcript re-renders often.
 - Code blocks, tables, lists and quotes get the small stylesheet from v1, in `<style scoped>`.
 
-The [client doc](client.md#stack) lists them as the exception to its UI stack. `tests/markdown.test.ts` checks these rules in `jsdom` (a dev dependency, for that test only).
+The [client doc](client.md#stack) lists them as the exception to its UI stack. `tests/markdown.test.ts` checks these rules in `jsdom` (and `tests/message-images.test.ts` the workspace images) (a dev dependency, for that test only).
 
 ### Files
 

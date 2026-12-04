@@ -27,6 +27,8 @@ import {
     buildTree,
     createFileImages,
     createWorkspaceStore,
+    fillImage,
+    markMissing,
     fileKey,
     workspaceScreen,
     fileType,
@@ -183,11 +185,9 @@ const notice = ref('');
 function fillImages(root: HTMLElement): void {
     for (const holder of root.querySelectorAll<HTMLElement>('.md-image:not([data-filled])')) {
         holder.dataset.filled = '';
-        const src = holder.dataset.src ?? '';
-        const found = resolve(src);
+        const found = resolve(holder.dataset.src ?? '');
         if (!found) {
-            holder.classList.add('is-missing');
-            holder.title = t('assistant.workspace.imageMissing', { path: src });
+            markMissing(holder);
             continue;
         }
         const media = mediaKind(found);
@@ -203,25 +203,11 @@ function fillImages(root: HTMLElement): void {
                     player.addEventListener('play', stopReading);
                     holder.replaceChildren(player);
                 },
-                () => {
-                    holder.classList.add('is-missing');
-                    holder.title = t('assistant.workspace.imageMissing', { path: src });
-                }
+                () => markMissing(holder)
             );
             continue;
         }
-        images.url(found).then(
-            (url) => {
-                const image = document.createElement('img');
-                image.src = url;
-                image.alt = holder.getAttribute('aria-label') ?? '';
-                holder.replaceChildren(image);
-            },
-            () => {
-                holder.classList.add('is-missing');
-                holder.title = t('assistant.workspace.imageMissing', { path: src });
-            }
-        );
+        fillImage(holder, images.url(found));
     }
 }
 
@@ -567,7 +553,7 @@ useScreen(() => (state.loading ? null : workspaceScreen(state.file, state.text, 
             </div>
             <div v-else-if="state.file" class="file-text" @click="onViewerClick" @keydown="onViewerKeydown">
                 <p v-if="!state.text.trim()" class="fg-2 fst-italic">{{ t('assistant.workspace.empty') }}</p>
-                <ReadAloudText v-else :text="viewText(state.file.path, state.text)" :reader="reader" :read-key="key" seekable local-images @seek="seek" @rendered="fillImages" />
+                <ReadAloudText v-else :text="viewText(state.file.path, state.text)" :reader="reader" :read-key="key" seekable file @seek="seek" @rendered="fillImages" />
                 <p class="form-text mt-4">{{ t('assistant.workspace.hint') }}</p>
             </div>
         </div>

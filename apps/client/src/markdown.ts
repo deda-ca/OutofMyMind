@@ -4,8 +4,9 @@
 // - Scripts, event handlers, `javascript:` links, styles, forms and embedded content are removed.
 // - Links open in a new tab, without access to this page.
 // - A task (`- [ ] eggs`) shows a box: a span, since forms are removed. In a file it can be ticked (docs/workspace.md).
-// - Nothing is loaded from elsewhere: an image becomes a link to it, and media and SVG are removed (this is a private,
-//   local assistant).
+// - Nothing is loaded from elsewhere: an image on the web becomes a link to it, and media and SVG are removed (this is a
+//   private, local assistant). An image at a path can be left as a placeholder for the page to fill with a workspace
+//   image it fetches itself (`localImages`, docs/workspace.md); raw `<img>` is always removed.
 //
 // The transcript re-renders often, so results are cached.
 
@@ -37,40 +38,33 @@ function taskBox(checked: boolean, tickable: boolean): string {
     return `<span class="md-task" role="checkbox" aria-checked="${checked}"${tickable ? ' tabindex="0"' : ' aria-disabled="true"'}></span> `;
 }
 
-/** Its own instance, so its options don't change marked anywhere else. A Markdown image is written as a link to it. */
-const marked = new Marked({
-    gfm: true,
-    breaks: true,
-    async: false,
-    renderer: {
-        image({ href, text }) {
-            return imageLink(href, text);
-        },
-        checkbox({ checked }) {
-            return taskBox(checked, false);
-        }
-    }
-});
-
 /**
- * The same, for a file in the workspace (docs/workspace.md): an image at a path there is left as an empty placeholder,
- * `<span class="md-image" data-src="…">`, which the page fills with the image it fetches itself. An image on the web is
- * still a link. A task's box can be ticked: the page changes its line.
+ * Its own instance, so its options don't change marked anywhere else. A Markdown image is written as a link to it, but
+ * with `localImages` an image at a path is left as an empty placeholder, `<span class="md-image" data-src="…">`, which
+ * the page fills with the image it fetches itself (docs/workspace.md); an image on the web is still a link. `tickable`:
+ * a task's box can be ticked (in a file: the page changes its line).
  */
-const markedLocalImages = new Marked({
-    gfm: true,
-    breaks: true,
-    async: false,
-    renderer: {
-        image({ href, text }) {
-            if (!isLocalPath(href)) return imageLink(href, text);
-            return `<span class="md-image" data-src="${escapeHtml(href)}" role="img" aria-label="${escapeHtml(text || href)}"></span>`;
-        },
-        checkbox({ checked }) {
-            return taskBox(checked, true);
+function markedFor(localImages: boolean, tickable: boolean): Marked {
+    return new Marked({
+        gfm: true,
+        breaks: true,
+        async: false,
+        renderer: {
+            image({ href, text }) {
+                if (!localImages || !isLocalPath(href)) return imageLink(href, text);
+                return `<span class="md-image" data-src="${escapeHtml(href)}" role="img" aria-label="${escapeHtml(text || href)}"></span>`;
+            },
+            checkbox({ checked }) {
+                return taskBox(checked, tickable);
+            }
         }
-    }
-});
+    });
+}
+
+/** A message; a message whose page shows workspace images (docs/workspace.md, In a conversation); a file in the workspace. */
+const marked = markedFor(false, false);
+const markedMessageImages = markedFor(true, false);
+const markedFile = markedFor(true, true);
 
 /** Its own instance, so the link hook doesn't change DOMPurify anywhere else. */
 const purify = DOMPurify(window);
@@ -88,12 +82,16 @@ const PURIFY_OPTIONS = {
     FORBID_ATTR: ['style', 'srcset', 'background', 'poster']
 };
 
-/** A message's text as safe HTML. `localImages`: a file's text: images at a path become placeholders, tasks can be ticked (see `markedLocalImages`). */
-export function renderMarkdown(text: string, options: { localImages?: boolean } = {}): string {
-    const key = options.localImages ? `\u0000images\u0000${text}` : text;
+/**
+ * A message's text as safe HTML. `localImages`: images at a path become placeholders (see `markedFor`). `file`: a file's
+ * text (docs/workspace.md): images at a path become placeholders, and tasks can be ticked.
+ */
+export function renderMarkdown(text: string, options: { localImages?: boolean; file?: boolean } = {}): string {
+    const instance = options.file ? markedFile : options.localImages ? markedMessageImages : marked;
+    const key = options.file ? `\u0000file\u0000${text}` : options.localImages ? `\u0000images\u0000${text}` : text;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
-    const html = purify.sanitize((options.localImages ? markedLocalImages : marked).parse(text) as string, PURIFY_OPTIONS);
+    const html = purify.sanitize(instance.parse(text) as string, PURIFY_OPTIONS);
     cache.set(key, html);
     if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
     return html;
