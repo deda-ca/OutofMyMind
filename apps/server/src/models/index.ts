@@ -34,7 +34,7 @@ import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
 import { DeviceModel } from './device.ts';
-import { Vault } from '../vault/index.ts';
+import { Vault, moduleSecretId } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { AndroidChannel } from '../channels/android.ts';
@@ -236,6 +236,14 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         changed: () => event.publish({ type: 'tool' }),
         publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
         vault: (module) => vault.forModule(module),
+        // A module's own secrets (Telegram's bot token), as API keys named by the module: typed on its card on the Tools screen.
+        secrets: {
+            lend: (module) => vault.forModuleSecrets(module),
+            has: (module, name) => vault.hasApiKey(moduleSecretId(module.id, name)),
+            set: (module, name, value) => vault.setApiKey(moduleSecretId(module.id, name), value),
+            remove: (module, name) => vault.removeApiKey(moduleSecretId(module.id, name)),
+            locked: () => vault.locked
+        },
         events: (name, listener) => vault.on(name, listener),
         // A module's ways to reach the owner (Telegram): sent on while it runs.
         channels: { add: (channel) => notification.addChannel(channel), remove: (channel) => notification.removeChannel(channel) }

@@ -10,7 +10,7 @@ import type { GoogleEndpoints } from '../src/accounts/index.ts';
 import { JsonDB } from '../src/db/index.ts';
 import { SecretBox } from '../src/secrets/secrets.ts';
 import { SecretFilter } from '../src/secrets/filter.ts';
-import { FieldBox, Vault, VaultError, newVaultKey, serverHosts, uniqueId, type AccountFields } from '../src/vault/index.ts';
+import { FieldBox, Vault, VaultError, moduleSecretId, newVaultKey, serverHosts, uniqueId, type AccountFields } from '../src/vault/index.ts';
 import { BuiltInProvider, Toolset, defineTool, type Tool } from '../src/tools/index.ts';
 import { createLogger } from '../src/utility/index.ts';
 import z from 'zod';
@@ -361,6 +361,27 @@ describe('the Vault scoped per module', () => {
         await expect(lent.password(id, 'imap.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
         await expect(lent.token(viaGoogle, 'mail')).rejects.toMatchObject({ reason: 'notAllowed' });
         await expect(lent.password('nobody', 'imap.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
+    });
+});
+
+describe('a module’s own secrets', () => {
+    const TELEGRAM = { id: 'telegram', name: 'Telegram', secrets: [{ name: 'bot-token', label: 'module.telegram.botToken' }] };
+
+    it('keeps them as API keys named by the module, and gives each module only the ones it declares', async () => {
+        const lent = vault.forModuleSecrets(TELEGRAM);
+        expect(await lent.get('bot-token')).toBeNull();
+        await lent.set('bot-token', '123456:telegram-secret-token');
+        expect(await vault.apiKey(moduleSecretId('telegram', 'bot-token'))).toBe('123456:telegram-secret-token');
+        expect(await lent.get('bot-token')).toBe('123456:telegram-secret-token');
+        await expect(lent.get('other')).rejects.toMatchObject({ reason: 'notAllowed' });
+        // Another module can't name Telegram's: its own names are its own.
+        await expect(vault.forModuleSecrets({ id: 'web', name: 'Web' }).get('bot-token')).rejects.toMatchObject({ reason: 'notAllowed' });
+    });
+
+    it('throws locked while the Vault is locked, even for one not set', async () => {
+        await vault.setPassphrase('correct horse battery');
+        vault.lock();
+        await expect(vault.forModuleSecrets(TELEGRAM).get('bot-token')).rejects.toMatchObject({ reason: 'locked' });
     });
 });
 

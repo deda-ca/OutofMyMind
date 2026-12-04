@@ -4,7 +4,8 @@
     "description": "✈️ Telegram: notifications on your phone through your own bot, with ✓ Got it, ⏹ Stop and Snooze buttons (docs/telegram.md)",
     "main": "index.ts",
     "exports": {
-        ".": "./index.ts"
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
     },
     "type": "module",
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",

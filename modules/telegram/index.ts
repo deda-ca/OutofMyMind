@@ -10,16 +10,28 @@ export default defineModule({
     name: 'Telegram',
     icon: '✈️',
     description: 'Notifications on your phone through your own Telegram bot (made with @BotFather), with ✓ Got it, ⏹ Stop and Snooze buttons; their text goes through Telegram (docs/telegram.md).',
-    // It needs a bot token and a chat id first.
+    // It needs a bot first.
     enabledByDefault: false,
     settings: TelegramSettingsSchema,
+    // The bot's token: typed on its card on the Tools screen, kept in the Vault.
+    secrets: [{ name: 'bot-token', label: 'module.telegram.botToken', hint: 'module.telegram.botTokenHint' }],
     async create(host) {
         const { TelegramChannel } = await import('./src/channel.ts');
         const { TelegramProvider } = await import('./src/provider.ts');
-        const target = () => ({ token: host.settings().botToken, chatId: host.settings().chatId });
-        const channel = new TelegramChannel({ ...target(), logger: host.logger });
-        if (!channel.setUp) host.logger.warn('Telegram is on, but not set up: modules.telegram needs botToken and chatId.');
-        // A new bot or chat, saved in the config file, is used at once.
-        return { provider: new TelegramProvider(channel), channels: [channel], reload: () => channel.configure(target()) };
+        const { TelegramSetup } = await import('./src/setup.ts');
+        // Not set up until its token is read from the Vault, just below, and its chat from its store.
+        let setup: InstanceType<typeof TelegramSetup> | null = null;
+        const channel = new TelegramChannel({
+            token: '',
+            chatId: '',
+            logger: host.logger,
+            onPaired: (chatId) => setup!.paired(chatId),
+            onChange: () => host.changed()
+        });
+        setup = new TelegramSetup(host, channel);
+        await setup.load();
+        // A token typed or removed, and the Vault unlocked or locked: read again. A saved config file too (the old fields).
+        for (const name of ['vault.changed', 'vault.unlocked', 'vault.locked'] as const) host.events.on(name, () => void setup.load());
+        return { provider: new TelegramProvider(channel, setup), channels: [channel], reload: () => setup.load() };
     }
 });

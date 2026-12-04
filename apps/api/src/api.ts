@@ -512,6 +512,12 @@ export default class ApiClient {
         setProvider: (id: string, enabled: boolean): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}`, { enabled }),
         /** One of a provider's actions (the browser's Open). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. */
         act: (id: string, action: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/tool/provider/${encodeURIComponent(id)}/action/${encodeURIComponent(action)}`),
+        /** Keeps a module's own secret (Telegram's bot token) in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        setSecret: (id: string, name: string, value: string): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}/secret/${encodeURIComponent(name)}`, { value }),
+        /** Removes a module's own secret from the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        removeSecret: (id: string, name: string): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('DELETE', `/assistant/tool/provider/${encodeURIComponent(id)}/secret/${encodeURIComponent(name)}`),
         /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
         reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
     };

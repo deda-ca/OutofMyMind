@@ -3,7 +3,7 @@ import { ToolFailure } from './tool.ts';
 // What a module sees of the Vault (docs/vault.md, What the Browser and the modules get): the accounts of the uses it
 // declares, without their secrets, and a secret only for one of the account's own servers. The host holds the secrets and
 // checks the use, the scope and the server each time, so a module can't reach another's accounts or send a password
-// anywhere else. A module keeps no secret of its own.
+// anywhere else. A module's own secrets (a bot token) are the Vault's too, as `host.secrets`, only the ones it declares.
 
 /** What an account may be used for: Mail (IMAP and SMTP), Calendar (CalDAV), Contacts (CardDAV). Also the scopes of a Google sign-in. */
 export type VaultUse = 'mail' | 'calendar' | 'contacts';
@@ -20,6 +20,30 @@ export interface ModuleVaultAccess {
     uses: readonly VaultUse[];
     /** The Google scopes it may ask a token for. None: no token. */
     scopes?: readonly VaultUse[];
+}
+
+/**
+ * A secret of the module's own (Telegram's bot token): declared on its definition (`secrets`), typed by the owner on its
+ * card on the Tools screen, kept in the Vault as an API key (docs/vault.md, A module's secrets). Never shown again.
+ */
+export interface ModuleSecretDefinition {
+    /** A slug, unique in the module: `bot-token`. */
+    name: string;
+    /** An i18n key for its label: `module.telegram.botToken`. */
+    label: string;
+    /** An i18n key for the line under it: where to get it. */
+    hint?: string;
+}
+
+/**
+ * `host.secrets`: the module's own secrets, only those it declares (`secrets` on its definition). A name it didn't declare
+ * fails with a `VaultFailure` `notAllowed`; a locked Vault, with `locked` (a `vault.unlocked` event says when to try again).
+ */
+export interface ModuleSecrets {
+    /** The secret, or null when the owner hasn't typed one. Throws `locked` while the Vault is locked. */
+    get(name: string): Promise<string | null>;
+    /** Keeps it (a module moving a secret from the config file into the Vault). Throws `locked` while the Vault is locked. */
+    set(name: string, value: string): Promise<void>;
 }
 
 /** How a connection is made safe: TLS from the start, STARTTLS after connecting, or none (a server on this machine only). */

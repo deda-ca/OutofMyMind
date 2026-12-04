@@ -8,6 +8,7 @@ import {
     type ModuleDefinition,
     type ModuleHost,
     type ModuleInstance,
+    type ModuleSecrets,
     type ModuleSocket,
     type ModuleVault,
     type ModuleVaultAccess,
@@ -15,6 +16,7 @@ import {
     type SignInWindow,
     type ToolProvider
 } from '@jarvis/module';
+import type { ProviderSecretView } from '../types/tool.ts';
 import type { Logger } from '../utility/logger.ts';
 import { MODULES } from './registry.ts';
 import { DATA_PATHS } from '../utility/data-layout.ts';
@@ -69,6 +71,17 @@ export interface ModulesContext {
      * only for their own servers.
      */
     vault: (module: ModuleDefinition) => ModuleVault;
+    /**
+     * A module's own secrets in the Vault (docs/vault.md, A module's secrets): lent to it as `host.secrets`, and kept from
+     * its card on the Tools screen. Never read here.
+     */
+    secrets: {
+        lend(module: ModuleDefinition): ModuleSecrets;
+        has(module: ModuleDefinition, name: string): Promise<boolean>;
+        set(module: ModuleDefinition, name: string, value: string): Promise<void>;
+        remove(module: ModuleDefinition, name: string): Promise<void>;
+        locked(): boolean;
+    };
     /** Listens to one of the host's events (the Vault's); returns what stops it. */
     events: (name: HostEventName, listener: () => void) => () => void;
     /** The notifications' channels: a running module's are added, and taken away when it stops (docs/notifications.md). */
@@ -114,6 +127,26 @@ export class Modules {
     public socket(id: string): ((socket: ModuleSocket) => void) | null {
         const instance = this.running.find((item) => item.definition.id === id)?.instance;
         return instance?.socket ? (socket) => instance.socket!(socket) : null;
+    }
+
+    /** A running module's secrets, as its card shows them: each one it declares, and whether it is set. None for another provider. */
+    public async secrets(id: string): Promise<ProviderSecretView[]> {
+        const definition = this.running.find((item) => item.definition.id === id)?.definition;
+        if (!definition?.secrets) return [];
+        return Promise.all(definition.secrets.map(async (secret) => ({ name: secret.name, label: secret.label, hint: secret.hint ?? null, set: await this.ctx.secrets.has(definition, secret.name) })));
+    }
+
+    /**
+     * Keeps a running module's secret, typed on its card, or removes it (`null`); the module hears a `vault.changed`.
+     * Done, or why not: no such secret (or module running), or the Vault is locked.
+     */
+    public async setSecret(id: string, name: string, value: string | null): Promise<{ done: true } | { done: false; why: 'notFound' | 'locked'; module: string }> {
+        const definition = this.running.find((item) => item.definition.id === id)?.definition;
+        if (!definition?.secrets?.some((secret) => secret.name === name)) return { done: false, why: 'notFound', module: definition?.name ?? id };
+        if (this.ctx.secrets.locked()) return { done: false, why: 'locked', module: definition.name };
+        if (value === null) await this.ctx.secrets.remove(definition, name);
+        else await this.ctx.secrets.set(definition, name, value);
+        return { done: true };
     }
 
     /** The running modules' ids: the client shows their screens (the Browser). */
@@ -207,10 +240,11 @@ export class Modules {
             changed: this.ctx.changed,
             publish: (name, data = {}) => this.ctx.publish(definition.id, name, data),
             vault: this.ctx.vault(definition),
+            secrets: this.ctx.secrets.lend(definition),
             events: {
                 on: (name, listener) => {
-                    // The Vault's events only for a module that declares what it uses of it.
-                    if (name.startsWith('vault.') && !definition.vault) return () => undefined;
+                    // The Vault's events only for a module that declares what it uses of it, or secrets of its own.
+                    if (name.startsWith('vault.') && !definition.vault && !definition.secrets?.length) return () => undefined;
                     const stop = this.ctx.events(name, listener);
                     unsubscribe.push(stop);
                     return stop;

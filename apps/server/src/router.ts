@@ -40,6 +40,8 @@ import {
     ToolNameSchema,
     ToolProviderUpdateSchema,
     ProviderActionParamsSchema,
+    ProviderSecretParamsSchema,
+    ProviderSecretSetSchema,
     ToolUpdateSchema,
     ToolApprovalSchema,
     ToolCallIdParamSchema,
@@ -262,6 +264,8 @@ export class Routes {
         authed.put('/assistant/tool/effects', this.tool.setEffects);
         authed.put('/assistant/tool/provider/:id', this.tool.setProvider);
         authed.post('/assistant/tool/provider/:id/action/:action', this.tool.act);
+        authed.put('/assistant/tool/provider/:id/secret/:name', this.tool.setSecret);
+        authed.delete('/assistant/tool/provider/:id/secret/:name', this.tool.removeSecret);
         // The modules that are on, for the client's screens (docs/modules.md); a module's socket is `upgrade`.
         authed.get('/module', this.listModules);
         authed.post('/assistant/tool/reload', this.tool.reload);
@@ -679,6 +683,20 @@ export class Routes {
         act: async (request: Request, response: Response): Promise<void> => {
             const { id, action } = ProviderActionParamsSchema.parse(request.params);
             await this.model.tool.act(id, action);
+            response.json({ success: true });
+        },
+
+        /** PUT /assistant/tool/provider/:id/secret/:name: `{ value }`, a module's own secret kept in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        setSecret: async (request: Request, response: Response): Promise<void> => {
+            const { id, name } = ProviderSecretParamsSchema.parse(request.params);
+            await this.model.tool.setSecret(id, name, ProviderSecretSetSchema.parse(request.body).value);
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/tool/provider/:id/secret/:name: removes it from the Vault (kept in its history). `404`, `423` as above. */
+        removeSecret: async (request: Request, response: Response): Promise<void> => {
+            const { id, name } = ProviderSecretParamsSchema.parse(request.params);
+            await this.model.tool.setSecret(id, name, null);
             response.json({ success: true });
         },
 

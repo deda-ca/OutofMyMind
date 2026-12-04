@@ -1,4 +1,4 @@
-import { VaultFailure, type HostEventName, type ModuleVault, type ModuleVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/module';
+import { VaultFailure, type HostEventName, type ModuleSecretDefinition, type ModuleSecrets, type ModuleVault, type ModuleVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/module';
 
 import type { JsonDB } from '../db/index.ts';
 import { AuthLockout } from '../models/auth-lockout.ts';
@@ -368,6 +368,30 @@ export class Vault {
     }
 
     /**
+     * `host.secrets` for one module: its own secrets, kept as API keys (`module-<id>-<name>`), only the names it declares.
+     * Another name is refused (`notAllowed`); a locked Vault throws `locked`.
+     */
+    public forModuleSecrets(module: VaultSecretsModule): ModuleSecrets {
+        const allow = (name: string): string => {
+            if (module.secrets?.some((secret) => secret.name === name)) return moduleSecretId(module.id, name);
+            this.logger.warn({ module: module.name, secret: name }, 'A module asked for a secret it didn’t declare: refused.');
+            throw new VaultFailure('notAllowed', `${module.name} has no secret "${name}" in the Vault: a module gets only the secrets it declares.`);
+        };
+        return {
+            get: async (name) => {
+                const id = allow(name);
+                this.requireBox();
+                return this.apiKey(id);
+            },
+            set: async (name, value) => {
+                const id = allow(name);
+                this.requireBox();
+                await this.setApiKey(id, value);
+            }
+        };
+    }
+
+    /**
      * Secrets for an account not saved yet, as typed (a try by `module`): its password only for its own servers, or, for
      * one saved that signs in with Google, its token. Scoped as `forModule`, the typed account by its uses as typed.
      */
@@ -579,7 +603,7 @@ export class Vault {
             this.toldLocked = true;
             this.logger.info('Something needed the Vault while it was locked: the owner is told once.');
             void this.ctx
-                .notify('Jarvis needs the Vault (your mail and calendar accounts), which is locked: unlock it on System → Vault.', 'The Vault is locked')
+                .notify('Jarvis needs the Vault (your accounts, and the modules’ secrets), which is locked: unlock it on System → Vault.', 'The Vault is locked')
                 .catch((error: unknown) => this.logger.warn({ error }, 'The notification couldn’t be sent.'));
         }
         throw new VaultFailure('locked', LOCKED_MESSAGE);
@@ -802,6 +826,18 @@ function apiKeyFilterId(id: string): string {
 export interface VaultModule {
     name: string;
     vault?: ModuleVaultAccess;
+}
+
+/** A module, as the Vault keeps its own secrets: its id names them, its definition says which it has. */
+export interface VaultSecretsModule {
+    id: string;
+    name: string;
+    secrets?: readonly ModuleSecretDefinition[];
+}
+
+/** Where a module's secret is kept among the API keys: `module-telegram-bot-token`. */
+export function moduleSecretId(module: string, name: string): string {
+    return `module-${module}-${name}`;
 }
 
 /** An expected failure of the Vault, as its i18n key's leaf (`api.vault.<leaf>`): the model turns it into an `AppError`. */

@@ -761,7 +761,19 @@ export interface ToolProviderView {
     notices: ToolNotice[];
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
+    /** A module's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
+    secrets: ProviderSecretView[];
     tools: ToolView[];
+}
+
+/** One of a module's secrets on its card. */
+export interface ProviderSecretView {
+    name: string;
+    /** An i18n key. */
+    label: string;
+    /** An i18n key, or null. */
+    hint: string | null;
+    set: boolean;
 }
 
 /** What a Vault account may be used for (docs/vault.md): Mail (IMAP and SMTP), Calendar (CalDAV), Contacts (CardDAV). */

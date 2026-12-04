@@ -219,6 +219,18 @@ export class ToolModel {
         await provider.act(action);
     }
 
+    /**
+     * Keeps a module's secret typed on its card (Telegram's bot token) in the Vault, or removes it (`null`). Throws
+     * `api.tool.providerNotFound`, `api.tool.secretNotFound`, `api.tool.secretLocked`.
+     */
+    public async setSecret(id: string, name: string, value: string | null): Promise<void> {
+        if (!this.all().some((provider) => provider.id === id) || !this.modules) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
+        const result = await this.modules.setSecret(id, name, value);
+        if (!result.done && result.why === 'notFound') throw new AppError(StatusCode.NotFound, 'api.tool.secretNotFound', { params: { name } });
+        if (!result.done) throw new AppError(StatusCode.Locked, 'api.tool.secretLocked', { params: { name: result.module } });
+        this.logger.info({ provider: id, secret: name, removed: value === null }, 'A module’s secret was changed.');
+    }
+
     /** Turns effects on or off for every agent. */
     public async setEffects(change: Partial<ToolEffects>): Promise<void> {
         const effects = { ...(await this.db.assistant.toolEffects.get()), ...change };
@@ -420,6 +432,7 @@ export class ToolModel {
             enabled,
             notices: (await provider.notices?.()) ?? [],
             actions: provider.actions?.() ?? [],
+            secrets: provider.source === 'module' ? ((await this.modules?.secrets(provider.id)) ?? []) : [],
             tools: provider.tools().map((tool) => {
                 const name = toolName(provider.id, tool.name);
                 const state = states.get(name);

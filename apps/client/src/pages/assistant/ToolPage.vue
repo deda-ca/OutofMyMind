@@ -1,6 +1,18 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue';
-import { TOOL_EFFECTS, type Agent, type Skill, type ToolAsk, type ToolEffect, type ToolEffects, type ToolListView, type ToolNotice, type ToolProviderView, type ToolView } from '@jarvis/api';
+import {
+    TOOL_EFFECTS,
+    type Agent,
+    type Skill,
+    type ToolAsk,
+    type ToolEffect,
+    type ToolEffects,
+    type ToolListView,
+    type ProviderSecretView,
+    type ToolNotice,
+    type ToolProviderView,
+    type ToolView
+} from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
@@ -120,6 +132,23 @@ async function change(action: () => Promise<unknown>): Promise<void> {
         state.busy = false;
     }
 }
+
+/** A module's own secrets (Telegram's bot token): what is typed, and which set ones are being replaced, by `<provider>/<name>`. */
+const secretInput = reactive<Record<string, string>>({});
+const replacing = reactive<Record<string, boolean>>({});
+const secretKey = (provider: ToolProviderView, secret: ProviderSecretView) => `${provider.id}/${secret.name}`;
+/** Keeps the typed secret in the Vault; the box empties, and only "set" is shown again. */
+async function saveSecret(provider: ToolProviderView, secret: ProviderSecretView): Promise<void> {
+    const key = secretKey(provider, secret);
+    const value = (secretInput[key] ?? '').trim();
+    if (!value) return;
+    await change(() => api.tool.setSecret(provider.id, secret.name, value));
+    if (!state.error) {
+        secretInput[key] = '';
+        replacing[key] = false;
+    }
+}
+const removeSecret = (provider: ToolProviderView, secret: ProviderSecretView) => change(() => api.tool.removeSecret(provider.id, secret.name));
 
 /** One of a provider's actions (the browser's Open and Close). */
 const act = (provider: ToolProviderView, action: string) => change(() => api.tool.act(provider.id, action));
@@ -282,6 +311,43 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                 {{ t('assistant.tool.allOff') }}
                             </button>
                         </template>
+                    </div>
+                    <!-- A module's own secrets: typed once, kept in the Vault; afterwards only whether each is set. -->
+                    <div v-for="secret in provider.secrets" :key="secret.name" class="mb-3">
+                        <label class="form-label text-sm" :for="`secret-${provider.id}-${secret.name}`">{{ has(secret.label) ? t(secret.label) : secret.name }}</label>
+                        <div v-if="secret.set && !replacing[secretKey(provider, secret)]" class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="text-sm"><i class="fa-solid fa-key me-1 fg-2" aria-hidden="true"></i>{{ t('assistant.tool.secretSet') }}</span>
+                            <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="state.busy" @click="replacing[secretKey(provider, secret)] = true">
+                                {{ t('assistant.tool.secretReplace') }}
+                            </button>
+                            <button type="button" class="btn-outline theme-danger btn-sm" :disabled="state.busy" @click="removeSecret(provider, secret)">{{ t('assistant.tool.secretRemove') }}</button>
+                        </div>
+                        <form v-else class="d-flex flex-wrap gap-2" @submit.prevent="saveSecret(provider, secret)">
+                            <input
+                                :id="`secret-${provider.id}-${secret.name}`"
+                                v-model="secretInput[secretKey(provider, secret)]"
+                                type="password"
+                                class="form-control form-control-sm font-monospace flex-grow-1 w-auto"
+                                maxlength="1000"
+                                autocomplete="new-password"
+                                :placeholder="t('assistant.tool.secretPlaceholder')"
+                                :disabled="state.busy"
+                            />
+                            <button type="submit" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="state.busy || !(secretInput[secretKey(provider, secret)] ?? '').trim()">
+                                {{ t('assistant.tool.secretSave') }}
+                            </button>
+                            <button
+                                v-if="secret.set"
+                                type="button"
+                                class="btn-text btn-sm"
+                                @click="((replacing[secretKey(provider, secret)] = false), (secretInput[secretKey(provider, secret)] = ''))"
+                            >
+                                {{ t('assistant.tool.secretKeep') }}
+                            </button>
+                        </form>
+                        <div class="form-text text-xs">
+                            <template v-if="secret.hint && has(secret.hint)">{{ t(secret.hint) }} </template>{{ t('assistant.tool.secretHint') }}
+                        </div>
                     </div>
                     <div v-if="provider.error" class="alert theme-danger text-sm font-monospace text-break mb-2" role="alert">{{ provider.error }}</div>
                     <div v-for="notice in warnings(provider)" :key="noticeText(notice)" class="alert theme-warning text-sm text-break mb-2" role="status">{{ noticeText(notice) }}</div>

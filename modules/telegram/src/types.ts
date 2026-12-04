@@ -1,14 +1,18 @@
 import z from 'zod';
 
-// ✈️ Telegram (docs/telegram.md): its settings, `modules.telegram` in the config file.
+// ✈️ Telegram (docs/telegram.md): its settings, `modules.telegram` in the config file. Its token is in the Vault, its chat in its store.
 
-/** `modules.telegram` in the config file. Applied on save: a new bot or chat is used at once. */
+/**
+ * `modules.telegram` in the config file: only `enabled` now. The two fields are what Telegram had before 2026-12-04, moved
+ * into the Vault (the token) and the module's store (the chat) once, then ignored (docs/telegram.md).
+ */
 export const TelegramSettingsSchema = z
     .object({
         botToken: z.string().trim().max(200).default('').meta({
             kind: 'text',
-            description: 'The bot’s token, from @BotFather: write it as ${JARVIS_TELEGRAM_BOT_TOKEN} and put the token in .env. Jarvis’s alone: only one program can receive a bot’s updates.',
-            example: '${JARVIS_TELEGRAM_BOT_TOKEN}'
+            description:
+                'No longer used: the bot’s token is pasted on Assistant → Tools → Telegram and kept in the Vault. One written here (Telegram before 2026-12-04) is moved into the Vault once; then delete it, and its line in .env.',
+            example: ''
         }),
         chatId: z
             .union([
@@ -20,7 +24,12 @@ export const TelegramSettingsSchema = z
             ])
             .transform((value) => String(value))
             .default('')
-            .meta({ kind: 'text', description: 'Your chat with the bot: send it /start, and Assistant → Notifications shows the id.', example: '123456789' })
+            .meta({
+                kind: 'text',
+                description:
+                    'No longer used: your chat with the bot is found by itself, when you send it the code shown on Assistant → Tools → Telegram. One written here is kept once; then delete it.',
+                example: ''
+            })
     })
     .strict();
 

@@ -5,6 +5,7 @@ import type { ModuleHost, Notification } from '@jarvis/module';
 import telegramModule from '../index.ts';
 import { TelegramSettingsSchema, type TelegramSettings } from '../src/types.ts';
 import { TelegramChannel } from '../src/channel.ts';
+import { BOT_TOKEN, TelegramSetup } from '../src/setup.ts';
 import { TelegramClient, TelegramError, escapeHtml, splitMessage } from '../src/client.ts';
 import { quietLogger } from './helpers.ts';
 
@@ -223,14 +224,14 @@ describe('TelegramChannel, set up and changed', () => {
         const stub = stubFetch(() => ok(true));
         const channel = new TelegramChannel({ token: '', chatId: OWNER, logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {} });
         expect(channel.setUp).toBe(false);
-        expect(channel.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/modules\.telegram needs botToken/), target: null });
+        expect(channel.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/paste your bot’s token/), target: null });
         await expect(channel.send(notification(), 1)).rejects.toThrow(/Not set up/);
         channel.start({ acknowledge: async () => false, snooze: async () => false });
         await channel.stop();
         expect(stub.calls).toEqual([]);
     });
 
-    it('a new bot, saved in the config file, is received from at once, and the old one let go', async () => {
+    it('a new bot is received from at once, and the old one let go', async () => {
         const stub = stubFetch((method) => (method === 'getMe' ? ok({ id: 1, username: 'jarvis_bot', first_name: 'Jarvis' }) : method === 'getUpdates' ? HOLD : ok(true)));
         const channel = new TelegramChannel({ token: '', chatId: '', logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {} });
         channel.start({ acknowledge: async () => false, snooze: async () => false });
@@ -251,12 +252,140 @@ describe('the Telegram module', () => {
         expect(telegramModule.settings.parse({ botToken: 'x:y', chatId: 123 })).toEqual({ botToken: 'x:y', chatId: '123' });
     });
 
+    it('declares its bot token as a secret of its own', () => {
+        expect(telegramModule.secrets?.map((secret) => secret.name)).toEqual([BOT_TOKEN]);
+        expect(telegramModule.vault).toBeUndefined();
+    });
+
     it('starts with a provider named for it, with no tools, and its channel', async () => {
-        const host = { logger: quietLogger(), settings: () => TelegramSettingsSchema.parse({}) } as unknown as ModuleHost<TelegramSettings>;
+        const { host } = fakeHost();
         const instance = await telegramModule.create(host);
         expect(instance.provider).toMatchObject({ id: 'telegram', source: 'module' });
         expect(instance.provider.tools()).toEqual([]);
         expect(instance.provider.status()).toMatchObject({ status: 'failed', error: expect.stringMatching(/Not set up/) });
         expect(instance.channels?.map((channel) => channel.id)).toEqual(['telegram']);
+    });
+
+    it('listens to the Vault: a token typed, or the Vault unlocked or locked, is read again', async () => {
+        const { host, heard } = fakeHost();
+        await telegramModule.create(host);
+        expect(heard.sort()).toEqual(['vault.changed', 'vault.locked', 'vault.unlocked']);
+    });
+});
+
+/** A host with a Vault (`secrets`, locked or not) and a store, in memory. */
+function fakeHost(options: { settings?: Partial<TelegramSettings>; secrets?: Record<string, string>; store?: Record<string, unknown>; locked?: boolean } = {}) {
+    const secrets = new Map(Object.entries(options.secrets ?? {}));
+    const store = new Map(Object.entries(options.store ?? {}));
+    const state = { locked: options.locked ?? false, reads: 0, changed: 0 };
+    const heard: string[] = [];
+    const host = {
+        logger: quietLogger(),
+        settings: () => TelegramSettingsSchema.parse(options.settings ?? {}),
+        store: { get: async (key: string) => store.get(key), set: async (key: string, value: unknown) => void store.set(key, value) },
+        vault: { locked: () => state.locked },
+        secrets: {
+            get: async (name: string) => {
+                if (state.locked) throw new Error('locked');
+                state.reads++;
+                return secrets.get(name) ?? null;
+            },
+            set: async (name: string, value: string) => void secrets.set(name, value)
+        },
+        events: {
+            on: (name: string) => {
+                heard.push(name);
+                return () => undefined;
+            }
+        },
+        changed: () => void state.changed++
+    } as unknown as ModuleHost<TelegramSettings>;
+    return { host, secrets, store, state, heard };
+}
+
+describe('Telegram, set up from the Vault', () => {
+    const channel = () => new TelegramChannel({ token: '', chatId: '', logger: quietLogger(), fetch: stubFetch(() => HOLD).fetchImpl, sleep: async () => {} });
+
+    it('reads its token from the Vault and its chat from its store', async () => {
+        const { host } = fakeHost({ secrets: { [BOT_TOKEN]: TOKEN }, store: { chatId: OWNER } });
+        const telegram = channel();
+        await new TelegramSetup(host, telegram).load();
+        expect(telegram.setUp).toBe(true);
+    });
+
+    it('while the Vault is locked, waits for it, without asking it for the token', async () => {
+        const { host, state } = fakeHost({ secrets: { [BOT_TOKEN]: TOKEN }, store: { chatId: OWNER }, locked: true });
+        const telegram = channel();
+        await new TelegramSetup(host, telegram).load();
+        expect(state.reads).toBe(0);
+        expect(telegram.setUp).toBe(false);
+        expect(telegram.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/Vault to be unlocked/) });
+    });
+
+    it('moves a token and a chat still in the config file into the Vault and its store, once', async () => {
+        const { host, secrets, store } = fakeHost({ settings: { botToken: TOKEN, chatId: OWNER } });
+        const telegram = channel();
+        const setup = new TelegramSetup(host, telegram);
+        await setup.load();
+        expect(secrets.get(BOT_TOKEN)).toBe(TOKEN);
+        expect(store.get('chatId')).toBe(OWNER);
+        expect(telegram.setUp).toBe(true);
+        expect(setup.leftInConfig()).toBe(true);
+    });
+
+    it('a chat forgotten stays forgotten, even with one in the config file: it pairs again', async () => {
+        const { host, store } = fakeHost({ settings: { chatId: OWNER }, secrets: { [BOT_TOKEN]: TOKEN } });
+        const telegram = channel();
+        const setup = new TelegramSetup(host, telegram);
+        await setup.load();
+        await setup.forget();
+        expect(store.get('chatId')).toBe('');
+        expect(telegram.setUp).toBe(false);
+        expect(telegram.pairing()?.code).toMatch(/^\d{6}$/);
+    });
+});
+
+describe('Telegram pairing: the owner’s chat found by a code', () => {
+    const bot = { id: 1, username: 'jarvis_bot', first_name: 'Jarvis' };
+    const message = (text: string, chat = 777, type = 'private') => ({ update_id: 1, message: { message_id: 1, date: 0, chat: { id: chat, type }, from: { id: chat, first_name: 'Ana' }, text } });
+
+    async function pairing(onPaired: (chatId: string) => Promise<void> = async () => undefined) {
+        const stub = stubFetch((method) => (method === 'getMe' ? ok(bot) : method === 'getUpdates' ? HOLD : ok({ message_id: 5 })));
+        const channel = new TelegramChannel({ token: TOKEN, chatId: '', logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {}, onPaired });
+        channel.start({ acknowledge: async () => false, snooze: async () => false });
+        await expect.poll(() => channel.pairing()?.link).toMatch(/^https:\/\/t\.me\/jarvis_bot\?start=\d{6}$/);
+        return { channel, stub };
+    }
+
+    it('with a token and no chat, shows a link and a code, and can’t send yet', async () => {
+        const { channel } = await pairing();
+        expect(channel.setUp).toBe(false);
+        expect(channel.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/Waiting for your chat/) });
+        await expect(channel.send(notification(), 1)).rejects.toThrow(/Waiting for your chat/);
+        await channel.stop();
+    });
+
+    it('the code from the link, in a private chat, makes that chat the owner’s', async () => {
+        const kept: string[] = [];
+        const { channel, stub } = await pairing(async (chatId) => void kept.push(chatId));
+        const code = channel.pairing()!.code;
+        await channel.handleUpdate(message(`/start ${code}`));
+        expect(kept).toEqual(['777']);
+        expect(channel.setUp).toBe(true);
+        expect(channel.pairing()).toBeNull();
+        expect(stub.calls.find((call) => call.method === 'sendMessage')?.body).toMatchObject({ chat_id: '777', text: expect.stringMatching(/Connected/) });
+        await channel.stop();
+    });
+
+    it('a wrong code, or the right one in a group, is a stranger; five wrong codes make a new one', async () => {
+        const kept: string[] = [];
+        const { channel } = await pairing(async (chatId) => void kept.push(chatId));
+        const code = channel.pairing()!.code;
+        await channel.handleUpdate(message(code, -100, 'group'));
+        expect(channel.view().lastStranger).toMatchObject({ chatId: '-100' });
+        for (let i = 0; i < 4; i++) await channel.handleUpdate(message('000000' === code ? '111111' : '000000', 888));
+        expect(kept).toEqual([]);
+        expect(channel.pairing()!.code).not.toBe(code);
+        await channel.stop();
     });
 });

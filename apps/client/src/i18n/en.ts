@@ -2,6 +2,7 @@ import browser from '@jarvis/module-browser/i18n';
 import calendar from '@jarvis/module-calendar/i18n';
 import contacts from '@jarvis/module-contacts/i18n';
 import mail from '@jarvis/module-mail/i18n';
+import telegram from '@jarvis/module-telegram/i18n';
 import web from '@jarvis/module-web/i18n';
 
 /** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
@@ -128,6 +129,8 @@ export default {
             notFound: 'There is no tool “{name}”. Reload the Tools screen.',
             providerNotFound: 'There is no tool group “{id}”. Reload the Tools screen.',
             actionNotFound: 'That can’t be done to this tool group now (“{action}”). Reload the Tools screen.',
+            secretNotFound: 'This tool group has no secret “{name}” now. Reload the Tools screen.',
+            secretLocked: 'The Vault is locked, so {name}’s secret can’t be changed: unlock it on System → Vault, then try again.',
             builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.',
             alwaysAsks: 'This tool always asks first: what it does can’t be undone.',
             asksByRule: 'This tool asks by your rules: what you allowed with Always runs, anything else asks. Remove rules under Assistant → Scripts → Allowed.'
@@ -1505,6 +1508,13 @@ export default {
             starting: 'Starting…',
             notRunning: 'Not running',
             noTools: 'No tools while it isn’t running.',
+            secretSet: 'Set, kept in the Vault.',
+            secretReplace: 'Replace',
+            secretRemove: 'Remove',
+            secretKeep: 'Keep the one set',
+            secretSave: 'Save',
+            secretPlaceholder: 'Paste it here',
+            secretHint: 'Kept in the Vault, never shown again.',
             usedBy: 'Used by',
             unused: 'No agent has it.',
             changeEffect: 'What it does',
@@ -2271,6 +2281,7 @@ export default {
         browser,
         mail,
         calendar,
-        contacts
+        contacts,
+        telegram
     }
 } as const;

@@ -16,6 +16,12 @@ export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/
 /** `POST /assistant/tool/provider/:id/action/:action`. */
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
+/** `/assistant/tool/provider/:id/secret/:name`: a module's own secret (docs/vault.md, A module's secrets). */
+export const ProviderSecretParamsSchema = z.object({ id: ProviderIdSchema, name: z.string().regex(/^[a-z][a-z0-9-]{0,29}$/) });
+
+/** `PUT /assistant/tool/provider/:id/secret/:name`: the secret, typed once. */
+export const ProviderSecretSetSchema = z.object({ value: z.string().trim().min(1).max(1000) }).strict();
+
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
 export const BUILTIN_PROVIDER_IDS: readonly string[] = ['workspace', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
@@ -222,7 +228,19 @@ export interface ToolProviderView {
     notices: ToolNotice[];
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
+    /** A module's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
+    secrets: ProviderSecretView[];
     tools: ToolView[];
+}
+
+/** One of a module's secrets on its card. */
+export interface ProviderSecretView {
+    name: string;
+    /** An i18n key. */
+    label: string;
+    /** An i18n key, or null. */
+    hint: string | null;
+    set: boolean;
 }
 
 /** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/stocks`). */

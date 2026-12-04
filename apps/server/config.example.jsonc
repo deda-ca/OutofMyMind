@@ -676,10 +676,12 @@
         // Notifications on your phone through your own Telegram bot (made with @BotFather), with ✓ Got it, ⏹ Stop and
         // Snooze buttons; their text goes through Telegram (docs/telegram.md).
         "telegram": {
-            // The bot’s token, from @BotFather: write it as ${JARVIS_TELEGRAM_BOT_TOKEN} and put the token in .env.
-            // Jarvis’s alone: only one program can receive a bot’s updates.
+            // No longer used: the bot’s token is pasted on Assistant → Tools → Telegram and kept in the Vault. One
+            // written here (Telegram before 2026-12-04) is moved into the Vault once; then delete it, and its line in
+            // .env.
             "botToken": "",
-            // Your chat with the bot: send it /start, and Assistant → Notifications shows the id.
+            // No longer used: your chat with the bot is found by itself, when you send it the code shown on Assistant →
+            // Tools → Telegram. One written here is kept once; then delete it.
             "chatId": "",
             // Turn Telegram on or off.
             "enabled": false

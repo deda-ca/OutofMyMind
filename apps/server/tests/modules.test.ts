@@ -48,6 +48,7 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         changed: () => undefined,
         publish: () => undefined,
         vault: () => ({ accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' }),
+        secrets: { lend: () => ({ get: async () => null, set: async () => undefined }), has: async () => false, set: async () => undefined, remove: async () => undefined, locked: () => false },
         events: () => () => undefined,
         settings,
         modules: definitions,
@@ -233,6 +234,68 @@ describe('Modules', () => {
         for (const listener of listeners) listener();
         expect(heard).toEqual(['mail']);
         expect(running.accountHooks().map((item) => [item.module.id, item.access.uses])).toEqual([['mail', ['mail']]]);
+        await running.stop();
+    });
+
+    it('keeps a module’s own secrets from its card: listed with whether each is set, only the declared ones, not while locked', async () => {
+        const kept = new Map<string, string>();
+        const state = { locked: false, heard: 0 };
+        const listeners: (() => void)[] = [];
+        const secretive = defineModule({
+            id: 'bot',
+            name: 'Bot',
+            icon: '🧪',
+            description: '',
+            enabledByDefault: true,
+            settings: z.object({}).strict(),
+            secrets: [{ name: 'bot-token', label: 'module.bot.token', hint: 'module.bot.tokenHint' }],
+            create(host) {
+                host.events.on('vault.changed', () => void state.heard++);
+                class Provider extends ModuleProvider {
+                    readonly id = 'bot';
+                    readonly name = 'Bot';
+                    readonly icon = '🧪';
+                    readonly description = '';
+                    readonly instructions = '';
+                    protected makeTools() {
+                        return [];
+                    }
+                }
+                return { provider: new Provider() };
+            }
+        }) as unknown as ModuleDefinition;
+        const running = modules(
+            [secretive, fakeModule('plain', true)],
+            {},
+            {
+                secrets: {
+                    lend: () => ({ get: async () => null, set: async () => undefined }),
+                    has: async (module, name) => kept.has(`${module.id}/${name}`),
+                    set: async (module, name, value) => void kept.set(`${module.id}/${name}`, value),
+                    remove: async (module, name) => void kept.delete(`${module.id}/${name}`),
+                    locked: () => state.locked
+                },
+                events: (_name, listener) => {
+                    listeners.push(listener);
+                    return () => undefined;
+                }
+            }
+        );
+        await running.start();
+        expect(await running.secrets('bot')).toEqual([{ name: 'bot-token', label: 'module.bot.token', hint: 'module.bot.tokenHint', set: false }]);
+        expect(await running.secrets('plain')).toEqual([]);
+        expect(await running.setSecret('bot', 'bot-token', 'secret-1')).toEqual({ done: true });
+        expect(kept.get('bot/bot-token')).toBe('secret-1');
+        expect((await running.secrets('bot'))[0]?.set).toBe(true);
+        expect(await running.setSecret('bot', 'other', 'x')).toMatchObject({ done: false, why: 'notFound' });
+        expect(await running.setSecret('plain', 'bot-token', 'x')).toMatchObject({ done: false, why: 'notFound' });
+        state.locked = true;
+        expect(await running.setSecret('bot', 'bot-token', null)).toMatchObject({ done: false, why: 'locked', module: 'Bot' });
+        state.locked = false;
+        expect(await running.setSecret('bot', 'bot-token', null)).toEqual({ done: true });
+        expect(kept.size).toBe(0);
+        // Declaring secrets is enough to hear the Vault's events; the plain module subscribed to none.
+        expect(listeners).toHaveLength(1);
         await running.stop();
     });
 

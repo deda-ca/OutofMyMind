@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 import type { ChannelHandlers, ModuleLogger, Notification, NotificationChannel, NotificationChannelView } from '@jarvis/module';
 
 import { TelegramClient, TelegramError, escapeHtml, splitMessage, type TelegramBot, type TelegramButton, type TelegramUpdate } from './client.ts';
@@ -16,22 +18,44 @@ const POLL_BACKOFF_MIN_MS = 1000;
 const POLL_BACKOFF_MAX_MS = 60_000;
 /** The owner writing to the bot is told chat isn't built at most this often. */
 const NO_CHAT_NOTE_MS = 3_600_000;
+/** Wrong pairing codes before a new one is made (a stranger guessing). */
+const PAIR_TRIES = 5;
 
-/** The bot and the owner's chat with it: `modules.telegram` in the config file. Either empty: not set up. */
+/**
+ * The bot and the owner's chat with it: the token from the Vault, the chat found by pairing (docs/telegram.md). No token:
+ * not set up, or `locked` (the Vault is). A token and no chat: pairing, waiting for the owner to send the bot its code.
+ */
 export interface TelegramTarget {
     token: string;
     chatId: string;
+    /** The Vault is locked, so the token can't be read: waiting for it. */
+    locked?: boolean;
+}
+
+/** While pairing: what the owner sends the bot, and the link that sends it. */
+export interface TelegramPairing {
+    code: string;
+    /** `https://t.me/<bot>?start=<code>`; null until the bot is known. */
+    link: string | null;
+    /** `@jarvis_bot`; null until the bot is known. */
+    bot: string | null;
 }
 
 /** What the Telegram channel needs. `fetch` and `sleep` are for tests. */
 export interface TelegramChannelContext extends TelegramTarget {
     logger: ModuleLogger;
+    /** The owner sent the pairing code: their chat, to keep. */
+    onPaired?: (chatId: string) => Promise<void>;
+    /** What it shows changed by itself (the bot checked, so the pairing link is known): the Tools screen loads again. */
+    onChange?: () => void;
     fetch?: typeof fetch;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
-/** What the channel says while it has no bot token or no chat id. */
-const NOT_SET_UP = 'Not set up: modules.telegram needs botToken (written as ${JARVIS_TELEGRAM_BOT_TOKEN}, the token in .env) and chatId, your chat with the bot.';
+/** What the channel says while it has no bot token. */
+const NO_TOKEN = 'Not set up: paste your bot’s token (from @BotFather) on Assistant → Tools → Telegram.';
+/** What it says while the Vault, which keeps the token, is locked. */
+const LOCKED = 'Waiting for the Vault to be unlocked (System → Vault): the bot’s token is kept there.';
 
 /**
  * Telegram (docs/telegram.md): the owner's own bot. Sends notifications to the owner's chat, with a ✓ Got it button when
@@ -45,6 +69,12 @@ export class TelegramChannel implements NotificationChannel {
     private client: TelegramClient;
     private token: string;
     private chatId: string;
+    private locked: boolean;
+    /** The code the owner sends the bot to pair, while there is a token and no chat. */
+    private pairCode: string | null = null;
+    private wrongCodes = 0;
+    private readonly onPaired: (chatId: string) => Promise<void>;
+    private readonly onChange: () => void;
     private readonly fetchImpl: typeof fetch | undefined;
     private readonly logger: ModuleLogger;
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -62,15 +92,25 @@ export class TelegramChannel implements NotificationChannel {
     constructor(ctx: TelegramChannelContext) {
         this.token = ctx.token;
         this.chatId = ctx.chatId;
+        this.locked = ctx.locked ?? false;
+        this.onPaired = ctx.onPaired ?? (async () => undefined);
+        this.onChange = ctx.onChange ?? (() => undefined);
+        this.newPairCode();
         this.fetchImpl = ctx.fetch;
         this.client = new TelegramClient(ctx.token, ctx.fetch);
         this.logger = ctx.logger;
         this.sleep = ctx.sleep ?? sleep;
     }
 
-    /** Whether it has a bot token and a chat id. */
+    /** Whether it has a bot token and a chat id: it can send. */
     public get setUp(): boolean {
         return this.token !== '' && this.chatId !== '';
+    }
+
+    /** While pairing (a token, no chat): the code to send the bot, and the link that sends it. Null otherwise. */
+    public pairing(): TelegramPairing | null {
+        if (!this.pairCode) return null;
+        return { code: this.pairCode, link: this.bot ? `https://t.me/${this.bot.username}?start=${this.pairCode}` : null, bot: this.bot ? `@${this.bot.username}` : null };
     }
 
     public start(handlers: ChannelHandlers): void {
@@ -85,16 +125,20 @@ export class TelegramChannel implements NotificationChannel {
     }
 
     /**
-     * The bot or the chat changed (the config file was saved): what it knew of the old bot is forgotten, and the new one
-     * is received from when the channel is started.
+     * The bot or the chat changed (a token typed, the Vault locked or unlocked, a chat paired or forgotten): what it knew
+     * of the old bot is forgotten, and the new one is received from when the channel is started.
      */
     public async configure(target: TelegramTarget): Promise<void> {
-        if (target.token === this.token && target.chatId === this.chatId) return;
+        const locked = target.locked ?? false;
+        if (target.token === this.token && target.chatId === this.chatId && locked === this.locked) return;
         await this.stopReceiving();
+        const sameBot = target.token === this.token;
         this.token = target.token;
         this.chatId = target.chatId;
+        this.locked = locked;
+        this.newPairCode();
         this.client = new TelegramClient(target.token, this.fetchImpl);
-        this.bot = null;
+        if (!sameBot) this.bot = null;
         this.error = null;
         this.lastStranger = null;
         this.logger.info('Telegram: the bot or the chat changed.');
@@ -102,7 +146,8 @@ export class TelegramChannel implements NotificationChannel {
     }
 
     public view(): NotificationChannelView {
-        if (!this.setUp) return { id: this.id, name: this.name, icon: this.icon, status: 'off', error: NOT_SET_UP, target: null, lastStranger: null };
+        if (!this.setUp)
+            return { id: this.id, name: this.name, icon: this.icon, status: 'off', error: this.notReady(), target: null, lastStranger: this.lastStranger ? { ...this.lastStranger } : null };
         return {
             id: this.id,
             name: this.name,
@@ -115,7 +160,7 @@ export class TelegramChannel implements NotificationChannel {
     }
 
     public async send(notification: Notification, sendNo: number): Promise<string[]> {
-        if (!this.setUp) throw new Error(NOT_SET_UP);
+        if (!this.setUp) throw new Error(this.notReady());
         const parts = this.render(notification, sendNo);
         const buttons = this.buttons(notification);
         const refs: string[] = [];
@@ -171,6 +216,7 @@ export class TelegramChannel implements NotificationChannel {
         }
         const message = update.message;
         if (!message) return;
+        if (!this.chatId) return this.pair(message);
         const chat = String(message.chat.id);
         if (chat !== this.chatId || String(message.from?.id ?? '') !== this.chatId) {
             this.stranger(chat, message.from?.first_name ?? message.from?.username ?? '');
@@ -184,9 +230,50 @@ export class TelegramChannel implements NotificationChannel {
             .catch((error: unknown) => this.logger.debug({ err: error }, 'Could not answer a message.'));
     }
 
-    /** Starts receiving the bot's updates, when it is set up. */
+    /** Why it can't send yet: the Vault locked, no token, or waiting for the owner's chat. */
+    private notReady(): string {
+        if (this.locked) return LOCKED;
+        if (!this.token) return NO_TOKEN;
+        if (this.error) return this.error;
+        const pairing = this.pairing();
+        return pairing?.link
+            ? `Waiting for your chat: open ${pairing.link} on your phone and press Start, or send ${pairing.bot} the code ${pairing.code}.`
+            : 'Checking the bot’s token with Telegram…';
+    }
+
+    /** A new pairing code while there is a token and no chat; none otherwise. Six digits, from the system's random source. */
+    private newPairCode(): void {
+        this.wrongCodes = 0;
+        this.pairCode = this.token && !this.chatId ? String(randomInt(0, 1_000_000)).padStart(6, '0') : null;
+    }
+
+    /**
+     * A message while pairing: the code (`/start <code>`, from the link, or the code alone) in a private chat makes that
+     * chat the owner's. Anything else is a stranger; after a few wrong codes, a new one is made.
+     */
+    private async pair(message: NonNullable<TelegramUpdate['message']>): Promise<void> {
+        const from = message.from?.first_name ?? message.from?.username ?? '';
+        const text = (message.text ?? '').trim().replace(/^\/start\s+/, '');
+        const chat = String(message.chat.id);
+        if (!this.pairCode || message.chat.type !== 'private' || text !== this.pairCode) {
+            this.stranger(chat, from);
+            if (++this.wrongCodes >= PAIR_TRIES) {
+                this.logger.warn({ chatId: chat }, 'Telegram: too many wrong pairing codes; a new one was made.');
+                this.newPairCode();
+            }
+            return;
+        }
+        this.chatId = chat;
+        this.pairCode = null;
+        this.lastStranger = null;
+        this.logger.info({ chatId: chat, name: from }, 'Telegram: paired with the owner’s chat.');
+        await this.onPaired(chat);
+        await this.client.sendMessage(chat, '✓ Connected: Jarvis will send its notifications here.').catch((error: unknown) => this.logger.debug({ err: error }, 'Could not say the chat was paired.'));
+    }
+
+    /** Starts receiving the bot's updates, when it has a token (with no chat yet: to pair). */
     private receive(): void {
-        if (!this.setUp) return;
+        if (!this.token || this.locked) return;
         this.abort = new AbortController();
         this.polling = this.poll(this.abort.signal);
     }
@@ -206,6 +293,7 @@ export class TelegramChannel implements NotificationChannel {
                 if (!this.bot) {
                     this.bot = await this.client.getMe(signal);
                     this.logger.info({ bot: this.bot.username }, 'Telegram bot ready.');
+                    this.onChange();
                 }
                 const updates = await this.client.getUpdates(offset, signal);
                 if (this.error?.startsWith('Another program')) this.error = null;
@@ -218,7 +306,7 @@ export class TelegramChannel implements NotificationChannel {
                 if (signal.aborted) break;
                 const code = error instanceof TelegramError ? error.code : 0;
                 if (code === 409) this.error = 'Another program is receiving this bot’s updates (only one can): stop it, or give Jarvis a bot of its own.';
-                else if (code === 401 || code === 404) this.error = 'Telegram refused the bot token: check modules.telegram.botToken.';
+                else if (code === 401 || code === 404) this.error = 'Telegram refused the bot’s token: replace it on Assistant → Tools → Telegram.';
                 const level = code === 0 ? 'debug' : 'warn';
                 this.logger[level]({ code, message: (error as Error).message, retryInMs: wait }, 'Telegram: receiving failed.');
                 await this.sleep(wait, signal).catch(() => undefined);
@@ -244,9 +332,9 @@ export class TelegramChannel implements NotificationChannel {
     private failure(error: unknown): string {
         const code = error instanceof TelegramError ? error.code : -1;
         let reason = (error as Error).message;
-        if (code === 401 || code === 404) reason = 'Telegram refused the bot token.';
+        if (code === 401 || code === 404) reason = 'Telegram refused the bot’s token.';
         else if (code === 403) reason = 'The bot can’t write to you: you blocked it, or never sent it /start.';
-        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: check modules.telegram.chatId, and send the bot /start.';
+        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: Forget the chat on Assistant → Tools → Telegram, and pair it again.';
         if (code === 401 || code === 403 || code === 404 || code === 400) this.error = reason;
         return reason;
     }

@@ -3,7 +3,7 @@ import type z from 'zod';
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
 import type { NotificationChannel } from './notification.ts';
-import type { ModuleAccountHooks, ModuleVault, ModuleVaultAccess, SignInWindow } from './vault.ts';
+import type { ModuleAccountHooks, ModuleSecretDefinition, ModuleSecrets, ModuleVault, ModuleVaultAccess, SignInWindow } from './vault.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
 // everything it needs comes through `ModuleHost`. The host is built only from what modules use; add to it when one needs
@@ -79,7 +79,12 @@ export interface ModuleHost<Settings> {
     publish(name: string, data?: Record<string, unknown>): void;
     /** The Vault (docs/vault.md): the accounts of the uses it declares (`vault`), and their secrets only for their own servers. */
     vault: ModuleVault;
-    /** The host's events: `vault.unlocked`, `vault.locked`, `vault.changed` (the Vault's only for a module that declares `vault`). */
+    /** Its own secrets in the Vault, the ones it declares (`secrets`): read each time, as the owner may change them. */
+    secrets: ModuleSecrets;
+    /**
+     * The host's events: `vault.unlocked`, `vault.locked`, `vault.changed` (the Vault's only for a module that declares
+     * `vault` or `secrets`). A secret typed on the Tools screen is a `vault.changed`.
+     */
     events: ModuleEvents;
 }
 
@@ -123,6 +128,8 @@ export interface ModuleDefinition<Schema extends z.ZodObject = z.ZodObject> {
     backupExclude?: readonly string[];
     /** What of the Vault it uses (docs/vault.md): its uses and Google scopes. Without it, `host.vault` refuses everything. */
     vault?: ModuleVaultAccess;
+    /** Its own secrets (Telegram's bot token), kept in the Vault, typed on its card on the Tools screen: `host.secrets`. */
+    secrets?: readonly ModuleSecretDefinition[];
     create(host: ModuleHost<z.infer<Schema>>): Promise<ModuleInstance> | ModuleInstance;
 }
 

@@ -21,6 +21,7 @@
         "@jarvis/module-calendar": "*",
         "@jarvis/module-contacts": "*",
         "@jarvis/module-mail": "*",
+        "@jarvis/module-telegram": "*",
         "@jarvis/module-web": "*",
         "@jarvis/shared": "*",
         "dompurify": "^3.5.0",
