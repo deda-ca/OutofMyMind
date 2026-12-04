@@ -109,10 +109,10 @@ describe('/assistant/tool', () => {
         expect(fake).toMatchObject({ name: 'Fake fake', icon: '🧪', description: 'The MCP server "fake-mcp".', error: null });
         // The effects come from the plugin's hints.
         expect(fake.tools.map((tool) => [tool.name, tool.effect, tool.external, tool.enabled])).toEqual([
+            ['fake__crash', 'destructive', false, false],
             ['fake__echo', 'read', false, false],
             ['fake__fail', 'write', true, false],
-            ['fake__slow', 'destructive', true, false],
-            ['fake__crash', 'destructive', false, false]
+            ['fake__slow', 'destructive', true, false]
         ]);
     });
 
@@ -256,7 +256,7 @@ describe('/assistant/tool', () => {
             ['bare', 'bare', 'plugins/bare', 'ready'],
             ['echoes', 'Echoes', 'plugins/echoes', 'ready']
         ]);
-        expect(view.providers.find((provider) => provider.id === 'echoes')!.tools.map((tool) => tool.name)).toEqual(['echoes__echo', 'echoes__fail', 'echoes__slow', 'echoes__crash']);
+        expect(view.providers.find((provider) => provider.id === 'echoes')!.tools.map((tool) => tool.name)).toEqual(['echoes__crash', 'echoes__echo', 'echoes__fail', 'echoes__slow']);
 
         // The config file: a built-in id is refused, and a plugin that fails to start says why.
         const config = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;

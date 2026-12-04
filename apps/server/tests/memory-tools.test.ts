@@ -48,10 +48,10 @@ describe('the Memory tools', () => {
         const { model } = await setup();
         const provider = (await model.tool.list()).providers.find((item) => item.id === 'memory')!;
         expect(provider.tools.map((item) => [item.name, item.effect])).toEqual([
-            ['memory__remember', 'write'],
-            ['memory__recall', 'read'],
             ['memory__change', 'write'],
-            ['memory__forget', 'destructive']
+            ['memory__forget', 'destructive'],
+            ['memory__recall', 'read'],
+            ['memory__remember', 'write']
         ]);
     });
 

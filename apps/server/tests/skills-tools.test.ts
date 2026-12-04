@@ -42,12 +42,12 @@ describe('Skill editor tools', () => {
         const { t } = await setup();
         const providers = (await t.server.model.tool.list()).providers;
         expect(providers.find((provider) => provider.id === 'skills')?.tools.map((item) => item.name)).toEqual([
+            'skills__change',
+            'skills__create',
+            'skills__delete',
             'skills__guide',
             'skills__list',
-            'skills__read',
-            'skills__create',
-            'skills__change',
-            'skills__delete'
+            'skills__read'
         ]);
     });
 

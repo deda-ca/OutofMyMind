@@ -491,22 +491,25 @@ export class ToolModel {
             notices: (await provider.notices?.()) ?? [],
             actions: provider.actions?.() ?? [],
             secrets: provider.source === 'module' ? ((await this.modules?.secrets(provider.id)) ?? []) : [],
-            tools: provider.tools().map((tool) => {
-                const name = toolName(provider.id, tool.name);
-                const state = states.get(name);
-                return {
-                    name,
-                    tool: tool.name,
-                    description: tool.description,
-                    ...this.nature(provider, tool, state),
-                    declared: { effect: tool.effect, external: tool.external },
-                    enabled: state?.enabled ?? provider.source !== 'plugin',
-                    ask: state?.ask ?? null,
-                    asksByDefault: tool.ask !== undefined,
-                    alwaysAsks: tool.alwaysAsks ?? false,
-                    neverRefused: (tool.alwaysAsks || tool.asksByRule) ?? false
-                };
-            })
+            // By name, so a provider's tools are easy to find on the Tools screen and in the pickers.
+            tools: [...provider.tools()]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((tool) => {
+                    const name = toolName(provider.id, tool.name);
+                    const state = states.get(name);
+                    return {
+                        name,
+                        tool: tool.name,
+                        description: tool.description,
+                        ...this.nature(provider, tool, state),
+                        declared: { effect: tool.effect, external: tool.external },
+                        enabled: state?.enabled ?? provider.source !== 'plugin',
+                        ask: state?.ask ?? null,
+                        asksByDefault: tool.ask !== undefined,
+                        alwaysAsks: tool.alwaysAsks ?? false,
+                        neverRefused: (tool.alwaysAsks || tool.asksByRule) ?? false
+                    };
+                })
         };
     }
 }
