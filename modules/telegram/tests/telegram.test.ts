@@ -248,8 +248,9 @@ describe('the Telegram module', () => {
     it('is off by default, and its settings are valid when the section is empty', () => {
         expect(telegramModule.id).toBe('telegram');
         expect(telegramModule.enabledByDefault).toBe(false);
-        expect(telegramModule.settings.parse({})).toEqual({ botToken: '', chatId: '' });
-        expect(telegramModule.settings.parse({ botToken: 'x:y', chatId: 123 })).toEqual({ botToken: 'x:y', chatId: '123' });
+        expect(telegramModule.settings.parse({})).toEqual({});
+        // Nothing to write in the file: the token is in the Vault, the chat paired on the screen.
+        expect(telegramModule.settings.safeParse({ botToken: 'x:y' }).success).toBe(false);
     });
 
     it('declares its bot token as a secret of its own', () => {
@@ -274,14 +275,14 @@ describe('the Telegram module', () => {
 });
 
 /** A host with a Vault (`secrets`, locked or not) and a store, in memory. */
-function fakeHost(options: { settings?: Partial<TelegramSettings>; secrets?: Record<string, string>; store?: Record<string, unknown>; locked?: boolean } = {}) {
+function fakeHost(options: { secrets?: Record<string, string>; store?: Record<string, unknown>; locked?: boolean } = {}) {
     const secrets = new Map(Object.entries(options.secrets ?? {}));
     const store = new Map(Object.entries(options.store ?? {}));
     const state = { locked: options.locked ?? false, reads: 0, changed: 0 };
     const heard: string[] = [];
     const host = {
         logger: quietLogger(),
-        settings: () => TelegramSettingsSchema.parse(options.settings ?? {}),
+        settings: () => TelegramSettingsSchema.parse({}),
         store: { get: async (key: string) => store.get(key), set: async (key: string, value: unknown) => void store.set(key, value) },
         vault: { locked: () => state.locked },
         secrets: {
@@ -322,19 +323,8 @@ describe('Telegram, set up from the Vault', () => {
         expect(telegram.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/Vault to be unlocked/) });
     });
 
-    it('moves a token and a chat still in the config file into the Vault and its store, once', async () => {
-        const { host, secrets, store } = fakeHost({ settings: { botToken: TOKEN, chatId: OWNER } });
-        const telegram = channel();
-        const setup = new TelegramSetup(host, telegram);
-        await setup.load();
-        expect(secrets.get(BOT_TOKEN)).toBe(TOKEN);
-        expect(store.get('chatId')).toBe(OWNER);
-        expect(telegram.setUp).toBe(true);
-        expect(setup.leftInConfig()).toBe(true);
-    });
-
-    it('a chat forgotten stays forgotten, even with one in the config file: it pairs again', async () => {
-        const { host, store } = fakeHost({ settings: { chatId: OWNER }, secrets: { [BOT_TOKEN]: TOKEN } });
+    it('a chat forgotten is forgotten: it pairs again, with a new code', async () => {
+        const { host, store } = fakeHost({ store: { chatId: OWNER }, secrets: { [BOT_TOKEN]: TOKEN } });
         const telegram = channel();
         const setup = new TelegramSetup(host, telegram);
         await setup.load();

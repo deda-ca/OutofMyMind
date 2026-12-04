@@ -10,8 +10,7 @@ const CHAT_KEY = 'chatId';
 
 /**
  * ✈️ Telegram's setup (docs/telegram.md): its token from the Vault, its chat from its store, given to the channel again
- * whenever either may have changed (a token typed, the Vault locked or unlocked, a chat paired or forgotten). A token or a
- * chat still in the config file (Telegram before 2026-12-04) is moved in once, then ignored.
+ * whenever either may have changed (a token typed, the Vault locked or unlocked, a chat paired or forgotten).
  */
 export class TelegramSetup {
     private readonly host: ModuleHost<TelegramSettings>;
@@ -43,34 +42,11 @@ export class TelegramSetup {
         await this.load();
     }
 
-    /** Whether the config file still has a token or a chat that are in the Vault and the store now: they can be deleted. */
-    public leftInConfig(): boolean {
-        const settings = this.host.settings();
-        return settings.botToken !== '' || settings.chatId !== '';
-    }
-
     private async read(): Promise<void> {
-        const settings = this.host.settings();
         const locked = this.host.vault.locked();
-        let token = '';
-        if (!locked) {
-            token = (await this.host.secrets.get(BOT_TOKEN)) ?? '';
-            if (!token && settings.botToken) {
-                await this.host.secrets.set(BOT_TOKEN, settings.botToken);
-                token = settings.botToken;
-                this.host.logger.info('Telegram: the bot’s token was moved from the config file into the Vault.');
-            }
-        }
+        const token = locked ? '' : ((await this.host.secrets.get(BOT_TOKEN)) ?? '');
         const kept = await this.host.store.get(CHAT_KEY);
-        let chatId = typeof kept === 'string' ? kept : null;
-        if (chatId === null) {
-            chatId = settings.chatId;
-            if (chatId) {
-                await this.host.store.set(CHAT_KEY, chatId);
-                this.host.logger.info('Telegram: the chat was moved from the config file.');
-            }
-        }
-        await this.channel.configure({ token, chatId, locked });
+        await this.channel.configure({ token, chatId: typeof kept === 'string' ? kept : '', locked });
         this.host.changed();
     }
 }

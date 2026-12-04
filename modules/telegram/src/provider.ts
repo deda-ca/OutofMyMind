@@ -38,7 +38,6 @@ export class TelegramProvider extends ModuleProvider {
         const notices: ToolNotice[] = [];
         const pairing = this.channel.pairing();
         if (pairing?.link) notices.push({ key: 'module.telegram.pair', params: { link: pairing.link, bot: pairing.bot ?? '', code: pairing.code }, level: 'warning', since: null });
-        if (this.channel.setUp && this.setup.leftInConfig()) notices.push({ key: 'module.telegram.oldSettings', params: {}, level: 'info', since: null });
         return notices;
     }
 

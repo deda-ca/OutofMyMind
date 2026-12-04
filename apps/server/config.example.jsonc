@@ -676,13 +676,6 @@
         // Notifications on your phone through your own Telegram bot (made with @BotFather), with ✓ Got it, ⏹ Stop and
         // Snooze buttons; their text goes through Telegram (docs/telegram.md).
         "telegram": {
-            // No longer used: the bot’s token is pasted on Assistant → Tools → Telegram and kept in the Vault. One
-            // written here (Telegram before 2026-12-04) is moved into the Vault once; then delete it, and its line in
-            // .env.
-            "botToken": "",
-            // No longer used: your chat with the bot is found by itself, when you send it the code shown on Assistant →
-            // Tools → Telegram. One written here is kept once; then delete it.
-            "chatId": "",
             // Turn Telegram on or off.
             "enabled": false
         }

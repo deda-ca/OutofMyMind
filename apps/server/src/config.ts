@@ -5,7 +5,7 @@ import childProcess from 'node:child_process';
 
 import dotenv from 'dotenv';
 import z from 'zod';
-import { applyEdits, modify, parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
+import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
 
 import { LOG_LEVELS, type LoggerOptions, type LogLevel, parseSize } from './utility/logger.ts';
 import { parseDuration } from './utility/duration.ts';
@@ -708,80 +708,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Settings that moved (docs/config.md, Settings that moved): read from the old place once, and moved to the new one.
- * `add` is put in the moved section when it doesn't say, where the new place's default differs from the old one's.
- */
-const MOVED_SETTINGS: readonly { from: readonly string[]; to: readonly string[]; add?: Record<string, unknown> }[] = [
-    // Telegram became a module (docs/telegram.md, 2026-12-04). It was on whenever the section was there; the module is off by default.
-    { from: ['notification', 'channels', 'telegram'], to: ['modules', 'telegram'], add: { enabled: true } }
-];
-
-function valueAt(settings: unknown, at: readonly string[]): unknown {
-    let value = settings;
-    for (const key of at) value = isPlainObject(value) ? value[key] : undefined;
-    return value;
-}
-
-/**
- * Moves the settings that moved, in the settings as read: a section in its old place goes to the new one, unless the new
- * one is there already (then the old is dropped). Changes `settings`; returns the moves made (`from → to`).
- */
-export function moveSettings(settings: Record<string, unknown>): string[] {
-    const moved: string[] = [];
-    for (const move of MOVED_SETTINGS) {
-        const parent = valueAt(settings, move.from.slice(0, -1));
-        const key = move.from.at(-1)!;
-        if (!isPlainObject(parent) || !(key in parent)) continue;
-        const value = parent[key];
-        delete parent[key];
-        moved.push(`${move.from.join('.')} → ${move.to.join('.')}`);
-        if (valueAt(settings, move.to) !== undefined) continue;
-        let target: Record<string, unknown> = settings;
-        for (const part of move.to.slice(0, -1)) {
-            if (!isPlainObject(target[part])) target[part] = {};
-            target = target[part] as Record<string, unknown>;
-        }
-        target[move.to.at(-1)!] = isPlainObject(value) ? { ...move.add, ...value } : value;
-    }
-    return moved;
-}
-
-/**
- * Moves the settings that moved in the config file itself, once (at start): the old place removed, the section written
- * to the new one as it was (its `${NAME}` references kept), the rest of the file and its comments untouched. Returns
- * the moves made; none when there was nothing to move, or the file couldn't be read, parsed or written (the settings
- * are then moved as they are read, by `readConfigFile`).
- */
-export function moveConfigFileSettings(file: string): string[] {
-    const resolved = path.resolve(file);
-    let text: string;
-    try {
-        text = fs.readFileSync(resolved, 'utf8');
-    } catch {
-        return [];
-    }
-    const errors: ParseError[] = [];
-    const parsed: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
-    if (errors.length > 0 || !isPlainObject(parsed)) return [];
-    const moved: string[] = [];
-    const format = { formattingOptions: { insertSpaces: true, tabSize: 4, eol: text.includes('\r\n') ? '\r\n' : '\n' } };
-    for (const move of MOVED_SETTINGS) {
-        const value = valueAt(parsed, move.from);
-        if (value === undefined) continue;
-        if (valueAt(parsed, move.to) === undefined) text = applyEdits(text, modify(text, [...move.to], isPlainObject(value) ? { ...move.add, ...value } : value, format));
-        text = applyEdits(text, modify(text, [...move.from], undefined, format));
-        moved.push(`${move.from.join('.')} → ${move.to.join('.')}`);
-    }
-    if (moved.length === 0) return [];
-    try {
-        fs.writeFileSync(resolved, text);
-    } catch {
-        return [];
-    }
-    return moved;
-}
-
-/**
  * Reads the config file: JSONC (JSON with comments and trailing commas). A string may refer to an environment variable
  * as `${NAME}`, replaced with its value; write `$$` for a literal `$`. An unset variable is an error, and every one is
  * listed. Environment variables are read only through references: the file is the only source of settings.
@@ -800,8 +726,6 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
         throw new Error(`Invalid config file ${resolved}: ${details.join('; ')}`);
     }
     if (!isPlainObject(parsed)) throw new Error(`Config file ${resolved} must hold a JSON object.`);
-    // A setting in its old place (one the file still has, if it couldn't be rewritten) is read from the new one.
-    moveSettings(parsed);
 
     const missing: string[] = [];
     const resolveString = (text: string, where: string): string => {
@@ -832,7 +756,6 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
  * the file's folder, and `dataDir` defaults to that folder.
  */
 export function loadConfigFile(file: string, env: NodeJS.ProcessEnv = process.env): Config {
-    for (const move of moveConfigFileSettings(file)) console.warn(`Config: moved ${move} in ${path.resolve(file)}.`);
     return buildConfig(readConfigFile(file, env), { baseDir: path.dirname(path.resolve(file)), file });
 }
 

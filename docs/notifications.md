@@ -147,7 +147,7 @@ The third channel, `android` (`channels/android.ts`), on unless `notification.ch
 
 ## Settings
 
-In `config.jsonc`, section `notification`: Jarvis's own channels under `channels` (the screens, the phones), and the repeat. **A module's channel is set up in its own section**: Telegram's is `modules.telegram` ([Telegram → Settings](telegram.md#settings)); it was `notification.channels.telegram` until 2026-12-04, and is moved there by itself.
+In `config.jsonc`, section `notification`: Jarvis's own channels under `channels` (the screens, the phones), and the repeat. **A module's channel is set up in its own section**: Telegram's is `modules.telegram` ([Telegram → Settings](telegram.md#settings)).
 
 ```jsonc
 "notification": {

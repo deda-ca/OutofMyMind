@@ -29,27 +29,19 @@ With a passphrase on the Vault, a locked Vault means **no Telegram**, as Mail st
 
 ## Settings
 
-`modules.telegram` in `config.jsonc`: only **`enabled`** now. The token is in the Vault and the chat in the module's store.
-
-| Path                        | Default | Description                                                                                                                       |
-| --------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `modules.telegram.enabled`  | `false` | Off by default: it needs a bot first.                                                                                             |
-| `modules.telegram.botToken` | `""`    | No longer used. One written here (before 2026-12-04, as `${JARVIS_TELEGRAM_BOT_TOKEN}` from `.env`) is moved into the Vault once. |
-| `modules.telegram.chatId`   | `""`    | No longer used. One written here is moved into the module's store once (unless a chat was paired or forgotten since).             |
-
-**Moved by itself**: at start, and whenever the Vault is unlocked, a `botToken` in the file with none in the Vault is put in the Vault, and a `chatId` with none kept is kept. Then both are ignored, and the card says to delete them (and the token's line in `.env`). Jarvis doesn't rewrite `.env`, nor this part of the file. Before that, the section itself was `notification.channels.telegram` until 2026-12-04, moved in the file at start ([Configuration → Settings that moved](config.md#settings-that-moved)).
+`modules.telegram.enabled` in `config.jsonc` (default `false`: it needs a bot first) is its only setting. The token is in the Vault and the chat in the module's store, both set up on its card.
 
 ## The module
 
 | Piece                    | Where                                                                                                                                                                |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Its definition, settings | `modules/telegram/index.ts` (with `secrets`: `bot-token`), `src/types.ts` (`TelegramSettingsSchema`, the old fields)                                                 |
-| Its setup                | `src/setup.ts`: `TelegramSetup`, the token from `host.secrets`, the chat from `host.store`, the old fields moved in once, `forget`; read again on the Vault's events |
+| Its definition, settings | `modules/telegram/index.ts` (with `secrets`: `bot-token`), `src/types.ts` (`TelegramSettingsSchema`, empty: only `enabled`)                                          |
+| Its setup                | `src/setup.ts`: `TelegramSetup`, the token from `host.secrets`, the chat from `host.store`, `forget`; read again on the Vault's events                               |
 | Telegram's Bot API       | `src/client.ts`: `TelegramClient` (`call`, `sendMessage`, `editMessage`, `answerCallback`, `getUpdates`), `splitMessage`, `escapeHtml`; no Jarvis in it              |
 | The channel              | `src/channel.ts`: `TelegramChannel`, a `NotificationChannel` (`@jarvis/module`): sending, polling, `handleUpdate`, owner only, `configure`, pairing                  |
 | Its card                 | `src/provider.ts`: `TelegramProvider`, **no tools** (the model sends through 🔔 Notify); its status is the channel's, the pairing link a notice, **Forget the chat** |
 | Log module               | `'Telegram'`                                                                                                                                                         |
-| Tests                    | `modules/telegram/tests/telegram.test.ts`: the client over a stubbed `fetch`, the channel, not set up, a new bot, the Vault (locked, the move), pairing, the module  |
+| Tests                    | `modules/telegram/tests/telegram.test.ts`: the client over a stubbed `fetch`, the channel, not set up, a new bot, the Vault (locked), pairing, the module            |
 
 `create` reads the token and the chat (`setup.load()`), listens to `vault.changed`, `vault.unlocked` and `vault.locked` to read them again, and returns `{ provider, channels: [channel], reload }`; the host adds the channel to the notifications while the module runs and takes it away when it stops ([Modules → Its channels](modules.md#its-channels)).
 

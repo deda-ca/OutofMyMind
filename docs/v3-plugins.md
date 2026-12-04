@@ -193,7 +193,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 
 1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
 2. **Vault scoping** (built 2026-12-04) and **untrusted MCP text.** Small, and needed before anything is added from outside.
-3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (moved from `notification.channels.telegram` by itself); `notify__send` stays external.
+3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
