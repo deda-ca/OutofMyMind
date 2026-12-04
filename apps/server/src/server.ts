@@ -163,6 +163,7 @@ export class Server {
         await this.model.attachment.start();
         await this.model.dictation.start();
         await this.model.listen.start();
+        this.model.device.start();
         await this.model.person.start();
         await this.model.transcript.start();
         // Other programs' entry point to the engines, on its own port. One that can't listen is logged, and Jarvis starts anyway.
@@ -214,6 +215,7 @@ export class Server {
         // A dictation's socket isn't a request the HTTP server waits for: end them first (their recordings are saved).
         await this.model.dictation.stop();
         await this.model.listen.stop();
+        this.model.device.stop();
         this.model.transcript.stop();
         await this.closeHttpServer();
         await this.model.gateway.stop();

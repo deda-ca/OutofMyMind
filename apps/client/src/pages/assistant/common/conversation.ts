@@ -27,8 +27,8 @@ import { sortSummaries } from './conversation-format.ts';
 // The Conversations screen's state and actions (docs/conversations.md): the list, the open conversation, its model, and
 // sending, with the reply streamed in. No Vue components here, so it can be tested with a fake API.
 
-/** The calls this screen makes: `api.conversation`. */
-export type ConversationApi = ApiClient['conversation'];
+/** The calls this screen makes: `api.conversation` (the last conversation opened is `conversations.ts`'s). */
+export type ConversationApi = Omit<ApiClient['conversation'], 'last' | 'setLast'>;
 
 /** The engine call the model picker makes: `api.engine.list`. */
 export type ModelApi = Pick<ApiClient['engine'], 'list'>;

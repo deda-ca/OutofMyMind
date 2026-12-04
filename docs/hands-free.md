@@ -359,7 +359,7 @@ This "voice turn on the server" is the biggest piece of work here, and it is als
 
 ### Pairing and signing in
 
-A satellite can't sign in as you: your access token is short-lived and opens everything. So:
+A satellite can't sign in as you: your access token is short-lived and opens everything. So (built for phones first: [Devices](devices.md); a satellite will pair the same way, with its Wi-Fi setup page in place of the QR codes):
 
 1. **AI → Devices → Add a satellite** shows a **six-digit code** (valid 10 minutes) and Jarvis's address.
 2. The device, new or reset, opens its own Wi-Fi network for setup; you join it from your phone, and its page asks for your Wi-Fi, Jarvis's address and the code.

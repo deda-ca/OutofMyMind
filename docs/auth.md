@@ -62,20 +62,31 @@ A `<video src>` or `<audio src>` can't send `Authorization`, and the browser ask
 - The URL is logged nowhere: the error log writes `token=…` in its place.
 - Used by the Workspace screen's audio and video ([Workspace → Audio and video](workspace.md#audio-and-video)): `GET /assistant/workspace/media-link` (authed) answers the token, `GET /assistant/workspace/media` (public, checks the token itself) sends the file.
 
+### Device tokens
+
+A phone (and later a satellite) can't sign in as you, so it is **paired** once and gets a token of its own ([Devices](devices.md)):
+
+- **Pairing**: AI → Devices makes a six-digit code (10 minutes, once, 5 tries); the phone exchanges it on the public `POST /ai/device/pair` (rate limited by `rateLimit.pair`, apart from sign-in) for a **device token**: 32 random bytes, sent that once, kept by Jarvis only as its SHA-256, as sessions are.
+- **What it opens: the listen socket, and nothing else.** On `/assistant/listen` it comes as `device.<token>` in the protocol list, checked against every device's hash in constant time, and the session knows its device. Anywhere else it is refused: on another socket a `401`, and as a bearer token it isn't a JWT, so `authenticate` refuses it like any bad token. Through that socket it can ask Jarvis anything by voice (part 2), which is why a press counts as the owner only until the owner's voice is trained on it.
+- **It lasts until Remove** on AI → Devices, which ends it at once and closes its socket. It doesn't expire and isn't tied to a session: signing out or changing the password leaves it.
+
 ## Routes
 
 Under `/api/v1`:
 
-| Route                            | Auth                 | Action                                                                                                                                            |
-| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                    | none                 | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout).                                             |
-| `POST /auth/sign-in`             | none, rate limited   | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.                                                                         |
-| `DELETE /auth/sign-out`          | none                 | Ends the session, clears the cookie.                                                                                                              |
-| `GET /auth/profile`              | cookie               | The signed-in user. `401 api.auth.notSignedIn` without a session.                                                                                 |
-| `GET /auth/refresh`              | cookie, rate limited | `{ jwt }`. `401 api.auth.invalidSession` when the session is gone.                                                                                |
-| `PUT /auth/password`             | bearer               | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
-| `GET /assistant/workspace/media` | link token           | An audio or video file, `?path=&token=`: see [Link tokens](#link-tokens).                                                                         |
-| everything else                  | bearer               | Needs a valid access token.                                                                                                                       |
+| Route                             | Auth                 | Action                                                                                                                                            |
+| --------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                     | none                 | Status, versions, and the deployed commit (`commit`, `repoVersion`, `builtAt`; null from a checkout).                                             |
+| `POST /auth/sign-in`              | none, rate limited   | `{ email, password, rememberMe? }`: sets the cookie, returns the profile.                                                                         |
+| `DELETE /auth/sign-out`           | none                 | Ends the session, clears the cookie.                                                                                                              |
+| `GET /auth/profile`               | cookie               | The signed-in user. `401 api.auth.notSignedIn` without a session.                                                                                 |
+| `GET /auth/refresh`               | cookie, rate limited | `{ jwt }`. `401 api.auth.invalidSession` when the session is gone.                                                                                |
+| `PUT /auth/password`              | bearer               | `{ currentPassword, newPassword }`. A wrong current password counts toward the lock (`403 api.auth.wrongPassword`). Ends every **other** session. |
+| `GET /assistant/workspace/media`  | link token           | An audio or video file, `?path=&token=`: see [Link tokens](#link-tokens).                                                                         |
+| `POST /ai/device/pair`            | none, rate limited   | A pairing code for a device token: see [Device tokens](#device-tokens).                                                                           |
+| `GET /android/app.apk`, `version` | none                 | The Android app and its version ([Devices → The APK](devices.md#the-apk)); no secret in either.                                                   |
+| `GET /assistant/listen` (socket)  | device token         | A paired device's listen socket: see [Device tokens](#device-tokens).                                                                             |
+| everything else                   | bearer               | Needs a valid access token.                                                                                                                       |
 
 `Routes.getRouter()` registers the public routes first, then mounts one `authed` router with `authenticate` on it. **A new route goes on `authed` unless it must be public**, so it can't forget the check. `authenticate` sets `request.ctx = { userId, sessionId }`.
 

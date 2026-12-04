@@ -148,7 +148,8 @@ function rateLimitEntry(limit: number, window: string, description: string) {
 
 const RateLimitSchema = z
     .object({
-        auth: rateLimitEntry(30, '15min', 'Requests to the sign-in routes per IP address in each window, then 429.')
+        auth: rateLimitEntry(30, '15min', 'Requests to the sign-in routes per IP address in each window, then 429.'),
+        pair: rateLimitEntry(10, '15min', 'Requests to pair a device (a phone exchanging its code, docs/devices.md) per IP address in each window, then 429.')
     })
     .strict();
 
@@ -890,6 +891,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         pluginsDir: path.join(dataDir, DATA_PATHS.plugins),
         /** The modules' folders: each module's own is `<modulesDir>/<id>/` (docs/modules.md). */
         modulesDir: path.join(dataDir, DATA_PATHS.modules),
+        /** The Android app the phones download, and its version (docs/devices.md, The APK): `jarvis.apk` and `jarvis.json`. */
+        androidDir: path.join(dataDir, DATA_PATHS.android),
         /** Keeps a second server off the data folder (`InstanceLock`). */
         lockFile: path.join(dataDir, DATA_PATHS.lock),
         /** What a relaunched server printed (docs/restart.md). */
@@ -974,6 +977,19 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
 
 /** The validated, read-only configuration. */
 export type Config = ReturnType<typeof buildConfig>;
+
+/**
+ * Jarvis's address as a phone reaches it (docs/devices.md, The address): `domain`, with the port unless a proxy is in front
+ * (`trustProxy` set: the proxy answers on 443) or the port is the scheme's own; `https` with TLS or a proxy, else `http`.
+ * `host` is what the pairing link carries (`jarvis.example.com`, `192.168.1.5:6080`), `origin` the base of an address.
+ */
+export function publicAddress(config: Pick<Config, 'domain' | 'port' | 'tls' | 'trustProxy'>): { host: string; origin: string } {
+    const proxied = config.trustProxy !== false && config.trustProxy !== 0;
+    const secure = config.tls || proxied;
+    const port = proxied || config.port === (secure ? 443 : 80) ? '' : `:${config.port}`;
+    const host = `${config.domain}${port}`;
+    return { host, origin: `${secure ? 'https' : 'http'}://${host}` };
+}
 
 /** Whether `value` is a host name: no scheme, path, space, or placeholder. */
 function isDomain(value: string): boolean {

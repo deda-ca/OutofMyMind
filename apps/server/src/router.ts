@@ -78,6 +78,10 @@ import {
     DICTATION_FRAME_MAX,
     DICTATION_PROTOCOL,
     DICTATION_TOKEN_PREFIX,
+    DEVICE_TOKEN_PREFIX,
+    DevicePairSchema,
+    DeviceUpdateSchema,
+    LastConversationSchema,
     AssignLinesSchema,
     LineSpeakerUpdateSchema,
     MatchesQuerySchema,
@@ -114,6 +118,10 @@ const REPLY_KEEPALIVE_MS = 15_000;
 const DICTATION_PATH = '/api/v1/assistant/dictation';
 /** The hands-free WebSocket's path (docs/hands-free.md): the same audio and protocol as dictation. */
 const LISTEN_PATH = '/api/v1/assistant/listen';
+/** How a device's listen socket is closed when the device is removed on AI → Devices: its token is no good any more. */
+const DEVICE_REMOVED_CLOSE = 4001;
+/** The APK's content type. */
+const APK_TYPE = 'application/vnd.android.package-archive';
 /** A module's WebSocket (docs/modules.md, Its socket): `/api/v1/module/<id>/socket`. */
 const MODULE_SOCKET_PATH = /^\/api\/v1\/module\/([a-z0-9][a-z0-9-]{0,29})\/socket$/;
 /** The most a screen sends a module at once: clicks, keys and text, not files. */
@@ -165,6 +173,12 @@ export class Routes {
         router.get('/auth/profile', this.auth.profile);
         router.get('/auth/refresh', authLimiter, this.auth.refresh);
 
+        // Devices (docs/devices.md): a phone exchanges the pairing code shown on AI → Devices for its device token (it isn't
+        // signed in yet), and downloads the app and checks its version (no secret in either). Rate limited apart from sign-in.
+        router.post('/ai/device/pair', this.rateLimiter('pair'), this.device.pair);
+        router.get('/android/app.apk', this.device.app);
+        router.get('/android/version', this.device.appVersion);
+
         // An audio or video file played on the Workspace screen: a `<video src>` can't send the access token, so the URL
         // carries a link token for that one file (docs/auth.md, Link tokens), checked by the handler.
         router.get('/assistant/workspace/media', this.workspace.media);
@@ -215,7 +229,9 @@ export class Routes {
         authed.get('/system/vault/:id', this.vault.page);
         authed.delete('/system/vault/:id', this.vault.delete);
         authed.post('/system/vault/:id/restore', this.vault.restore);
-        // Conversations (docs/conversations.md).
+        // Conversations (docs/conversations.md). The last opened first, so `last` isn't taken for an id.
+        authed.get('/assistant/conversation/last', this.conversation.last);
+        authed.put('/assistant/conversation/last', this.conversation.setLast);
         authed.get('/assistant/conversation', this.conversation.list);
         authed.post('/assistant/conversation', this.conversation.create);
         authed.get('/assistant/conversation/:id', this.conversation.get);
@@ -348,6 +364,11 @@ export class Routes {
         authed.get('/ai/person/clip/:id/audio', this.person.audio);
         authed.delete('/ai/person/clip/:id', this.person.removeClip);
         authed.post('/ai/person/clip/:id/restore', this.person.restoreClip);
+        // AI → Devices (docs/devices.md): the paired phones, a pairing code, rename, remove. Pairing itself is public, above.
+        authed.get('/ai/device', this.device.list);
+        authed.post('/ai/device/code', this.device.code);
+        authed.put('/ai/device/:id', this.device.rename);
+        authed.delete('/ai/device/:id', this.device.remove);
 
         // Applications → Read aloud: the texts kept to read aloud (docs/reading.md).
         authed.get('/app/reading', this.reading.list);
@@ -386,6 +407,10 @@ export class Routes {
      * hands-free one (`GET /api/v1/assistant/listen`, docs/hands-free.md). A
      * browser can't set `Authorization` on a WebSocket, so the access token comes in the protocol list (`bearer.<jwt>`) and
      * is checked as a bearer token is; refused, it is a `401` and no socket. Any other path is a `404`.
+     *
+     * A paired device signs in with `device.<token>` instead (docs/devices.md), **only on the listen path**: anywhere else it
+     * is a `401`. Its session knows its device (`ListenClient`), it is online while the socket is open, and Remove on
+     * AI → Devices closes the socket (`4001`).
      */
     upgrade = (request: http.IncomingMessage, socket: Duplex, head: Buffer): void => {
         const refuse = (status: 401 | 404) => {
@@ -400,6 +425,26 @@ export class Routes {
         const offered = String(request.headers['sec-websocket-protocol'] ?? '')
             .split(',')
             .map((item) => item.trim());
+        const deviceToken = offered.find((item) => item.startsWith(DEVICE_TOKEN_PREFIX))?.slice(DEVICE_TOKEN_PREFIX.length);
+        if (deviceToken !== undefined) {
+            // A device token opens the listen socket and nothing else.
+            if (path !== LISTEN_PATH) return refuse(401);
+            void this.model.device.authenticate(deviceToken).then(
+                (device) =>
+                    this.sockets.handleUpgrade(request, socket, head, (ws) => {
+                        ws.once(
+                            'close',
+                            this.model.device.connect(device, () => ws.close(DEVICE_REMOVED_CLOSE, 'removed'))
+                        );
+                        this.model.listen.run(ws, { device });
+                    }),
+                (error: unknown) => {
+                    this.logger.debug({ err: error }, 'A device socket was refused.');
+                    refuse(401);
+                }
+            );
+            return;
+        }
         const token = offered.find((item) => item.startsWith(DICTATION_TOKEN_PREFIX))?.slice(DICTATION_TOKEN_PREFIX.length);
         void this.model.auth.authenticate(token ? `Bearer ${token}` : undefined).then(
             () => {
@@ -946,6 +991,17 @@ export class Routes {
             response.json(await this.model.conversation.list());
         },
 
+        /** GET /assistant/conversation/last: `{ conversation }`, the one opened last on any screen or device; null after New, or before any. */
+        last: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ conversation: await this.model.conversation.lastOpened() });
+        },
+
+        /** PUT /assistant/conversation/last: `{ conversation }` (null: New). The open screens are told. `404 notFound`. */
+        setLast: async (request: Request, response: Response): Promise<void> => {
+            await this.model.conversation.setLastOpened(LastConversationSchema.parse(request.body).conversation);
+            response.json({ success: true });
+        },
+
         /** POST /assistant/conversation: `{ text, model?, agent?, speak? }`. A new conversation with its first message, then the reply, streamed (see `streamReply`). */
         create: async (request: Request, response: Response): Promise<void> => {
             const input = ConversationCreateSchema.parse(request.body);
@@ -1216,6 +1272,61 @@ export class Routes {
         merge: async (request: Request, response: Response): Promise<void> => {
             await this.model.person.merge(IdParamSchema.parse(request.params.id), PersonMergeSchema.parse(request.body).into, 'user');
             response.json({ success: true });
+        }
+    };
+
+    /** AI → Devices' handlers (docs/devices.md), the public pairing and the APK's. */
+    private readonly device = {
+        /** GET /ai/device: `{ devices }`, oldest first, each with `online`; never a token. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ devices: await this.model.device.list() });
+        },
+
+        /** POST /ai/device/code: a new pairing code (the live one is replaced), with its two links. `409 api.device.tooMany`. */
+        code: async (_request: Request, response: Response): Promise<void> => {
+            response.status(StatusCode.Created).json(await this.model.device.pairingCode());
+        },
+
+        /** PUT /ai/device/:id: `{ name }`. `404 api.device.notFound`. */
+        rename: async (request: Request, response: Response): Promise<void> => {
+            await this.model.device.rename(IdParamSchema.parse(request.params.id), DeviceUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /ai/device/:id: its token ends at once and its socket closes. `404 api.device.notFound`. */
+        remove: async (request: Request, response: Response): Promise<void> => {
+            await this.model.device.remove(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        },
+
+        /**
+         * POST /ai/device/pair (public, rate limited): `{ code, name, app?, kind? }` → `201 { success, token, device }`. The
+         * token is given here once. `401 api.device.invalidCode` (wrong, used, expired or out of tries), `409 api.device.tooMany`.
+         */
+        pair: async (request: Request, response: Response): Promise<void> => {
+            const { token, device } = await this.model.device.pair(DevicePairSchema.parse(request.body));
+            response.set('Cache-Control', 'no-store');
+            response.status(StatusCode.Created).json({ success: true, token, device });
+        },
+
+        /** GET /android/app.apk (public): the Android app, as a download. `404 api.device.noApp` until the release puts it there. */
+        app: async (_request: Request, response: Response): Promise<void> => {
+            const file = await this.model.device.appFile();
+            response.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+            response.attachment('jarvis.apk').type(APK_TYPE);
+            await new Promise<void>((resolve, reject) => {
+                response.sendFile(file, { dotfiles: 'allow', acceptRanges: true, etag: true, lastModified: true }, (error?: Error & { code?: string }) => {
+                    // The phone stopped the download: not a failure.
+                    if (!error || response.headersSent || error.code === 'ECONNABORTED' || error.code === 'ECONNRESET' || error.code === 'EPIPE') resolve();
+                    else reject(error);
+                });
+            });
+        },
+
+        /** GET /android/version (public): `{ available, version, versionCode }`, for the app's Update. */
+        appVersion: async (_request: Request, response: Response): Promise<void> => {
+            response.set('Cache-Control', 'no-cache');
+            response.json(await this.model.device.appInfo());
         }
     };
 

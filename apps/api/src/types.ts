@@ -400,6 +400,10 @@ export interface ScreenEventHandlers {
     memory?(): void;
     /** The people Jarvis knows by voice changed (named, let in, a clip learned): AI → People reloads. */
     person?(): void;
+    /** A device was paired, renamed or removed, or went online or offline: AI → Devices reloads. */
+    device?(): void;
+    /** The conversation opened last changed, on this screen or another, or a device (null: New, or it was deleted). */
+    lastConversation?(conversation: Id | null): void;
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, a Google sign-in started or ended (docs/vault.md). */
@@ -1768,6 +1772,62 @@ export interface ConversationUpdate {
     agent?: Id;
     effort?: Effort | null;
     temperature?: number | null;
+}
+
+/** The conversation opened last, on any screen or device (docs/conversations.md, The last conversation opened); null: New, or none yet. */
+export interface LastConversation {
+    conversation: Id | null;
+}
+
+/** What a device is (docs/devices.md): a phone with the Jarvis app; a satellite later. */
+export type DeviceKind = 'android' | 'satellite';
+
+/** A paired device as AI → Devices shows it: never its token. */
+export interface Device {
+    _id: Id;
+    kind: DeviceKind;
+    name: string;
+    /** The app's (or firmware's) version it last said it runs; null until it says. */
+    app: string | null;
+    /** The owner's voice is trained on its microphone (until then, a press on it counts as the owner). */
+    voiceTrained: boolean;
+    createdAt: string;
+    /** When its listen socket last opened; null until it first does. */
+    lastSeenAt: string | null;
+    /** Its listen socket is open now. */
+    online: boolean;
+}
+
+/** A pairing code (six digits, ten minutes, good once), with the two links AI → Devices draws as QR codes. */
+export interface PairingCode {
+    code: string;
+    expireAt: string;
+    /** `jarvis://pair?host=<host>&code=<code>`: opens the app, which pairs. */
+    link: string;
+    /** The APK's absolute address on Jarvis's public host. */
+    appUrl: string;
+}
+
+/** The public exchange: the code, the phone's name, its app's version. */
+export interface DevicePair {
+    code: string;
+    name: string;
+    app?: string;
+    kind?: DeviceKind;
+}
+
+/** What the exchange answers: the device token, given this once, and the device. */
+export interface DevicePaired {
+    success: true;
+    token: string;
+    device: Device;
+}
+
+/** The APK Jarvis serves (docs/devices.md, The APK): whether it is there, and its version when known. */
+export interface AndroidAppInfo {
+    available: boolean;
+    version: string | null;
+    versionCode: number | null;
 }
 
 /** What a streamed reply calls as it goes. */

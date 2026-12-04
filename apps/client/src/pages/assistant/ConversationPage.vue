@@ -3,7 +3,8 @@ import type { Id, ToolCallView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import type { ReadKey } from '../../components/read-aloud.ts';
 import { useSpeech } from '../../speech.ts';
-import { LIVE, lastConversation, openConversation as openInStore, setSpeak, useConversations } from '../../conversations.ts';
+import { LIVE, followLastConversation, lastConversation, openConversation as openInStore, rememberConversation, setSpeak, useConversations } from '../../conversations.ts';
+import { pageFollows } from '../../last-conversation.ts';
 import { messageKey } from './common/conversation.ts';
 import { routeScreen } from '../../screen.ts';
 import { openedPlace, placeRoute } from '../../screen-place.ts';
@@ -219,6 +220,8 @@ function openConversation(id: Id): void {
 
 function newConversation(): void {
     closeNarrowPanel();
+    // New is the last conversation opened, on every screen and device.
+    rememberConversation(null);
     void router.push({ name: 'assistant-conversation' });
     composer.value?.focus();
 }
@@ -245,6 +248,16 @@ const files = createDraftFiles(api.attachment);
 const images = createImageCache((id) => api.attachment.content(id));
 onUnmounted(() => images.clear());
 const filePicker = useTemplateRef<HTMLInputElement>('filePicker');
+
+// The last conversation opened changed elsewhere (the bubble on another screen, the phone): this page moves to it only if
+// it was showing the previous one and nothing is being typed or written here (docs/conversations.md, The last
+// conversation opened), so a conversation is never pulled away mid-message.
+const stopFollowing = followLastConversation((previous, next) => {
+    const typing = draft.value.trim() !== '' || files.state.files.length > 0;
+    if (!pageFollows({ showing: state.conversation?._id ?? null, sending: state.sending, typing }, previous, next)) return;
+    void router.push(next === null ? { name: 'assistant-conversation' } : { name: 'assistant-conversation', params: { id: next } });
+});
+onUnmounted(stopFollowing);
 /** Something can be sent: text or files, and no file still being added. */
 const canSend = computed(() => (draft.value.trim() !== '' || files.state.files.length > 0) && !files.uploading());
 

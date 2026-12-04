@@ -10,7 +10,7 @@ import { Dictation } from '../components/dictation.ts';
 import { useModalHost } from '../components/modal-host.ts';
 import type { ReadSource } from '../components/read-aloud.ts';
 import { messageKey } from './assistant/common/conversation.ts';
-import { LIVE, ensureConversation, openConversation, setSpeak, useConversations } from '../conversations.ts';
+import { LIVE, ensureConversation, openConversation, rememberConversation, setSpeak, useConversations } from '../conversations.ts';
 import { onHandsFree, restoreHandsFree, useHandsFree } from '../hands-free.ts';
 import { t } from '../i18n/index.ts';
 import { currentScreen, routeScreen, screenLine } from '../screen.ts';
@@ -474,6 +474,8 @@ function onBoxKeydown(event: KeyboardEvent): void {
 
 /** New: a new conversation, here and in Conversations. */
 function newConversation(): void {
+    // New is the last conversation opened, on every screen and device.
+    rememberConversation(null);
     if (route.name === 'assistant-conversation') void router.push({ name: 'assistant-conversation' });
     else void openConversation(null);
     box.value?.focus();

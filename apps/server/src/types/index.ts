@@ -27,3 +27,4 @@ export * from './transcript.ts';
 export * from './workspace.ts';
 export * from './script.ts';
 export * from './vault.ts';
+export * from './device.ts';

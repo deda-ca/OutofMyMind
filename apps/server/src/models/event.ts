@@ -13,6 +13,10 @@ export type ScreenEvent =
     | { type: 'skill' }
     | { type: 'memory' }
     | { type: 'person' }
+    /** A device was paired, renamed or removed, or went online or offline (docs/devices.md): AI → Devices reloads. */
+    | { type: 'device' }
+    /** The conversation opened last changed (docs/conversations.md, The last conversation opened): null after New, or its deletion. */
+    | { type: 'lastConversation'; conversation: number | null }
     /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
     | { type: 'tool' }
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, or a Google sign-in started or ended (docs/vault.md). */

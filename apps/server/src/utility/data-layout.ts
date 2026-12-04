@@ -34,6 +34,8 @@ export const DATA_PATHS = {
     models: 'system/models',
     /** The files Jarvis writes for the engines: llama.cpp router presets, audio.cpp's config (docs/engines.md). */
     engineFiles: 'system/engines',
+    /** The Android app phones download from Jarvis (docs/devices.md, The APK): `jarvis.apk`, and `jarvis.json` with its version. Put there by the release. */
+    android: 'system/android',
     /** The secret that encrypts the private signing keys in the database. Created on first start. */
     keyEncryptionFile: 'system/secrets/.key-encryption.key',
     /** The user's generated password, written when the server creates them. Delete it after signing in. */

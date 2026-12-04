@@ -47,6 +47,7 @@ const LOOKS: Record<MenuScreenName, ScreenLook> = {
     'assistant-browser': { label: 'menu.item.browser', icon: ICONS.browser, description: 'menu.card.browser' },
     'ai-memory': { label: 'menu.item.memory', icon: ICONS.memory, description: 'menu.card.memory' },
     'ai-person': { label: 'menu.item.person', icon: ICONS.person, description: 'menu.card.person' },
+    'ai-device': { label: 'menu.item.device', icon: ICONS.device, description: 'menu.card.device' },
     'ai-agent': { label: 'menu.item.agent', icon: ICONS.agent, description: 'menu.card.agent' },
     'ai-tool': { label: 'menu.item.tool', icon: ICONS.tool, description: 'menu.card.tool' },
     'ai-skill': { label: 'menu.item.skill', icon: ICONS.skill, description: 'menu.card.skill' },

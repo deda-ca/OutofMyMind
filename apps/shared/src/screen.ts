@@ -29,6 +29,7 @@ export const MENU_SCREENS = [
     { area: 'assistant', domain: 'browser', module: 'browser', about: 'Jarvis’s browser, live' },
     { area: 'ai', domain: 'memory', about: 'what Jarvis remembers' },
     { area: 'ai', domain: 'person', about: 'the voices Jarvis knows' },
+    { area: 'ai', domain: 'device', about: 'paired phones: add one, rename, remove' },
     { area: 'ai', domain: 'agent', about: 'agents' },
     { area: 'ai', domain: 'tool', about: 'tools and plugins' },
     { area: 'ai', domain: 'skill', about: 'skills' },

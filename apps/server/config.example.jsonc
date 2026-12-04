@@ -66,6 +66,13 @@
             "limit": 30,
             // The window.
             "window": "15min"
+        },
+        "pair": {
+            // Requests to pair a device (a phone exchanging its code, docs/devices.md) per IP address in each window,
+            // then 429. 0: no limit.
+            "limit": 10,
+            // The window.
+            "window": "15min"
         }
     },
 
