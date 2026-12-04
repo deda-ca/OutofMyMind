@@ -111,14 +111,53 @@ Each is added when the first plugin needing it moves, never ahead of it.
 **Plugins from other people are MCP plugins.** A **Plugins** screen with **Add plugin**:
 
 1. The owner gives where it comes from: a URL to an archive, a git repository, or an npm package name.
-2. Jarvis downloads it into `system/plugins/<id>/`, checks it (a checksum when one is given, its manifest), and installs its packages there, inside its own folder.
+2. Jarvis downloads it into `system/plugins/<id>/`, checks it (a checksum when one is given, its manifest), and installs its packages there, inside its own folder, with their install scripts off ([Installing and removing](#installing-and-removing)).
 3. The screen shows what it is: its name, what it says it reaches, its tools and their effects.
 4. Its tools start off; the owner turns on the ones they want, and an agent gets only those it lists.
 5. Update and Remove on the same screen.
 
 No config editing, no client IDs. This also opens Jarvis to the many MCP servers that already exist.
 
-**Native plugins are Jarvis's own, or the owner's.** They ship with Jarvis and are turned on or off on the same screen. Later, a native plugin may come from a catalog the owner trusts (Jarvis's own repository), installed and applied on restart. Native plugins are not added from anywhere else, because of what they can reach (next).
+**Native plugins are Jarvis's own, or the owner's.** They ship with Jarvis and are turned on or off on the same screen. Later they come from **Jarvis's catalog** ([Where plugins come from](#where-plugins-come-from)), installed and applied on restart. Native plugins are not added from anywhere else, because of what they can reach ([Trust](#trust)).
+
+### Where plugins come from
+
+Jarvis's own plugins are hosted on **GitHub**, and the app downloads them from there. Between the two is a **catalog**, so the app never knows where a plugin lives:
+
+- **The catalog** is one JSON file: each plugin's id, name, kind, description, versions, the Jarvis versions each works with, a download URL and a SHA-256. It starts in a GitHub repository of its own; the app knows only the catalog's URL.
+- **The downloads are GitHub Releases**: one archive per plugin version, built by the release script. Never a branch, which changes under you; never cloning a repository.
+- **Read as plain files**, not through GitHub's API (60 requests an hour without signing in).
+- **Signed.** Jarvis ships with a public key and refuses a catalog whose signature doesn't match, and an archive whose SHA-256 differs from the catalog's. A hacked account or a changed release then can't put code into a Jarvis: what makes native plugins from the catalog safe.
+- **Asked only when the owner acts**: opening the Plugins screen, or Check for updates. Each request tells GitHub this machine's address and what it looks for, so Jarvis doesn't check on its own.
+
+GitHub is free, keeps every version, and needs no server of ours. If the plugins move to Jarvis's own website later, the catalog moves and its URLs change; the app and the plugins don't.
+
+An MCP plugin from someone else comes from wherever its author keeps it (a URL, a git repository, an npm package), unsigned, and is trusted only as an MCP plugin is.
+
+### Installing and removing
+
+**Jarvis cleans up, not the plugin.** Not every plugin would do it well, so none is asked to. Everything a plugin keeps goes through places the host gives it, all named by its id:
+
+| What it keeps                                       | Where                                                                                                    | Removed by                |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                   | deleting the folder       |
+| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                               | deleting the folder       |
+| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.<id>` in `db.json`) | purging them, in one call |
+| Its settings                                        | `plugins.<id>` in `config.jsonc`                                                                         | removing the section      |
+
+So removing a plugin is the host's code, a few lines, and the same for every plugin. A native plugin writes only there (it is Jarvis's own code, and the host gives it no other place); an MCP plugin can write anywhere today, until it is sandboxed to its folder ([Trust](#trust)). This is why **Ledger DB's collections carry their plugin's id** from the start.
+
+**Installing**: download into its folder, check it, install its packages there with their install scripts off (a stranger's script would run before the owner agreed to anything), add its config section with its defaults. A plugin has no install script of its own.
+
+**Three ways to stop using one**, on the Plugins screen:
+
+- **Turn off**: it stops; everything stays (what `enabled` does today).
+- **Remove**: its code goes, its data stays; installing it again brings everything back. The default.
+- **Remove and delete its data**: a choice of its own, confirmed, saying what goes ("Mail's watch choices and its triage history") and that the backups still hold it.
+
+**What a plugin never deletes**, because it became the owner's: accounts in the Vault (one mail account serves Mail, Calendar and Contacts), files it saved to the workspace, conversations, memories, notifications already sent. A schedule that runs a removed plugin's tool stays, shown as unavailable.
+
+**Later, when a plugin needs it**: an `onRemove` hook, best effort, for what lives outside Jarvis (revoking a Google token, removing a Telegram webhook). Not the plugin's data, which the host removes anyway.
 
 ### Trust
 
@@ -138,15 +177,14 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 5. **Ledger DB migration** (separate, under review), which gives plugins collections.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
 7. **Engine backends**, the largest, last.
-8. **Native plugins from a catalog**, screens loaded without a build, if still wanted.
+8. **Jarvis's catalog** on GitHub, signed, and native plugins installed from it; screens loaded without a build.
 
 ## Open questions
 
-- A removed plugin's data: kept, hidden, or offered for deletion?
 - Plugins added and removed while Jarvis runs (MCP already can), or on restart (native)?
 - Plugins depending on each other: declared how, and what happens when one is off?
-- Versions: does a plugin say which Jarvis it works with?
-- Where the catalog of native plugins lives, and who signs it.
+- Versions: the catalog says which Jarvis each plugin version works with; what does Jarvis do with an installed plugin after an update that it no longer works with?
+- Who holds the catalog's signing key, and how a new key reaches Jarvis if it changes.
 - Is the Gateway a plugin, or core infrastructure that the engines need anyway?
 
 ## v2 notes this plan came from
