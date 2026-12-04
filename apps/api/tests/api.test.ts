@@ -325,7 +325,6 @@ describe('vault', () => {
         await api.vault.try(account);
         await api.vault.add(account);
         await api.vault.change('gmail', account);
-        await api.vault.import();
         await api.vault.account('gmail');
         await api.vault.choose('gmail', 'mail', { watch: false });
         await api.vault.delete('gmail');
@@ -344,7 +343,6 @@ describe('vault', () => {
             ['POST', '/system/vault/account/try', JSON.stringify(account)],
             ['POST', '/system/vault/account', JSON.stringify(account)],
             ['PUT', '/system/vault/account/gmail', JSON.stringify(account)],
-            ['POST', '/system/vault/account/import', JSON.stringify({})],
             ['GET', '/system/vault/gmail', undefined],
             ['PUT', '/system/vault/account/gmail/choices', JSON.stringify({ module: 'mail', values: { watch: false } })],
             ['DELETE', '/system/vault/gmail', undefined],

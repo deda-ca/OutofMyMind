@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import type { VaultAccount } from '@jarvis/module';
-import { configAccounts, importPlans, supersedingAccount } from '../src/vault/config-accounts.ts';
 import { discover, parseAutoconfig, withKnownCarddav, type DiscoverDeps } from '../src/vault/index.ts';
 
 // Finding an account's servers (docs/vault.md, Adding an account) against fake DNS and a fake web: no network. And the
@@ -174,44 +173,4 @@ const vaultAccount = (id: string, email: string, uses: VaultAccount['uses']): Va
     uses,
     signIn: 'password',
     needsReconnect: false
-});
-
-describe('the config file’s accounts', () => {
-    const sections = {
-        mail: { accounts: [{ id: 'gmail', preset: 'gmail', address: 'Ada@gmail.com', name: 'Ada', auth: { password: 'mail-app-password' } }] },
-        calendar: {
-            accounts: [
-                { id: 'google', url: 'https://www.google.com/calendar/dav/ada%40gmail.com/user/', user: 'ada@gmail.com', auth: { password: 'mail-app-password' } },
-                { id: 'work', preset: 'fastmail', user: 'ada@fastmail.com', auth: { password: '' } },
-                { id: 'old', user: 'ada@example.org', auth: { account: 'ada-example-org' } }
-            ]
-        }
-    };
-
-    it('brings in one account per address, Mail’s and Calendar’s together, keeping Mail’s id', () => {
-        const plans = importPlans(configAccounts(sections), []);
-        expect(plans.map((plan) => plan.candidate)).toEqual([
-            { email: 'ada@gmail.com', name: 'gmail', uses: ['calendar', 'mail'], from: ['mail.gmail', 'calendar.google'], signIn: 'password' },
-            { email: 'ada@fastmail.com', name: 'work', uses: ['calendar'], from: ['calendar.work'], signIn: 'password' }
-        ]);
-        expect(plans[0]!.fields).toMatchObject({
-            name: 'gmail',
-            fromName: 'Ada',
-            provider: 'gmail',
-            user: null,
-            servers: { imap: { host: 'imap.gmail.com', port: 993 }, smtp: { host: 'smtp.gmail.com' }, caldav: 'https://www.google.com/calendar/dav/ada%40gmail.com/user/' },
-            signIn: { type: 'password', password: 'mail-app-password' }
-        });
-        // A password missing (its .env line not set): not brought in, said why.
-        expect(plans[1]).toMatchObject({ fields: null, error: 'api.vault.passwordMissing' });
-    });
-
-    it('leaves out what the Vault already has, and says which entries it took over', () => {
-        const entries = configAccounts(sections);
-        const vault = [vaultAccount('gmail', 'ada@gmail.com', ['mail', 'calendar']), vaultAccount('ada-example-org', 'ada@example.org', ['calendar'])];
-        expect(importPlans(entries, vault).map((plan) => plan.candidate.email)).toEqual(['ada@fastmail.com']);
-        expect(entries.map((entry) => supersedingAccount(entry, vault)?.id ?? null)).toEqual(['gmail', 'gmail', null, 'ada-example-org']);
-        // Only for the use the Vault account has.
-        expect(supersedingAccount(entries[0]!, [vaultAccount('gmail', 'ada@gmail.com', ['calendar'])])).toBeNull();
-    });
 });

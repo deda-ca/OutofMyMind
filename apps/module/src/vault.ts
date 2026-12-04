@@ -157,18 +157,3 @@ export interface ModuleAccountHooks {
     /** Sets them: by key, as `choices` gives them. Unknown keys are ignored. */
     choose?(account: VaultAccount, values: Record<string, boolean | string[]>): Promise<void>;
 }
-
-/**
- * The Vault's account that takes the place of an account written in the config file (docs/vault.md, The accounts in
- * `config.jsonc` today): the one with its address (or its sign-in name, when that is an address), or the one its
- * `{ "account": "<id>" }` names. Null: the config entry is still used. Jarvis never rewrites the config file; the entry is
- * only ignored, and a notice says to delete it.
- */
-export function supersededBy(entry: { addresses: readonly (string | null | undefined)[]; account?: string | null }, accounts: readonly VaultAccount[]): VaultAccount | null {
-    if (entry.account) {
-        const named = accounts.find((account) => account.id === entry.account);
-        if (named) return named;
-    }
-    const addresses = entry.addresses.filter((address): address is string => Boolean(address && address.includes('@'))).map((address) => address.trim().toLowerCase());
-    return accounts.find((account) => addresses.includes(account.email.toLowerCase())) ?? null;
-}

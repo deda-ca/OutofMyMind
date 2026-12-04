@@ -9,7 +9,6 @@ export default {
     failed: '{account} ({address}): {error}',
     reconnect: '{account} ({address}): Google no longer accepts Jarvis’s access: sign in with Google again on System → Vault.',
     locked: '{account} ({address}): waiting for the Vault to be unlocked (System → Vault).',
-    configIgnored: 'modules.mail.accounts → {account} ({address}) is in the Vault now (as {by}) and ignored here: delete it from the config file, and its password line from .env.',
     triageFailed: 'New mail can’t be looked at: {error}',
     check: 'Check now',
     checkHint: 'Sign in to every account now, and look for new mail in those watched.',

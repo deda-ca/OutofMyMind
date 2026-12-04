@@ -24,8 +24,6 @@ export type {
     VaultDiscovery,
     VaultGoogleStart,
     VaultHistoryView,
-    VaultImportCandidate,
-    VaultImported,
     VaultModuleChoices,
     VaultModuleView,
     VaultProvider,

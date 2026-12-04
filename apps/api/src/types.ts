@@ -832,16 +832,6 @@ export interface VaultAccountView {
     history: VaultHistoryView[];
 }
 
-/** An account of the config file that Import would bring in. */
-export interface VaultImportCandidate {
-    email: string;
-    name: string;
-    uses: VaultUse[];
-    /** The config entries it comes from: `mail.gmail`, `calendar.google`. */
-    from: string[];
-    signIn: 'password' | 'google';
-}
-
 /** A Sign in with Google waiting for Google's answer. */
 export interface VaultSignInView {
     id: string;
@@ -865,9 +855,6 @@ export interface VaultView {
     state: VaultStateView;
     accounts: VaultAccountView[];
     deleted: VaultAccountView[];
-    importable: VaultImportCandidate[];
-    /** The config file's accounts ignored now that their address is in the Vault. */
-    ignored: string[];
     /** Whether Sign in with Google is offered (`accounts.google` is set up). */
     google: boolean;
     signIn: VaultSignInView | null;
@@ -938,14 +925,6 @@ export interface VaultTryResult {
 export interface VaultSaved {
     id: string | null;
     tried: VaultTryResult | null;
-}
-
-/** One account of an import. `error`: an i18n key. */
-export interface VaultImported {
-    email: string;
-    id: string | null;
-    tried: VaultTryResult | null;
-    error: string | null;
 }
 
 /** `POST /system/vault/account/google`: for `account`, or a new one, asking for `uses`. */

@@ -2,9 +2,9 @@ import { ToolFailure, type ModuleLogger, type ModuleVault, type ToolNotice } fro
 
 import { CalDav, type CalendarBackend, type FoundCalendar } from './caldav.ts';
 import { occurrences, uidOf } from './events.ts';
-import { PRESETS, type CalendarAccount, type CalendarEvent, type CalendarInfo, type CalendarObject, type CalendarSettings } from './types.ts';
+import { GOOGLE_CALDAV, type CalendarAccount, type CalendarEvent, type CalendarInfo, type CalendarObject, type CalendarSettings } from './types.ts';
 
-// The accounts (the Vault's for calendars, and those still in `modules.calendar.accounts`) and their calendars
+// The accounts (the Vault's for calendars) and their calendars
 // (docs/calendar.md): each account's server, the calendars found on it (all, or those chosen), named
 // `<account>/<calendar>`, and events read from several together.
 // Nothing is kept on disk: each question asks the servers for the time it covers.
@@ -36,10 +36,6 @@ interface AccountState {
 /** The accounts, as `CalendarAccounts` gives them. */
 export interface AccountSource {
     list(): CalendarAccount[];
-    /** The Vault's account an id names: its own, or that of a config entry it took over. */
-    aliasOf(id: string): string;
-    /** The config file's entries ignored now. */
-    ignored(): { id: string; by: string }[];
 }
 
 export interface CalendarsOptions {
@@ -89,8 +85,9 @@ export class Calendars {
             const key = JSON.stringify(entry);
             const state = this.states.get(entry.id);
             if (state && state.key === key) return state;
-            const url = entry.url ?? PRESETS[entry.preset!];
-            const backend = this.options.backend?.(entry, url) ?? new CalDav({ id: entry.id, url, user: entry.user, auth: entry.auth, vault: this.options.vault, logger: this.options.logger });
+            const backend =
+                this.options.backend?.(entry, entry.url) ??
+                new CalDav({ id: entry.id, url: entry.url, ...(entry.user ? { user: entry.user } : {}), signIn: entry.signIn, vault: this.options.vault, logger: this.options.logger });
             const fresh: AccountState = { key, entry, backend, calendars: null, all: null, missing: [], error: null, checkedAt: 0, finding: null };
             this.states.set(entry.id, fresh);
             return fresh;
@@ -105,15 +102,6 @@ export class Calendars {
     /** The accounts' ids. */
     public accountIds(): string[] {
         return this.options.accounts.list().map((entry) => entry.id);
-    }
-
-    /** A name (`google/Family`) or an event id with its account part as the Vault's account says it (a config entry it took over: its id). */
-    private unalias(name: string): string {
-        const at = name.indexOf('/');
-        if (at <= 0) return name;
-        const account = name.slice(0, at);
-        const alias = this.options.accounts.aliasOf(account.toLowerCase());
-        return alias === account.toLowerCase() ? name : `${alias}${name.slice(at)}`;
     }
 
     /** Every calendar found on an account, chosen or not, by name (looked up when not yet); null when it couldn't be. */
@@ -145,7 +133,7 @@ export class Calendars {
     /** A calendar by its name (`google/Family`), or by its name alone when only one account has it. */
     public async resolve(name: string, signal: AbortSignal): Promise<CalendarInfo> {
         const { calendars, failures } = await this.all(signal);
-        const wanted = this.unalias(name.trim()).toLowerCase();
+        const wanted = name.trim().toLowerCase();
         const exact = calendars.find((calendar) => calendar.name.toLowerCase() === wanted);
         if (exact) return exact;
         const byPart = calendars.filter(
@@ -179,7 +167,7 @@ export class Calendars {
 
     /** An id the tools gave (`google/Family/<uid>`, `…@<when>` for one occurrence) taken apart. */
     public async parseId(given: string, signal: AbortSignal): Promise<EventId> {
-        const id = this.unalias(given.trim());
+        const id = given.trim();
         const account = id.split('/')[0] ?? '';
         if (!this.accountIds().includes(account))
             throw new ToolFailure(`"${id}" isn't an event id from calendar__agenda or calendar__find (they start with the account: ${this.accountIds().join(', ')}).`);
@@ -269,13 +257,12 @@ export class Calendars {
     public notices(): ToolNotice[] {
         const notice = (key: string, level: ToolNotice['level'], params: ToolNotice['params'] = {}): ToolNotice => ({ key: `module.calendar.${key}`, params, level, since: null });
         const states = this.reconcile();
-        const ignored = this.options.accounts.ignored().map((entry) => notice('configIgnored', 'warning', { account: entry.id, by: entry.by }));
-        if (!states.length) return [notice('noAccounts', 'info'), ...ignored];
+        if (!states.length) return [notice('noAccounts', 'info')];
         const out: ToolNotice[] = [];
         const locked = this.options.vault.locked();
         for (const state of states) {
             const account = state.entry.id;
-            if (locked && 'vault' in state.entry.auth) out.push(notice('locked', 'warning', { account }));
+            if (locked) out.push(notice('locked', 'warning', { account }));
             else if (state.error) out.push(notice('accountFailed', 'warning', { account, error: state.error }));
             else if (!state.calendars) out.push(notice('accountFinding', 'info', { account }));
             else
@@ -289,9 +276,9 @@ export class Calendars {
         }
         const name = this.options.settings().default;
         const found = this.found();
-        const wanted = this.unalias(name).toLowerCase();
+        const wanted = name.toLowerCase();
         if (name && states.every((state) => state.calendars) && !found.some((calendar) => calendar.name.toLowerCase() === wanted)) out.push(notice('defaultMissing', 'warning', { calendar: name }));
-        return [...out, ...ignored];
+        return out;
     }
 
     /** Looks up an account's calendars, unless they were found lately (or failed a moment ago). One lookup at a time. */
@@ -339,7 +326,7 @@ export function choose(entry: CalendarAccount, found: FoundCalendar[]): { calend
                 continue;
             }
             // Not listed by the server (a calendar shared into a Google account may not be): its address, or Google's id.
-            const url = /^https?:\/\//.test(wanted) ? wanted : entry.preset === 'google' && wanted.includes('@') ? `${PRESETS.google}${encodeURIComponent(wanted)}/events/` : null;
+            const url = /^https?:\/\//.test(wanted) ? wanted : entry.signIn === 'google' && wanted.includes('@') ? `${GOOGLE_CALDAV}${encodeURIComponent(wanted)}/events/` : null;
             if (url) chosen.push({ url, displayName: wanted, id: wanted, readOnly: false });
             else missing.push(wanted);
         }

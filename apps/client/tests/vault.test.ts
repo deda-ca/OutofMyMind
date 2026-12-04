@@ -36,8 +36,6 @@ describe('System → Vault', () => {
             state: { locked: false, passphrase: false, lockAfter: null, lockedOutUntil: null },
             accounts: [account],
             deleted: [],
-            importable: [],
-            ignored: [],
             google: false,
             signIn: null
         };

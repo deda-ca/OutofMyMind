@@ -13,7 +13,7 @@ import { CalendarProvider, EVENT_LABEL } from '../src/provider.ts';
 import { Reminders } from '../src/reminders.ts';
 import { tryCalendar } from '../src/try.ts';
 import { CalendarStore } from '../src/store.ts';
-import { CalendarSettingsSchema, type CalendarSettings } from '../src/types.ts';
+import { CalendarSettingsSchema, type CalendarAccount, type CalendarSettings } from '../src/types.ts';
 import { fakeCalDav } from './fake-caldav.ts';
 import { memoryStore, quietLogger } from './helpers.ts';
 
@@ -47,7 +47,7 @@ const WEEKLY = [
     'END:VCALENDAR'
 ].join('\r\n');
 
-function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?: string } = {}) {
+function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?: string; google?: { calendars?: string[]; remind?: string[] } } = {}) {
     const google = fakeCalDav({
         calendars: [
             { path: 'me', name: 'Charbel' },
@@ -63,18 +63,19 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
     const vault: ModuleVault = {
         accounts: async () => [],
         locked: () => false,
-        password: async () => '',
+        password: async () => options.icloudPassword ?? 'pw',
         token: async (_id, _scope, opts) => {
             tokens.push(opts?.fresh === true);
             if (opts?.fresh) token = 'good';
             return token;
         }
     };
+    // The Vault's accounts, with Calendar's choices for them.
+    const entries: CalendarAccount[] = [
+        { id: 'google', url: google.url, signIn: 'google', calendars: options.google?.calendars ?? [], remind: options.google?.remind ?? ['Charbel'] },
+        { id: 'icloud', url: icloud.url, user: 'me@icloud.com', signIn: 'password', calendars: [], remind: [] }
+    ];
     const settings = CalendarSettingsSchema.parse({
-        accounts: [
-            { id: 'google', preset: 'google', auth: { account: 'me-gmail-com' }, remind: ['Charbel'] },
-            { id: 'icloud', preset: 'icloud', user: 'me@icloud.com', auth: { password: options.icloudPassword ?? 'pw' } }
-        ],
         default: 'google/Charbel',
         ...options.settings
     });
@@ -82,7 +83,7 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
     const clock = () => now;
     const calendars = new Calendars({
         settings: () => settings,
-        accounts: new CalendarAccounts({ settings: () => settings, vault, store: memoryStore() }),
+        accounts: { list: () => entries },
         vault,
         logger: quietLogger(),
         now: clock,
@@ -91,7 +92,7 @@ function setup(options: { settings?: Partial<CalendarSettings>; icloudPassword?:
                 id: entry.id,
                 url: entry.id === 'google' ? google.url : icloud.url,
                 ...(entry.user ? { user: entry.user } : {}),
-                auth: entry.auth,
+                signIn: entry.signIn,
                 vault,
                 logger: quietLogger(),
                 fetch: entry.id === 'google' ? google.fetch : icloud.fetch
@@ -270,7 +271,7 @@ describe('the Calendar tools', () => {
             { key: 'module.calendar.accountReady', params: { account: 'google', calendars: 'Charbel 🔔, Family, Holidays (read-only)' }, level: 'info', since: null },
             {
                 key: 'module.calendar.accountFailed',
-                params: { account: 'icloud', error: 'icloud: the calendar server refused the user name or password (an app password, for iCloud and Fastmail).' },
+                params: { account: 'icloud', error: 'icloud: the calendar server refused the user name or password: check it on System → Vault (an app password, for Gmail, iCloud and Fastmail).' },
                 level: 'warning',
                 since: null
             }
@@ -282,13 +283,9 @@ describe('the Calendar tools', () => {
     });
 
     it('takes a shared calendar by its Google id when it isn’t listed, and says what isn’t found', async () => {
-        const { calendars } = setup({
-            settings: {
-                accounts: [{ id: 'google', preset: 'google', auth: { account: 'me-gmail-com' }, calendars: ['Charbel', 'abc123@group.calendar.google.com', 'Work'], remind: [] }]
-            }
-        });
+        const { calendars } = setup({ google: { calendars: ['Charbel', 'abc123@group.calendar.google.com', 'Work'], remind: [] } });
         const { calendars: found } = await calendars.all(new AbortController().signal);
-        expect(found.map((calendar) => [calendar.name, calendar.url])).toEqual([
+        expect(found.filter((calendar) => calendar.account === 'google').map((calendar) => [calendar.name, calendar.url])).toEqual([
             ['google/Charbel', 'https://google.example/calendars/me/me/'],
             ['google/abc123@group.calendar.google.com', 'https://apidata.googleusercontent.com/caldav/v2/abc123%40group.calendar.google.com/events/']
         ]);
@@ -340,10 +337,9 @@ describe('the Calendar module', () => {
     it('is off by default, and its settings are valid when the section is empty', () => {
         expect(calendarModule.id).toBe('calendar');
         expect(calendarModule.enabledByDefault).toBe(false);
-        expect(calendarModule.settings.parse({})).toEqual({ accounts: [], default: '', reminderMinutes: 15 });
-        expect(() => calendarModule.settings.parse({ accounts: [{ id: 'x', auth: { password: 'p' }, user: 'u' }] })).toThrow(/preset/);
-        expect(() => calendarModule.settings.parse({ accounts: [{ id: 'x', preset: 'icloud', auth: { password: 'p' } }] })).toThrow(/user/);
-        expect(() => calendarModule.settings.parse({ accounts: [{ id: 'Bad Id', preset: 'google', auth: { account: 'a' } }] })).toThrow();
+        expect(calendarModule.settings.parse({})).toEqual({ default: '', reminderMinutes: 15 });
+        // Accounts are the Vault's, not the config file's.
+        expect(() => calendarModule.settings.parse({ accounts: [] })).toThrow();
     });
 
     it('starts with its host: six tools that leave the machine, deleting asks', async () => {
@@ -405,19 +401,14 @@ describe('the Vault’s accounts', () => {
         return { vault, hosts, state };
     }
 
-    it('uses them, keeping the choices of the config entry they took over, whose id still names them', async () => {
-        const settings = CalendarSettingsSchema.parse({
-            accounts: [{ id: 'google', preset: 'google', user: 'me@gmail.com', auth: { password: 'old' }, calendars: ['Me'], remind: ['*'] }],
-            default: 'google/Me'
-        });
+    it('uses those with a CalDAV server, with Calendar’s choices for them', async () => {
         const store = memoryStore();
-        const { vault } = vaultOf([vaultAccount('gmail', 'me@gmail.com', 'https://dav.example.com/')], {});
-        const accounts = new CalendarAccounts({ settings: () => settings, vault, store });
+        const noCaldav = { ...vaultAccount('mail', 'me@mail.com', ''), servers: { imap: null, smtp: null, caldav: null, carddav: null } };
+        const { vault } = vaultOf([vaultAccount('gmail', 'me@gmail.com', 'https://dav.example.com/'), noCaldav], {});
+        const accounts = new CalendarAccounts({ vault, store });
         await accounts.refresh();
-        expect(accounts.list()).toEqual([{ id: 'gmail', url: 'https://dav.example.com/', user: 'me@gmail.com', auth: { vault: 'password' }, calendars: ['Me'], remind: ['*'] }]);
-        expect(accounts.aliasOf('google')).toBe('gmail');
-        expect(accounts.ignored()).toEqual([{ id: 'google', by: 'gmail' }]);
-        await accounts.choose('gmail', { remind: ['Me'] });
+        expect(accounts.list()).toEqual([{ id: 'gmail', url: 'https://dav.example.com/', user: 'me@gmail.com', signIn: 'password', calendars: [], remind: [] }]);
+        await accounts.choose('gmail', { calendars: ['Me'], remind: ['Me'] });
         expect(accounts.choicesOf('gmail')).toEqual({ calendars: ['Me'], remind: ['Me'] });
         expect(await store.get('choices')).toEqual({ gmail: { calendars: ['Me'], remind: ['Me'] } });
     });
@@ -426,14 +417,14 @@ describe('the Vault’s accounts', () => {
         const fake = fakeCalDav({ calendars: [{ path: 'home', name: 'Home' }], accept: (header) => header === basic('me@example.com', 'pw') });
         const settings = CalendarSettingsSchema.parse({});
         const { vault, hosts, state } = vaultOf([vaultAccount('work', 'me@example.com', fake.url)], { work: 'pw' });
-        const accounts = new CalendarAccounts({ settings: () => settings, vault, store: memoryStore() });
+        const accounts = new CalendarAccounts({ vault, store: memoryStore() });
         await accounts.refresh();
         const calendars = new Calendars({
             settings: () => settings,
             accounts,
             vault,
             logger: quietLogger(),
-            backend: (entry, url) => new CalDav({ id: entry.id, url, ...(entry.user ? { user: entry.user } : {}), auth: entry.auth, vault, logger: quietLogger(), fetch: fake.fetch })
+            backend: (entry, url) => new CalDav({ id: entry.id, url, ...(entry.user ? { user: entry.user } : {}), signIn: entry.signIn, vault, logger: quietLogger(), fetch: fake.fetch })
         });
         expect(await calendars.available('work', new AbortController().signal)).toEqual(['Home']);
         expect([...new Set(hosts)]).toEqual(['dav.example.com']);

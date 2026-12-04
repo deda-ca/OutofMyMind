@@ -1,6 +1,6 @@
 # Vault: your accounts and passwords, used by Jarvis without the model seeing them
 
-> **Status: accounts built (2026-12-03): steps 1–3 of [Building it](#building-it); logins (steps 4–5) not yet.** Jarvis's password manager, in the host: **accounts** (your email and calendar accounts: their servers and how they sign in) and, still to build, **logins** (sites' usernames, passwords and two-factor secrets), under one encryption, one lock and one screen. It took in [Connected accounts](accounts.md) (its Google sign-in kept as Sign in with Google; its storage, page and routes gone) and the accounts written in `config.jsonc` for 📧 [Mail](mail.md) and 📅 [Calendar](calendar.md) (brought in by Import). The 🧭 [Browser](browser.md) will sign in, sign up and type two-factor codes from it. Jarvis keeps it itself; your own (self-hosted) Bitwarden behind it is for the future ([Later](#later)). (Named Vault on 2026-12-03; the database design that had the name is now [Ledger DB](ledger-db.md).) What was built, what differs from this design and what was tried: [As built](#as-built).
+> **Status: accounts built (2026-12-03): steps 1–3 of [Building it](#building-it); logins (steps 4–5) not yet.** Jarvis's password manager, in the host: **accounts** (your email and calendar accounts: their servers and how they sign in) and, still to build, **logins** (sites' usernames, passwords and two-factor secrets), under one encryption, one lock and one screen. It took in [Connected accounts](accounts.md) (its Google sign-in kept as Sign in with Google; its storage, page and routes gone) and holds the accounts of 📧 [Mail](mail.md) and 📅 [Calendar](calendar.md). The 🧭 [Browser](browser.md) will sign in, sign up and type two-factor codes from it. Jarvis keeps it itself; your own (self-hosted) Bitwarden behind it is for the future ([Later](#later)). (Named Vault on 2026-12-03; the database design that had the name is now [Ledger DB](ledger-db.md).) What was built, what differs from this design and what was tried: [As built](#as-built).
 
 "Add my Gmail": you type your address, Jarvis finds the servers, you paste an app password, and Mail and Calendar have it. "Check whether my library books are due": Jarvis signs in to the library's site with the login you saved, **typed by Jarvis's own code, only on the library's site**. In neither case does the model see a password: not in a prompt, a tool result, a log or the Debug screen. And you never edit the config file for an account.
 
@@ -116,15 +116,11 @@ From the address's domain, in order, stopping at the first that answers:
 4. **DNS**: the mail SRV records (`_imaps._tcp`, `_submission._tcp`, RFC 6186); the calendar's and the contacts' (`_caldavs._tcp`, `_carddavs._tcp`, RFC 6764) and `https://<domain>/.well-known/caldav`, `/.well-known/carddav`. The domain's MX records too: mail handled by Google or Microsoft is treated as theirs ("your domain's mail is Google Workspace").
 5. **Nothing found**: the servers are typed, with the usual ports filled in.
 
-### The accounts in `config.jsonc` today
-
-The accounts written in the config file by hand (Mail's and Calendar's `accounts`, with `${NAME}` passwords from `.env`) are brought in by **Import from the config file** on the Accounts tab, shown while there are any: one account per address (Mail's and Calendar's for the same address become one), its password read from `.env`, tried like a new one. After it, the modules use the Vault's; the config entries are ignored, and a notice says to delete them (and the `.env` lines). The config file isn't rewritten by Jarvis.
-
 ## Signing in with Google
 
 The OAuth sign-in built as [Connected accounts](accounts.md) stays, as **one way an account signs in**: the flow (PKCE, the one-shot listener on `127.0.0.1`, the address pasted from another device, the page opened in Jarvis's browser), the tokens' refresh in memory, `invalid_grant` and its one notification, revoking. What changes:
 
-- **Its refresh token is an account's `signIn`**, in the Vault, under the Vault's key and its lock. `accounts.account` in `db.json` goes; an account connected there is moved into the Vault on the first start.
+- **Its refresh token is an account's `signIn`**, in the Vault, under the Vault's key and its lock.
 - **No Accounts page**: Sign in with Google is a choice when adding an account.
 - **Its Google client** (`accounts.google`, your own, from the Google Cloud console) stays optional in the config: without it, Sign in with Google isn't offered, and app passwords do. Most people never need it; the steps are shown when they do.
 - `host.accounts.token(id, scope)` becomes `host.vault.token(id, scope)`.
@@ -244,7 +240,7 @@ The Vault keeps its entries in **one store, its own** (`db.json`, as above). The
 
 **System → Vault**. Locked: **Unlock**, and the names. Unlocked: **Lock now**, the passphrase (**Set**, **Change**, **Remove**; **Reset the Vault** under them), then two tabs:
 
-- **Accounts**: each account (name, address, what it is used for, how it signs in, last used, any error from its modules: "Google refused the password"), **Add account**, **Import from the config file** while there are some; an account opens on its page (servers, sign-in, the modules' choices), with **Try it**, **Delete** and its history.
+- **Accounts**: each account (name, address, what it is used for, how it signs in, last used, any error from its modules: "Google refused the password"), **Add account**; an account opens on its page (servers, sign-in, the modules' choices), with **Try it**, **Delete** and its history.
 - **Logins**: each login (name, sites, two-factor or not, last used), a search, **Add**; a login opens to edit (👁 shows the password; **Generate**; the two-factor secret and the current code), **Delete**, its history. "Save this login?" offers waiting, at the top.
 
 Deleted entries are under **Deleted**, with **Restore**.
@@ -277,30 +273,29 @@ modules/browser/src/              browser__sign_in, browser__new_password, the p
 
 As built (the logins' routes come with step 4):
 
-| Route                                                        | What                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /system/vault`                                          | The state (locked, passphrase, `lockAfter`, locked out until), the accounts and deleted ones without their secrets, what Import would bring in, the config entries now ignored, whether Sign in with Google is set up, the sign-in waiting. |
-| `POST /system/vault/discover`                                | `{ email, ispdb? }`: what was found for it (provider, servers, the sign-ins offered, `askIspdb`).                                                                                                                                           |
-| `POST /system/vault/account/try`                             | An account as typed (`id` for a saved one being changed): signed in to each server through its module, what was found or what failed. Nothing saved.                                                                                        |
-| `POST /system/vault/account`, `PUT …/account/:id`            | Add, change (tried first, unless `force`): `{ id, tried }`, `id` null when the try failed.                                                                                                                                                  |
-| `PUT /system/vault/account/:id/choices`                      | `{ module, values }`: a module's choices for the account (Mail's watch; Calendar's calendars and remind).                                                                                                                                   |
-| `POST /system/vault/account/import`                          | `{ emails?, force? }`: the config file's accounts, tried and brought in.                                                                                                                                                                    |
-| `POST /system/vault/account/google`                          | `{ account?, uses }`: starts Sign in with Google for a new account or one there (`409 api.vault.googleNotSetUp` without `accounts.google`).                                                                                                 |
-| `POST`, `DELETE /system/vault/account/google/:signIn`        | `{ address }`: finishes it with the address pasted from another device; cancels it.                                                                                                                                                         |
-| `GET /system/vault/:id`                                      | An account for its page, with the modules' choices. **No secret**: a changed password is typed again, never shown.                                                                                                                          |
-| `DELETE /system/vault/:id`, `POST /system/vault/:id/restore` | Mark deleted; back, or `{ version }` for an earlier one.                                                                                                                                                                                    |
-| `POST /system/vault/unlock`, `/lock`                         | `{ passphrase }` to unlock; lock now.                                                                                                                                                                                                       |
-| `PUT /system/vault/passphrase`, `DELETE …`                   | `{ current?, passphrase }`: set or change; `{ current }`: remove.                                                                                                                                                                           |
-| `POST /system/vault/reset`                                   | `{ confirm: 'reset' }`: empties the Vault.                                                                                                                                                                                                  |
+| Route                                                        | What                                                                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /system/vault`                                          | The state (locked, passphrase, `lockAfter`, locked out until), the accounts and deleted ones without their secrets, whether Sign in with Google is set up, the sign-in waiting. |
+| `POST /system/vault/discover`                                | `{ email, ispdb? }`: what was found for it (provider, servers, the sign-ins offered, `askIspdb`).                                                                               |
+| `POST /system/vault/account/try`                             | An account as typed (`id` for a saved one being changed): signed in to each server through its module, what was found or what failed. Nothing saved.                            |
+| `POST /system/vault/account`, `PUT …/account/:id`            | Add, change (tried first, unless `force`): `{ id, tried }`, `id` null when the try failed.                                                                                      |
+| `PUT /system/vault/account/:id/choices`                      | `{ module, values }`: a module's choices for the account (Mail's watch; Calendar's calendars and remind).                                                                       |
+| `POST /system/vault/account/google`                          | `{ account?, uses }`: starts Sign in with Google for a new account or one there (`409 api.vault.googleNotSetUp` without `accounts.google`).                                     |
+| `POST`, `DELETE /system/vault/account/google/:signIn`        | `{ address }`: finishes it with the address pasted from another device; cancels it.                                                                                             |
+| `GET /system/vault/:id`                                      | An account for its page, with the modules' choices. **No secret**: a changed password is typed again, never shown.                                                              |
+| `DELETE /system/vault/:id`, `POST /system/vault/:id/restore` | Mark deleted; back, or `{ version }` for an earlier one.                                                                                                                        |
+| `POST /system/vault/unlock`, `/lock`                         | `{ passphrase }` to unlock; lock now.                                                                                                                                           |
+| `PUT /system/vault/passphrase`, `DELETE …`                   | `{ current?, passphrase }`: set or change; `{ current }`: remove.                                                                                                               |
+| `POST /system/vault/reset`                                   | `{ confirm: 'reset' }`: empties the Vault.                                                                                                                                      |
 
 The Connected accounts routes (`/system/account/…`) are gone, with the Accounts page.
 
-Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.nothingToImport`, `.tryFailed`, `.moduleOff`, `.notForModule` (choices for an account of a use the module doesn't declare), and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
+Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.tryFailed`, `.moduleOff`, `.notForModule` (choices for an account of a use the module doesn't declare), and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
 
 ## Building it
 
 1. ✅ **The Vault**: storage in `JsonDB` (accounts; logins with step 4), the vault key, the passphrase and the lock, the filter, the model and routes, `host.vault`; the Google sign-in's tokens moved into accounts.
-2. ✅ **Accounts**: finding the servers, trying them, Add account and Import from the config file, the Vault screen's Accounts tab (and locked, unlocked, passphrase).
+2. ✅ **Accounts**: finding the servers, trying them, Add account, the Vault screen's Accounts tab (and locked, unlocked, passphrase).
 3. ✅ **Mail and Calendar on the Vault**: their accounts from `host.vault`, their per-account choices on the account's page, `vault.*` events; the Accounts page and `host.accounts` removed.
 4. **Logins**: the Logins tab; `browser__sign_in` with two-factor codes; tried on a real site.
 5. **`browser__new_password`; "Save this login?"**.
@@ -310,12 +305,11 @@ Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.n
 Steps 1–3, on 2026-12-03. The code:
 
 ```
-apps/module/src/vault.ts           VaultAccount, VaultFailure, ModuleVault, ModuleVaultAccess (a module's uses and scopes), the account hooks (try, choices, choose), supersededBy()
+apps/module/src/vault.ts           VaultAccount, VaultFailure, ModuleVault, ModuleVaultAccess (a module's uses and scopes), the account hooks (try, choices, choose)
 apps/module/src/module.ts          host.vault and host.events (HostEventName: vault.unlocked, vault.locked, vault.changed)
 apps/server/src/vault/keys.ts      the vault key, wrapped; the passphrase (scrypt); FieldBox (AAD: id and field)
-apps/server/src/vault/index.ts     Vault: the lock, the accounts and their history, what it lends, Google's tokens, moving accounts.account in
+apps/server/src/vault/index.ts     Vault: the lock, the accounts and their history, what it lends, Google's tokens
 apps/server/src/vault/discover.ts  finding the servers: the list, autoconfig, MX, ISPDB (when allowed), SRV and .well-known/caldav
-apps/server/src/vault/config-accounts.ts  the config file's accounts: Import's plans, which entries an account takes over
 apps/server/src/secrets/filter.ts  SecretFilter, on tool results (Toolset.run) and the log (LoggerOptions.filter)
 apps/server/src/models/vault.ts    VaultModel: the routes' rules; tries through the modules' hooks; Sign in with Google
 apps/client/src/pages/system/VaultPage.vue, VaultAccountForm.vue, common/vault.ts
@@ -330,12 +324,9 @@ modules/mail/src/accounts.ts, try.ts; modules/calendar/src/accounts.ts, try.ts
 - **"Open the app-password page"** is a link (a new tab), not Jarvis's browser.
 - **Sign in with Google** creates the account (or updates the one with its address) itself when it finishes; it is offered on the account form only when `accounts.google` is set up.
 - **The wrong-passphrase count is in memory**, as signing in to Jarvis's is: a restart starts it again.
-- **Import**: when Mail's and Calendar's entries for one address have different passwords, Mail's is kept (and tried for both). An entry with `{ "account": "<id>" }` isn't imported: it names an account already moved in from `accounts.account`.
-- **Old ids keep working**: an entry the Vault took over is ignored, but its id still names the Vault's account (Calendar's `default: "google/…"`, the email ids Mail gave), so nothing else needs editing.
 - **Errors from the modules** aren't shown on the Accounts list; they stay on the Tools screen, as before.
-- **`modules.mail.accounts` and `modules.calendar.accounts` stay in the config schema**, used until their address is imported, then ignored with a notice on the Tools screen and on the Accounts tab. Jarvis never rewrites the config file.
 
-**Tried against a real Gmail account on 2026-12-03** (read-only; no mail sent, no calendar changed): finding the servers gave Jarvis's list (imap.gmail.com, smtp.gmail.com, and the older CalDAV address); with an app password, IMAP signed in and counted the inbox, SMTP accepted the sign-in (nothing sent), and CalDAV, followed from the principal to the calendar home on the same host, listed the two calendars. The password was asked only for imap.gmail.com, smtp.gmail.com and www.google.com. Finding the servers was also tried live for yahoo.com (DNS gave only a calendar; Thunderbird's list gave its mail servers), google.com (MX: Google Workspace, given Gmail's servers), posteo.de (autoconfig, and the calendar from SRV) and fastmail.com (the list). **Not tried for real**: Sign in with Google (no `accounts.google` in that config; tested against a fake Google), iCloud and Fastmail with their app passwords, Import on the owner's own data folder, and the screen in a browser. **Import was tried end to end** on a temporary data folder with Mail and Calendar on and the owner's two config entries: one account `gmail` made for both, tried through both modules (IMAP, SMTP, two calendars), the two entries then listed as ignored, the modules' choices offered (Calendar's from the calendars found), and the password not in `db.json` as written.
+**Tried against a real Gmail account on 2026-12-03** (read-only; no mail sent, no calendar changed): finding the servers gave Jarvis's list (imap.gmail.com, smtp.gmail.com, and the older CalDAV address); with an app password, IMAP signed in and counted the inbox, SMTP accepted the sign-in (nothing sent), and CalDAV, followed from the principal to the calendar home on the same host, listed the two calendars. The password was asked only for imap.gmail.com, smtp.gmail.com and www.google.com. Finding the servers was also tried live for yahoo.com (DNS gave only a calendar; Thunderbird's list gave its mail servers), google.com (MX: Google Workspace, given Gmail's servers), posteo.de (autoconfig, and the calendar from SRV) and fastmail.com (the list). **Not tried for real**: Sign in with Google (no `accounts.google` in that config; tested against a fake Google), iCloud and Fastmail with their app passwords, and the screen in a browser.
 
 ## Later
 

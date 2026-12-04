@@ -366,29 +366,6 @@ describe('vault', () => {
         expect(await db.vault.reset({ wrapped: 'v1.n.e.w', passphrase: null, createdAt: new Date('2026-12-03T12:00:00Z') })).toBe(1);
         expect(await db.vault.account.findOne('gmail')).toBeNull();
     });
-
-    it('reads the connected accounts from before it, and removes them once moved', async () => {
-        const legacy = {
-            id: 'ada-example-com',
-            provider: 'google',
-            email: 'ada@example.com',
-            scopes: ['mail'],
-            refreshToken: 'v1.a.b.c',
-            connectedAt: '2026-12-03T10:00:00.000Z',
-            usedAt: null,
-            error: null
-        };
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        await db.disconnect();
-        fs.writeFileSync(file, JSON.stringify({ ...raw, accounts: { accounts: [legacy] } }));
-        db = await open();
-        expect(await db.vault.legacy.findAll()).toEqual([{ ...legacy, connectedAt: new Date(legacy.connectedAt) }]);
-        await db.vault.legacy.deleteAll();
-        await db.disconnect();
-        expect(JSON.parse(fs.readFileSync(file, 'utf8')).accounts).toBeUndefined();
-        db = await open();
-        expect(await db.vault.legacy.findAll()).toEqual([]);
-    });
 });
 
 describe('assistant.conversation', () => {

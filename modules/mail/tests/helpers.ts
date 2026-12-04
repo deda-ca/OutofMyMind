@@ -23,10 +23,10 @@ export function memoryStore(): ModuleStore & { values: Map<string, unknown> } {
  */
 export function fakeVault(
     options: { stale?: boolean; reconnect?: boolean; accounts?: VaultAccount[]; passwords?: Record<string, string>; locked?: boolean } = {}
-): ModuleVault & { asked: { scope: string; fresh: boolean }[]; hosts: string[]; state: { locked: boolean; accounts: VaultAccount[] } } {
+): ModuleVault & { asked: { scope: string; fresh: boolean }[]; hosts: string[]; state: { locked: boolean; accounts: VaultAccount[]; passwords: Record<string, string> } } {
     const asked: { scope: string; fresh: boolean }[] = [];
     const hosts: string[] = [];
-    const state = { locked: options.locked ?? false, accounts: options.accounts ?? [] };
+    const state = { locked: options.locked ?? false, accounts: options.accounts ?? [], passwords: { ...options.passwords } };
     return {
         asked,
         hosts,
@@ -39,7 +39,7 @@ export function fakeVault(
             const account = state.accounts.find((item) => item.id === id);
             if (!account) throw new VaultFailure('notFound', `There is no account "${id}" in the Vault.`);
             if (![account.servers.imap?.host, account.servers.smtp?.host].includes(host)) throw new VaultFailure('badHost', `Not for ${host}.`);
-            return options.passwords?.[id] ?? '';
+            return state.passwords[id] ?? '';
         },
         token: async (id, scope, extra) => {
             asked.push({ scope, fresh: extra?.fresh ?? false });

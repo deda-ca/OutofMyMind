@@ -22,7 +22,7 @@ Kept from v1: `ical.js` for repeats, skipped dates and changed occurrences; writ
 
 Google has two CalDAV addresses. The older, `https://www.google.com/calendar/dav/<address>/user/`, **takes an app password** (tried on 2026-12-03): the Vault gives it to a Gmail account. The newer, `https://apidata.googleusercontent.com/caldav/v2/`, takes only OAuth: an account signed in with Google ([Sign in with Google](accounts.md)) uses it. Its calendars are found from there: yours, and **calendars others share with you**.
 
-To have Jarvis read and change your other calendar through Google: share it with your Google address with **"Make changes to events"** ("See all event details" lets Jarvis read only), and add it in Google Calendar. It then shows among that account's calendars. **Open question**: whether Google's CalDAV lists calendars shared into the account, and not only your own, is to be checked against a real account. If it doesn't, put the shared calendar's id (Google Calendar → its settings → _Integrate calendar_ → Calendar ID, `…@group.calendar.google.com` or the other person's address) in the account's `calendars`: a Google id that isn't listed is used at `…/caldav/v2/<id>/events/` directly. Any calendar's full address works there too.
+To have Jarvis read and change your other calendar through Google: share it with your Google address with **"Make changes to events"** ("See all event details" lets Jarvis read only), and add it in Google Calendar. It then shows among that account's calendars. **Open question**: whether Google's CalDAV lists calendars shared into the account, and not only your own, is to be checked against a real account. If it doesn't, the code still takes a chosen calendar that isn't listed by its Google id (Google Calendar → its settings → _Integrate calendar_ → Calendar ID, `…@group.calendar.google.com`), at `…/caldav/v2/<id>/events/`, or by its full address; but the account's page offers only the calendars found, so there is no box to type one in yet ([Later](#later)).
 
 A calendar Jarvis can only read says so: adding to it fails with "that calendar is read-only".
 
@@ -34,43 +34,26 @@ A calendar Jarvis can only read says so: adding to it fails with "that calendar 
 - **The Vault locked**: its accounts wait (their lookups and tools fail saying so, reminders skip them, the card says "waiting for the Vault to be unlocked"). Calendar listens to `vault.unlocked` and `vault.changed`: the accounts are read again, their calendars looked up and the reminders fetched, without a restart.
 - `default` and `reminderMinutes` stay in the config: they aren't about one account.
 
-### In the config file, until imported
+### Settings
 
-Accounts written in the config file by hand still work until their address is brought into the Vault (**Import from the config file**: Mail's and Calendar's entries for one address become one account; Calendar's `google` preset becomes the older address, for the app password). From then the entry is **ignored**, and the card on the Tools screen and the Vault's Accounts tab say to delete it (and its `.env` line); Jarvis never rewrites the file. Its id still names the Vault's account, so `default: "google/Charbel"` and the event ids it gave stay good, and its `calendars` and `remind` are the Vault account's until chosen there.
+`modules.calendar` holds only what isn't about one account:
 
 ```jsonc
 "modules": {
     "calendar": {
-        "accounts": [
-            {
-                "id": "google",
-                "preset": "google",                       // the CalDAV address; or give url
-                "auth": { "account": "charbel-gmail-com" }, // an account of the Vault signed in with Google
-                "calendars": [],                          // which to use, by name, id or address; empty: all
-                "remind": ["Charbel", "Family"]           // which give reminders, by name or id; empty: none, "*": all
-            },
-            {
-                "id": "icloud",
-                "preset": "icloud",
-                "user": "charbel@icloud.com",
-                "auth": { "password": "${JARVIS_CALENDAR_ICLOUD_PASSWORD}" }
-            }
-        ],
-        "default": "google/Charbel",    // where new events go unless the model names a calendar
+        "default": "personal/Charbel",  // where new events go unless the model names a calendar: <account>/<calendar>
         "reminderMinutes": 15,          // before an event with no alarm of its own
         "enabled": false
     }
 }
 ```
 
-- **`id`** is a slug (lower-case letters, digits, dashes): calendars are named after it.
-- **`preset`** only fills in the address: `google` (`https://apidata.googleusercontent.com/caldav/v2/`), `icloud` (`https://caldav.icloud.com/`), `fastmail` (`https://caldav.fastmail.com/dav/`). Anything else takes `url` (the server, or the calendar home) and the calendars are found from there with `tsdav` (`.well-known`, the principal, the calendar home); when no principal is found, the address is taken as the calendar home. Only calendars that hold events are used (not a to-do list).
-- **`auth`**: `{ "account": "<id>" }`, an account of the Vault signed in with Google (as accounts connected before the Vault were named), or `{ "password": "${NAME}" }` from `.env` with `user` (Basic; iCloud and Fastmail want an app password).
+- **The calendars are found** from the account's CalDAV address with `tsdav` (`.well-known`, the principal, the calendar home); when no principal is found, the address is taken as the calendar home. Only calendars that hold events are used (not a to-do list).
 - **Read-only** calendars are found from the server's `current-user-privilege-set`; a write the server refuses (`403`) says the same.
 - **Calendars are named `<account>/<calendar name>`** to the model, so "add it to Family" is clear when two accounts have a Family.
-- **`remind`**: reminders from your own calendars, not from every shared one (a colleague's busy calendar would be noise).
+- **Reminders** come from the calendars you tick, not from every shared one (a colleague's busy calendar would be noise).
 - **`default`**: empty means the first calendar found that can be written.
-- The calendars found are kept in memory for an hour (a failure is tried again after a minute), and looked up again when the config file is saved. The Tools screen's card shows each account: its calendars (🔔 those that remind, read-only ones marked), or why it fails; a listed calendar not found and a `default` not found are warnings.
+- The calendars found are kept in memory for an hour (a failure is tried again after a minute), and looked up again when the config file is saved or the Vault changes. The Tools screen's card shows each account: its calendars (🔔 those that remind, read-only ones marked), or why it fails; a chosen calendar not found and a `default` not found are warnings.
 
 ## The tools
 
@@ -117,11 +100,11 @@ Each is a failed result in words: no such account or calendar; signing in refuse
 ```
 modules/calendar/
   index.ts              its definition, settings schema; the Vault's events; the account hooks (try, choices, choose)
-  src/accounts.ts       CalendarAccounts: the Vault's accounts with Calendar's choices, then the config file's not taken over
+  src/accounts.ts       CalendarAccounts: the Vault's accounts with Calendar's choices
   src/try.ts            trying an account for the Vault: its calendars listed, nothing changed
-  src/types.ts          the settings (accounts, presets), calendars and events
+  src/types.ts          the settings (default, reminderMinutes), the account, calendars and events
   src/caldav.ts         CalendarBackend over CalDAV (tsdav): find calendars, query a time range or a UID, put, delete, with ETags; signing in
-  src/calendars.ts      the accounts as the settings say now, their calendars named <account>/<calendar>, ids, reading several together, the notices
+  src/calendars.ts      the accounts as the Vault says now, their calendars named <account>/<calendar>, ids, reading several together, the notices
   src/events.ts         iCalendar to events and back (ical.js): repeats, occurrences, Jarvis's time zone as a VTIMEZONE
   src/when.ts           the Calendar's times, with Schedules' when.ts (@jarvis/shared): "friday 12:00" to a time, and back
   src/reminders.ts      the next 36 hours, the notifications
@@ -139,14 +122,15 @@ Packages: `tsdav` 2.5.2, `ical.js` 2.2.1. `CalendarBackend` is the seam for a ca
 2. ✅ Google through a Google sign-in (Bearer, a fresh token after a `401`); a shared calendar by its id. **Not tried against Google**: whether it lists shared calendars is open.
 3. ✅ `add`, `update`, `delete` (asking), with the copies kept before each change.
 4. ✅ Reminders.
-5. ✅ Accounts from the [Vault](vault.md): `host.vault`, the calendars and reminders chosen on the account's page, the Vault's events, the config entries imported then ignored.
+5. ✅ Accounts from the [Vault](vault.md): `host.vault`, the calendars and reminders chosen on the account's page, the Vault's events.
 
 ## Trying it
 
-Turn Calendar on, and add the account on System → Vault (for Gmail: your address, then an app password from the page it links to; Calendar ticked). On the account's page, tick the calendars that remind. Or, with accounts already in the config file, **Import from the config file** there, then delete the entries it says. The Tools screen's Calendar card shows what each account found. To check: "what's on this week?", "add a test at 15:00 tomorrow", "move it to 16:00", "delete it"; whether a calendar shared into the Google account is listed (else its id among the calendars); a reminder 15 minutes before an event.
+Turn Calendar on, and add the account on System → Vault (for Gmail: your address, then an app password from the page it links to; Calendar ticked). On the account's page, tick the calendars that remind. The Tools screen's Calendar card shows what each account found. To check: "what's on this week?", "add a test at 15:00 tomorrow", "move it to 16:00", "delete it"; whether a calendar shared into the Google account is listed (else its id among the calendars); a reminder 15 minutes before an event.
 
 ## Later
 
+- **A calendar by its id or address** on the account's page, for a shared calendar Google's CalDAV doesn't list (if it doesn't: the open question above).
 - **Undo**: a `calendar__undo` (or the general undo of [Ledger DB](ledger-db.md)) putting back the copy kept before a change.
 - **Others' calendars as busy time** in `calendar__free` (a `busy` flag per calendar).
 - **Invitations** from email ([Mail](mail.md)) added on your yes; inviting people.

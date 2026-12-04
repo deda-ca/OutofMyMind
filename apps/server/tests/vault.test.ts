@@ -458,40 +458,6 @@ describe('Sign in with Google', () => {
     });
 });
 
-describe('the connected accounts from before', () => {
-    it('moves them in on the first start, their refresh token encrypted again', async () => {
-        vault.stop();
-        await db.disconnect();
-        const old = new SecretBox(SECRET, 'accounts');
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        const legacy = (id: string, email: string, token: string) => ({
-            id,
-            provider: 'google',
-            email,
-            scopes: ['mail', 'calendar'],
-            refreshToken: token,
-            connectedAt: '2026-11-01T10:00:00.000Z',
-            usedAt: null,
-            error: null
-        });
-        const accounts = [legacy('ada-gmail-com', 'Ada@gmail.com', old.encrypt('old-refresh-token', 'ada-gmail-com')), legacy('bob-gmail-com', 'bob@gmail.com', 'not-readable')];
-        fs.writeFileSync(file, JSON.stringify({ ...raw, accounts: { accounts } }));
-        db = new JsonDB(file, quiet);
-        await db.connect();
-        vault = makeVault();
-        await vault.start();
-
-        const moved = await vault.all();
-        expect(moved.map((account) => account.id)).toEqual(['ada-gmail-com', 'bob-gmail-com']);
-        expect(moved[0]).toMatchObject({ email: 'ada@gmail.com', uses: ['mail', 'calendar'], createdAt: new Date('2026-11-01T10:00:00.000Z') });
-        expect((await vault.fields('ada-gmail-com'))!.signIn).toMatchObject({ type: 'google', refreshToken: 'old-refresh-token', error: null });
-        // One that can't be read needs signing in again.
-        expect(moved[1]!.signIn).toMatchObject({ type: 'google', error: 'invalidGrant' });
-        expect(JSON.parse(fs.readFileSync(file, 'utf8')).accounts).toBeUndefined();
-        expect(fs.readFileSync(file, 'utf8')).not.toContain('old-refresh-token');
-    });
-});
-
 describe('API keys', () => {
     it('keeps a key encrypted, filtered, its earlier values in its history, and removes it by marking it', async () => {
         await vault.setApiKey('claude', 'sk-ant-first-key-123456');

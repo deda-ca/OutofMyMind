@@ -10,7 +10,6 @@ import {
     type VaultAccountPage,
     type VaultDiscovery,
     type VaultGoogleStart,
-    type VaultImported,
     type VaultSaved,
     type VaultSignInStarted,
     type VaultTry,
@@ -367,7 +366,7 @@ export default class ApiClient {
         }
     };
 
-    /** System → Vault (docs/vault.md): the lock, the accounts and their servers, trying, importing, Sign in with Google. */
+    /** System → Vault (docs/vault.md): the lock, the accounts and their servers, trying, Sign in with Google. */
     vault = {
         /** The lock, the accounts (no secret), what the config file has to import, the Google sign-in waiting. */
         get: (): Promise<VaultView> => this.fetch<VaultView>('GET', '/system/vault'),
@@ -388,9 +387,6 @@ export default class ApiClient {
         add: (input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('POST', '/system/vault/account', input),
         /** Changes an account, tried first unless `force`. */
         change: (id: string, input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('PUT', `/system/vault/account/${encodeURIComponent(id)}`, input),
-        /** Brings in the config file's accounts (those named, else all). */
-        import: (options: { emails?: string[]; force?: boolean } = {}): Promise<{ imported: VaultImported[] }> =>
-            this.fetch<{ imported: VaultImported[] }>('POST', '/system/vault/account/import', options),
         /** An account for its page, with the modules' choices. */
         account: (id: string): Promise<VaultAccountPage> => this.fetch<VaultAccountPage>('GET', `/system/vault/${encodeURIComponent(id)}`),
         /** A module's choices for an account. */

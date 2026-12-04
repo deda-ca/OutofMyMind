@@ -4,7 +4,7 @@ import type { JsonDB } from '../db/index.ts';
 import { AuthLockout } from '../models/auth-lockout.ts';
 import { SecretFilter } from '../secrets/filter.ts';
 import { SecretBox } from '../secrets/secrets.ts';
-import type { LegacyAccount, VaultAccountRecord, VaultAccountView, VaultHistory, VaultKeyRecord, VaultProvider, VaultServers, VaultSignIn, VaultUse } from '../types/index.ts';
+import type { VaultAccountRecord, VaultAccountView, VaultHistory, VaultKeyRecord, VaultProvider, VaultServers, VaultSignIn, VaultUse } from '../types/index.ts';
 import type { Logger } from '../utility/index.ts';
 import { Google, GoogleError, GOOGLE_ENDPOINTS, type GoogleClient, type GoogleEndpoints, type GoogleGrant } from '../accounts/google.ts';
 import { GMAIL, domainOf, googleCarddav, googleOauthCaldav } from './discover.ts';
@@ -534,7 +534,6 @@ export class Vault {
         this.box = new FieldBox(key);
         key.fill(0);
         this.toldLocked = false;
-        await this.migrate();
         for (const account of await this.all()) if (!account.deletedAt) this.filterAccount(account, this.fieldsOfQuiet(account));
         for (const record of await this.ctx.db.vault.apiKey.findAll()) {
             if (record.deletedAt) continue;
@@ -761,39 +760,6 @@ export class Vault {
         await this.ctx.db.vault.account.updateUsedAt(account.id, now);
     }
 
-    /**
-     * The connected accounts from before the Vault (`accounts.accounts`), moved in once: each a Google account, signing
-     * in with its refresh token (decrypted with its old key, encrypted with the vault key), with Google's servers.
-     */
-    private async migrate(): Promise<void> {
-        const legacy = await this.ctx.db.vault.legacy.findAll();
-        if (legacy.length === 0) return this.ctx.db.vault.legacy.deleteAll();
-        const old = new SecretBox(this.ctx.secret, 'accounts');
-        const all = await this.all();
-        let moved = 0;
-        for (const account of legacy) {
-            if (all.some((item) => item.email === account.email.toLowerCase())) continue;
-            const refreshToken = decryptLegacy(old, account);
-            await this.add(
-                {
-                    name: account.email.toLowerCase(),
-                    email: account.email.toLowerCase(),
-                    fromName: null,
-                    user: null,
-                    provider: ['gmail.com', 'googlemail.com'].includes(domainOf(account.email)) ? 'gmail' : 'other',
-                    servers: googleServers(account.email.toLowerCase()),
-                    uses: [...account.scopes],
-                    // One that can't be read (another key encryption secret) needs signing in again.
-                    signIn: { type: 'google', refreshToken: refreshToken ?? 'unreadable', scopes: [...account.scopes], error: refreshToken === null ? 'invalidGrant' : account.error }
-                },
-                { id: account.id.slice(0, 40).replace(/-+$/, ''), createdAt: account.connectedAt, usedAt: account.usedAt }
-            );
-            moved++;
-        }
-        await this.ctx.db.vault.legacy.deleteAll();
-        this.logger.info({ moved }, 'The connected accounts were moved into the Vault.');
-    }
-
     private changed(): void {
         this.emit('vault.changed');
         this.ctx.onChange();
@@ -918,12 +884,4 @@ export function uniqueId(name: string, all: readonly Pick<VaultAccountRecord, 'i
     const taken = new Set(all.map((account) => account.id));
     if (!taken.has(base)) return base;
     for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
-}
-
-function decryptLegacy(box: SecretBox, account: LegacyAccount): string | null {
-    try {
-        return box.decrypt(account.refreshToken, account.id);
-    } catch {
-        return null;
-    }
 }

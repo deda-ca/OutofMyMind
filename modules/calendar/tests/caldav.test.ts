@@ -15,6 +15,8 @@ import { quietLogger } from './helpers.ts';
 
 const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
 const noVault: VaultSecrets = { password: async () => '', token: async () => '' };
+/** A Vault that gives one password. */
+const withPassword = (password: string): VaultSecrets => ({ password: async () => password, token: async () => '' });
 const signal = () => new AbortController().signal;
 
 function passwordServer() {
@@ -26,7 +28,7 @@ function passwordServer() {
         ],
         accept: (header) => header === basic('me@icloud.com', 'pw')
     });
-    const dav = (password = 'pw') => new CalDav({ id: 'icloud', url: fake.url, user: 'me@icloud.com', auth: { password }, vault: noVault, logger: quietLogger(), fetch: fake.fetch });
+    const dav = (password = 'pw') => new CalDav({ id: 'icloud', url: fake.url, user: 'me@icloud.com', signIn: 'password', vault: withPassword(password), logger: quietLogger(), fetch: fake.fetch });
     return { fake, dav };
 }
 
@@ -42,7 +44,7 @@ describe('CalDAV', () => {
 
     it('follows a principal that doesn’t say it is one to its calendar home (Google’s …/user/ address)', async () => {
         const fake = fakeCalDav({ calendars: [{ path: 'events', name: 'me@gmail.com' }], accept: (header) => header === basic('me@gmail.com', 'pw'), googleLike: true });
-        const dav = new CalDav({ id: 'google', url: fake.principalUrl, user: 'me@gmail.com', auth: { password: 'pw' }, vault: noVault, logger: quietLogger(), fetch: fake.fetch });
+        const dav = new CalDav({ id: 'google', url: fake.principalUrl, user: 'me@gmail.com', signIn: 'password', vault: withPassword('pw'), logger: quietLogger(), fetch: fake.fetch });
         expect((await dav.calendars(signal())).map((calendar) => calendar.url)).toEqual(['https://dav.example.com/calendars/me/events/']);
         // Asked for its calendar home, not listed as if it were one (which failed: "Calendar discovery failed: 404 Not Found").
         expect(fake.requests.some((request) => request.path === '/principals/me/' && request.body.includes('calendar-home-set'))).toBe(true);
@@ -105,7 +107,7 @@ describe('CalDAV', () => {
             }
         };
         const fake = fakeCalDav({ calendars: [{ path: 'me', name: 'Me' }], accept: (header) => header === 'Bearer new' });
-        const dav = new CalDav({ id: 'google', url: fake.url, auth: { account: 'me-gmail-com' }, vault, logger: quietLogger(), fetch: fake.fetch });
+        const dav = new CalDav({ id: 'google', url: fake.url, signIn: 'google', vault, logger: quietLogger(), fetch: fake.fetch });
         expect((await dav.calendars(signal())).map((calendar) => calendar.displayName)).toEqual(['Me']);
         expect(asked).toEqual([{ fresh: false }, { fresh: true }]);
         // Refused again with the fresh one: it needs signing in again.
@@ -113,7 +115,7 @@ describe('CalDAV', () => {
         const refusing = new CalDav({
             id: 'google',
             url: fake.url,
-            auth: { account: 'me-gmail-com' },
+            signIn: 'google',
             vault: { ...vault, token: async () => 'revoked' },
             logger: quietLogger(),
             fetch: fake.fetch
@@ -123,7 +125,7 @@ describe('CalDAV', () => {
         const missing = new CalDav({
             id: 'google',
             url: fake.url,
-            auth: { account: 'nobody' },
+            signIn: 'google',
             vault: {
                 ...vault,
                 token: async () => {

@@ -17,7 +17,7 @@ export function mailAccountOf(account: VaultAccount, watch = false): MailAccount
         ...(account.user ? { user: account.user } : {}),
         imap: { ...account.servers.imap },
         smtp: { ...account.servers.smtp },
-        auth: { vault: account.signIn },
+        signIn: account.signIn,
         watch
     };
 }

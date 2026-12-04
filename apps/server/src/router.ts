@@ -100,7 +100,6 @@ import {
     VaultGoogleFinishSchema,
     VaultGoogleStartSchema,
     VaultIdParamSchema,
-    VaultImportSchema,
     VaultPassphraseRemoveSchema,
     VaultPassphraseSchema,
     VaultResetSchema,
@@ -223,7 +222,6 @@ export class Routes {
         authed.post('/system/vault/reset', this.vault.reset);
         authed.post('/system/vault/discover', this.vault.discover);
         authed.post('/system/vault/account/try', this.vault.try);
-        authed.post('/system/vault/account/import', this.vault.import);
         authed.post('/system/vault/account/google', this.vault.startGoogle);
         authed.post('/system/vault/account/google/:signIn', this.vault.finishGoogle);
         authed.delete('/system/vault/account/google/:signIn', this.vault.cancelGoogle);
@@ -1625,11 +1623,6 @@ export class Routes {
         /** POST /system/vault/account/try: an account as typed, signed in to; nothing saved. */
         try: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.vault.try(VaultTrySchema.parse(request.body)));
-        },
-
-        /** POST /system/vault/account/import: the config file's accounts, brought in. */
-        import: async (request: Request, response: Response): Promise<void> => {
-            response.json({ imported: await this.model.vault.import(VaultImportSchema.parse(request.body ?? {})) });
         },
 
         /** POST /system/vault/account/google: starts Sign in with Google; `{ signIn, url, opened }`. */

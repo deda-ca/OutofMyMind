@@ -3,11 +3,9 @@ import z from 'zod';
 
 import { initIdGenerator, type Logger } from '../utility/index.ts';
 import {
-    LegacyAccountSchema,
     VaultAccountSchema,
     VaultApiKeySchema,
     VaultKeySchema,
-    type LegacyAccount,
     type VaultAccountRecord,
     type VaultApiKeyRecord,
     type VaultKeyRecord,
@@ -175,9 +173,7 @@ const DbDataSchema = z.object({
     /** Each module's own data (docs/modules.md): by module id, values by key, as the module wrote them. */
     modules: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
     /** The Vault (docs/vault.md): the vault key, wrapped, and the accounts and API keys, their secrets encrypted with it. */
-    vault: z.object({ key: VaultKeySchema.nullable(), accounts: z.array(VaultAccountSchema), apiKeys: z.array(VaultApiKeySchema).default([]) }).default({ key: null, accounts: [], apiKeys: [] }),
-    /** The connected accounts from before the Vault (docs/accounts.md): moved into the Vault on the first start, then gone. */
-    accounts: z.object({ accounts: z.array(LegacyAccountSchema) }).optional()
+    vault: z.object({ key: VaultKeySchema.nullable(), accounts: z.array(VaultAccountSchema), apiKeys: z.array(VaultApiKeySchema).default([]) }).default({ key: null, accounts: [], apiKeys: [] })
 });
 
 /**
@@ -1142,16 +1138,6 @@ export class JsonDB {
             const count = this.current.vault.accounts.length;
             await this.update((data) => void (data.vault = { key: copy(key), accounts: [], apiKeys: [] }));
             return count;
-        },
-        /** The connected accounts from before the Vault (`accounts.accounts`), moved into it once. */
-        legacy: {
-            findAll: async (): Promise<LegacyAccount[]> => copy(this.current.accounts?.accounts ?? []),
-
-            /** Removes them all (moved): the `accounts` area goes from the file. */
-            deleteAll: async (): Promise<void> => {
-                if (this.current.accounts === undefined) return;
-                await this.update((data) => void delete data.accounts);
-            }
         }
     };
 

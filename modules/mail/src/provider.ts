@@ -113,7 +113,7 @@ export class MailProvider extends ModuleProvider {
         super();
         this.backend = backend;
         this.deps = { vault: backend.vault, logger: backend.logger };
-        this.mailAccounts = new MailAccounts({ settings: backend.settings, vault: backend.vault, store: backend.store });
+        this.mailAccounts = new MailAccounts({ vault: backend.vault, store: backend.store });
         this.triage = new Triage({
             logger: backend.logger,
             model: backend.model,
@@ -153,7 +153,7 @@ export class MailProvider extends ModuleProvider {
         const accounts = this.accounts();
         if (accounts.length === 0) throw new ToolFailure('No mail account is set up: they are added on System → Vault.');
         if (!id) return accounts;
-        const wanted = this.mailAccounts.aliasOf(id.trim().toLowerCase());
+        const wanted = id.trim().toLowerCase();
         const found = accounts.find((account) => account.id === wanted);
         if (!found) throw new ToolFailure(`There is no mail account "${id}". The accounts: ${accounts.map(accountLabel).join(', ')}.`);
         return [found];
@@ -202,7 +202,7 @@ export class MailProvider extends ModuleProvider {
         const locked = this.backend.vault.locked();
         const wanted = new Map(
             this.accounts()
-                .filter((account) => account.watch && !(locked && this.mailAccounts.isVault(account)))
+                .filter((account) => account.watch && !locked)
                 .map((account) => [account.id, account])
         );
         for (const [id, entry] of this.watchers) {
@@ -249,12 +249,11 @@ export class MailProvider extends ModuleProvider {
     public notices(): ToolNotice[] {
         const notice = (key: string, level: ToolNotice['level'], params: ToolNotice['params'] = {}, since: string | null = null): ToolNotice => ({ key: `module.mail.${key}`, params, level, since });
         const accounts = this.accounts();
-        const ignored = this.mailAccounts.ignored().map((entry) => notice('configIgnored', 'warning', { account: entry.id, address: entry.address, by: entry.by }));
-        if (accounts.length === 0) return [notice('noAccounts', 'info'), ...ignored];
+        if (accounts.length === 0) return [notice('noAccounts', 'info')];
         const locked = this.backend.vault.locked();
         const notices = accounts.map((account) => {
             const params = { account: account.id, address: account.address };
-            if (locked && this.mailAccounts.isVault(account)) return notice('locked', 'warning', params);
+            if (locked) return notice('locked', 'warning', params);
             const watched = this.watchers.get(account.id)?.watcher.state;
             const checked = this.checked.get(account.id);
             const error = watched ? (watched.phase === 'failed' ? watched.error : null) : (checked?.error ?? null);
@@ -265,7 +264,7 @@ export class MailProvider extends ModuleProvider {
             return notice(checked ? 'connected' : 'notChecked', 'info', params);
         });
         if (this.triage.error) notices.push(notice('triageFailed', 'warning', { error: this.triage.error }));
-        return [...notices, ...ignored];
+        return notices;
     }
 
     public actions(): ProviderAction[] {

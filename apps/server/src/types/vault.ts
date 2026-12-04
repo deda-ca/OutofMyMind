@@ -127,19 +127,6 @@ export const VaultApiKeySchema = z
     .strict();
 export type VaultApiKeyRecord = z.infer<typeof VaultApiKeySchema>;
 
-/** A connected account from before the Vault (`accounts.accounts` in db.json): moved into the Vault on the first start. */
-export const LegacyAccountSchema = z.object({
-    id: z.string().max(200),
-    provider: z.literal('google'),
-    email: z.string().max(320),
-    scopes: z.array(VaultUseSchema),
-    refreshToken: z.string().max(4096),
-    connectedAt: IsoDate,
-    usedAt: IsoDate.nullable(),
-    error: GoogleErrorSchema.nullable()
-});
-export type LegacyAccount = z.infer<typeof LegacyAccountSchema>;
-
 //////////////// Routes ////////////////
 
 /** An account's id in a route's path. */
@@ -171,10 +158,6 @@ export type VaultAccountInput = z.infer<typeof VaultAccountInputSchema>;
 /** `POST /system/vault/account/try`: an account as typed; `id`, a saved one being changed (its password, unless a new one is typed). */
 export const VaultTrySchema = VaultAccountInputSchema.omit({ force: true }).extend({ id: VaultIdSchema.optional() }).strict();
 export type VaultTry = z.infer<typeof VaultTrySchema>;
-
-/** `POST /system/vault/account/import`: the config file's accounts to bring in (by address; all when left out), and whether to save one whose try failed. */
-export const VaultImportSchema = z.object({ emails: z.array(z.email().max(320)).max(40).optional(), force: z.boolean().default(false) }).strict();
-export type VaultImport = z.infer<typeof VaultImportSchema>;
 
 /** `POST /system/vault/account/google`: starts Sign in with Google, for an account being added (`uses`) or one already there. */
 export const VaultGoogleStartSchema = z.object({ account: VaultIdSchema.optional(), uses: z.array(VaultUseSchema).min(1).max(3) }).strict();
@@ -249,17 +232,6 @@ export interface VaultAccountView {
     history: VaultHistoryView[];
 }
 
-/** An account from the config file that Import would bring in (one per address: Mail's and Calendar's together). */
-export interface VaultImportCandidate {
-    email: string;
-    name: string;
-    uses: VaultUse[];
-    /** The config entries it comes from: `mail.gmail`, `calendar.google`. */
-    from: string[];
-    /** How it signs in there: a password from .env, or a connected account (already in the Vault: nothing to import). */
-    signIn: 'password' | 'google';
-}
-
 /** A Sign in with Google waiting for Google's answer. */
 export interface VaultSignInView {
     id: string;
@@ -284,10 +256,6 @@ export interface VaultView {
     state: VaultStateView;
     accounts: VaultAccountView[];
     deleted: VaultAccountView[];
-    /** The config file's accounts not yet in the Vault (Import from the config file). */
-    importable: VaultImportCandidate[];
-    /** The config file's accounts ignored now that their address is in the Vault: to delete, with their .env lines. */
-    ignored: string[];
     /** Whether Sign in with Google is offered (`accounts.google` is set up). */
     google: boolean;
     signIn: VaultSignInView | null;
@@ -346,16 +314,6 @@ export interface VaultSaved {
     /** Null: the try failed, and nothing was saved (Save anyway: `force`). */
     id: string | null;
     tried: VaultTryResult | null;
-}
-
-/** One account of an import. */
-export interface VaultImported {
-    email: string;
-    /** The account's id, when it was saved. */
-    id: string | null;
-    tried: VaultTryResult | null;
-    /** Why it wasn't brought in, as an i18n key (`api.vault.passwordMissing`). */
-    error: string | null;
 }
 
 /** `POST /system/vault/account/google`'s answer. `opened`: the page opened in Jarvis's browser; else the screen opens `url`. */

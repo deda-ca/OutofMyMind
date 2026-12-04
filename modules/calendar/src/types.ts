@@ -3,46 +3,21 @@ import z from 'zod';
 // 📅 Calendar (docs/calendar.md): its settings, `modules.calendar` in the config file, and what the rest of the module
 // passes around: calendars found on the accounts, and events read from them.
 
-/** The CalDAV addresses a preset fills in. */
-export const PRESETS = {
-    google: 'https://apidata.googleusercontent.com/caldav/v2/',
-    icloud: 'https://caldav.icloud.com/',
-    fastmail: 'https://caldav.fastmail.com/dav/'
-} as const;
+/** Google's CalDAV address: a calendar shared into a Google account, named by its id, is found under it. */
+export const GOOGLE_CALDAV = 'https://apidata.googleusercontent.com/caldav/v2/';
 
-export type Preset = keyof typeof PRESETS;
-
-export const PRESET_IDS = Object.keys(PRESETS) as Preset[];
-
-/** How a config file account signs in: a password (from .env), or an account of the Vault signing in with Google. */
-export const CalendarAuthSchema = z.union([z.object({ password: z.string().min(1).max(500) }).strict(), z.object({ account: z.string().trim().min(1).max(100) }).strict()]);
-
-/** How an account signs in: as the config file says, or as the Vault's account does (docs/vault.md). */
-export type CalendarAuth = z.infer<typeof CalendarAuthSchema> | { vault: 'password' | 'google' };
-
-/** One account in `modules.calendar.accounts`. */
-export const CalendarAccountSchema = z
-    .object({
-        id: z
-            .string()
-            .trim()
-            .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'A slug: lower-case letters, digits and dashes'),
-        preset: z.enum(PRESET_IDS as [Preset, ...Preset[]]).optional(),
-        url: z.url().max(500).optional(),
-        user: z.string().trim().max(200).optional(),
-        auth: CalendarAuthSchema,
-        calendars: z.array(z.string().trim().min(1).max(300)).max(50).default([]),
-        remind: z.array(z.string().trim().min(1).max(300)).max(50).default([])
-    })
-    .strict()
-    .refine((account) => Boolean(account.preset || account.url), 'Give a preset (google, icloud, fastmail) or a url')
-    .refine((account) => !('password' in account.auth) || Boolean(account.user), 'A password needs its user');
-
-/** An account in the config file. */
-export type CalendarAccountEntry = z.infer<typeof CalendarAccountSchema>;
-
-/** An account as the module uses it: one of the Vault's (with Calendar's choices for it), or one of the config file's. */
-export type CalendarAccount = Omit<CalendarAccountEntry, 'auth'> & { auth: CalendarAuth };
+/** An account as the module uses it: one of the Vault's (docs/vault.md), with Calendar's choices for it. */
+export interface CalendarAccount {
+    /** The Vault's account id: calendars are named `<id>/<calendar>`. */
+    id: string;
+    url: string;
+    user?: string;
+    signIn: 'password' | 'google';
+    /** Which calendars to use, by name, id or address (empty: all). */
+    calendars: string[];
+    /** Which give reminders (empty: none, `*`: all). */
+    remind: string[];
+}
 
 /** What Calendar keeps for each of the Vault's accounts (`choices` in its store, by the account's id): its calendars to use and which remind. */
 export const CalendarChoicesSchema = z.record(z.string(), z.object({ calendars: z.array(z.string().max(300)).max(50), remind: z.array(z.string().max(300)).max(50) }));
@@ -52,22 +27,6 @@ export type CalendarChoices = z.infer<typeof CalendarChoicesSchema>;
 /** `modules.calendar` in the config file. Read on each use: a saved file applies to the next question. */
 export const CalendarSettingsSchema = z
     .object({
-        accounts: z
-            .array(CalendarAccountSchema)
-            .max(20)
-            .default([])
-            .refine((list) => new Set(list.map((account) => account.id)).size === list.length, 'An account id is listed twice')
-            .meta({
-                kind: 'json',
-                description:
-                    'Accounts are added on System → Vault now (their calendars and reminders chosen on the account’s page): these entries are used until their address is in the Vault (Import from the config file there), then ignored, and can be deleted with their .env lines. Each: "id" (a slug: calendars are named <id>/<calendar>), "preset" (google, icloud, fastmail) or "url" (any CalDAV server), ' +
-                    '"auth": { "account": "<an account of the Vault signing in with Google>" } or { "password": "${NAME}" } from .env with "user", ' +
-                    '"calendars" (which to use, by name or id; empty: all) and "remind" (which give reminders; empty: none, "*": all).',
-                example: [
-                    { id: 'google', preset: 'google', auth: { account: 'me-gmail-com' }, calendars: [], remind: ['*'] },
-                    { id: 'icloud', preset: 'icloud', user: 'me@icloud.com', auth: { password: '${JARVIS_CALENDAR_ICLOUD_PASSWORD}' } }
-                ]
-            }),
         default: z.string().trim().max(300).default('').meta({
             kind: 'text',
             description: 'Where new events go unless another calendar is named: <account>/<calendar>. Empty: the first calendar that can be written.',

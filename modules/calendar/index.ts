@@ -22,7 +22,7 @@ export default defineModule({
         const { CalendarStore } = await import('./src/store.ts');
         const { Reminders } = await import('./src/reminders.ts');
         const { tryCalendar } = await import('./src/try.ts');
-        const accounts = new CalendarAccounts({ settings: host.settings, vault: host.vault, store: host.store });
+        const accounts = new CalendarAccounts({ vault: host.vault, store: host.store });
         await accounts.refresh();
         const calendars = new Calendars({ settings: host.settings, accounts, vault: host.vault, logger: host.logger, changed: host.changed });
         const store = new CalendarStore(host.store);
@@ -43,7 +43,7 @@ export default defineModule({
         host.events.on('vault.locked', () => host.changed());
         return {
             provider: new CalendarProvider({ logger: host.logger, settings: host.settings, calendars, store }),
-            // A saved config file: the accounts changed are looked up again now (the rest read their settings on use).
+            // A saved config file: the calendars are looked up again now (the rest read their settings on use).
             reload: () => void calendars.refresh().catch(() => undefined),
             stop: async () => reminders.stop(),
             accounts: {

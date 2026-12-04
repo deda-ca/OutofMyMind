@@ -2,7 +2,7 @@ import { createAccount, createCalendarObject, fetchHomeUrl, deleteCalendarObject
 
 import { ToolFailure, type ModuleLogger, type VaultSecrets } from '@jarvis/module';
 
-import type { CalendarAuth, CalendarObject } from './types.ts';
+import type { CalendarObject } from './types.ts';
 
 // Calendars over CalDAV (RFC 4791), with tsdav (docs/calendar.md): finding an account's calendars, asking one for the
 // events of a time range, and writing with If-Match / If-None-Match, so an event changed elsewhere meanwhile is never
@@ -59,7 +59,7 @@ export interface CalDavOptions {
     id: string;
     url: string;
     user?: string;
-    auth: CalendarAuth;
+    signIn: 'password' | 'google';
     /** The Vault's secrets: a password only for the account's own server, a Google token. */
     vault: VaultSecrets;
     logger: ModuleLogger;
@@ -228,13 +228,9 @@ export class CalDav implements CalendarBackend {
 
     /** The Authorization header: Basic with the password, or Bearer with a Google token. */
     private async authorization(fresh: boolean): Promise<string> {
-        const auth = this.options.auth;
-        const basic = (password: string) => `Basic ${Buffer.from(`${this.options.user ?? ''}:${password}`).toString('base64')}`;
-        const token = fresh ? { fresh: true } : undefined;
-        if ('password' in auth) return basic(auth.password);
-        if ('account' in auth) return `Bearer ${await this.options.vault.token(auth.account, 'calendar', token)}`;
-        if (auth.vault === 'google') return `Bearer ${await this.options.vault.token(this.options.id, 'calendar', token)}`;
-        return basic(await this.options.vault.password(this.options.id, new URL(this.options.url).hostname));
+        if (this.options.signIn === 'google') return `Bearer ${await this.options.vault.token(this.options.id, 'calendar', fresh ? { fresh: true } : undefined)}`;
+        const password = await this.options.vault.password(this.options.id, new URL(this.options.url).hostname);
+        return `Basic ${Buffer.from(`${this.options.user ?? ''}:${password}`).toString('base64')}`;
     }
 
     /**
@@ -243,10 +239,9 @@ export class CalDav implements CalendarBackend {
      */
     private async run<T>(signal: AbortSignal, mode: Mode, work: (fetchImpl: typeof fetch) => Promise<T>): Promise<T> {
         const id = this.options.id;
-        const auth = this.options.auth;
-        const oauth = 'account' in auth || ('vault' in auth && auth.vault === 'google');
-        // A password of the Vault goes only to the account's own server, not to another host a server sends Jarvis on to.
-        const own = 'vault' in auth && auth.vault === 'password' ? new URL(this.options.url).hostname : null;
+        const oauth = this.options.signIn === 'google';
+        // A password goes only to the account's own server, not to another host a server sends Jarvis on to.
+        const own = oauth ? null : new URL(this.options.url).hostname;
         for (let attempt = 0; ; attempt++) {
             const header = await this.authorization(attempt > 0);
             const seen = { unauthorized: false };
@@ -267,7 +262,7 @@ export class CalDav implements CalendarBackend {
                 if (url.includes('/.well-known/')) return response;
                 if (response.status === 401) {
                     seen.unauthorized = true;
-                    throw new CalendarError('auth', refused(id, auth));
+                    throw new CalendarError('auth', refused(id, oauth));
                 }
                 if (mode === 'strict' && !response.ok && response.status !== 207) {
                     if (response.status === 403) throw new CalendarError('readOnly', `${id}: the calendar server refused to let Jarvis read that calendar (HTTP 403).`);
@@ -279,7 +274,7 @@ export class CalDav implements CalendarBackend {
                 return await work(fetchImpl);
             } catch (error) {
                 if (seen.unauthorized && oauth && attempt === 0) continue;
-                if (seen.unauthorized) throw new CalendarError('auth', refused(id, auth));
+                if (seen.unauthorized) throw new CalendarError('auth', refused(id, oauth));
                 if (error instanceof ToolFailure || signal.aborted) throw error;
                 this.options.logger.debug({ account: id, reason: (error as Error).message }, 'The calendar server answered unexpectedly.');
                 throw new CalendarError('server', `${id}: the calendar server answered unexpectedly (${(error as Error).message}).`);
@@ -288,10 +283,9 @@ export class CalDav implements CalendarBackend {
     }
 }
 
-function refused(id: string, auth: CalendarAuth): string {
-    if ('account' in auth || ('vault' in auth && auth.vault === 'google')) return `${id}: Google refused Jarvis's access. Sign in with Google again on System → Vault, with Calendar ticked.`;
-    if ('vault' in auth) return `${id}: the calendar server refused the user name or password: check it on System → Vault (an app password, for Gmail, iCloud and Fastmail).`;
-    return `${id}: the calendar server refused the user name or password (an app password, for iCloud and Fastmail).`;
+function refused(id: string, oauth: boolean): string {
+    if (oauth) return `${id}: Google refused Jarvis's access. Sign in with Google again on System → Vault, with Calendar ticked.`;
+    return `${id}: the calendar server refused the user name or password: check it on System → Vault (an app password, for Gmail, iCloud and Fastmail).`;
 }
 
 /** An event object's address (not a collection's). */

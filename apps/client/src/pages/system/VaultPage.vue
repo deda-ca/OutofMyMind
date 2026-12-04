@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { VaultAccountView, VaultImported, VaultUse, VaultView } from '@jarvis/api';
+import type { VaultAccountView, VaultUse, VaultView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
@@ -14,8 +14,7 @@ import VaultAccountForm from './VaultAccountForm.vue';
 
 /**
  * System → Vault (docs/vault.md): locked, the passphrase box; unlocked, Lock now, the passphrase (set, change, remove,
- * reset), and the Accounts: each one's page (VaultAccountForm), Add account, Import from the config file, the config
- * entries now ignored, and the deleted ones with Restore. A Google sign-in waiting shows with its paste box.
+ * reset), and the Accounts: each one's page (VaultAccountForm), Add account, and the deleted ones with Restore. A Google sign-in waiting shows with its paste box.
  */
 const view = ref<VaultView | null>(null);
 const error = ref('');
@@ -26,7 +25,6 @@ const editing = ref<string | null>(null);
 const tab = ref<'accounts' | 'passphrase'>('accounts');
 const unlockWith = ref('');
 const passphrase = ref({ current: '', next: '', again: '', confirm: '' });
-const imported = ref<VaultImported[]>([]);
 const openedIn = ref<'browser' | 'tab' | null>(null);
 const address = ref('');
 
@@ -110,26 +108,6 @@ function reset(): Promise<void> {
         editing.value = null;
         notice.value = t('system.vault.resetDone', { count: deleted });
     });
-}
-
-function importAll(force = false): Promise<void> {
-    return run(async () => {
-        imported.value = (await api.vault.import(force ? { force, emails: imported.value.filter((item) => !item.id).map((item) => item.email) } : {})).imported;
-    });
-}
-
-function importLine(item: VaultImported): string {
-    if (item.id) return t('system.vault.imported', { email: item.email });
-    const why =
-        item.tried && !item.tried.ok
-            ? item.tried.checks
-                  .filter((check) => !check.ok)
-                  .map(checkLine)
-                  .join('; ')
-            : item.error && has(item.error)
-              ? t(item.error)
-              : (item.error ?? '');
-    return t('system.vault.importFailed', { email: item.email, error: why });
 }
 
 function restore(account: VaultAccountView): Promise<void> {
@@ -291,35 +269,6 @@ onBeforeUnmount(() => stopEvents?.());
                 <button type="button" class="btn-solid theme-primary btn-sm" :disabled="busy" @click="editing = 'new'">
                     <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('system.vault.add') }}
                 </button>
-            </div>
-
-            <div v-if="view.ignored.length" class="alert theme-warning d-grid gap-1" role="status">
-                <span class="fw-semibold">{{ t('system.vault.ignoredTitle') }}</span>
-                <span class="text-sm">{{ t('system.vault.ignoredLead') }}</span>
-                <ul class="mb-0 text-sm">
-                    <li v-for="line in view.ignored" :key="line">
-                        <code>{{ line }}</code>
-                    </li>
-                </ul>
-            </div>
-
-            <div v-if="view.importable.length || imported.length" class="card">
-                <div class="card-body d-grid gap-2">
-                    <h2 class="h6 mb-0">{{ t('system.vault.importTitle') }}</h2>
-                    <p class="text-sm mb-0">{{ t('system.vault.importLead') }}</p>
-                    <ul v-if="view.importable.length" class="mb-0 text-sm">
-                        <li v-for="candidate in view.importable" :key="candidate.email">{{ candidate.email }}: {{ usesLine(candidate.uses) }} ({{ candidate.from.join(', ') }})</li>
-                    </ul>
-                    <ul v-if="imported.length" class="mb-0 text-sm">
-                        <li v-for="item in imported" :key="item.email" :class="item.id ? 'fg-success' : 'fg-danger'">{{ importLine(item) }}</li>
-                    </ul>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button v-if="view.importable.length" type="button" class="btn-solid theme-primary btn-sm" :disabled="busy" @click="importAll()">{{ t('system.vault.importButton') }}</button>
-                        <button v-if="imported.some((item) => !item.id && item.tried)" type="button" class="btn-outline theme-warning btn-sm" :disabled="busy" @click="importAll(true)">
-                            {{ t('system.vault.importAnyway') }}
-                        </button>
-                    </div>
-                </div>
             </div>
 
             <p v-if="view.accounts.length === 0" class="fg-2 mb-0">{{ t('system.vault.empty') }}</p>

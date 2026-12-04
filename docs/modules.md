@@ -22,7 +22,7 @@ apps/module/              @jarvis/module: the contract, what a module sees of Ja
   src/notification.ts       NotificationChannel, ChannelHandlers, ChannelUnavailable, Notification: a way to reach the owner (docs/notifications.md)
   src/untrusted.ts          wrapUntrusted, wrapWeb, WEB_LABEL (docs/web.md, Untrusted text): web pages, emails, events
   src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
-  src/vault.ts              ModuleVault, ModuleVaultAccess, VaultAccount, VaultFailure, the account hooks, supersededBy(): the Vault's accounts a module is lent (docs/vault.md)
+  src/vault.ts              ModuleVault, ModuleVaultAccess, VaultAccount, VaultFailure, the account hooks: the Vault's accounts a module is lent (docs/vault.md)
   src/when.ts               what was said about a time, to a time and back: @jarvis/shared's when.ts, as Schedules reads it (docs/schedules.md)
 modules/web/              @jarvis/module-web: the first module
 modules/browser/          @jarvis/module-browser: Jarvis's own Chromium (docs/browser.md)

@@ -10,8 +10,6 @@ import type {
     VaultDiscover,
     VaultDiscovery,
     VaultGoogleStart,
-    VaultImport,
-    VaultImported,
     VaultModuleView,
     VaultSaved,
     VaultSignInStarted,
@@ -23,7 +21,6 @@ import type {
 import { PASSPHRASE_MIN } from '../types/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { DISCOVER_DEPS, Vault, VaultError, discover, toModuleAccount, withKnownCarddav, type AccountFields, type DiscoverDeps } from '../vault/index.ts';
-import { configAccounts, importPlans, supersedingAccount } from '../vault/config-accounts.ts';
 
 /** How long trying an account may take, all its servers together. */
 const TRY_MS = 60_000;
@@ -106,21 +103,14 @@ export class VaultModel {
         this.ctx.onChange();
     }
 
-    /** The lock, the accounts, what the config file has to import, and the Google sign-in waiting. */
+    /** The lock, the accounts, and the Google sign-in waiting. */
     public async view(): Promise<VaultView> {
         const all = await this.vault.all();
-        const live = all.filter((account) => !account.deletedAt).map(toModuleAccount);
-        const entries = this.configEntries();
         const waiting = this.waiting;
         return {
             state: { locked: this.vault.locked, passphrase: this.vault.hasPassphrase, lockAfter: this.vault.lockAfter, lockedOutUntil: this.vault.lockedOutUntil() },
             accounts: all.filter((account) => !account.deletedAt).map((account) => this.vault.view(account)),
             deleted: all.filter((account) => account.deletedAt).map((account) => this.vault.view(account)),
-            importable: importPlans(entries, live).map((plan) => plan.candidate),
-            ignored: entries.flatMap((entry) => {
-                const by = supersedingAccount(entry, live);
-                return by ? [`modules.${entry.use}.accounts: ${entry.id}${entry.email ? ` (${entry.email})` : ''} → ${by.name}`] : [];
-            }),
             google: this.vault.google() !== null,
             signIn: waiting ? { id: waiting.signIn.id, url: waiting.signIn.url, account: waiting.account, expiresAt: waiting.signIn.expiresAt } : null
         };
@@ -200,36 +190,6 @@ export class VaultModel {
         const signIn: AccountFields['signIn'] | undefined = input.password ? { type: 'password', password: input.password } : undefined;
         await this.vault.change(id, { ...fieldsOf(input, saved.signIn), ...(signIn ? { signIn } : {}) }).catch((error: unknown) => this.rethrow(error));
         return { id, tried };
-    }
-
-    /** Brings in the config file's accounts (those named, else all): each tried, saved when it works (or `force`). */
-    public async import(input: VaultImport): Promise<VaultImported[]> {
-        this.unlocked();
-        const live = (await this.vault.all()).filter((account) => !account.deletedAt).map(toModuleAccount);
-        const plans = importPlans(this.configEntries(), live).filter((plan) => !input.emails || input.emails.includes(plan.candidate.email));
-        if (plans.length === 0) throw new AppError(StatusCode.NotFound, 'api.vault.nothingToImport');
-        const out: VaultImported[] = [];
-        for (const plan of plans) {
-            if (!plan.fields) {
-                out.push({ email: plan.candidate.email, id: null, tried: null, error: plan.error });
-                continue;
-            }
-            const fields = plan.fields;
-            const password = fields.signIn.type === 'password' ? fields.signIn.password : null;
-            const tried = await this.tryAccount({ ...toModuleFields(fields), id: plan.id }, password);
-            if (!tried.ok && !input.force) {
-                out.push({ email: plan.candidate.email, id: null, tried, error: 'api.vault.tryFailed' });
-                continue;
-            }
-            try {
-                const id = await this.vault.add(fields, { id: plan.id });
-                out.push({ email: plan.candidate.email, id, tried, error: null });
-            } catch (error) {
-                out.push({ email: plan.candidate.email, id: null, tried, error: error instanceof VaultError ? error.message : 'api.vault.importFailed' });
-            }
-        }
-        this.logger.info({ imported: out.filter((item) => item.id).length, of: out.length }, 'The config file’s accounts were imported into the Vault.');
-        return out;
     }
 
     /** Sets a module's choices for an account (Mail's watch, Calendar's calendars). */
@@ -378,12 +338,6 @@ export class VaultModel {
         const ok = checks.every((check) => check.ok);
         this.logger.info({ account: account.id, uses: account.uses, ok, failed: checks.filter((check) => !check.ok).map((check) => check.server) }, 'An account was tried.');
         return { ok, checks };
-    }
-
-    /** The accounts in the modules' sections, as the config file says now. */
-    private configEntries() {
-        const modules = this.ctx.modules();
-        return configAccounts({ mail: modules.section('mail'), calendar: modules.section('calendar') });
     }
 
     /** Mail needs its IMAP and SMTP servers, Calendar its CalDAV address, Contacts its CardDAV address. */

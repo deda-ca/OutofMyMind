@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startTestServer, type TestServer } from './helpers.ts';
-import type { VaultAccountPage, VaultImported, VaultSaved, VaultView } from '../src/types/index.ts';
+import type { VaultAccountPage, VaultSaved, VaultView } from '../src/types/index.ts';
 
-// System → Vault through the API (docs/vault.md): the lock, the passphrase, the accounts, Import from the config file.
+// System → Vault through the API (docs/vault.md): the lock, the passphrase, the accounts.
 // Mail and Calendar are off here, so a try only notes them; trying against fake servers is in the modules' tests.
 
 let t: TestServer | null = null;
@@ -51,9 +51,7 @@ describe('System → Vault', () => {
         const view = await call<VaultView>('GET', '/system/vault');
         expect(view.body).toMatchObject({
             state: { locked: false, passphrase: false },
-            accounts: [{ id: 'ada', email: 'ada@example.com', uses: ['calendar'], signIn: 'password' }],
-            importable: [],
-            ignored: []
+            accounts: [{ id: 'ada', email: 'ada@example.com', uses: ['calendar'], signIn: 'password' }]
         });
         const page = await call<VaultAccountPage>('GET', '/system/vault/ada');
         expect(page.body.account.name).toBe('Ada');
@@ -115,26 +113,6 @@ describe('System → Vault', () => {
         expect((await call('POST', '/system/vault/reset', { confirm: 'nope' })).status).toBe(400);
         expect((await call<{ deleted: number }>('POST', '/system/vault/reset', { confirm: 'reset' })).body.deleted).toBe(1);
         expect((await call<VaultView>('GET', '/system/vault')).body).toMatchObject({ state: { locked: false, passphrase: false }, accounts: [], deleted: [] });
-    });
-
-    it('imports the config file’s accounts by address, then says which entries to delete', async () => {
-        const { call } = await signedIn({
-            modules: {
-                mail: { enabled: false, accounts: [{ id: 'gmail', preset: 'gmail', address: 'ada@gmail.com', auth: { password: 'the-app-password' } }] },
-                calendar: { enabled: false, accounts: [{ id: 'google', preset: 'google', user: 'ada@gmail.com', auth: { password: 'the-app-password' } }] }
-            }
-        });
-        const before = await call<VaultView>('GET', '/system/vault');
-        expect(before.body.importable).toEqual([{ email: 'ada@gmail.com', name: 'gmail', uses: ['calendar', 'mail'], from: ['mail.gmail', 'calendar.google'], signIn: 'password' }]);
-        expect(before.body.ignored).toEqual([]);
-
-        const imported = await call<{ imported: VaultImported[] }>('POST', '/system/vault/account/import', {});
-        expect(imported.body.imported).toEqual([{ email: 'ada@gmail.com', id: 'gmail', tried: expect.objectContaining({ ok: true }), error: null }]);
-        const after = await call<VaultView>('GET', '/system/vault');
-        expect(after.body.accounts).toMatchObject([{ id: 'gmail', provider: 'gmail', servers: { caldav: 'https://www.google.com/calendar/dav/ada%40gmail.com/user/' } }]);
-        expect(after.body.importable).toEqual([]);
-        expect(after.body.ignored).toEqual(['modules.mail.accounts: gmail (ada@gmail.com) → gmail', 'modules.calendar.accounts: google (ada@gmail.com) → gmail']);
-        expect((await call('POST', '/system/vault/account/import', {})).body).toMatchObject({ key: 'api.vault.nothingToImport' });
     });
 
     it('offers Sign in with Google only when accounts.google is set up', async () => {
