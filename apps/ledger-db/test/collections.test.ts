@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { defineCollection, MemoryStorage } from '../index.ts';
-import { conversations, messages, open, owner, sample, todo, todos } from './helpers.ts';
+import { ID_AHEAD_MS, idAt } from '../src/collection.ts';
+import { clock, conversations, messages, open, owner, sample, todo, todos } from './helpers.ts';
 
 describe("MongoDB's calls", () => {
     it('inserts, finds, sorts, counts, updates, replaces, upserts and deletes', async () => {
@@ -50,6 +51,47 @@ describe("MongoDB's calls", () => {
         await expect(notes.insertOne({ _id: -1, text: 'b' })).rejects.toMatchObject({ code: 'invalid' });
         await expect(notes.insertOne({ _id: 1.5, text: 'b' })).rejects.toMatchObject({ code: 'invalid' });
         await expect(notes.updateOne(1, (doc) => ({ ...doc, _id: 2 }))).rejects.toMatchObject({ code: 'invalid' });
+    });
+
+    it('takes a given _id up to 12 hours ahead of now, and makes the next ids past it', async () => {
+        const storage = new MemoryStorage();
+        const db = await open(storage);
+        const notes = db.as(owner).collection('notes');
+        const now = clock().getTime();
+        const limit = idAt(now + ID_AHEAD_MS);
+        await expect(notes.insertOne({ _id: limit + 1, text: 'too far' })).rejects.toMatchObject({ code: 'invalid' });
+        await expect(notes.insertOne({ _id: Number.MAX_SAFE_INTEGER, text: 'far too far' })).rejects.toMatchObject({ code: 'invalid' });
+        await expect(notes.upsert({ _id: limit + 1, text: 'too far' })).rejects.toMatchObject({ code: 'invalid' });
+        // Eleven hours ahead: a clock set wrong elsewhere. The ids made after it are past it, at once and after a reopen.
+        const ahead = idAt(now + 11 * 60 * 60 * 1000);
+        expect(await notes.insertOne({ _id: ahead, text: 'ahead' })).toBe(ahead);
+        // Changes take ids from the same count, so "past it" rather than "one more".
+        const next = await notes.insertOne({ text: 'next' });
+        expect(next).toBeGreaterThan(ahead);
+        const reopened = (await open(storage)).as(owner).collection('notes');
+        expect(await reopened.insertOne({ text: 'after a reopen' })).toBeGreaterThan(next);
+        expect(await reopened.count()).toBe(3);
+    });
+
+    it('replaces a record whose _id is past the 12 hours: only a new id is held to them', async () => {
+        const storage = new MemoryStorage();
+        const far = idAt(clock().getTime() + 2 * ID_AHEAD_MS);
+        // Written when the clock said a day later.
+        const before = (await open(storage, { clock: () => new Date(clock().getTime() + 2 * ID_AHEAD_MS) })).as(owner).collection('notes');
+        await before.insertOne({ _id: far, text: 'a' });
+        const notes = (await open(storage)).as(owner).collection('notes');
+        expect(await notes.upsert({ _id: far, text: 'b' })).toBe(far);
+        expect(await notes.get(far)).toEqual({ _id: far, text: 'b' });
+    });
+
+    it('refuses to make an id past the largest safe integer instead of writing one that cannot be read', async () => {
+        const db = await open(new MemoryStorage(), { clock: () => new Date(8.8e12 + Date.UTC(2020, 0, 1)) });
+        const notes = db.as(owner).collection('notes');
+        // Its change takes the last safe id; then nothing more can be made, and nothing is written.
+        await notes.insertOne({ _id: Number.MAX_SAFE_INTEGER - 1, text: 'last' });
+        await expect(notes.insertOne({ text: 'one more' })).rejects.toMatchObject({ code: 'invalid' });
+        await expect(notes.insertOne({ _id: Number.MAX_SAFE_INTEGER, text: 'given' })).rejects.toMatchObject({ code: 'invalid' });
+        expect(await notes.count()).toBe(1);
     });
 
     it('filters by equal values: a date by its time, an object by its content', async () => {

@@ -3,9 +3,9 @@
  *
  * The headers are read and the bodies jumped over. A block belongs to the next change record after it; a body was
  * written at the schema version its collection's record had at that place; its time is its change's. Read in full: the
- * collections' records (collection 0), a purge's change record, and the last change, so a crash is always found.
+ * collections' records (collection 0), a purge's change record, and the last change, so its damage is found.
  */
-import { CHANGES, COLLECTIONS, MAX_HEADER, NEWLINE, crc, isDeleted, isId, readFirstLine, readHeader, type BodyType, type Header } from './block.ts';
+import { CHANGES, COLLECTIONS, MAX_HEADER, NEWLINE, crc, isDeleted, isFirstLineStart, isId, readFirstLine, readHeader, type BodyType, type Header } from './block.ts';
 import { LedgerError, message } from './errors.ts';
 import type { LedgerStorage } from './storage.ts';
 import { isPlain, parseTyped } from './typed-json.ts';
@@ -225,7 +225,8 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
     const reader = new Reader(storage, size);
     const first = await reader.line(0);
     if (!first) {
-        if (size < CHUNK) return parsed; // a crash while the file was made: its first line never finished
+        // A crash while the file was made: its first line never finished. Only bytes that begin that line are taken for one.
+        if (size < CHUNK && isFirstLineStart(await storage.readAt(0, size))) return parsed;
         throw new LedgerError('format', 'Not a Ledger DB file');
     }
     parsed.base = readFirstLine(first);
@@ -236,6 +237,8 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
     let group: Group = { blocks: [], bad: [], change: null };
     let last: Group | null = null;
     let offset = parsed.end;
+    /** Damage with no block after it: an unfinished change, or the last change record's header damaged. */
+    let unreadable = -1;
 
     while (offset < size) {
         const found = await blockAt(reader, offset);
@@ -243,7 +246,10 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
             if (found.cut) break; // the end, cut short: an unfinished change
             group.bad.push({ offset, reason: found.reason });
             const next = await resync(reader, offset);
-            if (next === -1) break;
+            if (next === -1) {
+                unreadable = offset;
+                break;
+            }
             offset = next;
             continue;
         }
@@ -276,31 +282,64 @@ export async function parseLog(storage: LedgerStorage): Promise<Parsed> {
         group.blocks.push({ block: found, s: schemaAt.get(h.c) ?? 0 });
     }
 
-    // The last change is read in full: a body that fails is a crash during its write. (Damage among its blocks, with its
-    // change record whole, is damage, not a crash: a crash never gets as far as the change record.)
+    // Torn or damaged. A change is one append, its change record last, so a crash leaves a part of it from the start: the
+    // file ends inside a block, or blocks follow the last change record with none after them. That is cut back. A
+    // change record whose header is whole and whose body is all in the file means the whole change was written: a body
+    // that fails in it, or a block missing from it, is damage since, kept and reported as it is in the middle of the
+    // file. The last change is read in full, bodies too, so that damage is found at open.
     if (last) {
-        if (await wholeBodies(storage, last)) await apply(parsed, storage, last);
-        else parsed.end = previousEnd(parsed);
+        await damagedBodies(parsed, storage, last);
+        await apply(parsed, storage, last);
     }
+    if (unreadable !== -1) await headerless(parsed, storage, group, unreadable);
     return parsed;
 }
 
-function previousEnd(parsed: Parsed): number {
-    const id = parsed.order.at(-1);
-    if (id === undefined) return parsed.end;
-    const change = parsed.changes.get(id)!;
-    return change.bodyAt + change.n + 1;
+/** The last change's bodies that fail, into the damage. Its change record's is damage too: what it names can't be read. */
+async function damagedBodies(parsed: Parsed, storage: LedgerStorage, group: Group): Promise<void> {
+    const change = group.change!;
+    for (const block of [...group.blocks.map(({ block }) => block), change]) {
+        try {
+            await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: block.bodyAt, n: block.h.n, b: block.h.b });
+        } catch (error) {
+            const what = block === change ? `change ${block.h.i}'s record` : `${block.h.c}:${block.h.i} version ${block.h.v}`;
+            parsed.damaged.push({ offset: block.offset, reason: `${what}: ${message(error)}` });
+        }
+    }
 }
 
-async function wholeBodies(storage: LedgerStorage, group: Group): Promise<boolean> {
+/**
+ * Blocks at the end whose change record's header is damaged. If the last line of the file is a change record's body
+ * naming exactly these blocks, and every body checks, the change was written whole and only its header was damaged
+ * since: its versions stand as versions of a change that can't be named, as they would in the middle of the file.
+ * Otherwise it is an unfinished change, left past `end` to be cut back.
+ */
+async function headerless(parsed: Parsed, storage: LedgerStorage, group: Group, unreadable: number): Promise<void> {
+    if (!group.blocks.length || group.bad.length !== 1) return;
+    const tail = await storage.readAt(unreadable, parsed.size - unreadable);
+    if (tail.at(-1) !== NEWLINE) return;
+    const start = tail.lastIndexOf(NEWLINE, tail.length - 2) + 1;
+    if (start === 0) return;
+    let body: ChangeBody | string;
     try {
-        for (const { block } of group.blocks) await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: block.bodyAt, n: block.h.n, b: block.h.b });
-        const change = group.change!;
-        await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: change.bodyAt, n: change.h.n, b: change.h.b });
-        return true;
+        body = toChangeBody(parseTyped(tail.subarray(start, tail.length - 1)));
     } catch {
-        return false;
+        return;
     }
+    if (typeof body === 'string') return;
+    const named = new Set(body.records.map((entry) => `${entry.c}:${entry.i}:${entry.v}`));
+    if (named.size !== body.records.length || named.size !== group.blocks.length) return;
+    for (const { block } of group.blocks) {
+        if (!named.has(`${block.h.c}:${block.h.i}:${block.h.v}`)) return;
+        try {
+            await bodyOf((at, length) => storage.readAt(at, length), { bodyAt: block.bodyAt, n: block.h.n, b: block.h.b });
+        } catch {
+            return;
+        }
+    }
+    parsed.damaged.push({ offset: unreadable, reason: `the last change record's header: ${group.bad[0]!.reason}; its ${named.size} versions stand on their own` });
+    place(parsed, group, 0, () => false);
+    parsed.end = parsed.size;
 }
 
 async function readChangeBody(storage: LedgerStorage, change: { bodyAt: number; n: number; b: number }): Promise<ChangeBody> {
@@ -322,22 +361,14 @@ async function apply(parsed: Parsed, storage: LedgerStorage, group: Group): Prom
         } catch {
             named = new Set();
         }
+        // The versions it names that aren't among its blocks were lost to the damage: said with it, so the change isn't
+        // taken as whole.
+        const found = new Set(group.blocks.map(({ block: { h } }) => `${h.c}:${h.i}:${h.v}`));
+        const lost = [...named].filter((name) => !found.has(name));
+        if (lost.length) group.bad[0]!.reason += `; change ${id}'s ${lost.join(', ')} can't be read`;
     }
-    let count = 0;
-    for (const { block, s, collection } of group.blocks) {
-        const { h } = block;
-        const own = !named || named.has(`${h.c}:${h.i}:${h.v}`);
-        if (own) count++;
-        else parsed.orphans++;
-        const versions = versionsOf(parsed.records, h.c, h.i);
-        const history = h.c === COLLECTIONS ? 'forever' : (parsed.collections.get(h.c)?.history ?? 'forever');
-        if (history === 'none') versions.length = 0;
-        versions.push({ v: h.v, ch: own ? id : 0, s, p: h.p, t: h.t, offset: block.offset, bodyAt: block.bodyAt, n: h.n, b: h.b });
-        if (h.c === COLLECTIONS) {
-            if (collection) parsed.collections.set(h.i, collection);
-            else parsed.collections.delete(h.i);
-        }
-    }
+    const own = named;
+    const count = place(parsed, group, id, (name) => !own || own.has(name));
     parsed.changes.set(id, { id, a: change.h.a!, x: change.h.x, offset: change.offset, bodyAt: change.bodyAt, n: change.h.n, b: change.h.b, count });
     parsed.order.push(id);
     parsed.end = change.end;
@@ -355,6 +386,26 @@ async function apply(parsed: Parsed, storage: LedgerStorage, group: Group): Prom
         parsed.records.get(c)!.delete(i);
         if (c === COLLECTIONS) parsed.collections.delete(i);
     }
+}
+
+/** A group's blocks into the index: those `own` passes as change `id`'s, the rest as versions of a change that can't be named. */
+function place(parsed: Parsed, group: Group, id: number, own: (name: string) => boolean): number {
+    let count = 0;
+    for (const { block, s, collection } of group.blocks) {
+        const { h } = block;
+        const mine = own(`${h.c}:${h.i}:${h.v}`);
+        if (mine) count++;
+        else parsed.orphans++;
+        const versions = versionsOf(parsed.records, h.c, h.i);
+        const history = h.c === COLLECTIONS ? 'forever' : (parsed.collections.get(h.c)?.history ?? 'forever');
+        if (history === 'none') versions.length = 0;
+        versions.push({ v: h.v, ch: mine ? id : 0, s, p: h.p, t: h.t, offset: block.offset, bodyAt: block.bodyAt, n: h.n, b: h.b });
+        if (h.c === COLLECTIONS) {
+            if (collection) parsed.collections.set(h.i, collection);
+            else parsed.collections.delete(h.i);
+        }
+    }
+    return count;
 }
 
 export function versionsOf(records: Map<number, Map<number, Version[]>>, c: number, id: number): Version[] {

@@ -63,6 +63,20 @@ export function firstLine(base: number): Buffer {
     return withK({ format: FORMAT, version: FORMAT_VERSION, base });
 }
 
+/**
+ * Whether bytes with no newline are the start of a first line, cut by a crash while the file was made. Anything else
+ * (a key file, a note, the wrong path) is not a Ledger DB file, and must not be cut to make one.
+ */
+export function isFirstLineStart(bytes: Uint8Array): boolean {
+    const text = Buffer.from(bytes).toString('latin1');
+    const head = `{"format":"${FORMAT}","version":${FORMAT_VERSION},"base":`;
+    if (text.length <= head.length) return head.startsWith(text);
+    if (!text.startsWith(head)) return false;
+    const digits = /^(?:0|[1-9]\d*)/.exec(text.slice(head.length))?.[0];
+    if (!digits || !Number.isSafeInteger(Number(digits))) return false;
+    return firstLine(Number(digits)).toString('latin1').startsWith(text);
+}
+
 /** A whole block: its header line, its body, and a newline. A deleted version has no body. */
 export function blockBytes(fields: HeaderFields, body: Buffer): Buffer {
     const h: Record<string, unknown> = { c: fields.c, i: fields.i };

@@ -3,7 +3,7 @@
  * What the package exports, and nothing else.
  */
 export { FORMAT, FORMAT_VERSION, COLLECTIONS, CHANGES } from './src/block.ts';
-export { defineCollection, idMaker, type CollectionDeclaration, type Document, type Filter, type Sort } from './src/collection.ts';
+export { defineCollection, idMaker, type CollectionDeclaration, type Document, type Filter, type Migration, type Sort } from './src/collection.ts';
 export { LedgerError, type LedgerErrorCode } from './src/errors.ts';
 export {
     Collection,
@@ -18,7 +18,8 @@ export {
     type LedgerLog,
     type LedgerOptions,
     type ListChangesOptions,
-    type Meta
+    type Meta,
+    type NewDocument
 } from './src/ledger-db.ts';
 export type { Damage, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './src/log.ts';
 export { FileStorage, MemoryStorage, type LedgerStorage } from './src/storage.ts';

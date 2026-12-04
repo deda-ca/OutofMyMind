@@ -76,28 +76,38 @@ function encode(value: unknown, path: string, seen: Set<object>): unknown {
     }
 }
 
-function untag(tag: string, body: any): unknown {
+/** A tag's body back to its value; a body of the wrong shape is refused (the file holds only what `toTyped` wrote). */
+function untag(tag: string, body: unknown): unknown {
+    const wrong = () => new Error(`a ${tag} whose body isn't one`);
     switch (tag) {
         case '$date':
+            if (body !== null && typeof body !== 'string' && typeof body !== 'number') throw wrong();
             return new Date(body === null ? NaN : body);
         case '$bigint':
+            if (typeof body !== 'string') throw wrong();
             return BigInt(body);
         case '$bytes':
+            if (typeof body !== 'string') throw wrong();
             return new Uint8Array(Buffer.from(body, 'base64'));
         case '$regex':
+            if (!Array.isArray(body) || typeof body[0] !== 'string' || typeof body[1] !== 'string') throw wrong();
             return new RegExp(body[0], body[1]);
         case '$map':
+            if (!Array.isArray(body) || !body.every((pair) => Array.isArray(pair) && pair.length === 2)) throw wrong();
             return new Map((body as [unknown, unknown][]).map(([k, v]) => [fromTyped(k), fromTyped(v)]));
         case '$set':
-            return new Set((body as unknown[]).map(fromTyped));
+            if (!Array.isArray(body)) throw wrong();
+            return new Set(body.map(fromTyped));
         case '$number':
+            if (typeof body !== 'string') throw wrong();
             return Number(body);
         case '$undefined':
             return undefined;
         default: {
             // $literal: an object of the caller's that looks like a tag; its values are typed, it isn't
+            if (!isPlain(body)) throw wrong();
             const out: Record<string, unknown> = {};
-            for (const [key, item] of Object.entries(body as object)) out[key] = fromTyped(item);
+            for (const [key, item] of Object.entries(body)) out[key] = fromTyped(item);
             return out;
         }
     }

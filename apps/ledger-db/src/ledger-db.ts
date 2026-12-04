@@ -12,9 +12,12 @@ import {
     colOf,
     decodeDoc,
     encodeDoc,
+    idAt,
     idMaker,
+    ID_AHEAD_MS,
     jsonSchemaOf,
     matches,
+    parentOf,
     recordOf,
     schemaFromJson,
     sorter,
@@ -64,6 +67,8 @@ export interface LedgerOptions {
     newId?: () => number;
     clock?: () => Date;
     log?: LedgerLog;
+    /** With a path: how long the open waits for the file's lock, held by another process, to go (ms; 5000). */
+    lockWait?: number;
     /** Compacted at open when over this share of the file isn't wanted (1/3) and it is over `compactMinSize` (1 MB). */
     compactRatio?: number;
     compactMinSize?: number;
@@ -187,6 +192,11 @@ export class Tx {
     }
 }
 
+/** The bytes from `from` to `to`, a megabyte at a time. */
+async function* chunksOf(storage: LedgerStorage, from: number, to: number): AsyncIterable<Buffer> {
+    for (let at = from; at < to; at += 1 << 20) yield await storage.readAt(at, Math.min(1 << 20, to - at));
+}
+
 function copy<T>(value: T): T {
     return structuredClone(value);
 }
@@ -218,15 +228,15 @@ export class Engine {
     private lastId = 0;
     private broken: Error | null = null;
     closed = false;
-    /** While a compaction moves the file, reads wait. */
+    /** While a compaction moves the file, reads wait; it starts once the reads already running are done (`reads`). */
     private gate: Promise<void> | null = null;
     private reading = 0;
     private idle: (() => void) | null = null;
 
     constructor(options: LedgerOptions) {
         this.options = options;
-        this.storage = typeof options.storage === 'string' ? new FileStorage(options.storage) : options.storage;
         this.log = options.log ?? {};
+        this.storage = typeof options.storage === 'string' ? new FileStorage(options.storage, { log: this.log, lockWait: options.lockWait }) : options.storage;
         this.newId = options.newId ?? idMaker();
         for (const declaration of options.collections ?? []) {
             if (!declaration.name || declaration.name.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(declaration.name)}`);
@@ -243,9 +253,16 @@ export class Engine {
         await this.storage.open();
         const parsed = await parseLog(this.storage);
         await this.build(parsed); // a schema newer than the code throws here, before anything is written
+        let cut: Damage | null = null;
         if (parsed.end < this.storage.size()) {
-            this.log.warn?.('Ledger DB: an unfinished change at the end of the file was cut back', { bytes: this.storage.size() - parsed.end });
-            await this.storage.truncate(parsed.end);
+            // An unfinished change is cut back, but its bytes are kept beside the file first, synced: if what looked like a
+            // crash was damage, nothing is lost.
+            const { storage } = this;
+            const bytes = storage.size() - parsed.end;
+            const kept = await storage.keep(`cut-${this.now().toISOString().replace(/[:.]/g, '-')}`, chunksOf(storage, parsed.end, storage.size()));
+            this.log.error?.('Ledger DB: an unfinished change at the end of the file was cut back; its bytes are kept', { bytes, kept });
+            cut = { offset: parsed.end, reason: `an unfinished change at the end, ${bytes} bytes, was cut back; its bytes are kept in ${kept}` };
+            await storage.truncate(parsed.end);
         }
         if (parsed.base === null) {
             this.base = Math.floor(this.now().getTime() / 1000);
@@ -263,6 +280,7 @@ export class Engine {
                 this.log.error?.('Ledger DB: the compaction at open stopped, and the file is as it was', { error: message(error) });
             }
         }
+        if (cut) this.damaged.push(cut); // after any compaction, which reads the damage again
     }
 
     // ── Reading
@@ -290,24 +308,33 @@ export class Engine {
         return [...(this.records.get(col.n) ?? [])].filter(([, versions]) => !isDeleted(versions.at(-1)!)).map(([id]) => id);
     }
 
-    /** A body, read from the file and checked. `inside`: a compaction's own read, which doesn't wait for it. */
-    async readBody(version: { bodyAt: number; n: number; b: number }, inside = false): Promise<Buffer> {
-        while (this.gate && !inside) await this.gate;
+    /**
+     * Runs a read from outside the write queue: it waits for a compaction to finish before it looks anything up, since
+     * an offset taken before the file moved points into the wrong file. Reads run side by side; a compaction waits for
+     * those already running. Never nested: a read inside one that waits for a compaction would never end.
+     */
+    async reads<T>(read: () => Promise<T>): Promise<T> {
+        while (this.gate) await this.gate;
         this.reading++;
         try {
-            return await bodyOf((at, length) => this.storage.readAt(at, length), version);
+            return await read();
         } finally {
             if (--this.reading === 0) this.idle?.();
         }
     }
 
-    /** A version's stored value (typed JSON, without `_id`, or bytes). */
-    async readStored(version: Version, inside = false): Promise<unknown> {
-        return bodyValue(version.t, await this.readBody(version, inside));
+    /** A body, read from the file and checked. The caller is in the write queue or in `reads`, so the file can't move under it. */
+    async readBody(version: { bodyAt: number; n: number; b: number }): Promise<Buffer> {
+        return bodyOf((at, length) => this.storage.readAt(at, length), version);
     }
 
-    async read(col: Col, id: number, version: Version, inside = false): Promise<unknown> {
-        return decodeDoc(col, id, await this.readStored(version, inside), version.s);
+    /** A version's stored value (typed JSON, without `_id`, or bytes). */
+    async readStored(version: Version): Promise<unknown> {
+        return bodyValue(version.t, await this.readBody(version));
+    }
+
+    async read(col: Col, id: number, version: Version): Promise<unknown> {
+        return decodeDoc(col, id, await this.readStored(version), version.s);
     }
 
     /** As `read`, but a version that can't be read is logged and comes back `undefined`. */
@@ -320,13 +347,13 @@ export class Engine {
         }
     }
 
-    async changeBody(id: number, inside = false): Promise<ChangeBody | undefined> {
+    async changeBody(id: number): Promise<ChangeBody | undefined> {
         const cached = this.bodies.get(id);
         if (cached) return cached;
         const entry = this.changes.get(id);
         if (!entry) return undefined;
         try {
-            const body = toChangeBody(parseTyped(await this.readBody(entry, inside)));
+            const body = toChangeBody(parseTyped(await this.readBody(entry)));
             if (typeof body === 'string') throw new Error(body);
             this.bodies.set(id, body);
             return body;
@@ -354,10 +381,11 @@ export class Engine {
 
     // ── Writing
 
-    enqueue<T>(task: () => Promise<T>): Promise<T> {
+    /** `closing`: runs even when broken, so a broken database can still be closed and let go of its lock. */
+    enqueue<T>(task: () => Promise<T>, closing = false): Promise<T> {
         const run = this.queue.then(() => {
-            if (this.closed) throw new LedgerError('closed', 'The database is closed');
-            if (this.broken) throw new LedgerError('broken', `A write failed and couldn't be taken back; open the file again: ${this.broken.message}`);
+            if (this.closed && !closing) throw new LedgerError('closed', 'The database is closed');
+            if (this.broken && !closing) throw new LedgerError('broken', `A write failed and couldn't be taken back; open the file again: ${this.broken.message}`);
             return task();
         });
         this.queue = run.catch(() => undefined);
@@ -374,10 +402,23 @@ export class Engine {
     }
 
     nextId(): number {
-        let id = this.newId();
-        if (!isCount(id)) throw new LedgerError('invalid', `The id maker gave ${id}, which is not an id`);
-        if (id <= this.lastId) id = this.lastId + 1;
+        const made = this.newId();
+        if (!isCount(made)) throw new LedgerError('invalid', `The id maker gave ${made}, which is not an id`);
+        // Checked again after the bump: past 2^53 the next id would be written, then be unreadable.
+        const id = made <= this.lastId ? this.lastId + 1 : made;
+        if (!isCount(id)) throw new LedgerError('invalid', `The next id, ${id}, is past the largest safe integer`);
         this.lastId = id;
+        return id;
+    }
+
+    /**
+     * An `_id` the caller gives to a new record: a positive safe integer, at most `ID_AHEAD_MS` (12 hours) ahead of the
+     * id made now, so ids stay near the time they were made and far below 2^53. From now on the ids made are past it.
+     */
+    newGivenId(name: string, id: unknown): number {
+        if (!isCount(id)) throw new LedgerError('invalid', `${name}: an _id is a positive safe integer`);
+        if (id > idAt(this.now().getTime() + ID_AHEAD_MS)) throw new LedgerError('invalid', `${name}: _id ${id} is more than 12 hours ahead of the ids made now`);
+        this.lastId = Math.max(this.lastId, id);
         return id;
     }
 
@@ -463,6 +504,28 @@ export class Engine {
         }
     }
 
+    /**
+     * An undo or a revert writes an older version again, which names the parent it had then. If that parent is gone
+     * (deleted or purged) and this change doesn't bring it back, the record keeps the parent it has now (its newest
+     * version that names one): going back in a record's history doesn't fail on, or bring back, a parent it has left.
+     */
+    keepParents(tx: Tx): void {
+        const there = (col: Col, id: number) => {
+            const staged = tx.staged(col, id);
+            return staged ? staged.value !== null : !!this.current(col, id);
+        };
+        for (const op of tx.ops.values()) {
+            if (!op.col.parent || !isPlain(op.value)) continue;
+            const parentCol = tx.col(op.col.parent.collection);
+            const then = parentOf(op.col, op.id, op.value);
+            if (!parentCol || then === null || there(parentCol, then)) continue;
+            const versions = this.records.get(op.col.n)?.get(op.id) ?? [];
+            let latest: number | null = null;
+            for (let k = versions.length - 1; k >= 0 && latest === null; k--) latest = versions[k].p;
+            if (latest !== null && latest !== then && there(parentCol, latest)) op.value[op.col.parent.field] = latest;
+        }
+    }
+
     /** A record's parent must exist after the change; a record with children can't go unless they go too. */
     private checkFamily(tx: Tx, writes: { op: Op; p: number | null }[], purged: { c: number; i: number }[]): void {
         const after = new Map<string, { gone: boolean; p: number | null }>(writes.map((w) => [`${w.op.col.n}:${w.op.id}`, { gone: w.op.value === null, p: w.p }]));
@@ -540,9 +603,9 @@ export class Engine {
         this.toFill.clear();
     }
 
-    private addChild(c: number, parent: number, id: number): void {
-        let byParent = this.family.get(c);
-        if (!byParent) this.family.set(c, (byParent = new Map()));
+    private addChild(c: number, parent: number, id: number, family = this.family): void {
+        let byParent = family.get(c);
+        if (!byParent) family.set(c, (byParent = new Map()));
         let kids = byParent.get(parent);
         if (!kids) byParent.set(parent, (kids = new Set()));
         kids.add(id);
@@ -563,39 +626,48 @@ export class Engine {
         this.cols.get(c)?.current?.delete(id);
     }
 
-    /** Builds the run-time state from a read of the file: the collections, the children, and the records held decoded. */
+    /**
+     * Builds the run-time state from a read of the file: the collections, the children, and the records held decoded.
+     * It is built aside and put in place in one step at the end, so nothing sees it half made, and a build that throws
+     * leaves the state as it was.
+     */
     async build(parsed: Parsed): Promise<void> {
-        this.base = parsed.base ?? this.base;
-        this.records = parsed.records;
-        this.changes = parsed.changes;
-        this.order = parsed.order;
-        this.damaged = parsed.damaged;
-        this.bodies = new Map();
-        this.cols = new Map();
-        this.byName = new Map();
-        this.family = new Map();
-        for (const id of parsed.order) this.lastId = Math.max(this.lastId, id);
+        const cols = new Map<number, Col>();
+        const byName = new Map<string, Col>();
+        const family = new Map<number, Map<number, Set<number>>>();
+        let lastId = this.lastId;
+        for (const id of parsed.order) lastId = Math.max(lastId, id);
         for (const [n, stored] of parsed.collections) {
             const col = colOf(n, stored, this.declared.get(stored.name));
-            this.cols.set(n, col);
-            this.byName.set(col.name, col);
+            cols.set(n, col);
+            byName.set(col.name, col);
         }
-        for (const [c, byId] of this.records) {
-            const col = this.cols.get(c);
+        for (const [c, byId] of parsed.records) {
+            const col = cols.get(c);
             for (const [id, versions] of byId) {
-                this.lastId = Math.max(this.lastId, id);
+                lastId = Math.max(lastId, id);
                 const now = versions.at(-1)!;
                 if (!col || isDeleted(now)) continue;
-                if (now.p !== null) this.addChild(c, now.p, id);
+                if (now.p !== null) this.addChild(c, now.p, id, family);
                 if (!col.current) continue;
                 try {
-                    col.current.set(id, await this.read(col, id, now, true));
+                    col.current.set(id, await this.read(col, id, now));
                 } catch (error) {
                     if (col.strict) throw new LedgerError('damaged', `${col.name} ${id} can't be read: ${message(error)}`, { cause: error });
                     this.log.error?.("Ledger DB: a record can't be read, and is left out", { collection: col.name, id, v: now.v, error: message(error) });
                 }
             }
         }
+        this.base = parsed.base ?? this.base;
+        this.records = parsed.records;
+        this.changes = parsed.changes;
+        this.order = parsed.order;
+        this.damaged = parsed.damaged;
+        this.bodies = new Map();
+        this.cols = cols;
+        this.byName = byName;
+        this.family = family;
+        this.lastId = lastId;
     }
 
     /** Collection 0 brought in step with the declarations, and current records migrated: one change, with no meta. */
@@ -666,6 +738,7 @@ export class Engine {
                 else tx.put(col, record.i, value, true);
             }
             if (!tx.ops.size) throw new LedgerError('not-undoable', `Change ${changeId} changed only collections that keep no history`);
+            this.keepParents(tx);
             return (await this.commit(meta, tx, { undoes: changeId }))!;
         });
     }
@@ -704,9 +777,12 @@ export class Engine {
     }
 
     /** Forgets records for real, their children with them: every version gone from queries at once, and from the file by a compaction before this resolves. */
-    purge(meta: Meta | undefined, targets: { c: number; i: number }[]): Promise<ChangeInfo> {
+    purge(meta: Meta | undefined, targets: { c: number; i: number }[]): Promise<ChangeInfo | null> {
         return this.enqueue(async () => {
+            // Nothing to forget: no change, and no compaction (which would rewrite the file and drop damaged blocks).
+            if (!targets.length) return null;
             const all = new Map<string, { c: number; i: number }>();
+            const owned = new Map<number, Map<number, number[]>>();
             const add = (c: number, i: number) => {
                 if (all.has(`${c}:${i}`)) return;
                 all.set(`${c}:${i}`, { c, i });
@@ -714,7 +790,9 @@ export class Engine {
                 if (!col) return;
                 for (const child of this.cols.values()) {
                     if (child.parent?.collection !== col.name) continue;
-                    for (const kid of this.family.get(child.n)?.get(i) ?? []) add(child.n, kid);
+                    let byParent = owned.get(child.n);
+                    if (!byParent) owned.set(child.n, (byParent = this.owners(child.n)));
+                    for (const kid of byParent.get(i) ?? []) add(child.n, kid);
                 }
             };
             for (const { c, i } of targets) {
@@ -724,8 +802,28 @@ export class Engine {
             }
             const change = await this.commit(meta, new Tx(this), { purged: [...all.values()] });
             await this.compactNow(true);
-            return change!;
+            return change;
         });
+    }
+
+    /**
+     * A child collection's records by the parent they belong to, deleted ones included: `family` holds only current
+     * children, and a purge must take the deleted ones too, or their old versions stay in the file. A record belongs to
+     * the parent its last version with a parent names (a delete names none). One moved to another parent belongs to
+     * that one, its versions from before the move too: they are the history of a record that lives on, so purging the
+     * old parent leaves them, and purging the record itself forgets them.
+     */
+    private owners(c: number): Map<number, number[]> {
+        const byParent = new Map<number, number[]>();
+        for (const [id, versions] of this.records.get(c) ?? []) {
+            let owner: number | null = null;
+            for (let k = versions.length - 1; k >= 0 && owner === null; k--) owner = versions[k].p;
+            if (owner === null) continue;
+            const kids = byParent.get(owner);
+            if (kids) kids.push(id);
+            else byParent.set(owner, [id]);
+        }
+        return byParent;
     }
 
     // ── Compaction
@@ -744,12 +842,17 @@ export class Engine {
             }
         }
         blocks.sort((a, b) => a.version.offset - b.version.offset);
-        /** The block's bytes, its body checked; `null` when it fails and is dropped. */
-        const copy = async (item: Item): Promise<Buffer | null> => {
-            const { offset, bodyAt, n, b } = item.version;
+        /** A block's bytes, if its body is whole and passes its checksum. */
+        const whole = async ({ offset, bodyAt, n, b }: { offset: number; bodyAt: number; n: number; b: number }): Promise<Buffer | null> => {
             const bytes = await this.storage.readAt(offset, bodyAt + n + 1 - offset);
             const body = bytes.subarray(bodyAt - offset, bodyAt - offset + n);
-            if (bytes.length === bodyAt + n + 1 - offset && bytes.at(-1) === NEWLINE && crc(body) === b) return bytes;
+            return bytes.length === bodyAt + n + 1 - offset && bytes.at(-1) === NEWLINE && crc(body) === b ? bytes : null;
+        };
+        /** The block's bytes, its body checked; `null` when it fails and is dropped. */
+        const copy = async (item: Item): Promise<Buffer | null> => {
+            const bytes = await whole(item.version);
+            if (bytes) return bytes;
+            const { offset } = item.version;
             if (!dropDamaged) throw new LedgerError('damaged', `${item.name}: its body's checksum does not match; compact({ dropDamaged: true }) leaves it out`);
             this.log.error?.('Ledger DB: a damaged block was dropped by the compaction', { record: item.name, offset });
             return null;
@@ -770,13 +873,26 @@ export class Engine {
             }
             if (orphans.length) yield* this.recovered(orphans, change.a, copy);
             if (!mine.length && !change.x) continue;
-            for (const { bytes } of mine) yield bytes;
-            if (mine.length === change.count) {
-                yield await this.storage.readAt(change.offset, change.bodyAt + change.n + 1 - change.offset);
+            // The change record is checked like any block: copied as it is only when whole, else written again from its body.
+            const record = mine.length === change.count ? await whole(change) : null;
+            const body = record ? null : await this.changeBody(change.id);
+            if (!record && !body) {
+                if (!dropDamaged) throw new LedgerError('damaged', `Change ${change.id}'s record can't be read; compact({ dropDamaged: true }) keeps its records under a change of their own`);
+                this.log.error?.("Ledger DB: a change record can't be read; its records are kept under a change of their own", { change: change.id, offset: change.offset });
+                for (const { bytes } of mine) yield bytes;
+                const records = mine.map(({ item }) => {
+                    const [c, i, v] = item.key.split(':').map(Number);
+                    return { c, i, v };
+                });
+                if (records.length) yield blockBytes({ c: CHANGES, i: this.nextId(), v: 1, p: null, t: 'json', a: change.a, x: false }, typedBytes({ records, recovered: true }));
                 continue;
             }
-            const body = await this.changeBody(change.id, true);
-            if (!body) throw new LedgerError('damaged', `Change ${change.id}'s record can't be read: compact after fixing it`);
+            for (const { bytes } of mine) yield bytes;
+            if (record) {
+                yield record;
+                continue;
+            }
+            if (!body) continue;
             const keep = new Set(mine.map(({ item }) => item.key));
             const kept = { ...body, records: body.records.filter((r) => keep.has(`${r.c}:${r.i}:${r.v}`)) };
             yield blockBytes({ c: CHANGES, i: change.id, v: 1, p: null, t: 'json', a: change.a, x: change.x }, typedBytes(kept));
@@ -824,7 +940,11 @@ export class Engine {
         return { size: this.storage.size(), wanted: this.wantedBytes() };
     }
 
-    /** Rewrites the file to `.compact` and renames it in place; reads wait while it does. Then reads it again. */
+    /**
+     * Rewrites the file to `.compact` and renames it in place, then reads it again. It runs in the write queue; reads
+     * wait at `reads` from the start to the end, and it waits for those already running. A rewrite that fails leaves the
+     * file and the state as they were.
+     */
     async compactNow(dropDamaged: boolean): Promise<void> {
         const before = this.storage.size();
         let open!: () => void;
@@ -833,7 +953,13 @@ export class Engine {
             if (this.reading) await new Promise<void>((resolve) => (this.idle = resolve));
             this.idle = null;
             await this.storage.rewrite(this.keptBlocks(dropDamaged));
-            await this.build(await parseLog(this.storage));
+            try {
+                await this.build(await parseLog(this.storage));
+            } catch (error) {
+                // The file has moved but the state still points into the old one: writes stop until it is opened again.
+                this.broken = error as Error;
+                throw error;
+            }
         } finally {
             this.gate = null;
             open();
@@ -910,22 +1036,31 @@ export class Collection<T = Document> {
         return out;
     }
 
+    /** A read: outside a change it waits for a compaction (`Engine.reads`); inside one it is in the write queue already. */
+    private reads<R>(read: () => Promise<R>): Promise<R> {
+        return this.tx ? read() : this.engine.reads(read);
+    }
+
     // ── Reading
 
     /** The document, or `undefined`. A copy. */
-    async get(id: number): Promise<T | undefined> {
-        const col = this.col();
-        return col ? this.getIn(this.tx, col, id) : undefined;
+    get(id: number): Promise<T | undefined> {
+        return this.reads(async () => {
+            const col = this.col();
+            return col ? this.getIn(this.tx, col, id) : undefined;
+        });
     }
 
     /** The documents that match, as copies. */
-    async find(filter?: Filter<T>, options: FindOptions<T> = {}): Promise<T[]> {
-        const col = this.col();
-        if (!col) return [];
-        let found = (await this.allIn(this.tx, col)).filter((doc) => matches(doc, filter));
-        if (options.sort) found = found.sort(sorter(options.sort));
-        const skip = options.skip ?? 0;
-        return found.slice(skip, options.limit === undefined ? undefined : skip + options.limit);
+    find(filter?: Filter<T>, options: FindOptions<T> = {}): Promise<T[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            let found = (await this.allIn(this.tx, col)).filter((doc) => matches(doc, filter));
+            if (options.sort) found = found.sort(sorter(options.sort));
+            const skip = options.skip ?? 0;
+            return found.slice(skip, options.limit === undefined ? undefined : skip + options.limit);
+        });
     }
 
     async findOne(filter?: Filter<T>): Promise<T | undefined> {
@@ -937,62 +1072,70 @@ export class Collection<T = Document> {
     }
 
     /** The current documents' ids, in the order they were first written. */
-    async ids(): Promise<number[]> {
-        const col = this.col();
-        if (!col) return [];
-        if (!this.tx) return this.engine.ids(col);
-        return (await this.allIn(this.tx, col)).map((doc) => (doc as any)._id);
+    ids(): Promise<number[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            if (!this.tx) return this.engine.ids(col);
+            return (await this.allIn(this.tx, col)).map((doc) => (doc as any)._id);
+        });
     }
 
     /** The documents whose parent is `parentId` (a conversation's messages), found by the index. */
-    async children(parentId: number): Promise<T[]> {
-        const col = this.col();
-        if (!col) return [];
-        const ids = new Set(this.engine.family.get(col.n)?.get(parentId) ?? []);
-        for (const op of this.tx?.ops.values() ?? []) if (op.col.n === col.n) ids.add(op.id);
-        const out: T[] = [];
-        for (const id of ids) {
-            const doc = await this.getIn(this.tx, col, id);
-            if (doc !== undefined && col.parent && (doc as any)[col.parent.field] === parentId) out.push(doc);
-        }
-        return out;
+    children(parentId: number): Promise<T[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            const ids = new Set(this.engine.family.get(col.n)?.get(parentId) ?? []);
+            for (const op of this.tx?.ops.values() ?? []) if (op.col.n === col.n) ids.add(op.id);
+            const out: T[] = [];
+            for (const id of ids) {
+                const doc = await this.getIn(this.tx, col, id);
+                if (doc !== undefined && col.parent && (doc as any)[col.parent.field] === parentId) out.push(doc);
+            }
+            return out;
+        });
     }
 
     /** Every version, oldest first, with the change that wrote it and when. Versions that can't be read are left out. */
-    async history(id: number): Promise<HistoryEntry<T>[]> {
-        const col = this.col();
-        if (!col) return [];
-        const out: HistoryEntry<T>[] = [];
-        for (const version of this.engine.records.get(col.n)?.get(id) ?? []) {
-            const value = isDeleted(version) ? null : await this.engine.readSafe(col, id, version);
-            if (value === undefined) continue;
-            const change = this.engine.changes.get(version.ch);
-            out.push({ v: version.v, change: version.ch, at: change ? this.engine.at(change.a) : null, value: value as T | null });
-        }
-        return out;
+    history(id: number): Promise<HistoryEntry<T>[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            const out: HistoryEntry<T>[] = [];
+            for (const version of this.engine.records.get(col.n)?.get(id) ?? []) {
+                const value = isDeleted(version) ? null : await this.engine.readSafe(col, id, version);
+                if (value === undefined) continue;
+                const change = this.engine.changes.get(version.ch);
+                out.push({ v: version.v, change: version.ch, at: change ? this.engine.at(change.a) : null, value: value as T | null });
+            }
+            return out;
+        });
     }
 
     /** One version: the document, `null` when it was a delete, `undefined` when it isn't kept. */
-    async version(id: number, v: number): Promise<T | null | undefined> {
-        const col = this.col();
-        const version =
-            col &&
-            this.engine.records
-                .get(col.n)
-                ?.get(id)
-                ?.find((item) => item.v === v);
-        if (!col || !version) return undefined;
-        return isDeleted(version) ? null : ((await this.engine.readSafe(col, id, version)) as T | undefined);
+    version(id: number, v: number): Promise<T | null | undefined> {
+        return this.reads(async () => {
+            const col = this.col();
+            const version =
+                col &&
+                this.engine.records
+                    .get(col.n)
+                    ?.get(id)
+                    ?.find((item) => item.v === v);
+            if (!col || !version) return undefined;
+            return isDeleted(version) ? null : ((await this.engine.readSafe(col, id, version)) as T | undefined);
+        });
     }
 
     // ── Writing
 
     /** Adds a document; returns its `_id`. One with an `_id` already in the collection is refused. */
-    insertOne(doc: Omit<T, '_id'> & { _id?: number }): Promise<number> {
+    insertOne(doc: NewDocument<T>): Promise<number> {
         return this.write(async (tx) => this.insertIn(tx, doc));
     }
 
-    insertMany(docs: (Omit<T, '_id'> & { _id?: number })[]): Promise<number[]> {
+    insertMany(docs: NewDocument<T>[]): Promise<number[]> {
         return this.write(async (tx) => {
             const ids: number[] = [];
             for (const doc of docs) ids.push(await this.insertIn(tx, doc));
@@ -1003,8 +1146,7 @@ export class Collection<T = Document> {
     private async insertIn(tx: Tx, doc: unknown): Promise<number> {
         const col = this.writable(tx);
         const given = isPlain(doc) ? doc._id : undefined;
-        if (given !== undefined && !isCount(given)) throw new LedgerError('invalid', `${this.name}: an _id is a positive safe integer`);
-        const id = given ?? this.engine.nextId();
+        const id = given === undefined ? this.engine.nextId() : this.engine.newGivenId(this.name, given);
         if ((await this.getIn(tx, col, id)) !== undefined) throw new LedgerError('exists', `${this.name} ${id} is already there`);
         tx.put(col, id, doc instanceof Uint8Array ? doc : { ...(doc as object), _id: id });
         return id;
@@ -1030,8 +1172,11 @@ export class Collection<T = Document> {
         const doc = col && (await this.getIn(tx, col, id));
         if (!col || doc === undefined) return false;
         let next: unknown;
-        if (typeof change === 'function') next = change(copy(doc));
-        else {
+        if (typeof change === 'function') {
+            next = change(copy(doc));
+            // A bug in an updater (a lookup that came back empty) must not delete the record: deleting is deleteOne.
+            if (next === null || next === undefined) throw new LedgerError('invalid', `${this.name} ${id}: the update gave ${String(next)}; delete with deleteOne`);
+        } else {
             next = { ...(doc as object) };
             for (const [field, value] of Object.entries(change as object)) {
                 if (value === undefined) delete (next as any)[field];
@@ -1043,22 +1188,24 @@ export class Collection<T = Document> {
     }
 
     /** The whole document replaced. */
-    replaceOne(id: number, doc: Omit<T, '_id'> & { _id?: number }): Promise<boolean> {
+    replaceOne(id: number, doc: NewDocument<T>): Promise<boolean> {
         return this.write(async (tx) => {
             const col = this.col(tx);
             if (!col || (await this.getIn(tx, col, id)) === undefined) return false;
-            tx.put(col, id, { ...(doc as object), _id: id });
+            tx.put(col, id, doc instanceof Uint8Array ? doc : { ...(doc as object), _id: id });
             return true;
         });
     }
 
     /** Replaced if its `_id` is there, added if not; returns its `_id`. */
-    upsert(doc: Omit<T, '_id'> & { _id?: number }): Promise<number> {
+    upsert(doc: NewDocument<T>): Promise<number> {
         return this.write(async (tx) => {
             const col = this.writable(tx);
-            const given = (doc as any)._id;
+            if (doc instanceof Uint8Array) return this.insertIn(tx, doc); // bytes have no _id: always a new record
+            const given = (doc as { _id?: unknown })._id;
             if (given !== undefined && !isCount(given)) throw new LedgerError('invalid', `${this.name}: an _id is a positive safe integer`);
-            const id = given ?? this.engine.nextId();
+            // Replacing a record is not making an id: only a new one is held to the 12 hours.
+            const id = given === undefined ? this.engine.nextId() : (await this.getIn(tx, col, given)) !== undefined ? given : this.engine.newGivenId(this.name, given);
             tx.put(col, id, { ...(doc as object), _id: id });
             return id;
         });
@@ -1097,6 +1244,7 @@ export class Collection<T = Document> {
             if (!col || !version) return false;
             if (isDeleted(version)) await deleteWithChildren(this.engine, tx, col, id);
             else tx.put(col, id, await this.engine.read(col, id, version), true);
+            this.engine.keepParents(tx);
             return true;
         });
     }
@@ -1132,9 +1280,13 @@ async function deleteWithChildren(engine: Engine, tx: Tx, col: Col, id: number):
     }
 }
 
+/** What a write takes: the document without its `_id` (one given is kept), or bytes, in a collection of bytes (`collection<Uint8Array>(name)`). */
+export type NewDocument<T> = T extends Uint8Array ? Uint8Array : Omit<T, '_id'> & { _id?: number };
+
 /** What a change's callback is given: the collections, with every call, inside the change. */
 export interface ChangeScope {
     collection<T>(collection: CollectionDeclaration<T>): Collection<T>;
+    /** `T` is the caller's word for what the collection holds: a collection made at run time has no type to check it by. */
     collection<T = Document>(name: string): Collection<T>;
 }
 
@@ -1153,7 +1305,13 @@ export class LedgerDB {
      */
     static async open(options: LedgerOptions): Promise<LedgerDB> {
         const engine = new Engine(options);
-        await engine.open();
+        try {
+            await engine.open();
+        } catch (error) {
+            // A file that fails to open lets go of its lock, so it can be opened again once fixed.
+            await engine.storage.close().catch(() => undefined);
+            throw error;
+        }
         return new LedgerDB(engine, undefined);
     }
 
@@ -1186,26 +1344,28 @@ export class LedgerDB {
 
     /** The latest change still in effect whose meta passes `test` (Jarvis: not the server's). */
     latestUndoable(test?: (meta: Meta | undefined) => boolean): Promise<ChangeInfo | null> {
-        return this.engine.latestUndoable(test);
+        return this.engine.reads(() => this.engine.latestUndoable(test));
     }
 
     getChange(id: number): Promise<ChangeInfo | undefined> {
-        return this.engine.changeInfo(id);
+        return this.engine.reads(() => this.engine.changeInfo(id));
     }
 
     /** The changes, newest first. */
-    async listChanges(options: ListChangesOptions = {}): Promise<ChangeInfo[]> {
-        const out: ChangeInfo[] = [];
-        for (let k = this.engine.order.length - 1; k >= 0 && (options.limit === undefined || out.length < options.limit); k--) {
-            const info = await this.engine.changeInfo(this.engine.order[k]);
-            if (!info) continue;
-            if (options.since && info.at < options.since) continue;
-            if (options.until && info.at > options.until) continue;
-            if (options.collection && !info.records.some((r) => r.collection === options.collection && (options.id === undefined || r.id === options.id))) continue;
-            if (options.test && !options.test(info.meta)) continue;
-            out.push(info);
-        }
-        return out;
+    listChanges(options: ListChangesOptions = {}): Promise<ChangeInfo[]> {
+        return this.engine.reads(async () => {
+            const out: ChangeInfo[] = [];
+            for (let k = this.engine.order.length - 1; k >= 0 && (options.limit === undefined || out.length < options.limit); k--) {
+                const info = await this.engine.changeInfo(this.engine.order[k]);
+                if (!info) continue;
+                if (options.since && info.at < options.since) continue;
+                if (options.until && info.at > options.until) continue;
+                if (options.collection && !info.records.some((r) => r.collection === options.collection && (options.id === undefined || r.id === options.id))) continue;
+                if (options.test && !options.test(info.meta)) continue;
+                out.push(info);
+            }
+            return out;
+        });
     }
 
     /** Called after each change, for each record. Returns the call that stops it. */
@@ -1237,7 +1397,7 @@ export class LedgerDB {
         await this.engine.run(this.meta, async (tx) => {
             if (!name || name.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(name)}`);
             if (tx.col(name) || this.engine.declared.has(name)) throw new LedgerError('exists', `${name} is already there`);
-            const schema = schemaJson(options.schema);
+            const schema = schemaJson(options.schema, name);
             const record: CollectionRecord = {
                 name,
                 kind: schema === null ? 'none' : 'file',
@@ -1286,10 +1446,14 @@ export class LedgerDB {
             if (options.parent !== undefined) record.parent = options.parent;
             const reschema = options.schema !== undefined;
             if (reschema) {
-                const schema = schemaJson(options.schema);
-                if (schema === null) Object.assign(record, { kind: 'none', version: 0, schema: null, migrations: undefined });
+                const schema = schemaJson(options.schema, name);
+                // Removed, it keeps its migrations; set again, its version goes on from the highest used (in the record, or
+                // by a version in the file), so the versions written at an older one are carried forward, not taken for the new one.
+                if (schema === null) Object.assign(record, { kind: 'none', version: 0, schema: null });
                 else {
-                    const version = col.stored.version + 1;
+                    let highest = Math.max(col.stored.version, ...Object.keys(col.stored.migrations ?? {}).map(Number));
+                    for (const versions of this.engine.records.get(col.n)?.values() ?? []) for (const item of versions) highest = Math.max(highest, item.s);
+                    const version = highest + 1;
                     record.kind = 'file';
                     record.version = version;
                     record.schema = schema;
@@ -1364,9 +1528,10 @@ export class LedgerDB {
     /** Waits for the writes in line, and closes the file. */
     close(): Promise<void> {
         return this.engine.enqueue(async () => {
+            if (this.engine.closed) return; // closed already: closing "just in case" is fine
             this.engine.closed = true;
             await this.engine.storage.close();
-        });
+        }, true);
     }
 }
 
@@ -1376,9 +1541,9 @@ function nameOf(engine: Engine, collection: string | CollectionDeclaration): str
     return collection.name;
 }
 
-function schemaJson(schema: CollectionOptions['schema']): unknown {
+function schemaJson(schema: CollectionOptions['schema'], name: string): unknown {
     if (schema === undefined || schema === null) return null;
-    const json = schema instanceof z.ZodType ? jsonSchemaOf(schema) : schema;
+    const json = schema instanceof z.ZodType ? jsonSchemaOf(schema, name) : schema;
     schemaFromJson(json, 'the schema'); // it must be usable
     return json;
 }

@@ -110,7 +110,7 @@ The index works all three out once, as the headers are read at open.
 
 ### Reading it
 
-- **Opening reads headers only.** It reads a header line, checks its CRC, parses it, and jumps `n + 1` bytes to the next. No body is read, except the records [held in memory](#memory), the last change in the file (to find a crash), and a purge's change record. A gigabyte of bytes is a few thousand headers.
+- **Opening reads headers only.** It reads a header line, checks its CRC, parses it, and jumps `n + 1` bytes to the next. No body is read, except the records [held in memory](#memory), the last change in the file (to find its damage), and a purge's change record. A gigabyte of bytes is a few thousand headers.
 - **Two CRCs, for two reasons.** The header's own (`k`) is checked before `n` is trusted: a damaged length would send the reader into the middle of a body, and everything after it would be read wrong. The body's (`b`) is checked whenever the body is read.
 - **What opening needs is in the header or in the order**, never only in a body. A new field that opening must know goes in the header.
 - **JSON bodies read as lines.** JSON never holds a raw newline (it writes one in a string as `\n`), so each JSON record is a line under its header, and `grep -B1` finds a record with its header.
@@ -177,6 +177,8 @@ A collection's record holds what the file needs to know about it:
 | `file` | JSON Schema in its record in collection 0, made into zod at open (`z.fromJSONSchema`) | The same, migrations as data           | Collections made while running, whose shape is chosen at run time |
 | `none` | None                                                                                  | Not at all: any plain object, or bytes | Loose data; anything not worth a shape yet                        |
 
+A collection of bytes is typed `collection<Uint8Array>(name)`: every write takes a `Uint8Array`, and `upsert` of bytes, which have no `_id`, always adds one. The `T` of `collection<T>(name)` isn't checked: a collection made at run time has no type to check it by.
+
 ```ts
 const lists = defineCollection({ name: 'app.list', schema: ListSchema });
 const tasks = defineCollection({
@@ -212,7 +214,7 @@ A record written years ago must still be read.
 - **The current records are migrated at open**: each becomes a new version at the new schema version, in the same change as the collection's new record, so the schema and the records move together and the migration is in the history.
 - **Old versions are migrated when read**, never rewritten: the order says which schema a body was written with, and the migrations from there to now run on its JSON before today's schema decodes it. So history always reads as today's type, and every migration is kept for as long as a version written before it is.
 - **A schema newer than the code** (the file at version 3, the code knowing 2: an older release started on newer data) stops the open before anything is written, naming the collection. Otherwise the older schema would drop the fields it doesn't know on the next write.
-- **A collection kept in the file** changes by `updateCollection(name, { schema, migrate })`, its migration given as data (`{ rename: [from, to] }`, `{ add: { field, value } }`, `{ drop: field }`) and kept in its record, so it is read and carried forward from the file alone. The current records are carried over in the same change and checked by the new schema; one that doesn't fit refuses the change.
+- **A collection kept in the file** changes by `updateCollection(name, { schema, migrate })`, its migration given as data (`{ rename: [from, to] }`, `{ add: { field, value } }`, `{ drop: field }`) and kept in its record, so it is read and carried forward from the file alone. The current records are carried over in the same change and checked by the new schema; one that doesn't fit refuses the change. A schema removed (`schema: null`) keeps its migrations, and one set again goes on from the highest version used, so the versions written under the first are still carried forward.
 
 ### Parents
 
@@ -260,6 +262,7 @@ Writes take their meta from where they are called: `db.as(meta)` gives the same 
 - **Records in a collection with history `none` are skipped**: they have no version to go back to, and they never block the undo. A change of nothing but such records can't be undone.
 - **`latestUndoable(test?)`** finds the latest change still in effect whose meta passes `test`: it skips undos (so "undo" twice goes two changes back), and counts a redo as the change it brought back. A rule such as "the server's own changes are never undone" is the caller's, in one line: `latestUndoable((meta) => meta?.by !== 'system')`.
 - **Going back to a version** of one record is `revert(id, v)`: that version written again as the newest.
+- **A parent that is gone** (deleted or purged) isn't brought back by going back in a child's history: when an undo or a revert writes a version whose parent is gone, and the same change doesn't bring it back, the child keeps the parent it has now.
 
 ### History rules
 
@@ -279,7 +282,7 @@ Deleting keeps every version; that is what makes undo work. **Purging forgets fo
 - **A change of its own**, never part of another: its change record has `x` in its header and `purged: [{ c, i }]` in its body, and no other blocks, so the history shows that something was purged, when and by whom, with no content.
 - **Gone at once** from every query, its history, `children` and undo; an earlier change that touched it can't be undone, and the purge itself can't be undone.
 - **Gone from the file** by a compaction that runs before the purge resolves. A crash in between is finished at the next open: `x` tells the reader to read that change's body and compact.
-- **Children go with it**, in the same purge. `purgeCollection(name)` purges a collection and every version of every document in it.
+- **Children go with it**, in the same purge, deleted ones too: a child belongs to the parent its last version with a parent names. One moved to another parent belongs to that one, its versions from before the move too, so purging the old parent leaves it; purge the child itself to forget them. `purgeCollection(name)` purges a collection and every version of every document in it.
 - **Not from backups already made**: a snapshot taken before still holds it.
 
 ## Crashes and damage
@@ -287,13 +290,15 @@ Deleting keeps every version; that is what makes undo work. **Purging forgets fo
 At open every header is read in order and each version is placed in its change. Then:
 
 - **A change whose record is there** happened, with every version whose header is whole.
-- **Blocks at the end with no change record after them, a last block cut short, or a last change whose bodies fail their CRCs** are a change that never finished: a crash during the write. The file is cut back to the end of the last whole change. The last change is read in full, bodies too, so a crash is always found. Since changes are written one at a time, an unfinished one can only be the last. The tests cut a change at every byte and check what opens.
-- **Damage with a whole change record after it** is not a crash but damage (a bad sector, a hand edit), and **nothing is cut**: the file is only ever cut at its end.
+- **Blocks at the end with no change record after them, or a last block cut short** are a change that never finished: a crash during the write, which leaves a change's start but never its change record (written last). The file is cut back to the end of the last whole change, and **the bytes cut are kept first** in `<file>.cut-<time>` beside it, synced, logged as an error and listed by `damage()`: nothing is ever thrown away. Since changes are written one at a time, an unfinished one can only be the last. The tests cut a change at every byte and check what opens.
+- **Damage with a whole change record after it** is not a crash but damage (a bad sector, a hand edit), and **nothing is cut**: the file is only ever cut at its end. That holds for the last change too: it is read in full, bodies too, so its damage is found at open, and a body that fails or a block lost in it is reported, never taken for a crash that would cut the whole change. A last change record whose header is damaged, but whose body names exactly the blocks before it and whose bodies all check, leaves its versions standing as a change that can't be named.
+- **A file that isn't Ledger DB** is refused (`format`) and left as it is. Only bytes that begin the first line (a crash while the file was made) are taken for a new file.
     - A header that fails its CRC is logged and left out with its block, and the reader finds the next block.
     - A body that fails its CRC is found when it is read (at open for records held in memory, otherwise when asked for, by `check`, or by compaction). It is logged and that version left out, like a record its schema refuses.
     - A damaged change record leaves its versions standing, as versions of a change that can't be named, and the next compaction gives them a change of their own, marked `recovered`.
     - `damage()` lists what the last open found.
 - **A write that fails part-way while running** (a full disk) is cut back at once, and the call throws. If even that fails, the database refuses writes (`broken`) until it is opened again, which cuts it back.
+- **One writer at a time.** Opening a file to write takes `<file>.lock`, which names the process; a second open while it is held, in the same process or another, waits for it to go, up to `lockWait` (5 seconds: a server restarting may start before the old one has closed the file), then is refused (`locked`), since both would append at the same place. A lock whose process is gone (a crash) is taken over, with a warning. `close()` lets it go, and compaction replaces the file but not the lock. Before each write the file is checked to be the one opened, at the size last written: if something else changed it, writes stop (`broken`) and nothing is cut.
 
 ## Memory
 
@@ -309,10 +314,10 @@ At open every header is read in order and each version is placed in its change. 
 
 ## Compaction and snapshots
 
-The file only grows: old versions let go, purged records and unfinished changes stay in it until **compaction**. It writes what is still wanted (current versions, the old versions their rule keeps, the change records with a version left, and purges' change records), **in the file's order**, to `<file>.compact`, syncs it, and renames it over the file, which is atomic. Blocks are copied as they are, each body's CRC checked on the way. Only a change record that lost some of its versions is written again, naming those it kept.
+The file only grows: old versions let go, purged records and unfinished changes stay in it until **compaction**. It writes what is still wanted (current versions, the old versions their rule keeps, the change records with a version left, and purges' change records), **in the file's order**, to `<file>.compact`, syncs it, and renames it over the file, which is atomic. Blocks are copied as they are, each body's CRC checked on the way, change records' too. Only a change record that lost some of its versions is written again, naming those it kept. A damaged block stops the compaction (`damaged`); with `dropDamaged` a damaged record's block is left out, and a damaged change record's versions are kept under a change of their own (`recovered`).
 
 - **When**: at open, when over a third of the file is unwanted and the file is over 1 MB (`compactRatio`, `compactMinSize`), or when a purge left blocks behind; after every purge; and on demand with `compact()`.
-- **Reads and writes wait** while it runs. A crash during it leaves the file as it was; a leftover `.compact` is deleted at the next open.
+- **Reads and writes wait** while it runs: it starts once the reads already running are done, and a read that comes during it waits until the file and the index are both the new ones, so it sees the database before or after, never part way. A compaction that fails leaves the file and the index as they were. A crash during it leaves the file as it was; a leftover `.compact` is deleted at the next open.
 - **Damage is never compacted away on its own.** A file with a damaged header isn't compacted at open, so the block stays for `check`. A body failing its CRC stops a compaction and leaves the file as it was, unless it is called with `compact({ dropDamaged: true })`; a purge's compaction always drops it, since the purge must finish.
 - **`snapshot(path)`** writes a compacted copy to a new file, in the write queue, so it is one consistent moment: the way to back up a file that is open.
 
@@ -324,7 +329,7 @@ The file is mostly text, but each block's CRCs make a hand edit a damaged block.
 - **`load(dump, file, { collections? })`**: a new file from a dump, every record through its declared schema and migrations first; one that fails stops the load and nothing is written. A dump with history loads back with every change and version as they were; a plain dump loads as one change, and its history is gone.
 - **`check(file, { collections? })`**: reads every block, bodies included, and reports the damaged ones, an unfinished change at the end, blocks no change names, the space each collection's current records and history take, and the current records their schemas refuse.
 
-They only read the file (`load` writes a new one). Fixing by hand is: dump with history, edit, load.
+They only read the file, without its lock, so they work on a file that is open (`load` writes a new one, and takes its lock). Fixing by hand is: dump with history, edit, load.
 
 ## The calls
 
@@ -335,7 +340,7 @@ Every call is async. MongoDB's names, kept small; MongoDB's equivalents are in t
 | Call                                                                                                          | Does                                                                                                                                                           | MongoDB                   |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | `LedgerDB.open({ storage, collections?, newId?, clock?, log?, systemMeta?, compactRatio?, compactMinSize? })` | Opens (creates) the file, cuts back an unfinished end, reads the headers, brings collection 0 in step with the declarations, migrates, compacts when worth it. | `MongoClient.connect`     |
-| `close()`                                                                                                     | Waits for the queued writes, and closes.                                                                                                                       | `client.close()`          |
+| `close()`                                                                                                     | Waits for the queued writes, and closes; again, it does nothing.                                                                                               | `client.close()`          |
 | `as(meta)`                                                                                                    | The same database, every write through it a change carrying `meta`.                                                                                            | (none)                    |
 | `change(meta, async (tx) => …)`                                                                               | Several writes, one change: whole or not at all. `tx.collection(…)` has every call below. Resolves with the change, or `null` if nothing changed.              | `session.withTransaction` |
 | `undo(changeId)`, `latestUndoable(test?)`                                                                     | Takes a change back; the latest change that can be, of those whose meta passes `test`.                                                                         | (none)                    |
@@ -360,27 +365,27 @@ The last four refuse a collection the code declares (`declared`): change its dec
 
 **Documents**, on a collection's handle
 
-| Call                                                            | Does                                                                                                    | MongoDB                           |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `insertOne(doc)`, `insertMany(docs)`                            | Adds them; returns the `_id`s. An `_id` already there is refused (`exists`).                            | the same                          |
-| `get(id)`                                                       | The document, or `undefined`.                                                                           | `findOne({ _id })`                |
-| `find(filter?, { sort?, skip?, limit? })`, `findOne(filter?)`   | The documents that match, as copies.                                                                    | the same                          |
-| `count(filter?)`, `ids()`                                       | How many match; the current ids.                                                                        | `countDocuments`                  |
-| `children(parentId)`                                            | The documents whose parent is this one, found by the index.                                             | (none)                            |
-| `updateOne(id, patch \| fn)`, `updateMany(filter, patch \| fn)` | A patch's fields replace the document's (`undefined` removes one); a function returns the new document. | `updateOne`, `updateMany`         |
-| `replaceOne(id, doc)`                                           | The whole document replaced.                                                                            | `replaceOne`                      |
-| `upsert(doc)`                                                   | Replaced if its `_id` is there, added if not.                                                           | `replaceOne(…, { upsert: true })` |
-| `deleteOne(id)`, `deleteMany(filter?)`                          | Deleted, children with them: a version with no body, undone like any change.                            | the same                          |
-| `history(id)`, `version(id, v)`, `revert(id, v)`                | Every version with its change and time; one version; that version written again as the newest.          | (none)                            |
-| `purge(ids)`                                                    | Forgotten: every version gone from the file, children with them.                                        | (none)                            |
+| Call                                                            | Does                                                                                                                                                                                                               | MongoDB                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `insertOne(doc)`, `insertMany(docs)`                            | Adds them; returns the `_id`s. An `_id` already there is refused (`exists`).                                                                                                                                       | the same                          |
+| `get(id)`                                                       | The document, or `undefined`.                                                                                                                                                                                      | `findOne({ _id })`                |
+| `find(filter?, { sort?, skip?, limit? })`, `findOne(filter?)`   | The documents that match, as copies.                                                                                                                                                                               | the same                          |
+| `count(filter?)`, `ids()`                                       | How many match; the current ids.                                                                                                                                                                                   | `countDocuments`                  |
+| `children(parentId)`                                            | The documents whose parent is this one, found by the index.                                                                                                                                                        | (none)                            |
+| `updateOne(id, patch \| fn)`, `updateMany(filter, patch \| fn)` | A patch's fields replace the document's (`undefined` removes one); a function returns the new document (not `null`: that is `deleteOne`). A field the schema has no place for is refused (`invalid`), not dropped. | `updateOne`, `updateMany`         |
+| `replaceOne(id, doc)`                                           | The whole document replaced.                                                                                                                                                                                       | `replaceOne`                      |
+| `upsert(doc)`                                                   | Replaced if its `_id` is there, added if not.                                                                                                                                                                      | `replaceOne(…, { upsert: true })` |
+| `deleteOne(id)`, `deleteMany(filter?)`                          | Deleted, children with them: a version with no body, undone like any change.                                                                                                                                       | the same                          |
+| `history(id)`, `version(id, v)`, `revert(id, v)`                | Every version with its change and time; one version; that version written again as the newest.                                                                                                                     | (none)                            |
+| `purge(ids)`                                                    | Forgotten: every version gone from the file, children with them. None given: nothing happens.                                                                                                                      | (none)                            |
 
 **Plain functions**: `dump`, `load`, `check` ([above](#dump-load-and-check)); `toTyped`, `fromTyped` ([typed JSON](#values-json-cant-hold)); `idMaker()`; and `FileStorage` and `MemoryStorage`, for `storage`.
 
-- **Filters, kept small.** An object of fields that must be equal (`{ listId, done: false }`; a `Date` equal by its time, a nested object by its content), or a function of the document (`(task) => task.due < now`). `sort` is `{ field: 1 | -1 }`. MongoDB's operators (`$lt`, `$in`, `$inc`, …) are added one at a time, when something needs them.
-- **`_id` is in the document**, a positive safe integer, and is the header's `i`. `insertOne` sets it when it is missing; one given is kept. It can't be changed.
-- **The id maker** (`newId`) gives ids that sort by when they were made: milliseconds since 2020 times 1024, plus a counter, below 2^53. The package's own is used unless one is given. Ids handed out only grow, even if the id maker goes back.
+- **Filters, kept small.** An object of fields that must be equal (`{ listId, done: false }`; a `Date` equal by its time, a nested object by its content), or a function of the document (`(task) => task.due < now`). `sort` is `{ field: 1 | -1 }`, in one order the same every time: missing, `null`, `NaN`, then numbers (bigints and dates with them), strings, booleans. MongoDB's operators (`$lt`, `$in`, `$inc`, …) are added one at a time, when something needs them.
+- **`_id` is in the document**, a positive safe integer, and is the header's `i`. `insertOne` sets it when it is missing; one given is kept if it is no more than 12 hours ahead of the id made now (a computer whose clock is set wrong still fits), and refused with `invalid` past that, so ids stay near the time they were made and far below 2^53. The ids made after a given one are past it. `upsert` of a record that is there is a replace, not a new id, and isn't held to the 12 hours. It can't be changed.
+- **The id maker** (`newId`) gives ids that sort by when they were made: milliseconds since 2020 times 1024, plus a counter, below 2^53. The package's own is used unless one is given. Ids handed out only grow, even if the id maker goes back; one that would pass 2^53 is refused before anything is written.
 - **What is injected**: the storage (a path, or any `LedgerStorage`), the id maker, a clock, a logger (`info`, `warn`, `error`, each optional), and `systemMeta`, the meta of the changes the package makes on its own at open.
-- **Errors** it means are a `LedgerError` with a `code`: `invalid`, `parent`, `children`, `conflict`, `not-undoable`, `not-found`, `exists`, `declared`, `newer`, `format`, `damaged`, `broken`, `closed`. Anything else thrown is a bug, or the disk's.
+- **Errors** it means are a `LedgerError` with a `code`: `invalid`, `parent`, `children`, `conflict`, `not-undoable`, `not-found`, `exists`, `declared`, `newer`, `format`, `damaged`, `broken`, `locked`, `closed`. Anything else thrown is a bug, or the disk's.
 
 ## The package
 
@@ -393,7 +398,7 @@ ledger-db/
 │   ├── collection.ts   defineCollection, the three kinds of schema, encoding and decoding a record, migrations, filters, the id maker
 │   ├── block.ts        the format: the first line, a header and its CRCs
 │   ├── log.ts          reading a file into the index: the order, the last change read in full, finding the next block past damage
-│   ├── storage.ts      FileStorage (mode 600, folders 700) and MemoryStorage (which can fail part-way, as a crash would)
+│   ├── storage.ts      FileStorage (mode 600, folders 700, `<file>.lock`) and MemoryStorage (which can fail part-way, as a crash would)
 │   ├── tools.ts        dump, load and check
 │   ├── typed-json.ts   the values JSON can't hold
 │   └── errors.ts       LedgerError and its codes
@@ -401,7 +406,7 @@ ledger-db/
 ```
 
 - **Standalone.** Node's built-ins (`fs`, `path`, `zlib`) and zod; a test checks that nothing else is imported.
-- **The storage is swappable.** `LedgerStorage` is seven calls (`open`, `size`, `readAt`, `append`, `truncate`, `rewrite`, `close`). `MemoryStorage` can stop an append part-way, fail a truncate or a rewrite, and counts the bytes read, so the tests crash the database at every byte and check what opening reads.
+- **The storage is swappable.** `LedgerStorage` is eight calls (`open`, `size`, `readAt`, `append`, `truncate`, `rewrite`, `keep`, `close`). `MemoryStorage` can stop an append part-way, fail a truncate or a rewrite, and counts the bytes read, so the tests crash the database at every byte and check what opening reads.
 - **Tests**: `npm test` in the package (vitest).
 
 ## Not built yet

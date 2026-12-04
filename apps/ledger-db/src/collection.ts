@@ -14,6 +14,12 @@ import { isCount } from './block.ts';
 /** A document as a collection with no schema holds it. */
 export type Document = { _id: number } & Record<string, unknown>;
 
+/**
+ * One schema version's stored JSON (its `_id` in it) to the next's: an object. Its argument is `any` so a migration can
+ * type it as the old shape (`({ title }: { title: string }) => …`); what it gives is checked to be an object.
+ */
+export type Migration = (json: any) => Record<string, unknown>;
+
 /** A collection as the code declares it. The file's record of it follows this at open. */
 export interface CollectionDeclaration<T = Document> {
     name: string;
@@ -22,7 +28,7 @@ export interface CollectionDeclaration<T = Document> {
     /** The schema's version (1 when left out): raised when its shape changes, with a migration. */
     version?: number;
     /** `{ 2: (json) => json' }`: the stored JSON of version 1 carried to version 2, and so on. */
-    migrations?: Record<number, (json: any) => unknown>;
+    migrations?: Record<number, Migration>;
     history?: HistoryRule;
     load?: LoadRule;
     parent?: ParentRule;
@@ -55,7 +61,7 @@ export interface Col {
     schema: z.ZodType | null;
     /** The schema version records are written and read at. */
     version: number;
-    migrations: Record<number, (json: any) => unknown>;
+    migrations: Record<number, Migration>;
     /** False for a collection declared by code whose code isn't here: old versions are read as they were stored. */
     migrates: boolean;
     history: HistoryRule;
@@ -76,16 +82,20 @@ export function recordOf(declaration: CollectionDeclaration): CollectionRecord {
         load: declaration.load ?? 'start',
         parent: declaration.parent ?? null,
         version: schema ? (declaration.version ?? 1) : 0,
-        schema: schema ? jsonSchemaOf(schema) : null
+        schema: schema ? jsonSchemaOf(schema, declaration.name) : null
     };
 }
 
-/** A schema's stored shape as JSON Schema: what `encode` gives (a codec's date is its ISO string). */
-export function jsonSchemaOf(schema: z.ZodType): unknown {
+/**
+ * A schema's stored shape as JSON Schema: what `encode` gives (a codec's date is its ISO string). One that can't be
+ * converted is refused: stored as `{}`, the file's copy would accept anything, and `check` and a collection kept in the
+ * file go by it.
+ */
+export function jsonSchemaOf(schema: z.ZodType, name: string): unknown {
     try {
         return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
-    } catch {
-        return {};
+    } catch (error) {
+        throw new LedgerError('invalid', `${name}: its schema can't be stored as JSON Schema: ${message(error)}`, { cause: error });
     }
 }
 
@@ -144,8 +154,8 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
 }
 
 /** A file's migration steps as functions. */
-function stepsOf(migrations: Record<string, MigrationStep[]>): Record<number, (json: any) => unknown> {
-    const out: Record<number, (json: any) => unknown> = {};
+function stepsOf(migrations: Record<string, MigrationStep[]>): Record<number, Migration> {
+    const out: Record<number, Migration> = {};
     for (const [version, steps] of Object.entries(migrations)) out[Number(version)] = (json) => applySteps(json, steps);
     return out;
 }
@@ -209,6 +219,9 @@ export function encodeDoc(col: Col, id: number, value: unknown): Encoded {
             throw new LedgerError('invalid', `${col.name} ${id} is not valid: ${issues(error)}`, { cause: error });
         }
         if (!isPlain(encoded)) throw new LedgerError('invalid', `${col.name} ${id}: its schema doesn't encode it to an object`);
+        // zod drops fields it doesn't know without a word: a misspelt one would look saved and be lost.
+        const dropped = droppedFields(value, encoded);
+        if (dropped.length) throw new LedgerError('invalid', `${col.name} ${id}: its schema has no ${dropped.length === 1 ? 'field' : 'fields'} ${dropped.join(', ')}`);
         stored = { ...encoded };
     } else stored = { ...value };
     delete stored._id;
@@ -222,6 +235,17 @@ export function encodeDoc(col: Col, id: number, value: unknown): Encoded {
     return { t: 'json', body, held, p: parentOf(col, id, held) };
 }
 
+/** The fields given (as `a.b` paths) that the schema left out; one given as `undefined` is no field. */
+function droppedFields(given: unknown, kept: unknown, at = ''): string[] {
+    if (Array.isArray(given) && Array.isArray(kept) && given.length === kept.length) return given.flatMap((item, k) => droppedFields(item, kept[k], `${at}${k}.`));
+    if (!isPlain(given) || !isPlain(kept)) return [];
+    return Object.entries(given).flatMap(([key, value]) => {
+        if (value === undefined) return [];
+        if (!Object.prototype.hasOwnProperty.call(kept, key)) return [`${at}${key}`];
+        return droppedFields(value, kept[key], `${at}${key}.`);
+    });
+}
+
 /** Stored JSON (typed, without `_id`) at schema version `s`, migrated to the collection's version and decoded. */
 export function decodeDoc(col: Col, id: number, json: unknown, s: number): unknown {
     if (json instanceof Uint8Array) return json;
@@ -233,7 +257,8 @@ export function decodeDoc(col: Col, id: number, json: unknown, s: number): unkno
             const step = col.migrations[v];
             if (!step && v === 1) continue; // from no schema to the first: a step only when one was given
             if (!step) throw new LedgerError('invalid', `${col.name}: no migration to version ${v}`);
-            doc = step(doc) as Record<string, unknown>;
+            doc = step(doc);
+            if (!isPlain(doc)) throw new LedgerError('invalid', `${col.name} ${id}: the migration to version ${v} didn't give an object`);
         }
     if (!col.schema) return doc;
     try {
@@ -289,19 +314,41 @@ export function sorter<T>(sort: Sort<T>): (a: T, b: T) => number {
     };
 }
 
+/**
+ * One order for any two values, the same every time: missing (`undefined`), then `null`, then `NaN` (and a date that
+ * isn't one), then numbers (and bigints and dates, by value), strings, booleans, and anything else by its text.
+ */
 function compare(a: unknown, b: unknown): number {
-    if (a === b) return 0;
-    if (a === undefined || a === null) return -1;
-    if (b === undefined || b === null) return 1;
     const x = a instanceof Date ? a.getTime() : a;
     const y = b instanceof Date ? b.getTime() : b;
-    if (typeof x === typeof y && (typeof x === 'number' || typeof x === 'bigint' || typeof x === 'string' || typeof x === 'boolean')) return x < (y as typeof x) ? -1 : x > (y as typeof x) ? 1 : 0;
-    return String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
+    const rank = sortRank(x) - sortRank(y);
+    if (rank) return rank;
+    if (x === y || sortRank(x) < 3) return 0;
+    if (typeof x === 'object' || typeof x === 'function' || typeof x === 'symbol') return String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
+    return (x as number) < (y as number) ? -1 : (x as number) > (y as number) ? 1 : 0;
+}
+
+function sortRank(value: unknown): number {
+    if (value === undefined) return 0;
+    if (value === null) return 1;
+    if (typeof value === 'number' && Number.isNaN(value)) return 2;
+    if (typeof value === 'number' || typeof value === 'bigint') return 3;
+    if (typeof value === 'string') return 4;
+    if (typeof value === 'boolean') return 5;
+    return 6;
 }
 
 // ─── Ids ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const ID_EPOCH = Date.UTC(2020, 0, 1);
+
+/** How far ahead of now an `_id` the caller gives may be: one made on a computer whose clock is set wrong still fits. */
+export const ID_AHEAD_MS = 12 * 60 * 60 * 1000;
+
+/** The first id the package's id maker gives at `ms` (milliseconds since 1970). */
+export function idAt(ms: number): number {
+    return (ms - ID_EPOCH) * 1024;
+}
 
 /** The package's id maker: milliseconds since 2020 and a 10-bit counter, so ids sort by when they were made, below 2^53. */
 export function idMaker(): () => number {
@@ -316,6 +363,6 @@ export function idMaker(): () => number {
             lastMs = ms + 1;
             counter = 0;
         }
-        return lastMs * 1024 + counter;
+        return idAt(lastMs + ID_EPOCH) + counter;
     };
 }

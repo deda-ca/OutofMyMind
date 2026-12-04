@@ -19,10 +19,14 @@ describe('a crash', () => {
         const whole = Buffer.from(storage.data);
         for (let cut = before; cut < whole.length; cut++) {
             const cutStorage = new MemoryStorage(Buffer.from(whole.subarray(0, cut)));
-            const warn = vi.fn();
-            const reopened = await open(cutStorage, { log: { warn } });
+            const error = vi.fn();
+            const reopened = await open(cutStorage, { log: { error } });
             expect(cutStorage.size(), `cut at ${cut}`).toBe(before);
-            if (cut > before) expect(warn).toHaveBeenCalledWith('Ledger DB: an unfinished change at the end of the file was cut back', { bytes: cut - before });
+            // What is cut is kept, and said at error level.
+            if (cut > before) {
+                expect([...cutStorage.kept.values()]).toEqual([whole.subarray(before, cut)]);
+                expect(error).toHaveBeenCalledWith('Ledger DB: an unfinished change at the end of the file was cut back; its bytes are kept', expect.objectContaining({ bytes: cut - before }));
+            }
             expect(await reopened.collection(todos).ids()).toEqual([1]);
             expect(await reopened.collection(conversations).ids()).toEqual([]);
             await reopened.as(owner).collection(todos).insertOne(todo(5, 'after'));
@@ -31,7 +35,7 @@ describe('a crash', () => {
         expect(await (await open(new MemoryStorage(whole))).collection(messages).ids()).toEqual([4]);
     });
 
-    it('in the last change body: a body that fails its checksum is a crash, cut back', async () => {
+    it('in the last change body: a body that fails its checksum is damage, not a crash: nothing is cut, and it is reported', async () => {
         const storage = new MemoryStorage();
         const db = await open(storage);
         await db.as(owner).collection(todos).insertOne(todo(1, 'first'));
@@ -39,10 +43,14 @@ describe('a crash', () => {
         await db.as(owner).collection(todos).insertOne(todo(2, 'second'));
         const damaged = Buffer.from(storage.data.toString().replace('"second"', '"secund"'));
         const target = new MemoryStorage(damaged);
-        expect((await check(damaged)).unfinished).toBe(damaged.length - before);
+        const report = await check(damaged);
+        expect(report.unfinished).toBe(0);
+        expect(report.damaged).toHaveLength(1);
         const reopened = await open(target);
         expect(await reopened.collection(todos).ids()).toEqual([1]);
-        expect(target.size()).toBe(before);
+        expect(reopened.damage().length).toBeGreaterThan(0);
+        expect(target.size()).toBe(damaged.length);
+        expect(target.kept.size).toBe(0);
     });
 
     it('while the file was made: its first line unfinished, the file is made again', async () => {

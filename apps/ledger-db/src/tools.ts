@@ -44,12 +44,15 @@ export interface LoadOptions {
     newId?: () => number;
     clock?: () => Date;
     log?: LedgerLog;
+    /** With a path: how long to wait for the file's lock (ms; 5000), as `LedgerOptions.lockWait`. */
+    lockWait?: number;
     /** The meta of the changes the load writes (as `LedgerOptions.systemMeta`). */
     systemMeta?: Meta;
 }
 
 type Source = string | Buffer | LedgerStorage;
 
+/** A path is opened read only, without the lock: a file the server has open can still be dumped or checked. A change it is writing at that moment reads as an unfinished end. */
 async function withStorage<T>(source: Source, use: (storage: LedgerStorage, parsed: Parsed) => Promise<T>): Promise<T> {
     const storage = typeof source === 'string' ? new FileStorage(source, { readOnly: true }) : Buffer.isBuffer(source) ? new MemoryStorage(source) : source;
     await storage.open();
@@ -113,8 +116,8 @@ function valueOf(doc: unknown, t?: 'bytes'): unknown {
  * fails stops the load, and no record is written.
  */
 export async function load(source: LedgerDump, target: string | LedgerStorage, options: LoadOptions = {}): Promise<{ records: number }> {
-    const storage = typeof target === 'string' ? new FileStorage(target) : target;
-    await storage.open();
+    const storage = typeof target === 'string' ? new FileStorage(target, { log: options.log, lockWait: options.lockWait }) : target;
+    await storage.open(); // takes the file's lock: a file open elsewhere is refused (`locked`)
     if (storage.size() > 0) {
         await storage.close();
         throw new LedgerError('exists', 'load writes a new file only');
@@ -123,53 +126,56 @@ export async function load(source: LedgerDump, target: string | LedgerStorage, o
         await storage.close();
         return { records: await loadPlain(source, storage, options) };
     }
-    const declared = new Map((options.collections ?? []).map((declaration) => [declaration.name, declaration]));
-    const names = new Map<number, CollectionRecord>();
-    const schemaAt = new Map<number, number>();
-    const chunks: Buffer[] = [firstLine(source.base)];
     let records = 0;
-    for (const change of source.changes) {
-        const body = toChangeBody(fromTyped(change.body));
-        if (typeof body === 'string') throw new LedgerError('invalid', `change ${change.id}: ${body}`);
-        for (const block of change.blocks) {
-            const deleted = block.doc === null;
-            if (block.c === COLLECTIONS && !deleted) {
-                const record = toCollection(fromTyped(block.doc));
-                if (typeof record === 'string') throw new LedgerError('invalid', `collection ${block.i}: ${record}`);
-                names.set(block.i, record);
-                schemaAt.set(block.i, record.version);
-            }
-            const record = names.get(block.c);
-            const declaration = record && declared.get(record.name);
-            if (block.c !== COLLECTIONS && !deleted && declaration && record) {
-                try {
-                    decodeDoc(colOf(block.c, record, declaration), block.i, valueOf(block.doc, block.t), schemaAt.get(block.c) ?? 0);
-                } catch (error) {
-                    throw new LedgerError('invalid', `${record.name} ${block.i} version ${block.v} is not valid: ${message(error)}`, { cause: error });
-                }
-            }
-            if (block.c !== COLLECTIONS) records++;
-            const bytes = deleted ? Buffer.alloc(0) : block.t === 'bytes' ? Buffer.from((block.doc as { $bytes: string }).$bytes, 'base64') : Buffer.from(JSON.stringify(block.doc));
-            chunks.push(blockBytes({ c: block.c, i: block.i, v: block.v, p: block.p ?? null, t: block.t ?? 'json', a: null, x: false }, bytes));
-        }
-        chunks.push(blockBytes({ c: CHANGES, i: change.id, v: 1, p: null, t: 'json', a: change.a, x: !!change.x }, Buffer.from(JSON.stringify(change.body))));
-    }
     try {
+        const declared = new Map((options.collections ?? []).map((declaration) => [declaration.name, declaration]));
+        const names = new Map<number, CollectionRecord>();
+        const schemaAt = new Map<number, number>();
+        const chunks: Buffer[] = [firstLine(source.base)];
+        for (const change of source.changes) {
+            const body = toChangeBody(fromTyped(change.body));
+            if (typeof body === 'string') throw new LedgerError('invalid', `change ${change.id}: ${body}`);
+            for (const block of change.blocks) {
+                const deleted = block.doc === null;
+                if (block.c === COLLECTIONS && !deleted) {
+                    const record = toCollection(fromTyped(block.doc));
+                    if (typeof record === 'string') throw new LedgerError('invalid', `collection ${block.i}: ${record}`);
+                    names.set(block.i, record);
+                    schemaAt.set(block.i, record.version);
+                }
+                const record = names.get(block.c);
+                const declaration = record && declared.get(record.name);
+                if (block.c !== COLLECTIONS && !deleted && declaration && record) {
+                    try {
+                        decodeDoc(colOf(block.c, record, declaration), block.i, valueOf(block.doc, block.t), schemaAt.get(block.c) ?? 0);
+                    } catch (error) {
+                        throw new LedgerError('invalid', `${record.name} ${block.i} version ${block.v} is not valid: ${message(error)}`, { cause: error });
+                    }
+                }
+                if (block.c !== COLLECTIONS) records++;
+                const bytes = deleted ? Buffer.alloc(0) : block.t === 'bytes' ? Buffer.from((block.doc as { $bytes: string }).$bytes, 'base64') : Buffer.from(JSON.stringify(block.doc));
+                chunks.push(blockBytes({ c: block.c, i: block.i, v: block.v, p: block.p ?? null, t: block.t ?? 'json', a: null, x: false }, bytes));
+            }
+            chunks.push(blockBytes({ c: CHANGES, i: change.id, v: 1, p: null, t: 'json', a: change.a, x: !!change.x }, Buffer.from(JSON.stringify(change.body))));
+        }
         await storage.append(Buffer.concat(chunks));
     } finally {
         await storage.close();
     }
     const engine = new Engine({ ...options, storage }); // checks what was written, and brings collection 0 in step
-    await engine.open();
-    await engine.storage.close();
+    try {
+        await engine.open();
+    } finally {
+        await engine.storage.close();
+    }
     return { records };
 }
 
 async function loadPlain(source: PlainDump, storage: LedgerStorage, options: LoadOptions): Promise<number> {
     const engine = new Engine({ ...options, storage });
-    await engine.open();
     let count = 0;
     try {
+        await engine.open();
         await engine.enqueue(async () => {
             const tx = new Tx(engine);
             for (const collection of source.collections) {
@@ -225,6 +231,11 @@ export async function check(source: Source, options: { collections?: CollectionD
     return withStorage(source, async (storage, parsed) => {
         const declared = new Map((options.collections ?? []).map((declaration) => [declaration.name, declaration]));
         const damaged = [...parsed.damaged];
+        // A block the parse already found damaged (the last change's, since recovery keeps it) is said once.
+        const known = new Set(parsed.damaged.map((item) => item.offset));
+        const addDamage = (offset: number, reason: string) => {
+            if (!known.has(offset)) damaged.push({ offset, reason });
+        };
         const invalid: CheckReport['invalid'] = [];
         const read = (at: number, length: number) => storage.readAt(at, length);
         for (const change of parsed.changes.values()) {
@@ -232,7 +243,7 @@ export async function check(source: Source, options: { collections?: CollectionD
                 const body = toChangeBody(fromTyped(JSON.parse((await bodyOf(read, change)).toString('utf8'))));
                 if (typeof body === 'string') throw new Error(body);
             } catch (error) {
-                damaged.push({ offset: change.offset, reason: `change ${change.id}: ${message(error)}` });
+                addDamage(change.offset, `change ${change.id}: ${message(error)}`);
             }
         }
         const collections: CheckReport['collections'] = [];
@@ -259,7 +270,7 @@ export async function check(source: Source, options: { collections?: CollectionD
                     try {
                         body = await bodyOf(read, version);
                     } catch (error) {
-                        damaged.push({ offset: version.offset, reason: `${name} ${id} version ${version.v}: ${message(error)}` });
+                        addDamage(version.offset, `${name} ${id} version ${version.v}: ${message(error)}`);
                         continue;
                     }
                     if (version !== now || isDeleted(now) || !col || (!col.schema && !col.migrates)) continue;

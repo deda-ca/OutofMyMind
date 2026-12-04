@@ -10,7 +10,8 @@ export type LedgerErrorCode =
     | 'newer' // a file, or a schema, newer than this code
     | 'format' // not a Ledger DB file
     | 'damaged'
-    | 'broken' // a write failed and couldn't be taken back: open the file again
+    | 'broken' // a write failed and couldn't be taken back, or the file was changed by something else: open the file again
+    | 'locked' // the file is open to write elsewhere (its process in `<file>.lock`)
     | 'closed';
 
 export class LedgerError extends Error {
