@@ -37,7 +37,6 @@ import { DeviceModel } from './device.ts';
 import { Vault } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
-import { TelegramChannel } from '../channels/telegram.ts';
 import { AndroidChannel } from '../channels/android.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
@@ -124,7 +123,7 @@ export interface Model {
     skill: SkillModel;
     /** What Jarvis is told to remember, with every change kept: in the system prompt, or looked up (docs/memory.md). */
     memory: MemoryModel;
-    /** Notifications to the owner, on Telegram, repeated until acknowledged (docs/notifications.md). */
+    /** Notifications to the owner, on the screens, the phones and Telegram, repeated until acknowledged (docs/notifications.md). */
     notification: NotificationModel;
     /** Timers, alarms, reminders and tasks (docs/schedules.md). */
     schedule: ScheduleModel;
@@ -173,7 +172,7 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
             save: (text, version) => configModel.save({ text, version })
         }
     });
-    // The channels set up in the config file, sent on together: the Jarvis screens, and Telegram.
+    // The channels set up in the config file, sent on together: the Jarvis screens and the phones (a module adds its own: Telegram).
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
     const skill = new SkillModel({ logger: log('Skill'), db, onChange: () => event.publish({ type: 'skill' }) });
@@ -181,8 +180,6 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
     const memory = new MemoryModel({ logger: log('Memory'), db, settings: config.memory, file: config.file, onChange: () => event.publish({ type: 'memory' }) });
     const channels: NotificationChannel[] = [];
     if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
-    const telegram = config.notification.telegram;
-    if (telegram?.enabled) channels.push(new TelegramChannel({ token: telegram.botToken, chatId: telegram.chatId, logger: log('Telegram') }));
     // The paired Android phones (docs/android.md, Notifications): their listen sockets, and the timers and alarms coming.
     const android = config.notification.android.enabled
         ? new AndroidChannel({
@@ -232,14 +229,16 @@ export function createModels(config: Config, rootLogger: Logger, db: JsonDB, ver
         model: async () => (await agent.resolve()).model ?? engine.defaultModel() ?? null,
         settings: config.modules,
         modulesDir: config.modulesDir,
-        // The browser's handoff ("take over to sign in"): to the screens, and Telegram.
+        // The browser's handoff ("take over to sign in"): to the screens, the phones and the modules' channels.
         notify: async (text, title) => {
             await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
         },
         changed: () => event.publish({ type: 'tool' }),
         publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
         vault: vault.forModule(),
-        events: (name, listener) => vault.on(name, listener)
+        events: (name, listener) => vault.on(name, listener),
+        // A module's ways to reach the owner (Telegram): sent on while it runs.
+        channels: { add: (channel) => notification.addChannel(channel), remove: (channel) => notification.removeChannel(channel) }
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool: ToolModel = new ToolModel({

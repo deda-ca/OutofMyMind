@@ -247,11 +247,11 @@
         }
     },
 
-    // Notifications to you: the channels (Telegram), and how they repeat until acknowledged (docs/notifications.md).
-    // Applies at the next start.
+    // Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md;
+    // Telegram is modules.telegram). Applies at the next start.
     "notification": {
-        // The channels notifications go out on, together: the Jarvis screens and the Android phones (on by default),
-        // and Telegram (once added).
+        // Jarvis’s own channels notifications go out on, together: the screens and the Android phones (on by default).
+        // A module adds its own: Telegram is modules.telegram.
         "channels": {
             // The Jarvis screens: on unless turned off.
             "screen": {
@@ -264,10 +264,6 @@
                 // until stopped, and are set ahead on the phone.
                 "enabled": true
             }
-            // Telegram: notifications to your phone, with a ✓ Got it button: { "botToken":
-            // "${JARVIS_TELEGRAM_BOT_TOKEN}" (from @BotFather, in .env), "chatId": "<your chat with the bot>",
-            // "enabled": true }. Leave it out for none.
-            // "telegram": {"botToken":"${JARVIS_TELEGRAM_BOT_TOKEN}","chatId":"123456789"}
         },
         // The defaults for a notification that repeats until acknowledged.
         "repeat": {
@@ -675,6 +671,17 @@
             // address book that can be written.
             "default": "",
             // Turn Contacts on or off.
+            "enabled": false
+        },
+        // Notifications on your phone through your own Telegram bot (made with @BotFather), with ✓ Got it, ⏹ Stop and
+        // Snooze buttons; their text goes through Telegram (docs/telegram.md).
+        "telegram": {
+            // The bot’s token, from @BotFather: write it as ${JARVIS_TELEGRAM_BOT_TOKEN} and put the token in .env.
+            // Jarvis’s alone: only one program can receive a bot’s updates.
+            "botToken": "",
+            // Your chat with the bot: send it /start, and Assistant → Notifications shows the id.
+            "chatId": "",
+            // Turn Telegram on or off.
             "enabled": false
         }
     },

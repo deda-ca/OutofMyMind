@@ -22,6 +22,7 @@
         "@jarvis/module-calendar": "*",
         "@jarvis/module-contacts": "*",
         "@jarvis/module-mail": "*",
+        "@jarvis/module-telegram": "*",
         "@jarvis/module-weather": "*",
         "@jarvis/module-web": "*",
         "@jarvis/shared": "*",

@@ -6,7 +6,7 @@ import { AppError, StatusCode } from '../src/utility/index.ts';
 import type { Notification, NotificationListView, NotificationSend, NotificationSource } from '../src/types/index.ts';
 
 // Notifications through the API and the Notify tools (docs/notifications.md). The model's rules, and Telegram, are
-// tested in tests/models/notification.test.ts and tests/utility/telegram.test.ts.
+// tested in tests/models/notification.test.ts and modules/telegram/tests.
 
 let t: TestServer | null = null;
 
@@ -45,15 +45,26 @@ describe('Notification routes', () => {
         expect((await fetch(`${t.url}/assistant/notification`)).status).toBe(401);
     });
 
-    it('shows a Telegram channel set up in the config file', async () => {
-        const { t, jwt } = await signedIn({ notification: { channels: { telegram: { enabled: false, botToken: 'x:y', chatId: 123 } } } });
-        // Turned off: not started, so only the screens and the phones (on by default) are channels.
-        const list = (await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView;
-        expect(list.channels.map((channel) => [channel.id, channel.target])).toEqual([
-            ['screen', '0 open'],
-            ['android', '0 connected']
+    it('has the Telegram module’s channel while the module is on, and not once it is turned off', async () => {
+        // On, with no bot token (nothing goes to Telegram): its channel is there, off, saying why.
+        const { t, jwt } = await signedIn({ modules: { telegram: { enabled: true } } });
+        const channels = async () =>
+            ((await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView).channels.map((channel) => [
+                channel.id,
+                channel.status
+            ]);
+        await expect.poll(() => t.server.model.modules.ids()).toContain('telegram');
+        expect(await channels()).toEqual([
+            ['screen', 'ready'],
+            ['android', 'ready'],
+            ['telegram', 'off']
         ]);
-        expect(t.server.config.notification.telegram).toMatchObject({ chatId: '123', enabled: false });
+        // Turned off on save: its channel goes with it.
+        await t.server.model.modules.reload({ telegram: { enabled: false } });
+        expect(await channels()).toEqual([
+            ['screen', 'ready'],
+            ['android', 'ready']
+        ]);
     });
 });
 

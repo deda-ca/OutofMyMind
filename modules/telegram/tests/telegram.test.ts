@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { TelegramChannel } from '../../src/channels/telegram.ts';
-import type { Notification } from '../../src/types/index.ts';
-import { TelegramClient, TelegramError, escapeHtml, splitMessage } from '../../src/utility/telegram.ts';
-import { createLogger } from '../../src/utility/index.ts';
+import type { ModuleHost, Notification } from '@jarvis/module';
 
-// Telegram (docs/notifications.md, Telegram): the Bot API client over a stubbed fetch (the token never in an error), and
+import telegramModule from '../index.ts';
+import { TelegramSettingsSchema, type TelegramSettings } from '../src/types.ts';
+import { TelegramChannel } from '../src/channel.ts';
+import { TelegramClient, TelegramError, escapeHtml, splitMessage } from '../src/client.ts';
+import { quietLogger } from './helpers.ts';
+
+// Telegram (docs/telegram.md): the Bot API client over a stubbed fetch (the token never in an error), and
 // the channel: the ✓ Got it button, acknowledgements from the owner only, messages changed when a notification ends.
 
 const TOKEN = '123456:SECRET-token';
@@ -53,7 +56,7 @@ function notification(change: Partial<Notification> = {}): Notification {
 
 function channelWith(answer: (method: string, body: Record<string, unknown>) => unknown) {
     const stub = stubFetch(answer);
-    const channel = new TelegramChannel({ token: TOKEN, chatId: OWNER, logger: createLogger({ console: false }), client: new TelegramClient(TOKEN, stub.fetchImpl), sleep: async () => {} });
+    const channel = new TelegramChannel({ token: TOKEN, chatId: OWNER, logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {} });
     return { channel, calls: stub.calls };
 }
 
@@ -212,5 +215,48 @@ describe('TelegramChannel', () => {
         expect(updates).toEqual([undefined, 101]);
         expect(channel.view().target).toBe(`@jarvis_bot → chat ${OWNER}`);
         await channel.stop();
+    });
+});
+
+describe('TelegramChannel, set up and changed', () => {
+    it('without a token or a chat id: off, saying why, a send fails, and nothing is received', async () => {
+        const stub = stubFetch(() => ok(true));
+        const channel = new TelegramChannel({ token: '', chatId: OWNER, logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {} });
+        expect(channel.setUp).toBe(false);
+        expect(channel.view()).toMatchObject({ status: 'off', error: expect.stringMatching(/modules\.telegram needs botToken/), target: null });
+        await expect(channel.send(notification(), 1)).rejects.toThrow(/Not set up/);
+        channel.start({ acknowledge: async () => false, snooze: async () => false });
+        await channel.stop();
+        expect(stub.calls).toEqual([]);
+    });
+
+    it('a new bot, saved in the config file, is received from at once, and the old one let go', async () => {
+        const stub = stubFetch((method) => (method === 'getMe' ? ok({ id: 1, username: 'jarvis_bot', first_name: 'Jarvis' }) : method === 'getUpdates' ? HOLD : ok(true)));
+        const channel = new TelegramChannel({ token: '', chatId: '', logger: quietLogger(), fetch: stub.fetchImpl, sleep: async () => {} });
+        channel.start({ acknowledge: async () => false, snooze: async () => false });
+        await channel.configure({ token: TOKEN, chatId: OWNER });
+        await expect.poll(() => stub.calls.filter((call) => call.method === 'getUpdates').length).toBe(1);
+        expect(channel.view()).toMatchObject({ status: 'ready', target: `@jarvis_bot → chat ${OWNER}` });
+        await channel.configure({ token: '', chatId: OWNER });
+        expect(channel.view().status).toBe('off');
+        await channel.stop();
+    });
+});
+
+describe('the Telegram module', () => {
+    it('is off by default, and its settings are valid when the section is empty', () => {
+        expect(telegramModule.id).toBe('telegram');
+        expect(telegramModule.enabledByDefault).toBe(false);
+        expect(telegramModule.settings.parse({})).toEqual({ botToken: '', chatId: '' });
+        expect(telegramModule.settings.parse({ botToken: 'x:y', chatId: 123 })).toEqual({ botToken: 'x:y', chatId: '123' });
+    });
+
+    it('starts with a provider named for it, with no tools, and its channel', async () => {
+        const host = { logger: quietLogger(), settings: () => TelegramSettingsSchema.parse({}) } as unknown as ModuleHost<TelegramSettings>;
+        const instance = await telegramModule.create(host);
+        expect(instance.provider).toMatchObject({ id: 'telegram', source: 'module' });
+        expect(instance.provider.tools()).toEqual([]);
+        expect(instance.provider.status()).toMatchObject({ status: 'failed', error: expect.stringMatching(/Not set up/) });
+        expect(instance.channels?.map((channel) => channel.id)).toEqual(['telegram']);
     });
 });

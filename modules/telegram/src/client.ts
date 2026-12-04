@@ -1,5 +1,5 @@
 // Telegram's Bot API (https://core.telegram.org/bots/api), the few methods Jarvis uses, over `fetch`: no library and no
-// Jarvis in it. The bot's token is part of every address, so it never goes into an error message (docs/notifications.md).
+// Jarvis in it. The bot's token is part of every address, so it never goes into an error message (docs/telegram.md).
 
 /** The longest message Telegram takes, in characters. */
 export const TELEGRAM_MESSAGE_MAX = 4096;

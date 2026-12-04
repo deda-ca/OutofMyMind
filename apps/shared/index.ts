@@ -46,7 +46,6 @@ export const LOG_MODULES = [
     'Skill',
     'Vault',
     'Notification',
-    'Telegram',
     'Android',
     'Schedule',
     'Script',
@@ -63,6 +62,7 @@ export const LOG_MODULES = [
     'Mail',
     'Calendar',
     'Contacts',
+    'Telegram',
     'Debug'
 ] as const;
 
