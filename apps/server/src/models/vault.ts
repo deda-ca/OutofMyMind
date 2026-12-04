@@ -1,4 +1,4 @@
-import { VaultFailure, type ModuleAccountHooks, type SignInWindow, type VaultAccount } from '@jarvis/module';
+import { VaultFailure, type ModuleAccountHooks, type ModuleVaultAccess, type SignInWindow, type VaultAccount } from '@jarvis/module';
 
 import { GoogleError, OAuthSignIn } from '../accounts/index.ts';
 import { AccountsSchema, VaultSettingsSchema, readConfigFile } from '../config.ts';
@@ -31,7 +31,8 @@ const TRY_MS = 60_000;
 /** A running module with hooks for the Vault's accounts. */
 export interface VaultModuleHooks {
     module: VaultModuleView;
-    /** The use it serves (`mail`, `calendar`): its id. */
+    /** What it declares of the Vault: its hooks are called only for accounts of its uses. */
+    access: ModuleVaultAccess;
     hooks: ModuleAccountHooks;
 }
 
@@ -131,8 +132,8 @@ export class VaultModel {
         if (!account) throw new AppError(StatusCode.NotFound, 'api.vault.notFound');
         const moduleAccount = toModuleAccount(account);
         const choices = [];
-        for (const { module, hooks } of this.ctx.modules().accountHooks()) {
-            if (!hooks.choices || !account.uses.includes(module.id as VaultUse)) continue;
+        for (const { module, access, hooks } of this.ctx.modules().accountHooks()) {
+            if (!hooks.choices || !servesAccount(access, account.uses)) continue;
             try {
                 choices.push({ module, choices: await hooks.choices(moduleAccount) });
             } catch (error) {
@@ -240,6 +241,7 @@ export class VaultModel {
             .accountHooks()
             .find((item) => item.module.id === input.module);
         if (!found?.hooks.choose) throw new AppError(StatusCode.NotFound, 'api.vault.moduleOff');
+        if (!servesAccount(found.access, account.uses)) throw new AppError(StatusCode.BadRequest, 'api.vault.notForModule');
         await found.hooks.choose(toModuleAccount(account), input.values);
         this.logger.info({ account: id, module: input.module }, 'A module’s choices for an account were changed.');
         this.ctx.onChange();
@@ -352,16 +354,20 @@ export class VaultModel {
 
     /** Each running module whose use the account has tries it; a use whose module is off is said, not failed. */
     private async tryAccount(account: VaultAccount, password: string | null): Promise<VaultTryResult> {
-        const secrets = this.vault.secretsFor(account, password);
         const hooks = this.ctx.modules().accountHooks();
         const signal = AbortSignal.timeout(TRY_MS);
         const checks: VaultCheck[] = [];
+        const tried = new Set<string>();
         for (const use of account.uses) {
-            const found = hooks.find((item) => item.module.id === use);
+            const found = hooks.find((item) => item.hooks.try && item.access.uses.includes(use));
             if (!found?.hooks.try) {
                 checks.push({ module: null, server: use, ok: true, key: 'system.vault.tryModuleOff', params: { use } });
                 continue;
             }
+            // A module of two of the account's uses tries it once.
+            if (tried.has(found.module.id)) continue;
+            tried.add(found.module.id);
+            const secrets = this.vault.secretsFor(account, password, { name: found.module.name, vault: found.access });
             try {
                 for (const check of await found.hooks.try(account, secrets, signal)) checks.push({ module: found.module, ...check });
             } catch (error) {
@@ -445,4 +451,9 @@ function toModuleFields(fields: AccountFields): Omit<VaultAccount, 'id'> {
         signIn: fields.signIn.type,
         needsReconnect: false
     };
+}
+
+/** Whether a module's hooks are for an account: one of its uses is one the module declares. */
+function servesAccount(access: ModuleVaultAccess, uses: readonly VaultUse[]): boolean {
+    return uses.some((use) => access.uses.includes(use));
 }

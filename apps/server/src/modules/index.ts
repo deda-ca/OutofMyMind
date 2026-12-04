@@ -10,6 +10,7 @@ import {
     type ModuleInstance,
     type ModuleSocket,
     type ModuleVault,
+    type ModuleVaultAccess,
     type SignInWindow,
     type ToolProvider
 } from '@jarvis/module';
@@ -62,8 +63,11 @@ export interface ModulesContext {
     changed: () => void;
     /** Tells the open screens something from a module. */
     publish: (module: string, name: string, data: Record<string, unknown>) => void;
-    /** The Vault, lent to the modules (docs/vault.md): their accounts, and their secrets only for their own servers. */
-    vault: ModuleVault;
+    /**
+     * The Vault, lent to one module (docs/vault.md): the accounts of the uses its definition declares, and their secrets
+     * only for their own servers.
+     */
+    vault: (module: ModuleDefinition) => ModuleVault;
     /** Listens to one of the host's events (the Vault's); returns what stops it. */
     events: (name: HostEventName, listener: () => void) => () => void;
     /** The `modules` section as the config file said at start. */
@@ -114,11 +118,16 @@ export class Modules {
         return this.running.map((item) => item.definition.id);
     }
 
-    /** The running modules' hooks for the Vault's accounts (trying one, their choices for it): Mail's, Calendar's. */
-    public accountHooks(): { module: { id: string; name: string; icon: string }; hooks: ModuleAccountHooks }[] {
-        return this.running.flatMap((item) =>
-            item.instance.accounts ? [{ module: { id: item.definition.id, name: item.definition.name, icon: item.definition.icon }, hooks: item.instance.accounts }] : []
-        );
+    /**
+     * The running modules' hooks for the Vault's accounts (trying one, their choices for it): Mail's, Calendar's. Only a
+     * module that declares Vault uses (`vault`) has them, with what it declares: they are called only for its uses' accounts.
+     */
+    public accountHooks(): { module: { id: string; name: string; icon: string }; access: ModuleVaultAccess; hooks: ModuleAccountHooks }[] {
+        return this.running.flatMap((item) => {
+            const access = item.definition.vault;
+            if (!item.instance.accounts || !access?.uses.length) return [];
+            return [{ module: { id: item.definition.id, name: item.definition.name, icon: item.definition.icon }, access, hooks: item.instance.accounts }];
+        });
     }
 
     /** A module's section as the config file says now (its settings with `enabled`), or undefined: the config file's accounts, for the Vault's Import. */
@@ -194,9 +203,11 @@ export class Modules {
             notify: this.ctx.notify,
             changed: this.ctx.changed,
             publish: (name, data = {}) => this.ctx.publish(definition.id, name, data),
-            vault: this.ctx.vault,
+            vault: this.ctx.vault(definition),
             events: {
                 on: (name, listener) => {
+                    // The Vault's events only for a module that declares what it uses of it.
+                    if (name.startsWith('vault.') && !definition.vault) return () => undefined;
                     const stop = this.ctx.events(name, listener);
                     unsubscribe.push(stop);
                     return stop;

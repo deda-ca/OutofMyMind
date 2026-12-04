@@ -6,7 +6,7 @@ import z from 'zod';
 
 import { ModuleProvider, defineModule, defineTool, type ModuleDefinition } from '@jarvis/module';
 import { createLogger } from '../src/utility/logger.ts';
-import { MODULE_IDS, Modules, modulesBackupExclude, modulesSchema, type ModulesSettings } from '../src/modules/index.ts';
+import { MODULE_IDS, Modules, modulesBackupExclude, modulesSchema, type ModulesContext, type ModulesSettings } from '../src/modules/index.ts';
 import { RESERVED_PROVIDER_IDS } from '../src/types/index.ts';
 
 /** A module whose tool says its setting, and that counts its starts and stops. */
@@ -36,7 +36,7 @@ function fakeModule(id: string, enabledByDefault: boolean, counts = { started: 0
     }) as unknown as ModuleDefinition;
 }
 
-function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}): Modules {
+function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}, overrides: Partial<ModulesContext> = {}): Modules {
     const values = new Map<string, unknown>();
     return new Modules({
         logger: () => createLogger({ console: false }),
@@ -47,10 +47,11 @@ function modules(definitions: ModuleDefinition[], settings: ModulesSettings = {}
         notify: async () => undefined,
         changed: () => undefined,
         publish: () => undefined,
-        vault: { accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' },
+        vault: () => ({ accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' }),
         events: () => () => undefined,
         settings,
-        modules: definitions
+        modules: definitions,
+        ...overrides
     });
 }
 
@@ -182,6 +183,56 @@ describe('Modules', () => {
         expect(running.socket('nope')).toBeNull();
         expect(running.ids()).toEqual(['keeper']);
         expect(modulesBackupExclude([definition])).toEqual(['system/modules/keeper/cache', 'system/modules/keeper/big/file']);
+        await running.stop();
+    });
+
+    it('lends the Vault scoped to what a module declares: its events and account hooks only with a declaration', async () => {
+        const lent: string[] = [];
+        const heard: string[] = [];
+        const hooked = (id: string, vault?: ModuleDefinition['vault']) =>
+            defineModule({
+                id,
+                name: id,
+                icon: '🧪',
+                description: '',
+                enabledByDefault: true,
+                settings: z.object({}).strict(),
+                ...(vault ? { vault } : {}),
+                create(host) {
+                    host.events.on('vault.changed', () => void heard.push(id));
+                    class Provider extends ModuleProvider {
+                        readonly id = id;
+                        readonly name = id;
+                        readonly icon = '🧪';
+                        readonly description = '';
+                        readonly instructions = '';
+                        protected makeTools() {
+                            return [];
+                        }
+                    }
+                    return { provider: new Provider(), accounts: { choices: async () => [] } };
+                }
+            }) as unknown as ModuleDefinition;
+        const listeners: (() => void)[] = [];
+        const running = modules(
+            [hooked('mail', { uses: ['mail'], scopes: ['mail'] }), hooked('other')],
+            {},
+            {
+                vault: (module) => {
+                    lent.push(`${module.id}:${module.vault?.uses.join(',') ?? 'none'}`);
+                    return { accounts: async () => [], locked: () => false, password: async () => '', token: async () => '' };
+                },
+                events: (_name, listener) => {
+                    listeners.push(listener);
+                    return () => undefined;
+                }
+            }
+        );
+        await running.start();
+        expect(lent).toEqual(['mail:mail', 'other:none']);
+        for (const listener of listeners) listener();
+        expect(heard).toEqual(['mail']);
+        expect(running.accountHooks().map((item) => [item.module.id, item.access.uses])).toEqual([['mail', ['mail']]]);
         await running.stop();
     });
 
