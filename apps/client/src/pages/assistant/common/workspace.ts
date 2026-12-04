@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { messageImagePath, WORKSPACE_IMAGE_TYPES } from '@jarvis/shared';
 import { ApiError, type ApiClient, type WorkspaceContent, type WorkspaceEntry, type ScreenContext } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t } from '../../../i18n/index.ts';
@@ -130,16 +131,8 @@ function safeStorage(): Storage | undefined {
     }
 }
 
-/** The images the server shows (`GET /assistant/workspace/image`), by extension. Not SVG: it can carry a script. */
-export const IMAGE_TYPES: Record<string, string> = {
-    png: 'image/png',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    gif: 'image/gif',
-    webp: 'image/webp',
-    avif: 'image/avif',
-    bmp: 'image/bmp'
-};
+/** The images the server shows (`GET /assistant/workspace/image`), by extension (`@jarvis/shared`, as the server's). Not SVG: it can carry a script. */
+export const IMAGE_TYPES: Record<string, string> = WORKSPACE_IMAGE_TYPES;
 
 function extension(path: string): string {
     const name = baseName(path);
@@ -283,14 +276,14 @@ export function fillImage(holder: HTMLElement, url: Promise<string> | null, open
 /**
  * The workspace images in a conversation's messages (docs/workspace.md, In a conversation), for `MESSAGE_IMAGES`: an
  * image at a path is a file in the workspace, from its top (`![Soup](recipes/images/soup.jpg)`, as Jarvis links what it
- * saved; `/recipes/…` and `./recipes/…` too). Only an image file is fetched; anything else, or one that isn't there,
+ * saved; `/recipes/…` and `./recipes/…` too; `messageImagePath`, the server's rule too). Only an image file is fetched; anything else, or one that isn't there,
  * shows as missing. Each is fetched once (`createFileImages`); the page clears them when it closes.
  */
 export function createMessageImages(load: (path: string) => Promise<ArrayBuffer>) {
     const images = createFileImages(load);
     function fill(holder: HTMLElement): void {
-        const path = resolveFilePath('', holder.dataset.src ?? '', () => true);
-        fillImage(holder, path && isImage(path) ? images.url(path) : null, true);
+        const path = messageImagePath(holder.dataset.src ?? '');
+        fillImage(holder, path ? images.url(path) : null, true);
     }
     return { fill, forget: images.forget, clear: images.clear };
 }

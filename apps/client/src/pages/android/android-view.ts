@@ -1,4 +1,5 @@
 import { has, t } from '../../i18n/index.ts';
+import type { PushedImage } from './phone-images.ts';
 import type { Bridge, FromPage, PhoneConversation, PhoneQuestion, PhoneRinging, ShellActivity, ShellConnection, ShellState, ToPage } from './bridge.ts';
 
 /**
@@ -215,16 +216,20 @@ export function wordsOf(view: AndroidView): { hearing: string; heard: string; re
 }
 
 /**
- * Ties a view to the shell: every message it sends goes into the view, and the page asks for the state at once (the shell
- * answers with it and the conversation). Without a shell the view says so. Returns a function that stops listening.
+ * Ties a view to the shell: every message it sends goes into the view, the workspace images the server pushes to `images`
+ * (docs/android.md, Images), and the page asks for the state at once (the shell answers with it and the conversation).
+ * Without a shell the view says so. Returns a function that stops listening.
  */
-export function connect(view: AndroidView, bridge: Bridge | null): () => void {
+export function connect(view: AndroidView, bridge: Bridge | null, images?: { receive(image: PushedImage): void }): () => void {
     if (!bridge) {
         view.shell = 'none';
         return () => undefined;
     }
     view.shell = 'waiting';
-    const stop = bridge.listen((message) => applyMessage(view, message));
+    const stop = bridge.listen((message) => {
+        if (message.type === 'image') images?.receive(message);
+        applyMessage(view, message);
+    });
     bridge.send({ type: 'state?' });
     return stop;
 }
