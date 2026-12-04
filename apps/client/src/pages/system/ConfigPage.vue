@@ -217,147 +217,183 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <PageHeader :title="t('menu.item.config')" :icon="ICONS.config">
-        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.reloadTitle')" @click="load()">
-            <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('system.config.reload') }}
-        </button>
-        <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exampleTitle')" @click="startFromExample">
-            <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('system.config.example') }}
-        </button>
-        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('system.config.saveBlocked') : undefined" @click="save">
-            <span v-if="saving" class="spinner-border spinner-sm me-1" aria-hidden="true"></span>
-            <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('system.config.save') }}
-        </button>
-        <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
-            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.button') }}
-        </button>
-    </PageHeader>
+    <!-- As tall as the content column: the header, the alerts, the check and the tabs stay put, and only the tab's own
+         content scrolls (the sections, or the source text). The page itself scrolls only when the window is too short
+         for even that (min-height on .config-tab), so nothing is ever out of reach. -->
+    <div class="d-flex flex-column flex-grow-1 min-h-0 overflow-auto">
+        <PageHeader :title="t('menu.item.config')" :icon="ICONS.config">
+            <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.reloadTitle')" @click="load()">
+                <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('system.config.reload') }}
+            </button>
+            <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exampleTitle')" @click="startFromExample">
+                <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('system.config.example') }}
+            </button>
+            <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('system.config.saveBlocked') : undefined" @click="save">
+                <span v-if="saving" class="spinner-border spinner-sm me-1" aria-hidden="true"></span>
+                <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('system.config.save') }}
+            </button>
+            <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
+                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.button') }}
+            </button>
+        </PageHeader>
 
-    <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
-    <div v-if="error" class="alert theme-danger d-flex align-items-start gap-2" role="alert">
-        <span class="flex-grow-1">{{ error }}</span>
-        <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="error = ''"></button>
-    </div>
-    <div v-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
-        <span class="flex-grow-1">
-            {{ t('system.config.saved') }}
-            <template v-if="saved.backup">{{ t('system.config.savedBackup', { name: saved.backup }) }}</template>
-        </span>
-        <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="restarting" @click="restart">
-            <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.now') }}
-        </button>
-    </div>
+        <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
+        <div v-if="error" class="alert theme-danger d-flex align-items-start gap-2" role="alert">
+            <span class="flex-grow-1">{{ error }}</span>
+            <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="error = ''"></button>
+        </div>
+        <div v-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
+            <span class="flex-grow-1">
+                {{ t('system.config.saved') }}
+                <template v-if="saved.backup">{{ t('system.config.savedBackup', { name: saved.backup }) }}</template>
+            </span>
+            <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="restarting" @click="restart">
+                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.now') }}
+            </button>
+        </div>
 
-    <div v-if="file" class="d-flex flex-wrap align-items-center gap-2 mb-2 text-sm">
-        <span class="font-monospace text-break">{{ file }}</span>
-        <span v-if="edited" class="badge theme-warning">{{ t('system.config.edited') }}</span>
-        <span class="fg-2 ms-auto">{{ t('system.config.note') }}</span>
-    </div>
+        <div v-if="file" class="d-flex flex-wrap align-items-center gap-2 mb-2 text-sm">
+            <span class="font-monospace text-break">{{ file }}</span>
+            <span v-if="edited" class="badge theme-warning">{{ t('system.config.edited') }}</span>
+            <span class="fg-2 ms-auto">{{ t('system.config.note') }}</span>
+        </div>
 
-    <template v-if="settings.length > 0">
-        <!-- The check -->
-        <div class="mb-3">
-            <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('system.config.checking') }}</div>
-            <template v-else-if="issues.length === 0">
-                <div v-if="validShown" class="alert theme-success d-flex align-items-center gap-2 py-2 mb-0" role="status">
-                    <span class="flex-grow-1">{{ t('system.config.valid') }}</span>
-                    <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="hideValid"></button>
+        <template v-if="settings.length > 0">
+            <!-- The check -->
+            <div class="mb-3">
+                <div v-if="checking" class="text-sm fg-2"><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('system.config.checking') }}</div>
+                <template v-else-if="issues.length === 0">
+                    <div v-if="validShown" class="alert theme-success d-flex align-items-center gap-2 py-2 mb-0" role="status">
+                        <span class="flex-grow-1">{{ t('system.config.valid') }}</span>
+                        <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="hideValid"></button>
+                    </div>
+                </template>
+                <div v-else class="alert py-2 mb-0" :class="counts.errors > 0 ? 'theme-danger' : 'theme-warning'">
+                    <div class="fw-semibold mb-1">{{ t('system.config.errors', { count: counts.errors }) }} · {{ t('system.config.warnings', { count: counts.warnings }) }}</div>
+                    <ul class="config-issues mb-0 text-sm ps-3 overflow-y-auto">
+                        <li v-for="(issue, index) in issues" :key="index">
+                            <a v-if="issue.path" href="#" class="font-monospace" @click.prevent="showIssue(issue)">{{ issue.path }}</a>
+                            {{ issue.message }}
+                        </li>
+                    </ul>
                 </div>
-            </template>
-            <div v-else class="alert py-2 mb-0" :class="counts.errors > 0 ? 'theme-danger' : 'theme-warning'">
-                <div class="fw-semibold mb-1">{{ t('system.config.errors', { count: counts.errors }) }} · {{ t('system.config.warnings', { count: counts.warnings }) }}</div>
-                <ul class="mb-0 text-sm ps-3">
-                    <li v-for="(issue, index) in issues" :key="index">
-                        <a v-if="issue.path" href="#" class="font-monospace" @click.prevent="showIssue(issue)">{{ issue.path }}</a>
-                        {{ issue.message }}
-                    </li>
-                </ul>
             </div>
-        </div>
 
-        <ul class="nav nav-tabs mb-3">
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">{{ t('system.config.tabSettings') }}</button>
-            </li>
-            <li class="nav-item">
-                <button type="button" class="nav-link" :class="{ active: tab === 'source' }" @click="tab = 'source'">{{ t('system.config.tabSource') }}</button>
-            </li>
-        </ul>
+            <ul class="nav nav-tabs mb-3">
+                <li class="nav-item">
+                    <button type="button" class="nav-link" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">{{ t('system.config.tabSettings') }}</button>
+                </li>
+                <li class="nav-item">
+                    <button type="button" class="nav-link" :class="{ active: tab === 'source' }" @click="tab = 'source'">{{ t('system.config.tabSource') }}</button>
+                </li>
+            </ul>
 
-        <!-- Settings: the form -->
-        <div v-if="tab === 'settings'">
-            <div v-if="parsed.errors.length > 0" class="alert theme-warning">{{ t('system.config.fixSource') }}</div>
-            <template v-else>
-                <div class="d-flex gap-2 mb-2">
-                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(true)">
-                        <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('system.config.expandAll') }}
+            <!-- Settings: the form. Expand all / Collapse all stay put; the sections scroll. -->
+            <div v-if="tab === 'settings'" class="config-tab">
+                <div v-if="parsed.errors.length > 0" class="alert theme-warning">{{ t('system.config.fixSource') }}</div>
+                <template v-else>
+                    <div class="d-flex gap-2 mb-2 flex-shrink-0">
+                        <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(true)">
+                            <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('system.config.expandAll') }}
+                        </button>
+                        <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(false)">
+                            <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('system.config.collapseAll') }}
+                        </button>
+                    </div>
+                    <div class="config-scroll p-1">
+                        <section class="card mb-3">
+                            <div
+                                class="card-header"
+                                role="button"
+                                tabindex="0"
+                                :aria-expanded="!isCollapsed(GENERAL)"
+                                @click="toggleCollapsed(GENERAL)"
+                                @keydown.enter.prevent="toggleCollapsed(GENERAL)"
+                                @keydown.space.prevent="toggleCollapsed(GENERAL)"
+                            >
+                                <h2 class="h6 mb-0">
+                                    <i class="fa-solid fa-fw me-1" :class="isCollapsed(GENERAL) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ t('system.config.general') }}
+                                    <ChangedBadge :count="changedCount(topLevel, parsed.value)" />
+                                </h2>
+                            </div>
+                            <div v-show="!isCollapsed(GENERAL)" class="card-body">
+                                <ConfigFields :fields="topLevel" :base="[]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
+                            </div>
+                        </section>
+                        <section v-for="section in sections" :key="section.key" class="card mb-3">
+                            <div
+                                class="card-header"
+                                role="button"
+                                tabindex="0"
+                                :aria-expanded="!isCollapsed(section.key)"
+                                @click="toggleCollapsed(section.key)"
+                                @keydown.enter.prevent="toggleCollapsed(section.key)"
+                                @keydown.space.prevent="toggleCollapsed(section.key)"
+                            >
+                                <h2 class="h6 mb-0 font-monospace">
+                                    <i class="fa-solid fa-fw me-1" :class="isCollapsed(section.key) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ section.key }}
+                                    <ChangedBadge :count="changedCount(section.fields ?? [], parsed.value, [section.key])" />
+                                </h2>
+                                <div v-if="section.description" class="text-sm fg-2 ps-4">{{ section.description }}</div>
+                            </div>
+                            <div v-show="!isCollapsed(section.key)" class="card-body">
+                                <ConfigFields :fields="section.fields ?? []" :base="[section.key]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
+                            </div>
+                        </section>
+                    </div>
+                </template>
+            </div>
+
+            <!-- Source: the text, as tall as the room left: its own scroll bar is the only one. -->
+            <div v-else class="config-tab">
+                <div class="d-flex flex-wrap gap-2 mb-2 flex-shrink-0">
+                    <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!parsed.value" :title="t('system.config.removeCommentsTitle')" @click="cleanup(removeComments)">
+                        <i class="fa-solid fa-comment-slash me-1" aria-hidden="true"></i>{{ t('system.config.removeComments') }}
                     </button>
-                    <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAll(false)">
-                        <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('system.config.collapseAll') }}
+                    <button
+                        type="button"
+                        class="btn-outline theme-secondary btn-sm"
+                        :disabled="!parsed.value"
+                        :title="t('system.config.removeUnusedTitle')"
+                        @click="cleanup((value) => removeUnused(value, settings))"
+                    >
+                        <i class="fa-solid fa-broom me-1" aria-hidden="true"></i>{{ t('system.config.removeUnused') }}
+                    </button>
+                    <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!canUndo" @click="undoCleanup">
+                        <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('system.config.undo') }}
                     </button>
                 </div>
-                <section class="card mb-3">
-                    <div
-                        class="card-header"
-                        role="button"
-                        tabindex="0"
-                        :aria-expanded="!isCollapsed(GENERAL)"
-                        @click="toggleCollapsed(GENERAL)"
-                        @keydown.enter.prevent="toggleCollapsed(GENERAL)"
-                        @keydown.space.prevent="toggleCollapsed(GENERAL)"
-                    >
-                        <h2 class="h6 mb-0">
-                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(GENERAL) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ t('system.config.general') }}
-                            <ChangedBadge :count="changedCount(topLevel, parsed.value)" />
-                        </h2>
-                    </div>
-                    <div v-show="!isCollapsed(GENERAL)" class="card-body">
-                        <ConfigFields :fields="topLevel" :base="[]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
-                    </div>
-                </section>
-                <section v-for="section in sections" :key="section.key" class="card mb-3">
-                    <div
-                        class="card-header"
-                        role="button"
-                        tabindex="0"
-                        :aria-expanded="!isCollapsed(section.key)"
-                        @click="toggleCollapsed(section.key)"
-                        @keydown.enter.prevent="toggleCollapsed(section.key)"
-                        @keydown.space.prevent="toggleCollapsed(section.key)"
-                    >
-                        <h2 class="h6 mb-0 font-monospace">
-                            <i class="fa-solid fa-fw me-1" :class="isCollapsed(section.key) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>{{ section.key }}
-                            <ChangedBadge :count="changedCount(section.fields ?? [], parsed.value, [section.key])" />
-                        </h2>
-                        <div v-if="section.description" class="text-sm fg-2 ps-4">{{ section.description }}</div>
-                    </div>
-                    <div v-show="!isCollapsed(section.key)" class="card-body">
-                        <ConfigFields :fields="section.fields ?? []" :base="[section.key]" :root="parsed.value ?? {}" :issues="issues" :disabled="saving" @set="setValue" />
-                    </div>
-                </section>
-            </template>
-        </div>
-
-        <!-- Source: the text -->
-        <div v-else>
-            <div class="d-flex flex-wrap gap-2 mb-2">
-                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!parsed.value" :title="t('system.config.removeCommentsTitle')" @click="cleanup(removeComments)">
-                    <i class="fa-solid fa-comment-slash me-1" aria-hidden="true"></i>{{ t('system.config.removeComments') }}
-                </button>
-                <button
-                    type="button"
-                    class="btn-outline theme-secondary btn-sm"
-                    :disabled="!parsed.value"
-                    :title="t('system.config.removeUnusedTitle')"
-                    @click="cleanup((value) => removeUnused(value, settings))"
-                >
-                    <i class="fa-solid fa-broom me-1" aria-hidden="true"></i>{{ t('system.config.removeUnused') }}
-                </button>
-                <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!canUndo" @click="undoCleanup">
-                    <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('system.config.undo') }}
-                </button>
+                <textarea v-model="text" class="config-source form-control font-monospace text-sm" spellcheck="false" :aria-label="t('system.config.tabSource')" @input="edited = true"></textarea>
             </div>
-            <textarea v-model="text" class="form-control font-monospace text-sm" rows="32" spellcheck="false" :aria-label="t('system.config.tabSource')" @input="edited = true"></textarea>
-        </div>
-    </template>
+        </template>
+    </div>
 </template>
+
+<style scoped>
+/* A tab's content: the room under the tabs. Never shorter than a few lines: on a very short screen with alerts showing
+   (a phone held sideways), the page scrolls instead, so nothing is cut off. */
+.config-tab {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 8rem;
+}
+
+/* The part that scrolls; the padding keeps focus rings and the ?focus= outline from being cut at its edges. */
+.config-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+}
+
+.config-source {
+    flex: 1 1 0;
+    min-height: 0;
+    resize: none;
+}
+
+/* A long list of issues doesn't push the tabs off a short screen. */
+.config-issues {
+    max-height: 25vh;
+}
+</style>
