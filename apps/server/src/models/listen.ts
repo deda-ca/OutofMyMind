@@ -3,7 +3,7 @@ import path from 'node:path';
 import type WebSocket from 'ws';
 
 import { ListenSettingsSchema, readConfigFile, type ListenSettings } from '../config.ts';
-import { generateId, type Logger } from '../utility/index.ts';
+import { AppError, generateId, type Logger } from '../utility/index.ts';
 import { Phrases, type PhraseEvent } from '../utility/phrases.ts';
 import { wavHeader } from '../utility/speech.ts';
 import type { LiveTranscription } from '../utility/transcription.ts';
@@ -122,8 +122,8 @@ interface Heard {
     audio: Int16Array[];
     text: string;
     transcription: LiveTranscription | null;
-    /** The transcription couldn't start or failed: why. */
-    failed: string | null;
+    /** The transcription couldn't start or failed: why, as an error's message or the error itself (shown by its own key). */
+    failed: string | AppError | null;
     /** How much of it was speech, and how much silence ended it (not part of the voice). Set when it ends. */
     speechMs: number;
     trailing: number;
@@ -456,7 +456,7 @@ export class ListenModel {
                     }).transcription;
                     phrase.transcription.write(Buffer.from(event.audio.buffer, event.audio.byteOffset, event.audio.byteLength));
                 } catch (error) {
-                    phrase.failed = (error as Error).message;
+                    phrase.failed = error instanceof AppError ? error : (error as Error).message;
                 }
                 return;
             }
@@ -651,12 +651,14 @@ export class ListenModel {
                     phrase.failed = 'The last words took too long.';
                 }
             } catch (error) {
-                phrase.failed = (error as Error).message;
+                phrase.failed = error instanceof AppError ? error : (error as Error).message;
             }
         }
         if (phrase.failed) {
-            this.logger.warn({ phrase: phrase.id, reason: phrase.failed }, 'A phrase could not be transcribed.');
-            send({ type: 'warning', key: 'api.listen.phraseFailed', params: { reason: phrase.failed } });
+            const failed = phrase.failed;
+            this.logger.warn({ phrase: phrase.id, reason: typeof failed === 'string' ? failed : failed.key }, 'A phrase could not be transcribed.');
+            // An engine that isn't running says so in its own words ("audio.cpp is not running."), not as a key in the reason.
+            send(typeof failed === 'string' ? { type: 'warning', key: 'api.listen.phraseFailed', params: { reason: failed } } : { type: 'warning', key: failed.key, params: failed.params ?? {} });
         }
         const text = phrase.text.replace(/\s+/g, ' ').trim();
         // Off the record (docs/scribe.md): the phrase is acted on, but not kept, learned from, or made a new speaker.
