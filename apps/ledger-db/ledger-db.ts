@@ -368,7 +368,9 @@ export class LedgerDB {
 
     /**
      * Takes a change back: each record's version from before it is written as a new version, in a new change that
-     * `undoes` it. Refused when a record has changed since, keeps no history, or was purged. Redo is undoing the undo.
+     * `undoes` it. Records in a collection that keeps no history (`none`: a session written in the same change) are
+     * skipped, never a reason to refuse. Refused when a record has changed since or was purged, or when nothing in the
+     * change can be undone. Redo is undoing the undo.
      */
     undo(changeId: number, meta: ChangeMeta): Promise<Change> {
         return this.enqueue(async () => {
@@ -379,7 +381,7 @@ export class LedgerDB {
             for (const entry of target.records) {
                 const col = this.cols.get(entry.c);
                 if (!col) throw new LedgerError('not-undoable', `Change ${changeId} changed the collections, which aren't undone`);
-                if (col.history === 'none') throw new LedgerError('not-undoable', `Change ${changeId} changed ${col.name}, which keeps no history`);
+                if (col.history === 'none') continue; // the server's own (sessions, keys): left as they are
                 const versions = this.records.get(col.n)?.get(entry.id);
                 const now = versions?.at(-1);
                 if (!versions || !now) throw new LedgerError('not-undoable', `${col.name} ${entry.id} was purged`);
@@ -395,6 +397,7 @@ export class LedgerDB {
                 }
                 staged.set(`${col.n}:${entry.id}`, { col, id: entry.id, value, force: true });
             }
+            if (!staged.size) throw new LedgerError('not-undoable', `Change ${changeId} changed only collections that keep no history`);
             return (await this.commit(meta, staged, { undoes: changeId }))!;
         });
     }
@@ -412,6 +415,7 @@ export class LedgerDB {
         for (let i = this.order.length - 1; i >= 0; i--) {
             const change = this.changes.get(this.order[i])!.change;
             if (change.by === 'system' || change.purged || undoneBy.has(change.id)) continue;
+            if (!change.records.some((entry) => this.cols.get(entry.c) && this.cols.get(entry.c)!.history !== 'none')) continue; // nothing in it to undo
             let depth = 0;
             let undoes = change.undoes;
             while (undoes !== undefined) {

@@ -580,10 +580,23 @@ describe('undo and redo', () => {
         expect((await db.get<Todo>('app.todo', 1))!.title).toBe('two');
     });
 
-    it("is refused for a collection that keeps no history, and for collection 0's changes", async () => {
+    it("skips records in a collection that keeps no history, and is refused when that is all there is, or for collection 0's changes", async () => {
         const db = await open(new MemoryStorage());
-        const session = await db.change(system, (tx) => tx.put('auth.session', 1, { token: 't' }));
+        await db.change(owner, (tx) => tx.put('app.todo', 1, todo(1, 'one')));
+        const mixed = await db.change(owner, (tx) => {
+            tx.put('app.todo', 1, todo(1, 'two'));
+            tx.put('auth.session', 2, { token: 'signed in' });
+        });
+        await db.change(system, (tx) => tx.put('auth.session', 2, { token: 'refreshed' })); // changed since: no matter, it is skipped
+        expect(db.latestUndoable()!.id).toBe(mixed!.id);
+        const undo = await db.undo(mixed!.id, owner);
+        expect(undo.records).toEqual([{ c: 2, id: 1, from: 2, to: 3 }]);
+        expect((await db.get<Todo>('app.todo', 1))!.title).toBe('one');
+        expect(await db.get('auth.session', 2)).toEqual({ token: 'refreshed' });
+
+        const session = await db.change(owner, (tx) => tx.put('auth.session', 3, { token: 't' }));
         await expect(db.undo(session!.id, owner)).rejects.toMatchObject({ code: 'not-undoable' });
+        expect(db.latestUndoable()!.id).not.toBe(session!.id);
         await expect(db.undo(db.listChanges()[0].id, owner)).rejects.toMatchObject({ code: 'not-undoable' });
     });
 
