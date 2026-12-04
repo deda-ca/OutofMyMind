@@ -145,3 +145,23 @@ describe('a parent rule', () => {
         expect(await db.collection('files').get(2)).toEqual({ _id: 2, folderId: 1 });
     });
 });
+
+describe('a schema with no _id', () => {
+    const Strict = z.object({ name: z.string(), at: z.iso.datetime() }).strict();
+    const keys = defineCollection({ name: 'app.key', schema: Strict });
+
+    it('is given no _id: a strict object passes, and the document still has its _id', async () => {
+        const storage = new MemoryStorage();
+        const db = await openWith(storage, [keys]);
+        const id = await db.as(owner).collection(keys).insertOne({ name: 'a', at: '2026-12-04T10:00:00.000Z' });
+        expect(await db.collection(keys).get(id)).toEqual({ _id: id, name: 'a', at: '2026-12-04T10:00:00.000Z' });
+        await db.as(owner).collection(keys).updateOne(id, { name: 'b' });
+        const reopened = await openWith(storage, [keys]);
+        expect(await reopened.collection(keys).get(id)).toEqual({ _id: id, name: 'b', at: '2026-12-04T10:00:00.000Z' });
+    });
+
+    it('still refuses a field the strict schema doesn’t have', async () => {
+        const db = await openWith(new MemoryStorage(), [keys]);
+        await expect(db.as(owner).collection(keys).insertOne({ name: 'a', at: '2026-12-04T10:00:00.000Z', extra: 1 } as never)).rejects.toMatchObject({ code: 'invalid' });
+    });
+});

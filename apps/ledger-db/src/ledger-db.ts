@@ -66,6 +66,12 @@ export interface LedgerOptions {
     collections?: CollectionDeclaration<any>[];
     /** Makes ids, for records and changes: positive safe integers. By default, ordered by time (`idMaker`). */
     newId?: () => number;
+    /**
+     * An `_id` the caller gives is held to at most 12 hours ahead of the ids made now (true, the default). A project whose
+     * ids come from its own id maker, which can run ahead of the clock (one set back), turns it off: its ids are still
+     * checked to be positive safe integers.
+     */
+    checkIdTime?: boolean;
     clock?: () => Date;
     log?: LedgerLog;
     /**
@@ -506,7 +512,7 @@ export class Engine {
      */
     newGivenId(name: string, id: unknown): number {
         if (!isCount(id)) throw new LedgerError('invalid', `${name}: an _id is a positive safe integer`);
-        if (id > idAt(this.now().getTime() + ID_AHEAD_MS)) throw new LedgerError('invalid', `${name}: _id ${id} is more than 12 hours ahead of the ids made now`);
+        if (this.options.checkIdTime !== false && id > idAt(this.now().getTime() + ID_AHEAD_MS)) throw new LedgerError('invalid', `${name}: _id ${id} is more than 12 hours ahead of the ids made now`);
         this.lastId = Math.max(this.lastId, id);
         return id;
     }

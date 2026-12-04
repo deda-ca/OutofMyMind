@@ -61,6 +61,8 @@ export interface Col {
     schema: z.ZodType | null;
     /** The schema version records are written and read at. */
     version: number;
+    /** The schema has an `_id` field: it is given the document's `_id` on encode and decode. One without (a strict object) is given none. */
+    idField: boolean;
     migrations: Record<number, Migration>;
     /** False for a collection declared by code whose code isn't here: old versions are read as they were stored. */
     migrates: boolean;
@@ -125,6 +127,7 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
             declared: true,
             schema: declaration.schema ?? null,
             version: wanted.version,
+            idField: hasIdField(wanted.schema),
             migrations: declaration.migrations ?? {},
             migrates: true,
             history: wanted.history,
@@ -143,6 +146,7 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
         declared: false,
         schema: kept ? schemaFromJson(stored.schema, stored.name) : null,
         version: stored.version,
+        idField: kept && hasIdField(stored.schema),
         migrations: kept ? stepsOf(stored.migrations ?? {}) : {},
         migrates: kept,
         history: stored.history,
@@ -151,6 +155,11 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
         strict: false,
         current: stored.load === 'start' ? new Map() : null
     };
+}
+
+/** Whether a JSON Schema names an `_id` property. */
+function hasIdField(json: unknown): boolean {
+    return isPlain(json) && isPlain(json.properties) && Object.prototype.hasOwnProperty.call(json.properties, '_id');
 }
 
 /** A file's migration steps as functions. */
@@ -214,7 +223,8 @@ export function encodeDoc(col: Col, id: number, value: unknown): Encoded {
     if (col.schema) {
         let encoded: unknown;
         try {
-            encoded = col.schema.encode({ ...value, _id: id });
+            const { _id: _ignored, ...fields } = value;
+            encoded = col.schema.encode(col.idField ? { ...fields, _id: id } : fields);
         } catch (error) {
             throw new LedgerError('invalid', `${col.name} ${id} is not valid: ${issues(error)}`, { cause: error });
         }
@@ -264,7 +274,8 @@ export function decodeDoc(col: Col, id: number, json: unknown, s: number): unkno
     if (!col.schema) return doc;
     let decoded: unknown;
     try {
-        decoded = col.schema.decode(doc);
+        const { _id: _ignored, ...fields } = doc;
+        decoded = col.schema.decode(col.idField ? doc : fields);
     } catch (error) {
         throw new LedgerError('invalid', issues(error), { cause: error });
     }

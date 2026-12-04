@@ -73,6 +73,15 @@ describe("MongoDB's calls", () => {
         expect(await reopened.count()).toBe(3);
     });
 
+    it('takes any given _id with checkIdTime off (an id maker of its own that ran ahead), and still refuses one that isn’t an id', async () => {
+        const db = await open(new MemoryStorage(), { checkIdTime: false });
+        const notes = db.as(owner).collection('notes');
+        const far = idAt(clock().getTime() + 30 * 24 * 60 * 60 * 1000);
+        expect(await notes.insertOne({ _id: far, text: 'a month ahead' })).toBe(far);
+        expect(await notes.insertOne({ text: 'next' })).toBeGreaterThan(far);
+        await expect(notes.insertOne({ _id: 1.5, text: 'b' })).rejects.toMatchObject({ code: 'invalid' });
+    });
+
     it('replaces a record whose _id is past the 12 hours: only a new id is held to them', async () => {
         const storage = new MemoryStorage();
         const far = idAt(clock().getTime() + 2 * ID_AHEAD_MS);
