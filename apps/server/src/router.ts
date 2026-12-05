@@ -14,6 +14,8 @@ import { type Logger, AppError, StatusCode, version, build } from './utility/ind
 import { type Model, type ReplyEnd, type ReplyEvents, LOG_STREAMS } from './models/index.ts';
 import {
     AgentCreateSchema,
+    ChangeListQuerySchema,
+    ChangeRevertSchema,
     AgentUpdateSchema,
     SharedPromptSchema,
     MemoryCreateSchema,
@@ -134,6 +136,9 @@ const MODULE_SOCKET_PATH = /^\/api\/v1\/module\/([a-z0-9][a-z0-9-]{0,29})\/socke
 /** The most a screen sends a module at once: clicks, keys and text, not files. */
 const MODULE_MESSAGE_MAX = 64 * 1024;
 
+/** The header a request's changes that can be undone are given back in, by id, comma separated (docs/undo.md). */
+const CHANGE_HEADER = 'Jarvis-Change';
+
 /** Where the ledger viewer is mounted on the `authed` router. */
 const DATABASE_PREFIX = '/system/database';
 
@@ -186,7 +191,18 @@ export class Routes {
         const router = Router();
         // Every change a request makes is the owner's (docs/database.md, Who made a change): there is one user. A tool Jarvis
         // calls while answering says it is Jarvis's instead (the toolset).
-        router.use((_request, _response, next) => changesBy({ by: 'owner' }, next));
+        // The changes it made that can be undone go back in a header, so the client can offer Undo (docs/undo.md, After a
+        // change on a screen): no route's body changes.
+        router.use((_request, response, next) => {
+            const made: number[] = [];
+            const writeHead = response.writeHead;
+            response.writeHead = function (this: Response, ...args: unknown[]) {
+                const status = typeof args[0] === 'number' ? args[0] : this.statusCode;
+                if (made.length > 0 && status < 300 && !this.headersSent) this.setHeader(CHANGE_HEADER, made.join(','));
+                return (writeHead as (...items: unknown[]) => Response).apply(this, args);
+            } as typeof response.writeHead;
+            changesBy({ by: 'owner' }, next, made);
+        });
 
         // Public.
         router.get('/health', this.healthCheck);
@@ -241,6 +257,11 @@ export class Routes {
         // The database, read only (System → Database, docs/ledger-viewer.md): collections, records, versions, changes, health.
         // Its secrets are masked by `db/ledger-viewer.mask.json`. GET only: the viewer has no write.
         authed.get('/system/database/*path', this.database.handle);
+        // System → History (docs/undo.md): the changes, named; undo (redo: an undo's undo) and a version put back. `revert` before `:id`.
+        authed.get('/system/change', this.change.list);
+        authed.post('/system/change/revert', this.change.revert);
+        authed.get('/system/change/:id', this.change.get);
+        authed.post('/system/change/:id/undo', this.change.undo);
         // The Vault (docs/vault.md): the accounts Mail and Calendar use, their secrets, the lock and Sign in with Google.
         // No answer holds a secret.
         authed.get('/system/vault', this.vault.view);
@@ -1721,6 +1742,30 @@ export class Routes {
     };
 
     /** The ledger viewer's handler (docs/ledger-viewer.md): its routes below `/system/database`, its refusals as `api.database.*`. */
+    /** System → History's handlers (docs/undo.md). An undo made here is the user's, and is itself in the history. */
+    private readonly change = {
+        /** GET /system/change: `?collection&id&app&by&since&until&before&limit`: `{ changes, next }`, newest first. */
+        list: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.change.list(ChangeListQuerySchema.parse(request.query)));
+        },
+
+        /** GET /system/change/:id: the change, each record before and after. `404 notFound`. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.change.get(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** POST /system/change/:id/undo: the undo's summary (redo: an undo's id). `409 changedSince` with the later change, `409 notUndoable`, `409 undone`, `410 purged`. */
+        undo: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.change.undo(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** POST /system/change/revert: `{ collection, id, version }`: the record put back to that version, as a new change. */
+        revert: async (request: Request, response: Response): Promise<void> => {
+            const { collection, id, version } = ChangeRevertSchema.parse(request.body);
+            response.json(await this.model.change.revert(collection, id, version));
+        }
+    };
+
     private readonly database = {
         /** GET /system/database/*: the viewer's answer, or its refusal as an AppError. */
         handle: async (request: Request, response: Response): Promise<void> => {

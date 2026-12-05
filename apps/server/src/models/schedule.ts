@@ -1,6 +1,9 @@
 import { WhenError, describeIn, describeRepeat, describeTime, nextAfter, parseSpokenDuration, parseWhen, type Repeat } from '@jarvis/shared';
 
+import type { ChangeInfo } from '@jarvis/ledger-db';
+
 import type { Database } from '../db/index.ts';
+import { Schedules } from '../db/collections.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import {
     MAX_SCHEDULES,
@@ -127,6 +130,21 @@ export class ScheduleModel {
         this.settings = ctx.settings;
         this.now = ctx.now ?? (() => new Date());
         this.onChange = ctx.onChange ?? (() => undefined);
+        // An undo, a redo or a version put back changes schedules this model didn't (docs/undo.md, When an undo changes
+        // what a model holds): one gone stops ringing, and the clock is set again for what is there now.
+        this.db.change.follow([Schedules.name], (change) => this.followed(change));
+    }
+
+    /** A change to the schedules no model made: what it took away stops ringing, and the clock is set again. */
+    private async followed(change: ChangeInfo): Promise<void> {
+        for (const record of change.records) {
+            if (record.collection !== Schedules.name) continue;
+            const now = await this.db.assistant.schedule.findOne(record.id);
+            if (now?.enabled) continue;
+            const before = (record.v > 1 ? await this.db.change.version(Schedules.name, record.id, record.v - 1) : null) as Schedule | null | undefined;
+            if (before) await this.stopRinging(before);
+        }
+        await this.tick();
     }
 
     /** The `schedule` settings changed (docs/settings.md): the next ring and snooze use them. */

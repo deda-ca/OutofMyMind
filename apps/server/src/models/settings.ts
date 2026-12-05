@@ -2,7 +2,7 @@ import z from 'zod';
 import type { ModuleDefinition } from '@jarvis/module';
 
 import { AiSchema, SettingsSchema, checkAgainst, formatPath, resolveReferences, settingsValues, type Settings, type SettingsData, type SettingsInput } from '../config.ts';
-import { SETTING_SECTIONS, type SettingSection } from '../db/collections.ts';
+import { EngineSettings, ModuleSettings, SETTING_SECTIONS, SettingSections, type SettingSection } from '../db/collections.ts';
 import type { Database, JsonObject, StoredSettings } from '../db/index.ts';
 import { EngineEntrySchema } from '../types/engine.ts';
 import { MODULES, modulesSchema } from '../modules/index.ts';
@@ -68,6 +68,17 @@ export class SettingsModel {
         this.definitions = ctx.modules ?? MODULES;
         this.schema = SettingsSchema.extend({ modules: modulesSchema(this.definitions).prefault({}) });
         this.values = this.compute(this.stored).values;
+        // An undo, a redo or a version put back changes settings records this model didn't write (docs/undo.md, When an
+        // undo changes what a model holds): read again, and each part that changed told, as for its own writes.
+        this.db.change.follow([SettingSections.name, EngineSettings.name, ModuleSettings.name], () => this.reload());
+    }
+
+    /** Reads the settings again from the database, and tells the listeners of the parts that changed. */
+    public async reload(): Promise<void> {
+        await this.serial(async () => {
+            this.stored = await this.db.settings.findAll();
+            await this.applyStored();
+        });
     }
 
     /** Reads the settings from the database and tells every listener. */
@@ -197,12 +208,17 @@ export class SettingsModel {
             if (errors.length > 0) throw invalid(invalidKey, errors[0]!, errors.length);
             await write(after);
             this.stored = await this.db.settings.findAll();
-            const { values, issues } = this.compute(this.stored);
-            const changed = new Set((Object.keys(values) as SettingsPart[]).filter((part) => JSON.stringify(values[part]) !== JSON.stringify(this.values[part])));
-            this.values = values;
-            this.problems = issues;
-            await this.notify(changed);
+            await this.applyStored();
         });
+    }
+
+    /** The values from what is stored now, and the listeners of the parts that changed told. */
+    private async applyStored(): Promise<void> {
+        const { values, issues } = this.compute(this.stored);
+        const changed = new Set((Object.keys(values) as SettingsPart[]).filter((part) => JSON.stringify(values[part]) !== JSON.stringify(this.values[part])));
+        this.values = values;
+        this.problems = issues;
+        await this.notify(changed);
     }
 
     /** Tells the listeners of these parts, in turn. A listener that fails is logged; the others are still told. */

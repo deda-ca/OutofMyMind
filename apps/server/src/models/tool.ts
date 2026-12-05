@@ -15,6 +15,7 @@ import {
     type AttachmentBackend,
     type ScreenBackend,
     type ScriptBackend,
+    type ChangeBackend,
     builtInProviders,
     findPlugins,
     toolName,
@@ -29,6 +30,7 @@ import {
     type Skill,
     MEMORY_PROVIDER_ID,
     PEOPLE_PROVIDER_ID,
+    CHANGE_PROVIDER_ID,
     TRANSCRIPT_PROVIDER_ID,
     SCREEN_PROVIDER_ID,
     type ToolEffects,
@@ -91,6 +93,8 @@ export interface ToolContext {
     /** Scripts and commands, for the Scripts tools (docs/scripts.md): a getter too; and how long a conversation waits for a run. */
     script?: () => ScriptBackend;
     scriptWait?: number | (() => number);
+    /** The changes, for the History tools (docs/undo.md): a getter, as the change model is made after the tools. */
+    change?: () => ChangeBackend;
     /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
     modules?: Modules;
     /** The settings, for a module's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
@@ -157,7 +161,8 @@ export class ToolModel {
                 ...(ctx.transcript ? { transcript: ctx.transcript } : {}),
                 ...(ctx.screen ? { screen: ctx.screen } : {}),
                 ...(ctx.script ? { script: ctx.script } : {}),
-                ...(ctx.scriptWait ? { scriptWait: ctx.scriptWait } : {})
+                ...(ctx.scriptWait ? { scriptWait: ctx.scriptWait } : {}),
+                ...(ctx.change ? { change: ctx.change } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -353,8 +358,8 @@ export class ToolModel {
                         if (memory && tool.name === 'recall' && !options.recall) return false;
                         const screen = provider.id === SCREEN_PROVIDER_ID;
                         if (screen && (!options.screen || (tool.name === SCREEN_ACT_TOOL && !options.actions?.length))) return false;
-                        // The Memory, People, Transcript and Screen tools are every agent's, listed or not.
-                        const everyAgent = memory || screen || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID;
+                        // The Memory, People, Transcript, History and Screen tools are every agent's, listed or not.
+                        const everyAgent = memory || screen || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID || provider.id === CHANGE_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => {

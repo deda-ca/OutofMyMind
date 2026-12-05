@@ -1,0 +1,115 @@
+import type { CollectionDeclaration } from '@jarvis/ledger-db';
+
+import type { ChangeApp, ChangeNoun, ChangeVerb } from '../types/index.ts';
+import {
+    Agents,
+    AudioPresets,
+    COLLECTIONS,
+    Conversations,
+    EngineSettings,
+    Memories,
+    Messages,
+    ModuleSettings,
+    People,
+    Presets,
+    Readings,
+    Schedules,
+    ScriptFolders,
+    ScriptRules,
+    Scripts,
+    SettingSections,
+    Settings,
+    Skills,
+    TodoLists,
+    Todos,
+    ToolStates,
+    Transcripts,
+    VoiceClips
+} from './collections.ts';
+
+/**
+ * How the History screen and Jarvis's answers name a change (docs/undo.md, What a change is called): each collection's
+ * records by a noun and a title, the app it belongs to, the fields whose change has a verb of its own, and whether "undo"
+ * with nothing named may mean one of its changes. Jarvis's rules, so they are here, beside the collections, and not in
+ * the package: Ledger DB keeps no word of them in the file.
+ */
+
+/** How one collection's records are named. */
+export interface CollectionNaming<T = unknown> {
+    noun: ChangeNoun;
+    app: ChangeApp;
+    /** The record's title, as a person knows it: a to-do's title, a setting's key. */
+    title: (record: T) => string;
+    /** A boolean field whose change reads as a verb: `[when true, when false]` (a to-do's `done`: ticked, unticked). */
+    toggles?: Record<string, readonly [ChangeVerb, ChangeVerb]>;
+    /**
+     * `false`: "undo" with nothing named passes over a change made only of these (docs/undo.md, The rules, 3): the
+     * messages of a conversation, its title or pin, a transcript. Still undone by name, on the History screen.
+     */
+    undoLatest?: false;
+}
+
+/** The fields every collection's toggles have, when the record has them. */
+const COMMON_TOGGLES: Record<string, readonly [ChangeVerb, ChangeVerb]> = { enabled: ['turnedOn', 'turnedOff'], pinned: ['pinned', 'unpinned'] };
+
+/** Fields that change with any other and say nothing of their own: left out of what changed. */
+export const QUIET_FIELDS: ReadonlySet<string> = new Set(['_id', 'createdAt', 'updatedAt', 'history']);
+
+/** A field holding when a record was deleted (kept, and hidden): set reads "deleted", cleared "restored". */
+export const DELETED_FIELD = 'deletedAt';
+
+const naming = new Map<string, CollectionNaming>();
+
+/** Declares how a collection's records are named. */
+function named<T>(declaration: CollectionDeclaration<T>, entry: CollectionNaming<T>): void {
+    naming.set(declaration.name, entry as CollectionNaming);
+}
+
+named(Todos, { noun: 'todo', app: 'todo', title: (todo) => todo.title, toggles: { done: ['ticked', 'unticked'] } });
+named(TodoLists, { noun: 'todoList', app: 'todo', title: (list) => list.name });
+named(Schedules, { noun: 'schedule', app: 'schedule', title: (schedule) => schedule.title || schedule.script });
+named(Memories, { noun: 'memory', app: 'memory', title: (memory) => memory.text });
+named(Agents, { noun: 'agent', app: 'agent', title: (agent) => agent.name });
+named(Skills, { noun: 'skill', app: 'skill', title: (skill) => skill.name });
+named(People, { noun: 'person', app: 'person', title: (person) => person.name });
+named(VoiceClips, { noun: 'voiceClip', app: 'person', title: (clip) => clip.text });
+named(Presets, { noun: 'preset', app: 'engine', title: (preset) => preset.engine });
+named(AudioPresets, { noun: 'preset', app: 'engine', title: (preset) => preset.engine });
+named(ToolStates, { noun: 'tool', app: 'tool', title: (state) => state.name });
+named(Scripts, { noun: 'script', app: 'script', title: (script) => script.name });
+named(ScriptRules, { noun: 'rule', app: 'script', title: (rule) => rule.name });
+named(ScriptFolders, { noun: 'folder', app: 'script', title: (folder) => folder.path });
+named(Conversations, { noun: 'conversation', app: 'conversation', title: (conversation) => conversation.title, undoLatest: false });
+named(Messages, { noun: 'message', app: 'conversation', title: (message) => message.text, undoLatest: false });
+named(Transcripts, { noun: 'transcript', app: 'transcript', title: (transcript) => transcript.title ?? transcript.date, undoLatest: false });
+named(Readings, { noun: 'reading', app: 'reading', title: (reading) => reading.title });
+named(Settings, { noun: 'setting', app: 'settings', title: (setting) => setting.key });
+named(SettingSections, { noun: 'setting', app: 'settings', title: (section) => section.key });
+named(EngineSettings, { noun: 'engine', app: 'settings', title: (engine) => engine.id });
+named(ModuleSettings, { noun: 'module', app: 'settings', title: (module) => module.module });
+
+/** The collections that keep their history: only their changes can be undone. */
+export const KEPT_COLLECTIONS: ReadonlySet<string> = new Set(COLLECTIONS.filter((declaration) => (declaration.history ?? 'forever') !== 'none').map((declaration) => declaration.name));
+
+/** The collections whose records have a parent (a to-do's list): a change reads as its parent first. */
+export const CHILD_COLLECTIONS: ReadonlySet<string> = new Set(COLLECTIONS.filter((declaration) => declaration.parent).map((declaration) => declaration.name));
+
+/** How a collection's records are named; `undefined` for one with none (the server's own, history `none`). */
+export function namingOf(collection: string): CollectionNaming | undefined {
+    return naming.get(collection);
+}
+
+/** The toggles of a collection: its own, then the common ones. */
+export function togglesOf(collection: string): Record<string, readonly [ChangeVerb, ChangeVerb]> {
+    return { ...COMMON_TOGGLES, ...(naming.get(collection)?.toggles ?? {}) };
+}
+
+/** The collections of an app. */
+export function collectionsOf(app: ChangeApp): string[] {
+    return [...naming].filter(([, entry]) => entry.app === app).map(([name]) => name);
+}
+
+/** Whether "undo" with nothing named may mean a change of these records: not when every one is a conversation record. */
+export function undoableByLatest(collections: readonly string[]): boolean {
+    return collections.some((name) => KEPT_COLLECTIONS.has(name) && naming.get(name)?.undoLatest !== false);
+}

@@ -23,7 +23,21 @@ export const ProviderSecretParamsSchema = z.object({ id: ProviderIdSchema, name:
 export const ProviderSecretSetSchema = z.object({ value: z.string().trim().min(1).max(1000) }).strict();
 
 /** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
-export const BUILTIN_PROVIDER_IDS: readonly string[] = ['workspace', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
+export const BUILTIN_PROVIDER_IDS: readonly string[] = [
+    'workspace',
+    'calculator',
+    'clock',
+    'notify',
+    'schedule',
+    'todo',
+    'skills',
+    'memory',
+    'people',
+    'transcript',
+    SCREEN_PROVIDER_ID,
+    'scripts',
+    'change'
+];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
 /** The People tools (docs/hands-free.md): every agent has them too, as it has the Memory tools. */
@@ -32,6 +46,8 @@ export const PEOPLE_PROVIDER_ID = 'people';
 export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 /** The Screen tool (docs/bubble.md, Step 3): every agent's, offered only when the message was sent from a screen (the bubble). */
 export { SCREEN_PROVIDER_ID };
+/** The History tools (docs/undo.md): every agent's, as the Memory tools are, so "undo that" works whatever the agent. */
+export const CHANGE_PROVIDER_ID = 'change';
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no plugin can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids a plugin can't take: the built-in providers', the modules' (docs/modules.md), and `skill`. */

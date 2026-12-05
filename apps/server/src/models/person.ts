@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Database } from '../db/index.ts';
+import { People, VoiceClips } from '../db/collections.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { parseWav, wavHeader, type PcmAudio } from '../utility/speech.ts';
 import { Vad, VAD_FRAME } from '../utility/vad.ts';
@@ -132,6 +133,27 @@ export class PersonModel {
         this.loadVoiceprints = ctx.voiceprints ?? (() => Voiceprints.load(modelFile));
         this.makeVad = ctx.vad ?? (() => Vad.create());
         this.onChange = ctx.onChange ?? (() => undefined);
+        // An undo, a redo or a version put back changes people or clips this model didn't (docs/undo.md, When an undo
+        // changes what a model holds): who is merged or deleted, and whose clips count, are read again.
+        this.db.change.follow([People.name, VoiceClips.name], () => this.followed());
+    }
+
+    /** People and clips changed by no model: their state and the voices' libraries read again, as at the start. */
+    private async followed(): Promise<void> {
+        const people = new Map((await this.db.ai.person.findAll()).map((person) => [person._id, person]));
+        const held = new Map([...this.libraries.values()].flatMap((library) => [...library]));
+        const libraries = new Map<'owner' | Id, Map<Id, Float32Array>>();
+        for (const clip of await this.db.ai.voiceClip.findAll()) {
+            if (clip.deletedAt || (clip.person !== 'owner' && people.get(clip.person)?.deletedAt)) continue;
+            const print = held.get(clip._id) ?? (await this.readPrint(clip._id));
+            if (!print) continue;
+            const library = libraries.get(clip.person) ?? new Map<Id, Float32Array>();
+            library.set(clip._id, print);
+            libraries.set(clip.person, library);
+        }
+        this.libraries = libraries;
+        await this.refresh();
+        this.onChange();
     }
 
     /** The voiceprint model; null when it isn't there or couldn't be loaded (said once in the log). */
