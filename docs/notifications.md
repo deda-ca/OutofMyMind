@@ -247,7 +247,7 @@ Designed for, built when needed:
 - **More channels**: SMS, email (the phone app is [built](#android-phones)). Each is a class with the channel interface, in a module of its own as Telegram is.
 - **Rules between channels**: a notification or a reminder names a **route**, a list of steps, each a list of channels sent together (`[["telegram", "screen"]]`), the next step tried when one fails (`[["push"], ["sms"]]`); **escalation** to the next step when nobody acknowledges; **quiet hours**.
 - **The webhook** for Telegram, when Jarvis is reachable from outside ([above](#webhook-later)).
-- **Chatting over Telegram** (v1's channel): text and voice notes into the active conversation, replies as text and voice, files into the workspace.
+- **Chatting over Telegram** (v1's channel): text and voice notes into the active conversation, replies as text and voice, files into the workspace. Designed in [Messengers](messengers.md), for every messaging app.
 - **Acknowledging by reply** ("ok") as well as the button, once Telegram messages are read as chat.
 
 ## Tests
