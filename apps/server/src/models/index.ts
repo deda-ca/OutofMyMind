@@ -3,7 +3,7 @@ import type { LogModule } from '@jarvis/shared';
 import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import type { Database, JsonObject } from '../db/index.ts';
-import { Plugins, pluginText } from '../plugins/index.ts';
+import { Plugins, pluginText, pluginsOn } from '../plugins/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
@@ -669,7 +669,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     settings.onChange('schedule', (value) => schedule.applySettings(value));
     settings.onChange('script', (value) => script.applySettings(value));
     settings.onChange('tools', (value) => tool.applyMcp(value.mcp));
-    settings.onChange('plugins', (value) => tool.applyPlugins(value));
+    // An engine whose kind a plugin brings is used only while that plugin is on (docs/engine-plugins.md).
+    settings.onChange('plugins', async (value) => {
+        await engine.applyPlugins(pluginsOn(value));
+        await tool.applyPlugins(value);
+    });
     settings.onChange('vault', (value) => vaultModel.applySettings({ lockAfterMs: value.lockAfter, google: settings.current.accounts.google }));
     settings.onChange('accounts', (value) => vaultModel.applySettings({ lockAfterMs: settings.current.vault.lockAfter, google: value.google }));
     settings.onChange('notification', async (value) => {

@@ -2,14 +2,25 @@ import z from 'zod';
 import { PRESET_FIELD_KEYS, aliasList } from '@jarvis/shared';
 import { IsoDate } from './common.ts';
 import { parseDuration } from '../utility/duration.ts';
+import { ENGINE_KINDS, ENGINE_KIND_PATTERN } from '../utility/engine-kinds.ts';
 
 // The AI engines (docs/engines.md): the engines in the `ai` section of the config file, what Jarvis records about the
 // engines it started (in the database), and what the Engines screen sees. Every config field carries its description as
 // metadata: the Configuration page draws its form from it (docs/config-editor.md).
 
-/** What an engine is, which says what to expect from it beyond plain OpenAI. Jarvis never builds arguments from it. */
-export const ENGINE_KINDS = ['openai', 'llamacpp', 'basalt', 'audiocpp', 'anthropic'] as const;
-export const EngineKindSchema = z.enum(ENGINE_KINDS);
+/**
+ * What an engine is, which says what to expect from it beyond plain OpenAI: one of the core's kinds or a plugin's
+ * (docs/engine-plugins.md). A plugin's is known while the plugin is in the registry, on or off.
+ */
+export const EngineKindSchema = z
+    .string()
+    .regex(ENGINE_KIND_PATTERN, 'Expected a kind: lower-case letters, digits and -')
+    .refine((kind) => ENGINE_KINDS.has(kind), {
+        error: (issue) =>
+            `No engine kind "${String(issue.input)}": one of ${ENGINE_KINDS.list()
+                .map((kind) => kind.kind)
+                .join(', ')}`
+    });
 export type EngineKind = z.infer<typeof EngineKindSchema>;
 
 /** The API dialects an engine serves. */
@@ -306,6 +317,11 @@ export interface EngineView {
     managed: boolean;
     /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
     enabled: boolean;
+    /**
+     * The plugin its kind needs (docs/engine-plugins.md), and whether it is on; null for a kind of the core's. Its plugin
+     * off: held back as an engine turned off is, and its card says to turn the plugin on.
+     */
+    plugin: { id: string; name: string; on: boolean } | null;
     autoStart: boolean;
     /** llama.cpp and audio.cpp: its models are set up on AI → Engines (a file Jarvis writes). */
     preset: boolean;

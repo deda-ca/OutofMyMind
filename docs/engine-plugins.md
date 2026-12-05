@@ -1,6 +1,6 @@
 # Engine plugins
 
-> **Status: design, for review.** Nothing here is built. Branch `engine-plugins`.
+> **Status: being built**, branch `engine-plugins`. Step 1 of the [order of work](#order-of-work) is built: the interface, the registry of kinds, and an engine held back while its kind's plugin is off.
 
 An **engine kind** (Basalt, llama.cpp, audio.cpp, …) should be something anyone can write and add, not a branch in Jarvis's core. This doc adds one extension point to [Plugins](plugins.md): **a plugin may bring an engine kind**, and the file its models are written to. **Basalt** is the first, and the only one this work moves: its models are set up on AI → Engines → **Models** in the same dialog as llama.cpp's, without editing `basalt_config.json` by hand.
 
@@ -120,14 +120,14 @@ The routes llama.cpp's dialog uses now serve every kind that sets up models: `GE
 
 ### Kinds in core
 
-- **`EngineKindSchema`** becomes a slug (`z.string().regex(…)`), not an enum. A kind is **known** when it is core's (`openai`, `anthropic`, `llamacpp`, `audiocpp` for now) or a plugin's `engine.kind` in the registry. `checkAiRules` refuses an unknown kind, and two plugins naming the same kind is an error at start-up.
-- **`ENGINE_KIND_INFO`** becomes a lookup (`kindInfo(kind)`) over core's rows and the plugins' definitions. Everything that reads it now (`engineApis`, health checks, the model task) calls it instead.
+- **`EngineKindSchema`** becomes a slug (`z.string().regex(…)`), not an enum. A kind is **known** when it is core's (`openai`, `anthropic`, `llamacpp`, `audiocpp` for now) or a plugin's `engine.kind` in the registry. `EngineKindSchema` refuses an unknown kind, so the settings model leaves out only that engine (as any engine it can't read), and two plugins naming the same kind, or a plugin naming a core kind, is an error at start-up. A plugin's kind is known while the plugin is in the registry, on or off: off only holds the engine back.
+- **`ENGINE_KIND_INFO`** becomes the registry, `EngineKinds` (`ENGINE_KINDS.info(kind)`, `kindInfo(kind)`), over the core's rows and the plugins' definitions. Everything that reads it now (`engineApis`, health checks, the model task) calls it instead.
 - **`preset: true`** is allowed for llama.cpp, audio.cpp, and a kind with `models`.
 - **The Add engine form** gets its presets and the Kind list from the server (`GET /api/v1/ai/engine/kinds`: each kind's id, label key, `apis`, `preset`, whether it sets up models), so a new kind needs no client change.
 
 ### When the plugin is off
 
-The engine's settings are kept and it stays on AI → Engines, with **Turn on the Basalt plugin** on its card (a link to its card on Assistant → Tools). It isn't started (a running one is stopped, as a turned-off engine is), its models can't be chosen, and the gateway doesn't offer it; a choice that names it fails with `api.engine.kindOff`. Turning the plugin on brings it back as it was. This is how `enabled: false` behaves already ([Turning an engine off](engines.md#turning-an-engine-off)), so there is one rule to learn.
+The engine model is told which plugins are on with the plugins' settings (`applyPlugins`, from `settings.onChange('plugins')`): what the owner turned on, not whether the plugin started, so it is known before anything starts and doesn't depend on the plugins' start order. Its view has `plugin: { id, name, on }` (null for a core kind). The engine's settings are kept and it stays on AI → Engines, with **Turn on the Basalt plugin** on its card (a link to its card on Assistant → Tools). It isn't started (a running one is stopped, as a turned-off engine is), its models can't be chosen, and the gateway doesn't offer it; a choice that names it fails with `api.engine.kindOff`. Turning the plugin on brings it back as it was. This is how `enabled: false` behaves already ([Turning an engine off](engines.md#turning-an-engine-off)), so there is one rule to learn.
 
 ## Basalt
 
@@ -159,13 +159,13 @@ Your engine `basalt` is `kind: "basalt"` with `preset` off: it keeps working as 
 | `apps/api/src/types.ts`                          | `EngineKind` becomes `string`.                                                           |
 | `docs/engines.md`                                | The Basalt section moves to `docs/basalt.md`; the Kinds table says which kinds are core. |
 
-New in core: `models/engine-kinds.ts` (the registry of kinds: core's and the plugins'), `GET /ai/engine/kinds`, the import route, and `EngineModelsDialog.vue` (llama.cpp's dialog, renamed and made kind-neutral). In `EngineModel`, the preset code asks the kind for the file, its arguments and its file settings instead of assuming llama.cpp's INI; llama.cpp's own answers stay in core for now.
+New in core: `utility/engine-kinds.ts` (the registry of kinds: core's and the plugins'), `GET /ai/engine/kinds`, the import route, and `EngineModelsDialog.vue` (llama.cpp's dialog, renamed and made kind-neutral). In `EngineModel`, the preset code asks the kind for the file, its arguments and its file settings instead of assuming llama.cpp's INI; llama.cpp's own answers stay in core for now.
 
 ## Order of work
 
 Each step tested before the next, server → API → client.
 
-1. **The interface and the registry.** `EngineKindDefinition` in `@jarvis/plugin`; `engine-kinds.ts`; `kindInfo()` in place of `ENGINE_KIND_INFO`; the kind a slug checked against the registry; an engine whose plugin is off is held back (`api.engine.kindOff`). Tests: a fake kind from a test plugin, an unknown kind refused, two plugins with one kind refused, a kind whose plugin is off.
+1. ✅ **The interface and the registry.** `EngineKindDefinition` in `@jarvis/plugin`; `engine-kinds.ts`; `kindInfo()` in place of `ENGINE_KIND_INFO`; the kind a slug checked against the registry; an engine whose plugin is off is held back (`api.engine.kindOff`). Tests: a fake kind from a test plugin, an unknown kind refused, two plugins with one kind refused, a kind whose plugin is off.
 2. **The Basalt plugin, kind only.** `plugins/basalt/` with its `engine` (no `models` yet); Basalt leaves core. The owner's engine works as before. Check `--config` coming last.
 3. **Models for any kind, server side.** `EngineModelsData` in `@jarvis/plugin`; the preset code made kind-neutral, with llama.cpp's INI as core's own `EngineModelsDefinition`; the import route. llama.cpp's tests pass unchanged, then the fake kind's.
 4. **Basalt's models.** Its `file`, `check` and `import`, tested against a copy of the real `basalt_config.json` (import, then write, gives the same models).

@@ -2227,6 +2227,11 @@ export interface EngineView {
     managed: boolean;
     /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
     enabled: boolean;
+    /**
+     * The plugin its kind needs (docs/engine-plugins.md), and whether it is on; null for a kind of the core's. Its plugin
+     * off: held back as an engine turned off is, and its card says to turn the plugin on.
+     */
+    plugin: { id: string; name: string; on: boolean } | null;
     autoStart: boolean;
     /** llama.cpp: its models are set up on AI → Engines (a preset Jarvis writes). */
     preset: boolean;

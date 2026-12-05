@@ -287,6 +287,7 @@ export default {
             alreadyRunning: '{name} is already running.',
             notRunning: '{name} is not running. Start it on AI → Engines.',
             disabled: '{name} is disabled. Turn it on on AI → Engines to use it.',
+            kindOff: '{name} needs the {plugin} plugin, which is off. Turn it on on Assistant → Tools to use it.',
             portInUse: 'Something is already answering at {url}. Stop it, or give {name} another port.',
             startFailed: '{name} could not be started: {reason}',
             startTimeout: 'It did not answer its health check in time, so it was stopped. See its log.',

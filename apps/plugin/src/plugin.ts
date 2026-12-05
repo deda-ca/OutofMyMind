@@ -4,6 +4,7 @@ import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
 import type { NotificationChannel } from './notification.ts';
 import type { Messenger } from './messenger.ts';
+import type { EngineKindDefinition } from './engine.ts';
 import type { PluginAccountHooks, PluginSecretDefinition, PluginSecrets, PluginVault, PluginVaultAccess, SignInWindow } from './vault.ts';
 
 // What a plugin is, and what Jarvis gives it (docs/plugins.md). A plugin imports this package and nothing of the server:
@@ -159,6 +160,11 @@ export interface PluginDefinition<Schema extends z.ZodObject = z.ZodObject> {
     secrets?: readonly PluginSecretDefinition[];
     /** Its settings shown on its card on the Tools screen, to set there (Weather's home): each a top-level key of `settings`. */
     card?: readonly PluginCardSetting[];
+    /**
+     * An engine kind it brings (docs/engine-plugins.md): engines of this `kind` on AI → Engines. They are used only while
+     * the plugin is on; turned off, they are kept but held back, as an engine turned off is.
+     */
+    engine?: EngineKindDefinition;
     create(host: PluginHost<z.infer<Schema>>): Promise<PluginInstance> | PluginInstance;
 }
 

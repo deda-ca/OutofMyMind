@@ -12,6 +12,7 @@ export function sorry(error: AppError): string {
         if (error.key === 'api.engine.notRunning') return `${name} isn’t running. Start it on Engines.`;
         if (error.key === 'api.engine.starting') return `${name} is still starting. Try again in a moment.`;
         if (error.key === 'api.engine.disabled') return `${name} is turned off.`;
+        if (error.key === 'api.engine.kindOff') return `${name} needs a plugin that is turned off.`;
         if (error.key === 'api.engine.unreachable') return `I can’t reach ${name}.`;
         if (error.key.startsWith('api.engine.')) return `${name} failed. The warning on the screen says why.`;
     }

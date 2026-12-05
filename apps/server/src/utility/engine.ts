@@ -7,26 +7,11 @@ import { AUDIO_PATH_KEYS, PRESET_PATH_KEYS, extrasObject, isModelRelative, type 
 import { type AiSettings, type ThinkingBudgets } from '../config.ts';
 import type { Effort, EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
 import type { ProcessSpec } from './process.ts';
+import { kindInfo } from './engine-kinds.ts';
 
 // The engine settings and the engine kinds (docs/engines.md): plain functions, kept apart from the model so they are easy to test.
 
-/** What a kind says about an engine. Jarvis never builds arguments from it. */
-export interface EngineKindInfo {
-    /** The dialects it serves, unless the engine's `apis` says otherwise. */
-    apis: EngineApi[];
-    /** What its models are for, unless the engine reports it: chat engines chat; audio.cpp's models each say. */
-    task: ModelTask | null;
-    /** What answers 200 once it is up. */
-    healthPath: string;
-}
-
-export const ENGINE_KIND_INFO: Record<EngineKind, EngineKindInfo> = {
-    openai: { apis: ['openai'], task: 'chat', healthPath: '/v1/models' },
-    llamacpp: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    basalt: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    audiocpp: { apis: ['openai'], task: null, healthPath: '/health' },
-    anthropic: { apis: ['anthropic'], task: 'chat', healthPath: '/v1/models' }
-};
+// The kinds are in engine-kinds.ts: the core's and the plugins' (docs/engine-plugins.md).
 
 // Cloud engines (docs/engines.md, Cloud engines): an engine Jarvis doesn't run, whose URL isn't this machine or the local
 // network. Worked out from the settings, never set, so a hand-written one is marked too.
@@ -127,7 +112,7 @@ export function splitModelRef(ref: string): { engine: string; model: string } {
 
 /** The dialects an engine serves. */
 export function engineApis(engine: EngineEntry): EngineApi[] {
-    return engine.apis ?? ENGINE_KIND_INFO[engine.kind].apis;
+    return engine.apis ?? [...kindInfo(engine.kind).apis];
 }
 
 /** The base URLs a client uses for an engine at `base` (no trailing `/`). */

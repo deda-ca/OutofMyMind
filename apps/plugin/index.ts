@@ -8,3 +8,4 @@ export * from './src/untrusted.ts';
 export * from './src/address.ts';
 export * from './src/vault.ts';
 export * from './src/when.ts';
+export * from './src/engine.ts';
