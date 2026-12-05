@@ -27,7 +27,7 @@ v1 kept to-dos as Markdown files (`todo.md`, `todo-justwash.md`) that the model 
 
 | v1                                                                                                                                                                                                                                       | v2                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Markdown edited by the model.** The format drifted: a due date written `DUE:2026-11-30` in the text in one place and `· due …` in another, priority tags on some lines only, empty sections left behind. A tick was read, edit, write. | **Records in the database**, changed only through `TodoModel`. The tools take fields (`due`, `priority`), so the shape can't drift, and a tick is one call.                                        |
+| **Markdown edited by the model.** The format drifted: a due date written `DUE:2026-11-30` in the text in one place and `· due …` in another, priority tags on some lines only, empty sections left behind. A tick was read, edit, write. | **Records in the database**, changed only through `TodoModel`. The tools take fields (`due`, `priority`), so the shape can't drift, and a tick is one call.                                     |
 | **The master was a copy**, written by the model. It went out of step: items in the master that weren't in `todo.md`, sections in `todo.md` missing from the master, a tick in one not in the other.                                      | **The master is computed**, every time it is shown, from the lists. There is nothing to keep in step: it has no to-dos of its own, only the lists' to-dos, sorted.                              |
 | **Priority meant time**: `[P1]` this week, `[P2]` this month, `[P3]` someday; deadlines a separate `due`.                                                                                                                                | **Two things**: when it's due (a day, or "this week", "this month") and how much it matters (high, normal, low). "Not important, later" is low with no date.                                    |
 | **The model worked out dates** ("Friday" → 2026-11-13) by itself.                                                                                                                                                                        | **The model never works out a date** (as in [Schedules](schedules.md)): it passes what was said ("friday", "this week", "end of month"), `when.ts` reads it, and the tool answers with the day. |
@@ -165,6 +165,101 @@ A built-in provider, **📝 To-do** (`todo`):
 - **A to-do opened** (its dialog): title, due (no date, today, tomorrow, this week, next week, this month, next month, or a day), priority, steps (tick, rename, remove, add), notes, its list and heading (to move it), its place in the master (as its list, always, never), pinned; who made it (here, Jarvis in a conversation, with a link, or v1) and when, changed and done times; **Delete**.
 - **Live**: a change anywhere (Jarvis, another screen) sends `{ type: 'todo' }` on the event stream, and the screen reloads.
 
+## Stages and the Now board
+
+> **Status: design (2026-12-05), for review.** The owner's answers so far are under [Decided → Stages](#stages-decided); what is left is under [Open questions](#stages-open-questions).
+
+A list grows, and some of its to-dos are being worked on: not done, so they can't be ticked, and finding them means reading the whole list. **Stages** say where a to-do is between open and done, and the **Now board** shows only those in a stage: a [Kanban](https://en.wikipedia.org/wiki/Kanban_board) board across every list, a column per stage, a card per to-do.
+
+```
+▦ Now                                   [Work] [Home] [JustWash]   (the master's chips)
+┌ Doing (2) ───────────┬ Next (3) · ~3½ h ─────┬ Waiting (1) ─────────────────────┐
+│ GST registration     │ 1. Call the accountant│ Passport renewal                 │
+│ Work › Admin · 2 d   │    Work · ~30 min     │ Home · on Service Canada · 12 d ⚠ │
+│ Window handles       │ 2. Order vacuum bags  │                                  │
+│ Home › Repairs · 5 h │ 3. Fix the gate ~3 h  │                                  │
+└──────────────────────┴───────────────────────┴──────────────────────────────────┘
+```
+
+### Stages, defined by the owner
+
+- **A stage** is a step between open and done. Jarvis starts with three: **Doing** (being worked on), **Next** (to pick up after, in order) and **Waiting** (blocked on someone or something). The owner renames them, adds more ("Review", "Someday"), reorders, removes them.
+- **Kept in the settings** (`todo.stages`, a record like any [setting](settings.md), so a change is undone like any other): each stage `{ id, name, icon, limit?, nudgeDays? }`, in the board's order. The `id` is made once and never changes, so renaming a stage doesn't touch a to-do. Edited on the Now board's ⚙, and by talking through [setting up by talking](setup-by-talking.md) ("add a Review stage after Doing").
+- **Removing a stage** that holds to-dos asks first, and puts them back in their lists with no stage.
+- **No stage is the backlog**: a to-do in no stage is an open to-do in its list, as today. **Done is not a stage**: ticking a to-do off (from any stage) is done, as today, and it leaves the board.
+
+### On the to-do
+
+Added to `Todo`, each optional, so existing to-dos read as they are (no stage, no estimate) and nothing is converted: the collection's version is raised with no migration step.
+
+```ts
+stage: string | null; // a stage's id; null: the backlog
+stageAt: Date | null; // when it entered its stage: "Doing since Tuesday", and the nudge
+stageNote: string; // what it waits on, or where it got to: "on Service Canada"
+stageOrder: number; // its place in its column (Next's 1, 2, 3)
+estimate: number | null; // minutes: "about 2 hours" → 120
+```
+
+- **Moving it to a stage** sets `stageAt` to now and puts it last in that column; moving it back to no stage clears the four stage fields. Ticking it done keeps them (History shows where it was), and the board leaves it out.
+- **Time spent** is shown for free from `stageAt` ("Doing · 2 d"). Tracking time properly (a timer, hours logged) is [Later](#later).
+- **Estimates** add up at the head of each column ("Next · ~3½ h"), to see what fits in a day.
+
+### The Now board
+
+- **A new tab in the panel**, ▦ **Now**, under ★ Master: `/assistant/todo/now`. A column per stage, in the settings' order; the backlog and done aren't on it.
+- **A card**: the title, `List › Heading`, the estimate, how long it has been in its stage, its stage note, its due day and priority marks as in a list. A click selects it for the [bubble](bubble.md#selecting); a double click opens it.
+- **Moving cards**: dragged between columns and within one (its order), or from a card's menu (**Move to…**, **Back to the list**, **Done**). Dragging is Later for the lists; on a board it is what a board is for.
+- **Filter by list**: the master's chips at the top, so "Work only" is a board for Work. No separate board per list ([Decided](#stages-decided), 3).
+- **In a list and the master**: a to-do in a stage shows its stage as a small badge, and the to-do's dialog gets a **Stage** picker, its note and the estimate.
+- **A limit**, when a stage has one (`limit`): its column header turns amber past it ("Doing 4 / 3"). A warning only, never refused ([Decided](#stages-decided), 5).
+
+### The nudge
+
+A stage with `nudgeDays` (Waiting: 7 by default) nudges about a to-do that has been in it longer: **once a day, one notification** listing them ("Still waiting? Passport renewal, on Service Canada, 12 days"), with **Open the board**. The card shows ⚠ meanwhile. When the [daily summary](#later) is built, the nudge goes into it instead of its own notification.
+
+### By voice
+
+The 📝 To-do tools gain the stages, so Jarvis answers with the short list, not the whole one:
+
+| You say                                     | Jarvis does                                                                  |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| "What am I working on?" / "What's next?"    | `todo__read` with `list: "now"`: the board, a column at a time, each short   |
+| "Start the GST registration"                | `todo__change`: `stage: "Doing"`                                             |
+| "Put the gate next" / "make it first"       | `todo__change`: `stage: "Next"`, `position: 1`                               |
+| "The passport is waiting on Service Canada" | `todo__change`: `stage: "Waiting"`, `stageNote: "on Service Canada"`         |
+| "That'll take about two hours"              | `todo__change`: `estimate: "2 hours"` (said, read by the code, as due dates) |
+| "Back to the list" / "not now"              | `todo__change`: `stage: null`                                                |
+| "Done with the window handles"              | `todo__done`, as today                                                       |
+
+Stages are named by their names, matched as lists are ("doing" finds _Doing_); the tool's description lists the stages there are, so a stage the owner added is known at once.
+
+### Order of work
+
+1. **Server**: the fields, `todo.stages` in the settings with the three to start, moving and ordering, the nudge (a daily check, one notification), the tools. Tests.
+2. **API client**, then **the screen**: the ▦ Now tab, cards, dragging, the stage badge and the dialog's fields, the stages' editor.
+3. **Tried by the owner**: by voice and on the board.
+
+<a id="stages-decided"></a>
+
+### Decided
+
+By the owner, 2026-12-05:
+
+1. **Stages are the owner's**: start with Doing, Next and Waiting; renamed, added and removed by the owner.
+2. **The board is a new tab**, ▦ Now.
+3. **No board per list**: the Now board filtered by the master's chips does it (the owner was unsure; this is the recommendation, to confirm).
+4. **Estimates now; time tracking Later.**
+5. **No limit by default**; a limit per stage is a setting, a warning only.
+6. **Waiting nudges**, after a number of days set per stage.
+
+<a id="stages-open-questions"></a>
+
+### Open questions
+
+1. **No board per list** (Decided 3): confirm?
+2. **The nudge** as its own notification once a day until the daily summary exists, then inside it? Recommended: **yes**.
+3. **Dragging** on the board (and only there, for now)? Recommended: **yes**.
+
 ## Bringing v1's lists over
 
 **Import** (in the panel) takes a v1 to-do file (`todo.md`, `todo-justwash.md`) and makes it a new list (`utility/todo-import.ts`, `TodoModel.importList`). It reads v1's format as it was written, including where it drifted:
@@ -223,6 +318,7 @@ In review (2026-12-01):
 
 ## Later
 
+- **Time tracking** for a to-do in a stage: a timer, hours logged, an estimate against what it took ([Stages](#stages-and-the-now-board)).
 - **Reminders for a to-do**: "remind me about the passports on Friday" makes a [schedule](schedules.md) linked to the to-do (`source: { kind: 'todo', id }`), shown on the to-do, and **Done** on its notification ticks it off.
 - **Repeating to-dos**: "pay the rent every 1st", back to open each time it's due (reusing `Repeat` from Schedules).
 - **Dragging** to reorder to-dos and headings, and between lists.
