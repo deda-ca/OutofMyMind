@@ -7,6 +7,9 @@ import { wavHeader } from '../utility/speech.ts';
 import type { LiveHandlers, LiveTranscription } from '../utility/transcription.ts';
 import { DICTATION_FRAME_MAX, DICTATION_MAX_MS, DICTATION_SAMPLE_RATE, type DictationServerMessage, type Id } from '../types/index.ts';
 
+/** How long a whole recording's last words are waited for, once it is all sent (docs/messengers.md, Voice notes). */
+const TRANSCRIBE_WAIT_MS = 120_000;
+
 /** What the dictation model needs from the engines: a live transcription with a model. */
 export interface DictationEngines {
     listen(ref: string, handlers: LiveHandlers): { transcription: LiveTranscription; engineName: string };
@@ -231,6 +234,48 @@ export class DictationModel {
             this.logger.error({ dictation: id, err: error }, 'A dictation failed.');
             void end({ key: 'api.dictation.failed', params: { name: '', reason: (error as Error).message } });
         });
+    }
+
+    /**
+     * Keeps a recording made elsewhere (a voice note on a messenger, docs/messengers.md) as a dictation's: a WAV, by a new
+     * id, so a message lists it and the transcript plays it. 16 kHz mono PCM.
+     */
+    public async keep(pcm: Buffer): Promise<Id> {
+        const id = generateId();
+        await fs.mkdir(this.dir, { recursive: true });
+        await fs.writeFile(this.file(id), Buffer.concat([wavHeader(pcm.length, DICTATION_SAMPLE_RATE), pcm]));
+        this.logger.info({ dictation: id, seconds: Math.round((pcm.length / 2 / DICTATION_SAMPLE_RATE) * 10) / 10 }, 'A recording was kept.');
+        return id;
+    }
+
+    /**
+     * Transcribes a whole recording (16 kHz mono PCM: a voice note) with the speech-to-text model chosen, as a dictation is
+     * heard: the audio written to the engine's live transcription at once, then its last words awaited. Throws
+     * `api.dictation.noModel`, the engine's own (`api.engine.notRunning`…), or `api.dictation.failed`; aborting stops it.
+     */
+    public async transcribe(pcm: Buffer, signal: AbortSignal): Promise<string> {
+        const ref = await this.voice.listener();
+        if (!ref) throw new AppError(StatusCode.Conflict, 'api.dictation.noModel');
+        let text = '';
+        const { transcription, engineName } = this.engines.listen(ref, { text: (words) => (text += words), partial: () => undefined });
+        const stop = () => transcription.close();
+        signal.addEventListener('abort', stop, { once: true });
+        try {
+            // In pieces of 100 ms, as a dictation's arrive.
+            const piece = (DICTATION_SAMPLE_RATE / 10) * 2;
+            for (let at = 0; at < pcm.length && !signal.aborted; at += piece) transcription.write(pcm.subarray(at, Math.min(pcm.length, at + piece)));
+            transcription.end();
+            const late = new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('The last words took too long.')), TRANSCRIBE_WAIT_MS).unref());
+            await Promise.race([transcription.done, late]);
+        } catch (error) {
+            transcription.close();
+            if (signal.aborted) throw error;
+            throw new AppError(StatusCode.BadGateway, 'api.dictation.failed', { params: { name: engineName, reason: (error as Error).message } });
+        } finally {
+            signal.removeEventListener('abort', stop);
+        }
+        this.logger.info({ model: ref, seconds: Math.round((pcm.length / 2 / DICTATION_SAMPLE_RATE) * 10) / 10, characters: text.length }, 'A recording was transcribed.');
+        return text.replace(/\s+/g, ' ').trim();
     }
 
     private file(id: Id): string {

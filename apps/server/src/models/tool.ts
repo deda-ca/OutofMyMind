@@ -332,7 +332,7 @@ export class ToolModel {
         agent: ToolsetAgent,
         fill?: (text: string) => string,
         conversationId?: Id,
-        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; actions?: ScreenAction[]; unattended?: boolean } = {}
+        options: { readOnly?: boolean; recall?: boolean; model?: string; screen?: boolean; actions?: ScreenAction[]; unattended?: boolean; readOutside?: boolean } = {}
     ): Promise<Toolset> {
         const listed = new Set(agent.tools ?? []);
         const states = await this.states();
@@ -376,6 +376,7 @@ export class ToolModel {
             ...(agent._id !== undefined ? { agentId: agent._id } : {}),
             ...(options.model ? { model: options.model } : {}),
             ...(options.unattended ? { unattended: true } : {}),
+            ...(options.readOutside ? { readOutside: true } : {}),
             ...(this.filter ? { filter: this.filter } : {})
         });
     }

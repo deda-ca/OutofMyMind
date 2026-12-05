@@ -665,6 +665,8 @@ export interface ConversationMessage {
     heard?: HeardLine[];
     /** The user's, said on a paired device (a phone) whose voice turn the server handled: which, by its name then. */
     device?: MessageDevice;
+    /** The user's, written on a messenger (Telegram, docs/messengers.md), whose reply was sent back there: which. */
+    messenger?: MessageMessenger;
     /** A reply: the tools it called, in order (docs/tools.md). */
     tools?: ToolCallRecord[];
 }
@@ -1549,6 +1551,18 @@ export interface ConversationMessageCreate {
 export interface MessageSpeaker {
     name: string;
     owner: false;
+}
+
+/**
+ * The messenger a message was written on (docs/messengers.md): its id (`telegram`), its name and icon then, the message's
+ * id there, and who wrote it when the owner forwarded someone else's message.
+ */
+export interface MessageMessenger {
+    id: string;
+    name: string;
+    icon?: string;
+    ref: string;
+    forwarded?: { name: string };
 }
 
 /** The device a message was said on (docs/android.md): its id and its name then ("Pixel 6"). */

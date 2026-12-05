@@ -1,20 +1,22 @@
 # Messengers: talking to Jarvis from Telegram, WhatsApp…
 
-> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** How a message sent to Jarvis on a messaging app is answered there: one contract in `@jarvis/module` that a module implements to move messages, and one core model that runs the reply. ✈️ [Telegram](telegram.md#chatting-design) is the first; WhatsApp and the others follow the same pattern.
+> **Status: built 2026-12-05 (Telegram, text and voice notes); designed 2026-12-05, reviewed by the owner ([Decided](#decided)).** How a message sent to Jarvis on a messaging app is answered there: one contract in `@jarvis/module` that a module implements to move messages, and one core model that runs the reply. ✈️ [Telegram](telegram.md#chatting) is the first; WhatsApp and the others follow the same pattern. **Tested**: the core with a fake messenger (`tests/models/messenger.test.ts`: the queue, the commands, a message handed twice, the hour, a stranger, the failure lines, a question answered by button, by a written yes or no, on a screen, by `/stop`; voice notes in and out with a real Ogg Opus encoding and a fake transcription and speech); the Ogg Opus codec round trip (`tests/utility/ogg-opus.test.ts`, the one with real text to speech and transcription skipped unless an audio.cpp engine runs at `JARVIS_TEST_AUDIOCPP`); Telegram over a stubbed `fetch` (`modules/telegram/tests/messenger.test.ts`). **Left for the owner**: trying it from their phone ([Order of work](#order-of-work), step 6), and the real voice-note round trip with their models.
 
 You write to your Telegram bot from your phone, anywhere: "add milk to the shopping list", "what's on tomorrow?". Jarvis answers in the same chat, with the same agent, tools and memory as at home, in the conversation you were already in. A tool that asks first asks there, with buttons. Nobody else can talk to it.
 
 v1 did this ([v1's Telegram](../../jarvis/docs/telegram.md), `apps/server/src/telegram/`), written into the server for Telegram alone. v2 splits it: **the core runs the reply, the module only moves messages**, so WhatsApp is a new module, not a second copy of the reply loop.
 
-## What exists today
+## What existed before
 
-| Piece                                  | Today                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ✈️ Telegram (`modules/telegram/`)      | A [notification channel](notifications.md#telegram) only. The owner's own bot (token in the [Vault](vault.md#a-modules-secrets)), **long polling** (`getUpdates`, 50 s), the owner's chat paired with a code on its card. It receives button presses (✓ Got it, Snooze). A message from the owner gets "I can't chat here yet" once an hour; anyone else, or a group, is ignored and shown as `lastStranger`.                                            |
-| The module contract (`@jarvis/module`) | A module can return tools (`provider`), `channels` (notifications **out**, with button presses back), a `socket` for Jarvis's own screens, `accounts` hooks, `secrets`. **Nothing lets a module hand Jarvis a message to answer**: `ChannelHandlers` has only `acknowledge` and `snooze`. No routes of its own (so no webhook), no access to conversations.                                                                                              |
-| A reply the server runs itself         | Built for a paired phone ([Said on a device](conversations.md#said-on-a-device), `DeviceSession` in `models/listen-device.ts`): the message goes to the last conversation opened through `ConversationModel.send` with `device` on it, the reply is followed through `ReplyEvents`, shown live on the screens (`reply` events), and a tool that asks first is asked on the phone and answered by `approve`. **This is the pattern a messenger follows.** |
-| A reply with no one there              | A scheduled task's (`ConversationModel.runTask`): `fresh`, `unattended`, read-only unless allowed. Not what a messenger is: the owner is there.                                                                                                                                                                                                                                                                                                          |
-| Others than the owner                  | Only by voice ([Hands-free → Grants](hands-free.md#grants)): a person the owner lets in asks **read-only** (`speaker` on the message, `byGuest`).                                                                                                                                                                                                                                                                                                        |
+As it was when this was designed; what is built now is in the Status above.
+
+| Piece                                  | Today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ✈️ Telegram (`modules/telegram/`)      | A [notification channel](notifications.md#telegram) only. The owner's own bot (token in the [Vault](vault.md#a-modules-secrets)), **long polling** (`getUpdates`, 50 s), the owner's chat paired with a code on its card. It receives button presses (✓ Got it, Snooze). Before this design a message from the owner got "I can't chat here yet" once an hour (now answered: [Telegram → Chatting](telegram.md#chatting)); anyone else, or a group, is ignored and shown as `lastStranger`. |
+| The module contract (`@jarvis/module`) | A module can return tools (`provider`), `channels` (notifications **out**, with button presses back), a `socket` for Jarvis's own screens, `accounts` hooks, `secrets`. **Nothing lets a module hand Jarvis a message to answer**: `ChannelHandlers` has only `acknowledge` and `snooze`. No routes of its own (so no webhook), no access to conversations.                                                                                                                                 |
+| A reply the server runs itself         | Built for a paired phone ([Said on a device](conversations.md#said-on-a-device), `DeviceSession` in `models/listen-device.ts`): the message goes to the last conversation opened through `ConversationModel.send` with `device` on it, the reply is followed through `ReplyEvents`, shown live on the screens (`reply` events), and a tool that asks first is asked on the phone and answered by `approve`. **This is the pattern a messenger follows.**                                    |
+| A reply with no one there              | A scheduled task's (`ConversationModel.runTask`): `fresh`, `unattended`, read-only unless allowed. Not what a messenger is: the owner is there.                                                                                                                                                                                                                                                                                                                                             |
+| Others than the owner                  | Only by voice ([Hands-free → Grants](hands-free.md#grants)): a person the owner lets in asks **read-only** (`speaker` on the message, `byGuest`).                                                                                                                                                                                                                                                                                                                                           |
 
 ## The shape
 
@@ -51,7 +53,7 @@ The domain is **`messenger`**: a messaging app the owner talks to Jarvis through
 ## The contract (`@jarvis/module`)
 
 ```ts
-// apps/module/src/messenger.ts (sketch)
+// apps/module/src/messenger.ts (as built, shortened)
 
 /** A message that came in, as the module hands it to Jarvis. */
 export interface MessengerMessage {
@@ -109,8 +111,10 @@ export interface Messenger {
     send(chat: string, markdown: string): Promise<string[]>;
     /** Sends a voice note (Ogg Opus), after the reply's text. Throws an `Error` in words. */
     sendVoice?(chat: string, audio: Uint8Array, seconds: number): Promise<string>;
-    /** Shows "typing…" for a few seconds. Never throws. */
-    typing(chat: string): Promise<void>;
+    /** Shows "typing…" (or "recording a voice message…" with `voice`) for a few seconds. Never throws. */
+    typing(chat: string, voice?: boolean): Promise<void>;
+    /** When a reply is also sent as a voice note: the module's setting (`voice`, `always`, `off`). Without: `voice`. */
+    voiceReplies?(): VoiceReplies;
     /** Asks a question, with Allow, Deny (and Always) buttons where it has them. Resolves to what it sent. */
     ask(chat: string, question: MessengerQuestion): Promise<string[]>;
     /** The question was settled (here, on a screen, timed out, stopped): what it sent is changed to say so. Never throws. */
@@ -121,7 +125,7 @@ export interface Messenger {
 - **The host adds a module's messengers to `MessengerModel` as it starts, and takes them away as it stops**, as it does its notification channels ([Modules → Its channels](modules.md#its-channels)). The model starts and stops them.
 - **The core never sends to a chat no message came from.** There is no "to" anywhere a model can reach: a reply goes back where its message was written. Sending to the owner unasked stays a notification (`notify__send`).
 - **The module says who the owner is.** Modules are Jarvis's own code, in its process ([Modules](modules.md)); the module is the one that knows the platform's ids and did the pairing. Others are `owner: false`, and v1 doesn't answer them ([Who may talk to it](#who-may-talk-to-it)).
-- **One poller per bot.** Telegram lets one program read a bot's updates; notifications' button presses and the owner's messages come in the same `getUpdates`. So the module keeps one receiver and hands each update to its notification channel or its messenger ([Telegram → Chatting](telegram.md#chatting-design)).
+- **One poller per bot.** Telegram lets one program read a bot's updates; notifications' button presses and the owner's messages come in the same `getUpdates`. So the module keeps one receiver and hands each update to its notification channel or its messenger ([Telegram → Chatting](telegram.md#chatting)).
 
 ## The core (`MessengerModel`)
 
@@ -167,7 +171,7 @@ A **forwarded** message's text is someone else's: it goes in as untrusted text (
 
 Decided 2026-12-05: v1 answers voice notes and replies by voice, as Jarvis v1 did ([v1's Telegram](../../jarvis/docs/telegram.md)). `voice` on `MessengerMessage`, `abilities.voice` and `sendVoice` on `Messenger`. The Ogg Opus decoding and encoding is the core's, shared by every messenger (`ogg-opus-decoder` and `libopus-wasm`, WebAssembly, as v1's `archive/oggOpus.ts`), not Telegram's.
 
-- **A voice note in**: the module downloads it (Telegram: `getFile`, 20 MB at most) and hands its bytes over; the core decodes it (Ogg Opus, which Telegram and WhatsApp both use: `ogg-opus-decoder`, WebAssembly, v1's) to 16 kHz, transcribes it with the dictation model (`EngineModel.transcribe`), keeps it as a dictation recording (`dictations: [id]` on the message, the 🎙 and play button in the transcript, [Dictation](dictation.md)), and answers the words. The reply starts with what was heard (🎙 "…", v1's), so a mishearing shows. Five minutes at most.
+- **A voice note in**: the module downloads it (Telegram: `getFile`, 20 MB at most) and hands its bytes over; the core decodes it (Ogg Opus, which Telegram and WhatsApp both use: `ogg-opus-decoder`, WebAssembly, v1's) to 16 kHz, transcribes it with the dictation model (`DictationModel.transcribe`, the live listening engine fed the audio in pieces), keeps it as a dictation recording (`dictations: [id]` on the message, the 🎙 and play button in the transcript, [Dictation](dictation.md)), and answers the words. The reply starts with what was heard (🎙 "…", v1's), so a mishearing shows. Five minutes at most.
 - **A voice reply**: the reply spoken in the conversation's voice ([Voices](voices.md)), encoded as Ogg Opus, sent after the text, about 2 minutes at most (the text has the rest); "recording a voice message…" shows meanwhile. When: a setting of the messenger's module, `voiceReplies`, only to voice notes (`voice`, the default), always, or never (`off`), set on its card.
 
 ### Files (Later)
@@ -179,7 +183,7 @@ Decided 2026-12-05: v1 answers voice notes and replies by voice, as Jarvis v1 di
 - **Which one: the last opened**, the one shared by every screen and device ([The last conversation opened](conversations.md#the-last-conversation-opened)). The conversation at the desk goes on from Telegram, as from the phone; `/new` starts another everywhere (decided 2026-12-05).
 - **Which agent and model**: the conversation's, as any message's ([Agents → In a conversation](agents.md#in-a-conversation)). A new one: the default agent. No agent of its own.
 - **In the app**: nothing new in the list. The message has a small line under it, "✈️ Telegram", as a phone's has "📱 Pixel 6" (Conversations and the bubble). The reply is an ordinary reply.
-- **On the message**: `messenger: { id: 'telegram', name: 'Telegram', ref }` (`MessageMessengerSchema`). Only the server sets it, as `device`: it is not in the routes' bodies.
+- **On the message**: `messenger: { id: 'telegram', name: 'Telegram', icon: '✈️', ref, forwarded? }` (`MessageMessengerSchema`; `assistant.message` raised to version 2 for it, optional, so no migration). Only the server sets it, as `device`: it is not in the routes' bodies.
 - **The reply goes only where the message came from.** A message typed on a screen in that conversation is answered on the screen, not on Telegram; one written on Telegram is answered on Telegram (and shown live on the screens).
 
 ## Who may talk to it
@@ -264,3 +268,16 @@ By the owner, 2026-12-05:
 6. **The name is `messenger`.**
 
 None open.
+
+## As built
+
+Settled while building (2026-12-05), where the design left it open:
+
+- **The code**: the contract in `apps/module/src/messenger.ts`; the core in `apps/server/src/models/messenger.ts` (`MessengerModel`, `MESSENGER_WORDS`), made in `models/index.ts` before the modules and started and stopped by the server; the Ogg Opus codec in `utility/ogg-opus.ts` (`decodeOggOpus`, `encodeOggOpus`, both libraries imported only when a voice note comes); `sorry(error)` moved to `utility/sorry.ts`; log module `'Messenger'`.
+- **`received` resolves when the message is saved, or at once when it waits behind another reply in its chat**, so a button press read in the same poll isn't held up by a long reply. A crash while it waits loses it (Telegram has already been told it was read); a message being answered is never lost.
+- **`/new` waits its turn** in the chat's queue, so "/new" after a message applies after that message's reply. `/stop` and a written yes or no don't wait.
+- **A voice reply only follows a reply that finished**: not after a stopped or failed one. It is the reply's first 1,800 characters, cut at a sentence.
+- **`voiceReplies`** is a setting of the module (`TelegramSettingsSchema`), changed by a button on its card that steps through the three choices. To save it the host gained `saveSettings(change)` ([Modules → The host](modules.md#the-host)), which writes the module's settings record.
+- **The transcription** is `DictationModel.transcribe(pcm, signal)`: the live listening engine fed the decoded audio in 100 ms pieces, two minutes at most; `DictationModel.keep(pcm)` keeps it as a recording. Neither existed: dictation only listened live before.
+- **A message from the owner while no messenger takes it** (the module stopping) is dropped with a log line; Telegram's bot only hands messages over while a messenger is attached.
+- **`assistant.message` is at version 2** for `messenger`, an optional field, so no migration.

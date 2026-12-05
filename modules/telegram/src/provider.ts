@@ -1,26 +1,38 @@
-import { ModuleProvider, type ProviderAction, type ProviderStatus, type Tool, type ToolNotice } from '@jarvis/module';
+import { ModuleProvider, VOICE_REPLIES, type ProviderAction, type ProviderStatus, type Tool, type ToolNotice, type VoiceReplies } from '@jarvis/module';
 
 import type { TelegramChannel } from './channel.ts';
+import type { TelegramBot } from './bot.ts';
 import type { TelegramSetup } from './setup.ts';
 
+/** The card's button for voice replies: its label says the choice now; a press moves to the next. */
+const VOICE_ACTION = 'voice-replies';
+/** Its label for each choice. */
+const VOICE_LABELS: Record<VoiceReplies, string> = { voice: 'module.telegram.voiceRepliesVoice', always: 'module.telegram.voiceRepliesAlways', off: 'module.telegram.voiceRepliesOff' };
+
 /**
- * ✈️ Telegram on the Tools screen (docs/telegram.md): no tools, as the model reaches the owner through 🔔 Notify. Its card
- * takes the bot's token (a secret, kept in the Vault), shows the pairing link until the owner's chat is found, and says
- * whether the bot works, and why not.
+ * ✈️ Telegram on the Tools screen (docs/telegram.md): no tools, as the model reaches the owner through 🔔 Notify and the
+ * owner writes to Jarvis in the chat. Its card takes the bot's token (a secret, kept in the Vault), shows the pairing link
+ * until the owner's chat is found, says whether the bot works, and why not, and sets when a reply is also a voice note.
  */
 export class TelegramProvider extends ModuleProvider {
     readonly id = 'telegram';
     readonly name = 'Telegram';
     readonly icon = '✈️';
-    readonly description = 'Notifications on your phone through your own Telegram bot, with ✓ Got it, ⏹ Stop and Snooze buttons. Sent with the others by 🔔 Notify.';
+    readonly description = 'Talk to Jarvis from your phone, by text or voice note, through your own Telegram bot; notifications come there too, with ✓ Got it, ⏹ Stop and Snooze buttons.';
     readonly instructions = '';
+    private readonly bot: TelegramBot;
     private readonly channel: TelegramChannel;
     private readonly setup: TelegramSetup;
+    private readonly voiceReplies: () => VoiceReplies;
+    private readonly setVoiceReplies: (value: VoiceReplies) => Promise<void>;
 
-    constructor(channel: TelegramChannel, setup: TelegramSetup) {
+    constructor(parts: { bot: TelegramBot; channel: TelegramChannel; setup: TelegramSetup; voiceReplies: () => VoiceReplies; setVoiceReplies: (value: VoiceReplies) => Promise<void> }) {
         super();
-        this.channel = channel;
-        this.setup = setup;
+        this.bot = parts.bot;
+        this.channel = parts.channel;
+        this.setup = parts.setup;
+        this.voiceReplies = parts.voiceReplies;
+        this.setVoiceReplies = parts.setVoiceReplies;
     }
 
     protected makeTools(): Tool[] {
@@ -29,23 +41,32 @@ export class TelegramProvider extends ModuleProvider {
 
     public override status(): { status: ProviderStatus; error: string | null } {
         // Pairing is the owner's turn, not a failure: its link is a notice.
-        if (this.channel.pairing()?.link) return { status: 'ready', error: null };
+        if (this.bot.pairing()?.link) return { status: 'ready', error: null };
         const view = this.channel.view();
         return view.status === 'ready' ? { status: 'ready', error: null } : { status: 'failed', error: view.error };
     }
 
     public notices(): ToolNotice[] {
         const notices: ToolNotice[] = [];
-        const pairing = this.channel.pairing();
+        const pairing = this.bot.pairing();
         if (pairing?.link) notices.push({ key: 'module.telegram.pair', params: { link: pairing.link, bot: pairing.bot ?? '', code: pairing.code }, level: 'warning', since: null });
         return notices;
     }
 
     public actions(): ProviderAction[] {
-        return this.channel.setUp ? [{ id: 'forget-chat', key: 'module.telegram.forgetChat', hint: 'module.telegram.forgetChatHint' }] : [];
+        if (!this.bot.setUp) return [];
+        const now = this.voiceReplies();
+        return [
+            { id: VOICE_ACTION, key: VOICE_LABELS[now], hint: 'module.telegram.voiceRepliesHint' },
+            { id: 'forget-chat', key: 'module.telegram.forgetChat', hint: 'module.telegram.forgetChatHint' }
+        ];
     }
 
     public async act(id: string): Promise<void> {
         if (id === 'forget-chat') await this.setup.forget();
+        if (id === VOICE_ACTION) {
+            const now = VOICE_REPLIES.indexOf(this.voiceReplies());
+            await this.setVoiceReplies(VOICE_REPLIES[(now + 1) % VOICE_REPLIES.length]!);
+        }
     }
 }

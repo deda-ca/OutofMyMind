@@ -3,6 +3,7 @@ import type z from 'zod';
 import type { ToolNotice } from './types.ts';
 import type { ToolProvider } from './tool.ts';
 import type { NotificationChannel } from './notification.ts';
+import type { Messenger } from './messenger.ts';
 import type { ModuleAccountHooks, ModuleSecretDefinition, ModuleSecrets, ModuleVault, ModuleVaultAccess, SignInWindow } from './vault.ts';
 
 // What a module is, and what Jarvis gives it (docs/modules.md). A module imports this package and nothing of the server:
@@ -57,6 +58,12 @@ export interface ModuleHost<Settings> {
     logger: ModuleLogger;
     /** Its section of the config file, checked by its schema, as the file says now (read again when the file is saved). */
     settings(): Settings;
+    /**
+     * Changes some of its settings, set on its card (Telegram's voice replies): its settings record, by the owner, applied
+     * at once (`reload` is called). Throws an `Error` in words when they would be invalid. Absent where settings can't be
+     * saved (a test's host).
+     */
+    saveSettings?(change: Partial<Settings>): Promise<void>;
     store: ModuleStore;
     /**
      * Asks a model (`<engine>/<model>`) once, without tools, and returns its answer's text. Tools get the model replying
@@ -96,6 +103,11 @@ export interface ModuleInstance {
      * others, and taken away when it stops. Started and stopped by the notifications, not by the module.
      */
     channels?: NotificationChannel[];
+    /**
+     * Its messaging apps the owner talks to Jarvis through (Telegram, docs/messengers.md): added to the messengers while it
+     * runs, and taken away when it stops. Started and stopped by the core, which answers what they hand over.
+     */
+    messengers?: Messenger[];
     stop?(): Promise<void>;
     /** Its settings changed (the config file was saved): `settings()` gives the new ones now (Mail watches the accounts added). */
     reload?(): void | Promise<void>;

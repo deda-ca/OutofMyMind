@@ -12,6 +12,7 @@ import {
     type ModuleSocket,
     type ModuleVault,
     type ModuleVaultAccess,
+    type Messenger,
     type NotificationChannel,
     type SignInWindow,
     type ToolProvider
@@ -86,6 +87,13 @@ export interface ModulesContext {
     events: (name: HostEventName, listener: () => void) => () => void;
     /** The notifications' channels: a running module's are added, and taken away when it stops (docs/notifications.md). */
     channels?: { add(channel: NotificationChannel): void; remove(channel: NotificationChannel): Promise<void> };
+    /** The messengers (docs/messengers.md): a running module's are added, and taken away when it stops. */
+    messengers?: { add(messenger: Messenger): void; remove(messenger: Messenger): Promise<void> };
+    /**
+     * Changes some of a module's settings, as set on its card (`host.saveSettings`): its settings record, the rest of it
+     * kept, applied at once. Throws when they would be invalid. Absent: refused (tests).
+     */
+    saveSettings?: (id: string, change: Record<string, unknown>) => Promise<void>;
     /** The `modules` settings to start with: `setSettings` and `reload` give them again once read, and on each change. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
@@ -285,6 +293,10 @@ export class Modules {
             logger,
             // Read on every use, so a saved config file reaches a running module.
             settings: () => sectionOf(this.settings, definition),
+            saveSettings: async (change) => {
+                if (!this.ctx.saveSettings) throw new Error('Settings can’t be saved here.');
+                await this.ctx.saveSettings(definition.id, change as Record<string, unknown>);
+            },
             store: this.ctx.store(definition.id),
             ask: this.ctx.ask,
             model: this.ctx.model,
@@ -309,6 +321,7 @@ export class Modules {
             const instance = await definition.create(host as ModuleHost<never>);
             if (instance.provider.id !== definition.id) throw new Error(`its provider's id is "${instance.provider.id}", not "${definition.id}"`);
             for (const channel of instance.channels ?? []) this.ctx.channels?.add(channel);
+            for (const messenger of instance.messengers ?? []) this.ctx.messengers?.add(messenger);
             this.failed.delete(definition.id);
             logger.info(`${definition.name} started.`);
             return { definition, instance, unsubscribe };
@@ -324,6 +337,7 @@ export class Modules {
         for (const stop of item.unsubscribe) stop();
         try {
             for (const channel of item.instance.channels ?? []) await this.ctx.channels?.remove(channel);
+            for (const messenger of item.instance.messengers ?? []) await this.ctx.messengers?.remove(messenger);
             await item.instance.stop?.();
         } catch (error) {
             this.ctx.logger(item.definition).warn({ error }, `${item.definition.name} didn’t stop cleanly.`);

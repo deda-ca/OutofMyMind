@@ -265,6 +265,15 @@ A message said on a paired phone is sent by the server itself (the voice turn on
 - **Its reply, live**: it isn't streamed to a screen's own request, so it goes to the open screens on the event stream as it is written (`reply`: `{ conversation, text, thinking, tools, done }`, all so far each time, at most every 150 ms). A screen showing that conversation shows it being written, with Stop and a tool's Allow / Deny (`ConversationStore.follow`), and loads the conversation again when it is done.
 - `device` is not part of the routes' bodies (`ConversationMessageInput`): only the server says a message came from a device.
 
+### Written on a messenger
+
+A message written to Jarvis on a messaging app (✈️ Telegram) is sent by the server itself too ([Messengers](messengers.md), `MessengerModel`), to the last conversation opened, with `messenger: { id, name, icon, ref, forwarded? }` on it:
+
+- **In the transcript**: a small line under it, "✈️ Telegram" (and "forwarded from Ann" for a forwarded message), in Conversations and the bubble. A voice note's message has its 🎙 recording, as a dictated one, and starts with what was heard.
+- **To the model**: a `<messenger name="Telegram">` block before the text, saying it was written there and the reply is sent there as a message, so it keeps it short and shows nothing on a screen (counted with the screen in the context breakdown). A forwarded message's text is someone else's: wrapped as untrusted (`wrapUntrusted('forwarded', …)`), and the reply counts as having read from outside (`readOutside` on its toolset: no memory saved, no Always).
+- **Its reply, live**: published to the screens as a phone's is ([above](#said-on-a-device)); sent to the messenger once written.
+- `messenger` is not part of the routes' bodies either.
+
 ## API client
 
 - `apps/api/src/types.ts`: `Conversation`, `ConversationMessage`, `ConversationRole`, `ConversationSummary`, `ConversationCreate`, `ConversationUpdate`, `ConversationMessageCreate`, `ReplyStats`, `ReplyHandlers`, `ReplyEnd`, written as plain interfaces with dates as ISO strings.

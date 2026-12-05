@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { LogModule } from '@jarvis/shared';
 import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, JsonObject } from '../db/index.ts';
 import { Modules } from '../modules/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
@@ -35,6 +35,8 @@ import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
 import { DeviceModel } from './device.ts';
+import { MessengerModel } from './messenger.ts';
+import { ListenPhrases } from '../utility/wake.ts';
 import { Vault, moduleSecretId } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
@@ -77,6 +79,7 @@ export * from './todo.ts';
 export * from './transcript.ts';
 export * from './vault.ts';
 export * from './device.ts';
+export * from './messenger.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -137,6 +140,8 @@ export interface Model {
     todo: TodoModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
+    /** The messaging apps the owner talks to Jarvis through (Telegram): their messages answered there (docs/messengers.md). */
+    messenger: MessengerModel;
     /** AI → Devices: the paired phones (and later satellites), pairing, their tokens, who is online, the APK (docs/devices.md). */
     device: DeviceModel;
     /** The settings set in the app (docs/settings.md): read once the database is open, before the other models start. */
@@ -205,6 +210,21 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         onChange: () => event.publish({ type: 'vault' })
     });
+    // The messengers (docs/messengers.md): a module's messages from the owner, answered in the last conversation opened as a
+    // paired phone's are, shown live on the screens; a question answered yes or no with hands-free's phrases; voice notes
+    // heard with the dictation model, kept as its recordings, and answered in Jarvis's voice. Made before the modules,
+    // which add theirs as they start.
+    const messenger: MessengerModel = new MessengerModel({
+        logger: log('Messenger'),
+        conversations: () => conversation,
+        publish: (reply) => event.publish({ type: 'reply', ...reply }),
+        answer: (text) => new ListenPhrases(settings.current.listen.phrases).answer(text),
+        voice: {
+            keep: (pcm) => dictation.keep(pcm),
+            transcribe: (pcm, signal) => dictation.transcribe(pcm, signal),
+            speak: (text, signal) => voice.speak(text, signal)
+        }
+    });
     // The modules (docs/modules.md), started with the tools: each with its own log, its data in the database, and the
     // model to ask (web__fetch reads a page for a question with the model replying, once and without tools).
     const modules: Modules = new Modules({
@@ -245,7 +265,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         events: (name, listener) => vault.on(name, listener),
         // A module's ways to reach the owner (Telegram): sent on while it runs.
-        channels: { add: (channel) => notification.addChannel(channel), remove: (channel) => notification.removeChannel(channel) }
+        channels: { add: (channel) => notification.addChannel(channel), remove: (channel) => notification.removeChannel(channel) },
+        // A module's messengers (Telegram): answered while it runs.
+        messengers: { add: (item) => messenger.add(item), remove: (item) => messenger.remove(item) },
+        // A module's settings set on its card (Telegram's voice replies): its settings record, the rest of it kept.
+        saveSettings: (id, change) => settings.setModule(id, { ...(settings.module(id) ?? {}), ...(change as JsonObject) }, 'api.module.configInvalid')
     });
     // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
     const tool: ToolModel = new ToolModel({
@@ -367,6 +391,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     });
     // Paired phones (and later satellites), their tokens and the APK.
     const device = new DeviceModel({ logger: log('Device'), db, androidDir: config.androidDir, address: publicAddress(config), onChange: () => event.publish({ type: 'device' }) });
+    // Streams to the speech-to-text model chosen on the voice model, on its engine; a messenger's voice notes are heard with it.
+    const dictation = new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice });
     const listen = new ListenModel({
         logger: log('Listen'),
         dir: config.dictationDir,
@@ -511,8 +537,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         reading: new ReadingModel({ logger: log('Reading'), db }),
         workspace,
         attachment,
-        // Streams to the speech-to-text model chosen on the voice model, on its engine.
-        dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
+        dictation,
         listen,
         person,
         gateway,
@@ -526,6 +551,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         todo,
         transcript,
         vault: vaultModel,
-        device
+        device,
+        messenger
     };
 }

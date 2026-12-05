@@ -64,6 +64,7 @@ export const LOG_MODULES = [
     'Calendar',
     'Contacts',
     'Telegram',
+    'Messenger',
     'Debug'
 ] as const;
 

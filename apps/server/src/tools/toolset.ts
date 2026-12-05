@@ -69,6 +69,8 @@ export interface ToolsetParts {
     filter?: (text: string) => string;
     /** No one is there to answer (a scheduled task's reply): told to every tool's run. */
     unattended?: boolean;
+    /** The message being answered is someone else's words (forwarded on a messenger, docs/messengers.md): read from outside from the start. */
+    readOutside?: boolean;
 }
 
 /** What a call that asks says, as the loop shows it: what it will do, and the Always it offers (null: none). */
@@ -107,6 +109,7 @@ export class Toolset {
         this.model = parts.model;
         this.filter = parts.filter ?? ((text) => text);
         this.unattended = parts.unattended ?? false;
+        this.tainted = parts.readOutside ?? false;
         for (const item of parts.tools) this.byName.set(toolName(item.provider.id, item.tool.name), item);
     }
 

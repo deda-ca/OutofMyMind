@@ -34,15 +34,40 @@ export interface TelegramUser {
     username?: string;
 }
 
+/** The most a bot may download from Telegram (`getFile`), in bytes. */
+export const TELEGRAM_DOWNLOAD_MAX = 20_000_000;
+
+/** Where a forwarded message came from (`forward_origin`): a user, a hidden user, a chat or a channel. */
+export interface TelegramForwardOrigin {
+    type: string;
+    sender_user?: TelegramUser;
+    sender_user_name?: string;
+    sender_chat?: { title?: string };
+    chat?: { title?: string };
+}
+
+/** A message, the parts Jarvis reads. */
+export interface TelegramMessage {
+    message_id: number;
+    /** When it was written, in Unix seconds. */
+    date: number;
+    chat: { id: number; type: string };
+    from?: TelegramUser;
+    text?: string;
+    forward_origin?: TelegramForwardOrigin;
+    /** A voice note: Ogg Opus, its length in seconds. */
+    voice?: { file_id: string; duration: number; mime_type?: string; file_size?: number };
+}
+
 /** The parts of an update Jarvis reads. */
 export interface TelegramUpdate {
     update_id: number;
-    message?: { message_id: number; date: number; chat: { id: number; type: string }; from?: TelegramUser; text?: string };
+    message?: TelegramMessage;
     callback_query?: { id: string; from: TelegramUser; data?: string; message?: { message_id: number; chat: { id: number } } };
 }
 
 /** The bot itself, from `getMe`. */
-export interface TelegramBot {
+export interface TelegramBotInfo {
     id: number;
     username: string;
     first_name: string;
@@ -61,17 +86,18 @@ export class TelegramClient {
     }
 
     /**
-     * Calls a Bot API method. Throws `TelegramError`: Telegram's code and description, or code 0 for a network error
+     * Calls a Bot API method, its parameters as JSON (or a form, for a file). Throws `TelegramError`: Telegram's code and description, or code 0 for a network error
      * (with the cause's message, never the address, which holds the token).
      */
-    public async call<T>(method: string, params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30_000): Promise<T> {
+    public async call<T>(method: string, params: Record<string, unknown> | FormData = {}, signal?: AbortSignal, timeoutMs = 30_000): Promise<T> {
+        signal?.throwIfAborted();
         const timeout = AbortSignal.timeout(timeoutMs);
+        const form = params instanceof FormData;
         let response: Response;
         try {
             response = await this.fetchImpl(`https://api.telegram.org/bot${this.token}/${method}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(params),
+                ...(form ? { body: params } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) }),
                 signal: signal ? AbortSignal.any([signal, timeout]) : timeout
             });
         } catch (error) {
@@ -90,8 +116,8 @@ export class TelegramClient {
     }
 
     /** The bot: checks the token. */
-    public getMe(signal?: AbortSignal): Promise<TelegramBot> {
-        return this.call<TelegramBot>('getMe', {}, signal);
+    public getMe(signal?: AbortSignal): Promise<TelegramBotInfo> {
+        return this.call<TelegramBotInfo>('getMe', {}, signal);
     }
 
     /** Sends an HTML message, with buttons in one row under it; returns its message id. */
@@ -109,6 +135,55 @@ export class TelegramClient {
     /** Replaces a message's text and buttons (none: the buttons are removed). */
     public async editMessage(chatId: string, messageId: number, html: string, buttons: TelegramButton[] = []): Promise<void> {
         await this.call('editMessageText', { chat_id: chatId, message_id: messageId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: keyboard(buttons) });
+    }
+
+    /** Sends a message as plain text (no HTML), with buttons in one row under it; returns its message id. */
+    public async sendText(chatId: string, text: string, buttons: TelegramButton[] = []): Promise<number> {
+        const sent = await this.call<{ message_id: number }>('sendMessage', {
+            chat_id: chatId,
+            text,
+            link_preview_options: { is_disabled: true },
+            ...(buttons.length ? { reply_markup: keyboard(buttons) } : {})
+        });
+        return sent.message_id;
+    }
+
+    /** "typing…" or "recording a voice message…" in the chat, for about 5 seconds. */
+    public async chatAction(chatId: string, action: 'typing' | 'record_voice'): Promise<void> {
+        await this.call('sendChatAction', { chat_id: chatId, action });
+    }
+
+    /** Sends a voice note (Ogg Opus), played in the chat as one recorded there; returns its message id. */
+    public async sendVoice(chatId: string, ogg: Uint8Array, seconds: number): Promise<number> {
+        const form = new FormData();
+        form.set('chat_id', chatId);
+        form.set('duration', String(Math.max(1, Math.round(seconds))));
+        form.set('voice', new Blob([new Uint8Array(ogg)], { type: 'audio/ogg' }), 'reply.ogg');
+        const sent = await this.call<{ message_id: number }>('sendVoice', form, undefined, 60_000);
+        return sent.message_id;
+    }
+
+    /** The bot's menu of commands (`/new`, `/stop`), shown in the chat. */
+    public async setCommands(commands: { command: string; description: string }[]): Promise<void> {
+        await this.call('setMyCommands', { commands });
+    }
+
+    /** Downloads a file sent to the bot (a voice note), at most `maxBytes`. Throws `TelegramError` in words. */
+    public async download(fileId: string, maxBytes = TELEGRAM_DOWNLOAD_MAX): Promise<Uint8Array> {
+        const file = await this.call<{ file_path?: string; file_size?: number }>('getFile', { file_id: fileId });
+        if (!file.file_path) throw new TelegramError(400, 'Telegram has no copy of that file (over 20 MB?).');
+        if (file.file_size && file.file_size > maxBytes) throw new TelegramError(400, 'That file is too big.');
+        let response: Response;
+        try {
+            response = await this.fetchImpl(`https://api.telegram.org/file/bot${this.token}/${file.file_path}`, { signal: AbortSignal.timeout(60_000) });
+        } catch (error) {
+            const cause = (error as Error & { cause?: Error }).cause;
+            throw new TelegramError(0, this.clean(`Could not download from Telegram: ${cause?.message ?? (error as Error).message}`));
+        }
+        if (!response.ok) throw new TelegramError(response.status, `Could not download from Telegram (${response.status}).`);
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (data.length > maxBytes) throw new TelegramError(400, 'That file is too big.');
+        return data;
     }
 
     /** Ends the spinner on a pressed button, with a short note shown on the phone. */

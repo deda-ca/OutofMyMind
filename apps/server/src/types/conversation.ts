@@ -47,6 +47,20 @@ export type MessageVoice = z.infer<typeof MessageVoiceSchema>;
 export const MessageDeviceSchema = z.object({ id: IdSchema, name: z.string().max(60) });
 export type MessageDevice = z.infer<typeof MessageDeviceSchema>;
 
+/**
+ * The messenger a message was written on (docs/messengers.md): Telegram, its name and icon as they were then, and the message's id
+ * there (`<chat>:<message_id>`, so one handed twice is answered once). `forwarded`: someone else's words, forwarded by
+ * the owner, given to the model as untrusted text. Only the server sets it, as `device`.
+ */
+export const MessageMessengerSchema = z.object({
+    id: z.string().max(40),
+    name: z.string().max(60),
+    icon: z.string().max(16).optional(),
+    ref: z.string().max(200),
+    forwarded: z.object({ name: z.string().max(120) }).optional()
+});
+export type MessageMessenger = z.infer<typeof MessageMessengerSchema>;
+
 /** A phrase someone else said near Jarvis since the owner's last message: who (null: a voice not known), what, when, and the voice's match. */
 export const HeardLineSchema = z.object({ name: z.string().max(60).nullable(), text: z.string().max(HEARD_TEXT_MAX), at: IsoDate, score: z.number().min(-1).max(1).optional() });
 export type HeardLine = z.infer<typeof HeardLineSchema>;
@@ -132,7 +146,9 @@ export const ConversationMessageSchema = z.object({
     /** The user's, said hands-free: what others said nearby since the last message (docs/hands-free.md). */
     heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional(),
     /** The user's, said on a paired device (a phone), whose voice turn the server handled: which. */
-    device: MessageDeviceSchema.optional()
+    device: MessageDeviceSchema.optional(),
+    /** The user's, written on a messenger (Telegram), whose reply the server sent back there: which, and the message's id there. */
+    messenger: MessageMessengerSchema.optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -227,10 +243,11 @@ export const ConversationMessageCreateSchema = z.object({
 export type ConversationMessageCreate = z.infer<typeof ConversationMessageCreateSchema>;
 
 /**
- * A message as the server itself sends it: a device's voice turn (docs/android.md) adds the device it was said on. Not
- * part of the routes' bodies: only the server says a message came from a device.
+ * A message as the server itself sends it: a device's voice turn (docs/android.md) adds the device it was said on, a
+ * messenger (docs/messengers.md) the messenger it was written on. Not part of the routes' bodies: only the server says
+ * a message came from a device or a messenger.
  */
-export type ConversationMessageInput = ConversationMessageCreate & { device?: MessageDevice };
+export type ConversationMessageInput = ConversationMessageCreate & { device?: MessageDevice; messenger?: MessageMessenger };
 
 /**
  * Asking again for a reply: whether to speak it, and, when it replaces a stopped reply, whether to go on from it (its

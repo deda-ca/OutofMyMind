@@ -30,7 +30,7 @@ modules/weather/          @jarvis/module-weather: the weather, from Open-Meteo (
 modules/mail/             @jarvis/module-mail: your email accounts over IMAP and SMTP, new mail watched (docs/mail.md)
 modules/calendar/         @jarvis/module-calendar: your calendars over CalDAV, with reminders (docs/calendar.md)
 modules/contacts/         @jarvis/module-contacts: your address books over CardDAV (docs/contacts.md)
-modules/telegram/         @jarvis/module-telegram: a notification channel, your own Telegram bot (docs/telegram.md)
+modules/telegram/         @jarvis/module-telegram: your own Telegram bot, to talk to Jarvis and get notifications (docs/telegram.md)
   index.ts                  its definition (light: the rest is imported when it is on)
   src/                      its code
   i18n/en.ts                its text
@@ -89,7 +89,9 @@ What Jarvis gives a module, and all it gets. Built only from what the modules us
 | `vault`                            | The [Vault](vault.md#what-the-browser-and-the-modules-get)'s accounts, scoped to the definition's `vault`: `accounts(use)` (a declared use; no secret), `locked()`, `password(id, host)` (an account of a declared use, only for one of its servers' hosts), `token(id, scope, { fresh? })` (an account signed in with Google, a declared scope). A failure is a `VaultFailure` (a `ToolFailure`; `locked`, `notFound`, `badHost`, `scope`, `reconnect`, `notSetUp`, `unreachable`, `notAllowed`) in words the model can pass on. |
 | `secrets`                          | Its own secrets, the ones its definition declares: `get(name)` (null when not typed yet), `set(name, value)`. A `VaultFailure` `notAllowed` for another name, `locked` while the Vault is.                                                                                                                                                                                                                                                                                                                                        |
 | `events.on(name, listener)`        | The host's events, the start of a general bus: `vault.unlocked`, `vault.locked`, `vault.changed` (an account added, changed or deleted, any use; a module's secret typed or removed), only for a module that declares `vault` or `secrets`. Returns what stops listening; a module that stops is unsubscribed by itself.                                                                                                                                                                                                          |
+| `saveSettings(change)`             | Saves some of its settings (its record, the rest kept; checked by its schema), for a setting its card sets: Telegram's voice replies. `422 api.module.configInvalid` when invalid.                                                                                                                                                                                                                                                                                                                                                |
 | `channels`, from `create`          | A way to reach the owner: its notification channels, sent on with the screens and the phones while it runs ([Its channels](#its-channels)). Telegram.                                                                                                                                                                                                                                                                                                                                                                             |
+| `messengers`, from `create`        | A way the owner writes to Jarvis: its `Messenger`s, whose messages Jarvis answers there while it runs ([Its messengers](#its-messengers)). Telegram.                                                                                                                                                                                                                                                                                                                                                                              |
 
 A module may keep **secrets of its own** (Telegram's bot token): `secrets` on its definition, typed by the owner on its card on the Tools screen, kept in the Vault, read with `host.secrets.get(name)` ([Vault → A module's secrets](vault.md#a-modules-secrets)).
 
@@ -98,6 +100,10 @@ Its provider may also offer **actions**, buttons on its card on the Tools screen
 ## Its channels
 
 A module that reaches the owner somewhere (Telegram) returns **`channels`** from `create`: `NotificationChannel`s (`@jarvis/module`, the interface the screens and the phones have: `start(handlers)`, `stop()`, `view()`, `send(notification, sendNo)`, `ended(notification)`). The host adds each to the notifications as the module starts, and takes it away as it stops or is turned off; the notifications start and stop it, and send on it with the others. A module whose settings change keeps its channels and changes them itself (`reload`: Telegram's new bot). Its provider may have no tools: Telegram's is only its card on the Tools screen.
+
+## Its messengers
+
+A module the owner writes to Jarvis through (Telegram) returns **`messengers`** from `create`: `Messenger`s (`@jarvis/module`, `apps/module/src/messenger.ts`: `start(handlers)`, `stop()`, `send(chat, markdown)`, `sendVoice`, `typing`, `ask`, `settled`). The host adds each to the core's `MessengerModel` as the module starts and takes it away as it stops; the model starts and stops it, and answers the messages it hands over in the last conversation opened. The module only moves messages and says who the owner is; the reply, the queue, the commands and asking first are the core's ([Messengers](messengers.md)).
 
 ## Its socket
 
