@@ -1,6 +1,6 @@
 # To-do lists
 
-> **Status: built (2026-12-01).** Lists with headings and to-dos (due, priority, pin, steps, notes, who made them), the master to-do built from them, the 📝 To-do tools, **Assistant → To-do**, and v1's to-do files brought over with **Import**. [Decided](#decided) records the choices made in review; [Later](#later) what is designed but not built.
+> **Status: built (2026-12-01).** Lists with headings and to-dos (due, priority, pin, steps, notes, who made them), the master to-do built from them, the 📝 To-do tools, **Assistant → To-do**, and v1's to-do files brought over with **Import**. [Stages and the Now board](#stages-and-the-now-board), with dragging, built 2026-12-05. [Decided](#decided) records the choices made in review; [Later](#later) what is designed but not built.
 
 Separate **to-do lists** (Work, Home, JustWash…), each with its own **headings** that group its **to-dos**, so no one list gets overwhelming. On top of them, one **master to-do**: built from all the lists, the important and urgent first, that nobody edits by hand. Ticking a to-do off in the master ticks it off in its list, and the other way round, because they are the same to-do.
 
@@ -122,15 +122,15 @@ On the screen the master is **read-only in shape**: no adding, renaming or movin
 
 A built-in provider, **📝 To-do** (`todo`):
 
-| Tool             | Effect      | Arguments                                                                                                                                            | Does                                                                                                                                          |
-| ---------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `todo__read`     | read        | `list?` (a name, or `"master"`; none: every list with its headings and counts); `heading?`; `done?`; `search?`                                       | The to-dos, in the screen's order: id, title, due ("this week", "Fri 4 Dec", "overdue 2 days"), priority, pinned, steps, notes.               |
-| `todo__add`      | write       | `list`; `heading?`; `title`; `notes?`; `steps?`; `priority?`; `due?` (what was said: "friday", "this week", "end of month", "2026-12-24"); `pinned?` | Adds it, making the heading if needed; answers: "Added to Home → Repairs: _Order window handles_, due this week (by Sun 6 Dec), high. Id 42." |
-| `todo__change`   | write       | `id` or `title`; any of `add`'s fields; `list?`, `heading?` (moves it); `master?` (`auto`, `show`, `hide`); `step?` (tick or add a step)             | Changes it; answers with what it is now.                                                                                                      |
-| `todo__done`     | write       | `ids` or `titles` (several at once); `undo?`; `note?` ("paid by card", added to its notes)                                                           | Ticks them off (or back on); answers with what was ticked, and from which list.                                                               |
-| `todo__delete`   | destructive | `id` or `title`; or `done: true` with a `list` (clear its done to-dos)                                                                               | Deletes it. Ticking off is the usual way; this is for mistakes and clearing.                                                                  |
-| `todo__organize` | write       | `create`, `rename`, `delete` a list or a heading; `move` a heading up or down; a list's `icon`                                                       | Shapes the lists. Deleting a list with open to-dos answers with the count and needs `confirm: true`.                                          |
-| `todo__master`   | write       | `lists` (the names to include; the rest are left out), or `include`, `exclude`                                                                       | Sets which lists feed the master; answers with what it now holds.                                                                             |
+| Tool             | Effect      | Arguments                                                                                                                                                 | Does                                                                                                                                          |
+| ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `todo__read`     | read        | `list?` (a name, `"master"`, or `"now"` for the board; none: every list with its headings and counts); `heading?`; `stage?`; `done?`; `search?`           | The to-dos, in the screen's order: id, title, due ("this week", "Fri 4 Dec", "overdue 2 days"), priority, pinned, steps, notes.               |
+| `todo__add`      | write       | `list`; `heading?`; `title`; `notes?`; `steps?`; `priority?`; `due?` (what was said: "friday", "this week", "end of month", "2026-12-24"); `pinned?`      | Adds it, making the heading if needed; answers: "Added to Home → Repairs: _Order window handles_, due this week (by Sun 6 Dec), high. Id 42." |
+| `todo__change`   | write       | `id` or `title`; any of `add`'s fields; `list?`, `heading?` (moves it); `master?`; `step?`; `stage?` (null: back); `stageNote?`; `estimate?`; `position?` | Changes it; answers with what it is now.                                                                                                      |
+| `todo__done`     | write       | `ids` or `titles` (several at once); `undo?`; `note?` ("paid by card", added to its notes)                                                                | Ticks them off (or back on); answers with what was ticked, and from which list.                                                               |
+| `todo__delete`   | destructive | `id` or `title`; or `done: true` with a `list` (clear its done to-dos)                                                                                    | Deletes it. Ticking off is the usual way; this is for mistakes and clearing.                                                                  |
+| `todo__organize` | write       | `create`, `rename`, `delete` a list or a heading; `move` a heading up or down; a list's `icon`                                                            | Shapes the lists. Deleting a list with open to-dos answers with the count and needs `confirm: true`.                                          |
+| `todo__master`   | write       | `lists` (the names to include; the rest are left out), or `include`, `exclude`                                                                            | Sets which lists feed the master; answers with what it now holds.                                                                             |
 
 - **Found by id or title**: exact, then partial, across every list ("the Orkin one"); several matches are listed back for the model to ask which. `list` and `heading` names match the same way ("work" finds _Work_).
 - **Dates**: `due` goes through `when.ts` (the one [Schedules](schedules.md) uses), extended with "this week", "next week", "this month", "end of month". The answer says the real day for the model to say back.
@@ -167,7 +167,7 @@ A built-in provider, **📝 To-do** (`todo`):
 
 ## Stages and the Now board
 
-> **Status: design reviewed, being built (2026-12-05).** The owner's answers are under [Decided → Stages](#stages-decided).
+> **Status: built (2026-12-05).** The owner's answers are under [Decided → Stages](#stages-decided); what to try first is under [What to try](#stages-what-to-try), and the choices made while building under [Built: notes](#stages-built-notes).
 
 A list grows, and some of its to-dos are being worked on: not done, so they can't be ticked, and finding them means reading the whole list. **Stages** say where a to-do is between open and done, and the **Now board** shows only those in a stage: a [Kanban](https://en.wikipedia.org/wiki/Kanban_board) board across every list, a column per stage, a card per to-do.
 
@@ -227,6 +227,8 @@ Dragging works on the board and in the lists ([Decided](#stages-decided), 6):
 
 Every drag has a way without the mouse: a to-do's and a card's **Move to…** menu, the list's ⚙ for headings, so dragging is never the only way.
 
+Built with the browser's own (HTML5) drag and drop, with no library: nothing more to load, and it works the same on every screen that has a mouse. With the keyboard, **Alt+↑ / Alt+↓** moves the focused to-do, card or list in the panel a place up or down, and **Alt+← / Alt+→** moves a card to the stage before or after.
+
 **Manual order is the tie-breaker.** A list is still sorted by due date or by priority, and pinned is still first. Among to-dos the sort can't tell apart (the same priority, or the same due day), the order they were dragged into wins, in place of "oldest first". The master uses the same order as its last tie-breaker. The order is a field, `order`, on the to-do; headings are already in order on their list; and `order` on the list is its place in the panel.
 
 **Dropping where the sort disagrees:**
@@ -270,6 +272,31 @@ By the owner, 2026-12-05:
 6. **No nudge for now**: no daily check, no notification of its own. The Waiting nudge comes with the daily summary ([Later](#later)).
 7. **Dragging on the board and in the lists**: to-dos (within a heading, to another heading, to another list), headings, the lists in the panel, and cards. Manual order is the tie-breaker after the list's sort; a drop into another priority group sets that priority; a drop among another due day never changes the due date ([Dragging](#dragging)).
 
+<a id="stages-what-to-try"></a>
+
+### What to try
+
+- **On the board**: open ▦ **Now** in the panel. It is empty at first: put a to-do in **Doing** from its ⋮ **Move** menu in a list, or from its dialog's **Stage**. Drag cards between the columns and within one; give one an estimate in its dialog ("2 h") and see the column add it up. On ⚙, rename **Next**, add **Review**, give **Doing** a limit of 1 and put two cards in it (its header turns amber), then remove **Review** while it holds a card (it asks first). Click a list's chip to hide it; in a list, **Board** opens the board showing that list only.
+- **Dragging in a list**: in a list sorted by priority, drag a normal to-do among the high ones (it becomes high), and two to-dos of the same priority past each other (they stay where dropped). In a list sorted by due date, drag one among to-dos due another day: it lands at the nearest place its own day allows, its day unchanged. Drag a to-do onto another heading, and onto another list in the panel; drag a heading, and a list in the panel. Then with the keyboard: focus a row and press Alt+↑.
+- **In History**: each move reads as one line, "Moved _GST registration_ to Doing", "Moved _Fix the gate_ to Home › Repairs", "Reordered _Call the accountant_"; each is undone with **Undo**.
+- **By voice**: "what am I working on?", "start the GST registration", "put the gate next, first", "the passport is waiting on Service Canada", "that'll take about two hours", "back to the list", "add a Review stage after Doing".
+
+<a id="stages-built-notes"></a>
+
+### Built: notes
+
+Choices made while building, for the owner to check:
+
+- **The manual order costs nothing until used.** A to-do's `order` is null until it is dragged, and its creation time stands in for it, so the old "oldest first" is the starting order and nothing was converted. A drop takes the midpoint between its two neighbours, so a drag writes one record; only when there is no room left are the neighbours numbered again (1024 apart), in the same change. `stageOrder` in a column works the same way.
+- **The collections' versions were raised** with no migration step: `assistant.todo` 2, `assistant.todoList` 2, `settings.section` 2 (for the new `todo` section). Old records read with the new fields' defaults (no stage, no estimate, order 0 for a list: the panel stays alphabetical until a list is dragged).
+- **A stage's id** is made from its name the first time (`review`, then `review-2`), never reused, and never changes on a rename. At most 12 stages, a limit from 1 to 99.
+- **Entering a stage clears its note** (a note belongs to the stage it was written in) and puts the to-do last in the column. **A done to-do can't enter a stage**; ticking one done keeps its stage fields, so ticking it back puts it back on the board where it was.
+- **A stage removed in Configuration**, or by `settings__set`, leaves its to-dos with an id no stage has: they read as no stage (off the board, no badge) until moved. Only the board's ⚙ clears them, in the same change as the settings, so one Undo brings both back.
+- **The board's chips** hide lists on the board only (kept in the address, `?list=1,3`, so **Board** from a list is a link); they don't change which lists feed the master.
+- **The master is not draggable**: its order is computed from the lists, so a drag there would have nowhere to go. Its rows get the stage menu only.
+- **History**: a move names where it went ("to Doing", "to Work › Admin"); a move within the same place reads "Reordered". The moved to-do is written first in its change, so the change is named after it, not after a neighbour renumbered with it.
+- **Not built**: a voice way to reorder the lists in the panel (it is a drag, or Alt+↑/↓), and opening the board from Jarvis with `screen__open` (Jarvis reads it with `todo__read`, `list: "now"`).
+
 ## Bringing v1's lists over
 
 **Import** (in the panel) takes a v1 to-do file (`todo.md`, `todo-justwash.md`) and makes it a new list (`utility/todo-import.ts`, `TodoModel.importList`). It reads v1's format as it was written, including where it drifted:
@@ -281,35 +308,46 @@ By the owner, 2026-12-05:
 
 ## Code
 
-| Piece                                                             | Where                                                                                                                   |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| The shared rules: priorities, sorts, the master's parts, due days | `apps/shared/src/todo.ts`: `TODO_PRIORITIES`, `TODO_SORTS`, `masterPart`, `compareTodos`, `compareMaster`, `endOfWeek`  |
-| Types                                                             | `apps/server/src/types/todo.ts`: `TodoListSchema`, `TodoSchema`, the create, update and import schemas                  |
-| Due days said ("this week", "end of month", "Dec 24")             | `apps/shared/src/when.ts` (`@jarvis/shared`): `parseDue`, `describeDue`                                                 |
-| v1's files                                                        | `apps/server/src/utility/todo-import.ts`: `parseV1Todo`                                                                 |
-| The rules: lists, headings, to-dos, the master, finding           | `apps/server/src/models/todo.ts`: `TodoModel`                                                                           |
-| The tools                                                         | `apps/server/src/tools/todo.ts`: `TodoProvider`                                                                         |
-| Data                                                              | `db.assistant.todoList.*`, `db.assistant.todo.*` in `Database`                                                          |
-| Live updates                                                      | `{ type: 'todo' }` on the event stream (`models/event.ts`); `onScreenEvent('todo', …)` in the client                    |
-| Log module                                                        | `'Todo'` in `LOG_MODULES`                                                                                               |
-| API client                                                        | `api.todo.*`                                                                                                            |
-| Screen                                                            | `apps/client/src/pages/assistant/TodoPage.vue`, `TodoRow.vue`, `TodoDialog.vue`, `TodoListDialog.vue`, `common/todo.ts` |
+| Piece                                                             | Where                                                                                                                                                 |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The shared rules: priorities, sorts, the master's parts, due days | `apps/shared/src/todo.ts`: `TODO_PRIORITIES`, `TODO_SORTS`, `masterPart`, `compareTodos`, `compareMaster`, `endOfWeek`                                |
+| The manual order, stages, estimates                               | `apps/shared/src/todo.ts`: `orderKey`, `orderBetween`, `orderAt`, `placeDrop`, `compareCards`, `TODO_DEFAULT_STAGES`, `parseEstimate`, `estimateText` |
+| The stages' setting                                               | `todo.stages` in `SettingsSchema` (`config.ts`), `TodoSettingsSchema` (`types/todo.ts`); applied through `settings.onChange('todo', …)`               |
+| History's lines for a move ("Moved … to Doing", "Reordered")      | `verbs` in `apps/server/src/db/naming.ts`; `placeOf` in `models/change.ts`                                                                            |
+| Types                                                             | `apps/server/src/types/todo.ts`: `TodoListSchema`, `TodoSchema`, the create, update and import schemas                                                |
+| Due days said ("this week", "end of month", "Dec 24")             | `apps/shared/src/when.ts` (`@jarvis/shared`): `parseDue`, `describeDue`                                                                               |
+| v1's files                                                        | `apps/server/src/utility/todo-import.ts`: `parseV1Todo`                                                                                               |
+| The rules: lists, headings, to-dos, the master, finding           | `apps/server/src/models/todo.ts`: `TodoModel`                                                                                                         |
+| The tools                                                         | `apps/server/src/tools/todo.ts`: `TodoProvider`                                                                                                       |
+| Data                                                              | `db.assistant.todoList.*`, `db.assistant.todo.*` in `Database`                                                                                        |
+| Live updates                                                      | `{ type: 'todo' }` on the event stream (`models/event.ts`); `onScreenEvent('todo', …)` in the client                                                  |
+| Log module                                                        | `'Todo'` in `LOG_MODULES`                                                                                                                             |
+| API client                                                        | `api.todo.*`                                                                                                                                          |
+| Screen                                                            | `apps/client/src/pages/assistant/TodoPage.vue`, `TodoRow.vue`, `TodoDialog.vue`, `TodoListDialog.vue`, `common/todo.ts`                               |
+| The Now board, its ⚙, the Move menu                               | `TodoBoard.vue`, `TodoStagesDialog.vue`, `TodoMoveMenu.vue`                                                                                           |
+| Dragging (HTML5, no library)                                      | `apps/client/src/pages/assistant/common/todo-drag.ts`: what is dragged, where it would land, `dropIndex`                                              |
 
 ### Routes (area `assistant`, domain `todo`, on the `authed` router)
 
-| Route                                         | Body                                                                      | Answer                                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `GET /api/v1/assistant/todo/list`             |                                                                           | `{ lists }`: each with its headings, open and overdue counts.                          |
-| `POST /api/v1/assistant/todo/list`            | `{ name, icon? }`                                                         | `{ _id }`. `409 api.todo.listTaken`; `400 api.todo.tooMany`.                           |
-| `POST /api/v1/assistant/todo/list/import`     | `{ name?, markdown }`                                                     | `{ list, todos }`: the new list. `400 api.todo.importEmpty`.                           |
-| `GET /api/v1/assistant/todo/list/:id`         |                                                                           | `{ list, todos }`: open in the list's order, then done. `404 api.todo.listNotFound`.   |
-| `PUT /api/v1/assistant/todo/list/:id`         | any of `{ name, icon, inMaster, sort, headings }`                         | `{ success }`. `headings` is all of them, in order. `409 api.todo.headingTaken`.       |
-| `DELETE /api/v1/assistant/todo/list/:id`      |                                                                           | `{ success }`: the list and its to-dos.                                                |
-| `DELETE /api/v1/assistant/todo/list/:id/done` |                                                                           | `{ deleted }`: Clear done.                                                             |
-| `GET /api/v1/assistant/todo/master`           |                                                                           | `{ parts: [{ part, todos }], lists }`, each to-do with its list's and heading's names. |
-| `POST /api/v1/assistant/todo/item`            | `{ listId, headingId?, title, notes?, steps?, priority?, due?, pinned? }` | `{ _id }`. `due` is a day and `within`: the screen picks them, so nothing is parsed.   |
-| `PUT /api/v1/assistant/todo/item/:id`         | any of the above, `done`, `master`                                        | `{ success }`. `404 api.todo.notFound`.                                                |
-| `DELETE /api/v1/assistant/todo/item/:id`      |                                                                           | `{ success }`.                                                                         |
+| Route                                         | Body                                                                      | Answer                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/assistant/todo/list`             |                                                                           | `{ lists }`: each with its headings, open and overdue counts.                                                             |
+| `POST /api/v1/assistant/todo/list`            | `{ name, icon? }`                                                         | `{ _id }`. `409 api.todo.listTaken`; `400 api.todo.tooMany`.                                                              |
+| `POST /api/v1/assistant/todo/list/import`     | `{ name?, markdown }`                                                     | `{ list, todos }`: the new list. `400 api.todo.importEmpty`.                                                              |
+| `GET /api/v1/assistant/todo/list/:id`         |                                                                           | `{ list, todos }`: open in the list's order, then done. `404 api.todo.listNotFound`.                                      |
+| `PUT /api/v1/assistant/todo/list/:id`         | any of `{ name, icon, inMaster, sort, headings }`                         | `{ success }`. `headings` is all of them, in order. `409 api.todo.headingTaken`.                                          |
+| `DELETE /api/v1/assistant/todo/list/:id`      |                                                                           | `{ success }`: the list and its to-dos.                                                                                   |
+| `DELETE /api/v1/assistant/todo/list/:id/done` |                                                                           | `{ deleted }`: Clear done.                                                                                                |
+| `POST /api/v1/assistant/todo/list/:id/move`   | `{ index }`                                                               | `{ success }`: its place in the panel.                                                                                    |
+| `GET /api/v1/assistant/todo/master`           |                                                                           | `{ parts: [{ part, todos }], lists }`, each to-do with its list's and heading's names.                                    |
+| `GET /api/v1/assistant/todo/now`              |                                                                           | `{ columns: [{ stage, todos, minutes }], lists }`: the Now board.                                                         |
+| `GET /api/v1/assistant/todo/stages`           |                                                                           | `{ stages }`, each with `count`, the open to-dos in it.                                                                   |
+| `PUT /api/v1/assistant/todo/stages`           | `{ stages: [{ id?, name, icon?, limit? }], confirm? }`                    | `{ success }`. One left out holding to-dos: `409 api.todo.stageInUse` without `confirm`. `409 api.todo.stageTaken`.       |
+| `POST /api/v1/assistant/todo/item`            | `{ listId, headingId?, title, notes?, steps?, priority?, due?, pinned? }` | `{ _id }`. `due` is a day and `within`: the screen picks them, so nothing is parsed.                                      |
+| `PUT /api/v1/assistant/todo/item/:id`         | any of the above, `done`, `master`, `stage`, `stageNote`, `estimate`      | `{ success }`. `404 api.todo.notFound`; `400 api.todo.stageNotFound`, `stageDone`.                                        |
+| `DELETE /api/v1/assistant/todo/item/:id`      |                                                                           | `{ success }`.                                                                                                            |
+| `POST /api/v1/assistant/todo/item/:id/move`   | `{ listId?, headingId?, index? }`                                         | `{ success }`: dragged in a list; `index` among the open to-dos of where it lands. A drop among another priority sets it. |
+| `POST /api/v1/assistant/todo/item/:id/stage`  | `{ stage, index?, note? }`                                                | `{ success }`: moved on the board; `stage` null: back to its list.                                                        |
 
 ## Trying it with the model
 
