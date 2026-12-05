@@ -9,7 +9,8 @@ import { createLogger } from '../../src/utility/index.ts';
 import { AiSchema } from '../../src/config.ts';
 
 // A Basalt engine with its models set up on AI → Engines (docs/engine-plugins.md, Basalt), through the real registry: its
-// own basalt_config.json imported, saved as is, and written as the file Basalt is started with. Nothing is started.
+// own basalt_config.json imported, saved as is, and written as the file Basalt is started with. Nothing is started, and its
+// URL is a port nothing listens on (9, discard), so a real Basalt running on this machine isn't asked for its models.
 
 const FIXTURE = path.join(import.meta.dirname, '../../../../plugins/basalt/tests/fixtures/basalt_config.json');
 
@@ -22,7 +23,7 @@ beforeEach(async () => {
     db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
     await db.connect();
     const { stopOnExit: _stopOnExit, ...ai } = AiSchema.parse({
-        engines: [{ id: 'basalt', name: 'Basalt', kind: 'basalt', url: 'http://127.0.0.1:5554', command: '/opt/basalt/run.sh', args: ['--port', '5554'], preset: true }]
+        engines: [{ id: 'basalt', name: 'Basalt', kind: 'basalt', url: 'http://127.0.0.1:9', command: '/opt/basalt/run.sh', args: ['--port', '9'], preset: true }]
     });
     model = new EngineModel({ config: { ...ai, stopOnExit: false, logDir: path.join(dir, 'logs'), presetDir: path.join(dir, 'engines') }, db, logger: createLogger({ console: false }) });
     await model.applyPlugins(new Set(['basalt']));

@@ -208,6 +208,19 @@ describe('parseModels', () => {
         ]);
     });
 
+    it('reads the context window from its list: a cloud provider’s names, or Basalt’s meta.n_ctx', () => {
+        const sizes = parseModels({
+            data: [
+                { id: 'claude', max_input_tokens: 1_000_000 },
+                { id: 'router', context_length: 131072 },
+                // Basalt's /v1/models (0.6.2): the loaded context in meta.
+                { id: 'Qwen4-35B-A3B', object: 'model', owned_by: 'basalt', status: { value: 'loaded' }, meta: { n_ctx: 1048576 } },
+                { id: 'none', meta: { n_ctx: 'big' } }
+            ]
+        }).map((model) => model.contextSize);
+        expect(sizes).toEqual([1_000_000, 131072, 1048576, undefined]);
+    });
+
     it('reads nothing from an answer that is not a list', () => {
         expect(parseModels(null)).toEqual([]);
         expect(parseModels({ data: 'x' })).toEqual([]);
