@@ -7,11 +7,13 @@ export { defineCollection, idMaker, type CollectionDeclaration, type Document, t
 export { LedgerError, type LedgerErrorCode } from './src/errors.ts';
 export {
     Collection,
+    INDEX_ENTRY_BYTES,
     LedgerDB,
     type ChangeEvent,
     type ChangeInfo,
     type ChangeScope,
     type CollectionInfo,
+    type CollectionMemory,
     type CollectionReader,
     type CollectionStats,
     type CollectionVersion,
@@ -20,6 +22,7 @@ export {
     type FindOptions,
     type HistoryEntry,
     type LedgerLog,
+    type LedgerMemoryStats,
     type LedgerOptions,
     type LedgerReader,
     type LedgerStats,

@@ -226,6 +226,41 @@ export interface LedgerStats {
     collections?: CollectionStats[];
 }
 
+/** One collection's share of memory (`memoryStats()`): its records, and those held decoded. */
+export interface CollectionMemory {
+    name: string;
+    load: LoadRule;
+    /** Records in the index, deleted ones included (until a compaction). */
+    records: number;
+    /** Records held decoded in memory: the current ones of a collection loaded at start; 0 for one read on demand. */
+    held: number;
+    /** The size of those held records' bodies in the file (exact). Decoded, they take more: about 2–3 times this. */
+    heldBodyBytes: number;
+}
+
+/** What the database holds in memory (`memoryStats()`): counts, from the index, and an estimate of the index's size. */
+export interface LedgerMemoryStats {
+    /** Records in the index, every collection. */
+    records: number;
+    /** Versions in the index, every collection: one entry each. */
+    versions: number;
+    /** Changes in the index. */
+    changes: number;
+    /** Change records' bodies kept after reading (at most 10,000). */
+    changeBodies: number;
+    /** An estimate of the index's bytes: the counts times `INDEX_ENTRY_BYTES`. */
+    indexBytes: number;
+    /** By collection (collection 0 and the changes left out: they are in the counts above). */
+    collections: CollectionMemory[];
+}
+
+/**
+ * The bytes one entry of the index takes, measured on Node 26 (64-bit, `heapUsed` before and after building 200,000 of
+ * each): a version (its object and its place in its record's list), a record (its key in the map and its list), a change
+ * (its object, its key and its place in the order). An estimate: V8's layout changes between versions.
+ */
+export const INDEX_ENTRY_BYTES = { version: 120, record: 120, change: 160 } as const;
+
 /** One version of a collection's record in collection 0: its rules and schema as a change left them; `null` when dropped. */
 export interface CollectionVersion {
     v: number;
@@ -585,6 +620,26 @@ export class Engine {
         for (const change of this.changes.values()) changeBytes += block(change);
         out.splice(1, 0, { n: CHANGES, name: CHANGES_NAME, documents: this.changes.size, deleted: 0, versions: this.changes.size, currentBytes: changeBytes, historyBytes: 0 });
         return out;
+    }
+
+    /** What is held in memory, from the index: no body is read. One pass over the records, not the versions' bodies. */
+    memoryStats(): LedgerMemoryStats {
+        let records = 0;
+        let versions = 0;
+        for (const byId of this.records.values()) {
+            records += byId.size;
+            for (const list of byId.values()) versions += list.length;
+        }
+        const collections: CollectionMemory[] = [];
+        for (const col of [...this.cols.values()].sort((a, b) => a.n - b.n)) {
+            const byId = this.records.get(col.n);
+            let heldBodyBytes = 0;
+            for (const id of col.current?.keys() ?? []) heldBodyBytes += byId?.get(id)?.at(-1)?.n ?? 0;
+            collections.push({ name: col.name, load: col.load, records: byId?.size ?? 0, held: col.current?.size ?? 0, heldBodyBytes });
+        }
+        const changes = this.changes.size;
+        const indexBytes = versions * INDEX_ENTRY_BYTES.version + records * INDEX_ENTRY_BYTES.record + changes * INDEX_ENTRY_BYTES.change;
+        return { records, versions, changes, changeBodies: this.bodies.size, indexBytes, collections };
     }
 
     /** The name a collection had last, from its record's versions in collection 0: for one dropped since. */
@@ -1977,6 +2032,14 @@ export class LedgerDB {
      */
     stats(options: { collections?: boolean } = {}): LedgerStats {
         return this.engine.stats(options);
+    }
+
+    /**
+     * What the database holds in memory, from the index (no body read): the records, versions and changes in the index
+     * with an estimate of its bytes, and by collection the records held decoded with their bodies' size in the file.
+     */
+    memoryStats(): LedgerMemoryStats {
+        return this.engine.memoryStats();
     }
 
     /** The damaged blocks found at the last open or compaction. */

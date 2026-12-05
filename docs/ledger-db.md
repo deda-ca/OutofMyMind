@@ -495,6 +495,8 @@ Why only two: history is small. A to-do changed 50 times a day for a year is ~9 
 
 **Why not everything in memory**, when memory isn't short: a JavaScript object takes 3–5 times its JSON, and the garbage collector walks every object on the heap, so a gigabyte of JSON decoded would be over Node's heap limit, with pauses of a second or more in the middle of a spoken reply. And most of a gigabyte would be transcript lines and old versions that are read once in a great while. So memory grows with the number of records (the index) and with the small collections, not with the size of the file.
 
+**Seeing it.** `memoryStats()` reports this from the index, with no body read: the records, versions and changes in it, an estimate of its bytes (measured on Node 26 by building 200,000 of each: about 120 bytes a version, 120 a record for its key and list, 160 a change), and by collection the records held decoded with their bodies' size in the file (measured: small records decoded take about 2.4 times their JSON). System → Maintenance shows it on its Memory card ([Backup → Memory](backup.md#memory)).
+
 ## Conversations and transcripts
 
 > **Built at step 4 (2026-12-05)**: [Database → Conversations, transcripts and texts](database.md#conversations-transcripts-and-texts).
