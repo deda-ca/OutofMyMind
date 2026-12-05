@@ -1,4 +1,4 @@
-import { VaultFailure, type ModuleAccountHooks, type ModuleVaultAccess, type SignInWindow, type VaultAccount } from '@jarvis/module';
+import { VaultFailure, type PluginAccountHooks, type PluginVaultAccess, type SignInWindow, type VaultAccount } from '@jarvis/plugin';
 
 import { GoogleError, OAuthSignIn } from '../accounts/index.ts';
 import type { GoogleClient } from '../accounts/google.ts';
@@ -10,7 +10,7 @@ import type {
     VaultDiscover,
     VaultDiscovery,
     VaultGoogleStart,
-    VaultModuleView,
+    VaultPluginView,
     VaultSaved,
     VaultSignInStarted,
     VaultTry,
@@ -20,26 +20,26 @@ import type {
 } from '../types/index.ts';
 import { PASSPHRASE_MIN } from '../types/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { DISCOVER_DEPS, Vault, VaultError, discover, toModuleAccount, withKnownCarddav, type AccountFields, type DiscoverDeps } from '../vault/index.ts';
+import { DISCOVER_DEPS, Vault, VaultError, discover, toPluginAccount, withKnownCarddav, type AccountFields, type DiscoverDeps } from '../vault/index.ts';
 
 /** How long trying an account may take, all its servers together. */
 const TRY_MS = 60_000;
 
-/** A running module with hooks for the Vault's accounts. */
-export interface VaultModuleHooks {
-    module: VaultModuleView;
+/** A running plugin with hooks for the Vault's accounts. */
+export interface VaultPluginHooks {
+    plugin: VaultPluginView;
     /** What it declares of the Vault: its hooks are called only for accounts of its uses. */
-    access: ModuleVaultAccess;
-    hooks: ModuleAccountHooks;
+    access: PluginVaultAccess;
+    hooks: PluginAccountHooks;
 }
 
 /** What the Vault model receives. */
 export interface VaultModelContext {
     logger: Logger;
     vault: Vault;
-    /** The modules running: their hooks for the accounts, and what opens a sign-in page (the Browser). */
-    modules: () => {
-        accountHooks(): VaultModuleHooks[];
+    /** The plugins running: their hooks for the accounts, and what opens a sign-in page (the Browser). */
+    plugins: () => {
+        accountHooks(): VaultPluginHooks[];
         signInPage(): ((url: string) => Promise<SignInWindow | null>) | null;
     };
     /** A sign-in started or ended: the screens load the Vault again. */
@@ -59,7 +59,7 @@ interface Waiting {
 
 /**
  * System → Vault (docs/vault.md): the lock and the passphrase, the accounts (finding their servers, trying them, adding,
- * changing, deleting, restoring, importing the config file's), the modules' choices for each, and Sign in with Google.
+ * changing, deleting, restoring, importing the config file's), the plugins' choices for each, and Sign in with Google.
  * Routes never see a secret going out: no answer holds one.
  */
 export class VaultModel {
@@ -103,18 +103,18 @@ export class VaultModel {
         };
     }
 
-    /** An account for its page: never its secret; the modules' choices for it. */
+    /** An account for its page: never its secret; the plugins' choices for it. */
     public async page(id: string): Promise<VaultAccountPage> {
         const account = await this.vault.find(id);
         if (!account) throw new AppError(StatusCode.NotFound, 'api.vault.notFound');
-        const moduleAccount = toModuleAccount(account);
+        const pluginAccount = toPluginAccount(account);
         const choices = [];
-        for (const { module, access, hooks } of this.ctx.modules().accountHooks()) {
+        for (const { plugin, access, hooks } of this.ctx.plugins().accountHooks()) {
             if (!hooks.choices || !servesAccount(access, account.uses)) continue;
             try {
-                choices.push({ module, choices: await hooks.choices(moduleAccount) });
+                choices.push({ plugin, choices: await hooks.choices(pluginAccount) });
             } catch (error) {
-                this.logger.warn({ module: module.id, error: (error as Error).message }, 'A module’s choices for an account couldn’t be read.');
+                this.logger.warn({ plugin: plugin.id, error: (error as Error).message }, 'A plugin’s choices for an account couldn’t be read.');
             }
         }
         return { account: this.vault.view(account), choices };
@@ -126,7 +126,7 @@ export class VaultModel {
         return discover(input.email, { ispdb: input.ispdb }, this.ctx.discoverDeps ?? DISCOVER_DEPS);
     }
 
-    /** Signs in to each server of the account as typed (the modules do, for their use), changing nothing. */
+    /** Signs in to each server of the account as typed (the plugins do, for their use), changing nothing. */
     public async try(given: VaultTry): Promise<VaultTryResult> {
         this.unlocked();
         const input = withKnownCarddav(given);
@@ -179,18 +179,18 @@ export class VaultModel {
         return { id, tried };
     }
 
-    /** Sets a module's choices for an account (Mail's watch, Calendar's calendars). */
+    /** Sets a plugin's choices for an account (Mail's watch, Calendar's calendars). */
     public async choose(id: string, input: VaultChoices): Promise<void> {
         const account = await this.vault.find(id);
         if (!account || account.deletedAt) throw new AppError(StatusCode.NotFound, 'api.vault.notFound');
         const found = this.ctx
-            .modules()
+            .plugins()
             .accountHooks()
-            .find((item) => item.module.id === input.module);
-        if (!found?.hooks.choose) throw new AppError(StatusCode.NotFound, 'api.vault.moduleOff');
-        if (!servesAccount(found.access, account.uses)) throw new AppError(StatusCode.BadRequest, 'api.vault.notForModule');
-        await found.hooks.choose(toModuleAccount(account), input.values);
-        this.logger.info({ account: id, module: input.module }, 'A module’s choices for an account were changed.');
+            .find((item) => item.plugin.id === input.plugin);
+        if (!found?.hooks.choose) throw new AppError(StatusCode.NotFound, 'api.vault.pluginOff');
+        if (!servesAccount(found.access, account.uses)) throw new AppError(StatusCode.BadRequest, 'api.vault.notForPlugin');
+        await found.hooks.choose(toPluginAccount(account), input.values);
+        this.logger.info({ account: id, plugin: input.plugin }, 'A plugin’s choices for an account were changed.');
         this.ctx.onChange();
     }
 
@@ -237,7 +237,7 @@ export class VaultModel {
 
     /**
      * Starts Sign in with Google (a waiting one is cancelled), asking for `uses`, for the account named or a new one; opens
-     * Google's page in Jarvis's browser when a module offers it. `opened` false: the screen opens `url`.
+     * Google's page in Jarvis's browser when a plugin offers it. `opened` false: the screen opens `url`.
      */
     public async startGoogle(input: VaultGoogleStart): Promise<VaultSignInStarted> {
         this.unlocked();
@@ -274,7 +274,7 @@ export class VaultModel {
         const waiting: Waiting = { signIn, account: again?.id ?? null, window: null };
         this.waiting = waiting;
         this.logger.info({ scopes, again: again?.id ?? null }, 'Sign in with Google started.');
-        const open = this.ctx.modules().signInPage();
+        const open = this.ctx.plugins().signInPage();
         if (open) {
             try {
                 waiting.window = await open(signIn.url);
@@ -299,27 +299,27 @@ export class VaultModel {
 
     // Inside.
 
-    /** Each running module whose use the account has tries it; a use whose module is off is said, not failed. */
+    /** Each running plugin whose use the account has tries it; a use whose plugin is off is said, not failed. */
     private async tryAccount(account: VaultAccount, password: string | null): Promise<VaultTryResult> {
-        const hooks = this.ctx.modules().accountHooks();
+        const hooks = this.ctx.plugins().accountHooks();
         const signal = AbortSignal.timeout(TRY_MS);
         const checks: VaultCheck[] = [];
         const tried = new Set<string>();
         for (const use of account.uses) {
             const found = hooks.find((item) => item.hooks.try && item.access.uses.includes(use));
             if (!found?.hooks.try) {
-                checks.push({ module: null, server: use, ok: true, key: 'system.vault.tryModuleOff', params: { use } });
+                checks.push({ plugin: null, server: use, ok: true, key: 'system.vault.tryPluginOff', params: { use } });
                 continue;
             }
-            // A module of two of the account's uses tries it once.
-            if (tried.has(found.module.id)) continue;
-            tried.add(found.module.id);
-            const secrets = this.vault.secretsFor(account, password, { name: found.module.name, vault: found.access });
+            // A plugin of two of the account's uses tries it once.
+            if (tried.has(found.plugin.id)) continue;
+            tried.add(found.plugin.id);
+            const secrets = this.vault.secretsFor(account, password, { name: found.plugin.name, vault: found.access });
             try {
-                for (const check of await found.hooks.try(account, secrets, signal)) checks.push({ module: found.module, ...check });
+                for (const check of await found.hooks.try(account, secrets, signal)) checks.push({ plugin: found.plugin, ...check });
             } catch (error) {
                 const message = error instanceof VaultFailure || error instanceof Error ? error.message : String(error);
-                checks.push({ module: found.module, server: use, ok: false, key: 'system.vault.tryError', params: { error: message } });
+                checks.push({ plugin: found.plugin, server: use, ok: false, key: 'system.vault.tryError', params: { error: message } });
             }
         }
         const ok = checks.every((check) => check.ok);
@@ -379,8 +379,8 @@ function fieldsOf(input: VaultAccountInput, signIn: AccountFields['signIn']): Ac
     };
 }
 
-/** An account being imported, as the modules try it. */
-function toModuleFields(fields: AccountFields): Omit<VaultAccount, 'id'> {
+/** An account being imported, as the plugins try it. */
+function toPluginFields(fields: AccountFields): Omit<VaultAccount, 'id'> {
     return {
         name: fields.name,
         email: fields.email,
@@ -394,7 +394,7 @@ function toModuleFields(fields: AccountFields): Omit<VaultAccount, 'id'> {
     };
 }
 
-/** Whether a module's hooks are for an account: one of its uses is one the module declares. */
-function servesAccount(access: ModuleVaultAccess, uses: readonly VaultUse[]): boolean {
+/** Whether a plugin's hooks are for an account: one of its uses is one the plugin declares. */
+function servesAccount(access: PluginVaultAccess, uses: readonly VaultUse[]): boolean {
     return uses.some((use) => access.uses.includes(use));
 }

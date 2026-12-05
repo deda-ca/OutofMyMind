@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 
 import type { Logger } from './logger.ts';
 
-// A small MCP client (docs/tools.md, Plugins): an MCP server run as a child process, spoken to in JSON-RPC over its
+// A small MCP client (docs/tools.md, MCP servers): an MCP server run as a child process, spoken to in JSON-RPC over its
 // stdin and stdout, one message per line, as the MCP stdio transport says. Only what Jarvis needs: `initialize`,
 // `tools/list` and `tools/call`; a `ping` from the server is answered, and any other request it makes is refused.
 
@@ -154,7 +154,7 @@ export class McpClient {
     public close(): void {
         if (this.closed) return;
         this.closed = true;
-        this.failAll('The plugin was stopped.');
+        this.failAll('The MCP server was stopped.');
         const child = this.child;
         if (!child) return;
         child.stdin?.end();
@@ -167,7 +167,7 @@ export class McpClient {
 
     /** A request, and its result. */
     private request(method: string, params: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
-        if (this.closed || !this.child) return Promise.reject(new McpError('The plugin is not running.'));
+        if (this.closed || !this.child) return Promise.reject(new McpError('The MCP server is not running.'));
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
             const done = () => {

@@ -58,7 +58,7 @@ Jarvis has one user and no admin, operator or user split, so nothing is under `/
 - **The menu list says where each screen lives.** `admin-sections.ts` becomes `pages/sections.ts`. Each section has its `area` (`'assistant'`, `'system'`) and each item its `domain` (`'conversation'`, `'log'`), and the routes are built from them as `/<area>/<domain>`. Route names follow: `assistant-conversation`, `system-log`.
 - **Text keys follow too.** The menu's labels and home cards move from `admin.nav.*` / `admin.card.*` to `menu.area.<area>`, `menu.item.<domain>` and `menu.card.<domain>`, and a page's text lives under `<area>.<domain>.*` (`assistant.conversation.*`, `system.log.*`). Error keys stay `api.<domain>.*`.
 - **Pages move into folders by area**: `pages/assistant/`, `pages/system/`, `pages/auth/`. `AdminLayout.vue` becomes `AppLayout.vue`, and the `Admin` prefix comes off the page names (`LogPage.vue`).
-- [Architecture → Naming rules](architecture.md#naming-rules), [Adding a module](adding-a-module.md) and [Client](client.md) are updated to match.
+- [Architecture → Naming rules](architecture.md#naming-rules), [Adding a feature](adding-a-feature.md) and [Client](client.md) are updated to match.
 
 Moving the existing screens and routes is a separate change, made first (see [Order of work](#order-of-work)).
 
@@ -105,7 +105,7 @@ export const ConversationMessageCreateSchema = z.object({ text: z.string().trim(
 - Roles are `user` and `assistant`, the names the model API will use. v1's other entry kinds (`context`, `earlier`, `note`, `files`) come with the features that need them, as new roles or fields.
 - A message is **text, stored as written**. The client formats it as Markdown when it shows it. Nothing is stored as HTML.
 - Ids come from `generateId()`, for both conversations and messages.
-- No `.default()` on these fields (see [Adding a module § Types](adding-a-module.md#1-types)). The model sets the defaults: `title: ''`, `pinned: false`.
+- No `.default()` on these fields (see [Adding a feature § Types](adding-a-feature.md#1-types)). The model sets the defaults: `title: ''`, `pinned: false`.
 
 ### Storage: a record per message
 
@@ -389,7 +389,7 @@ All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go
 
 ## Order of work
 
-It was built once, in the order of [Adding a module](adding-a-module.md), with no temporary code:
+It was built once, in the order of [Adding a feature](adding-a-feature.md), with no temporary code:
 
 1. **Groundwork: areas.** The screens and API routes moved to their [areas](#paths-follow-the-menus-areas), and the layout got its right-hand panel.
 2. **Storage.** The `db.assistant.conversation.*` queries (first a file per conversation; records in the ledger since 2026-12-05).

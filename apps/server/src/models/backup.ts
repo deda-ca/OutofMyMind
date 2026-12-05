@@ -22,7 +22,7 @@ export interface BackupContext {
     now?: () => Date;
     /** The free bytes on a folder's disk. Tests replace it. */
     freeBytes?: (dir: string) => number;
-    /** Run before each backup: the modules write what should be in it (the browser's sign-ins). */
+    /** Run before each backup: the plugins write what should be in it (the browser's sign-ins). */
     beforeRun?: () => Promise<void>;
     /** Writes a consistent copy of the database for the zip (`Database.snapshot`); without it the file is read as it is. */
     snapshot?: (target: string) => Promise<void>;
@@ -158,7 +158,7 @@ export class BackupModel {
 
     /** One run, logged. A failure is logged as an error and rethrown, so the caller can answer with it. */
     private execute(trigger: 'schedule' | 'manual'): Promise<RunResult> {
-        // The modules write what should be in the zip first (the browser's sign-ins); that failing doesn't stop the backup.
+        // The plugins write what should be in the zip first (the browser's sign-ins); that failing doesn't stop the backup.
         const ready = this.beforeRun ? this.beforeRun().catch((error: unknown) => this.logger.warn({ err: error }, 'Getting ready for the backup failed; backing up anyway.')) : Promise.resolve();
         const run = ready
             .then(() =>

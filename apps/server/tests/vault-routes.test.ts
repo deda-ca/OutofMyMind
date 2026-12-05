@@ -4,7 +4,7 @@ import { startTestServer, type TestServer } from './helpers.ts';
 import type { VaultAccountPage, VaultSaved, VaultView } from '../src/types/index.ts';
 
 // System → Vault through the API (docs/vault.md): the lock, the passphrase, the accounts.
-// Mail and Calendar are off here, so a try only notes them; trying against fake servers is in the modules' tests.
+// Mail and Calendar are off here, so a try only notes them; trying against fake servers is in the plugins' tests.
 
 let t: TestServer | null = null;
 
@@ -41,12 +41,12 @@ describe('System → Vault', () => {
         expect((await fetch(`${t.url}/system/vault`)).status).toBe(401);
     });
 
-    it('adds an account (a module that is off noted, not failed), shows it without its secret, deletes and restores it', async () => {
+    it('adds an account (a plugin that is off noted, not failed), shows it without its secret, deletes and restores it', async () => {
         const { t, call } = await signedIn();
         const added = await call<VaultSaved>('POST', '/system/vault/account', account);
         expect(added.status).toBe(200);
         expect(added.body.id).toBe('ada');
-        expect(added.body.tried).toMatchObject({ ok: true, checks: [{ key: 'system.vault.tryModuleOff', params: { use: 'calendar' } }] });
+        expect(added.body.tried).toMatchObject({ ok: true, checks: [{ key: 'system.vault.tryPluginOff', params: { use: 'calendar' } }] });
 
         const view = await call<VaultView>('GET', '/system/vault');
         expect(view.body).toMatchObject({

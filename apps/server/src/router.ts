@@ -4,7 +4,7 @@ import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit'
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
 
-import type { ModuleSocket } from '@jarvis/module';
+import type { PluginSocket } from '@jarvis/plugin';
 import type { ViewerErrorCode, ViewerHandler } from '@jarvis/ledger-viewer';
 
 import type { HealthResponse, HealthStatus, LogModule } from '@jarvis/shared';
@@ -42,7 +42,7 @@ import {
     ProviderIdSchema,
     ToolNameSchema,
     ToolProviderUpdateSchema,
-    ModuleUpdateSchema,
+    PluginUpdateSchema,
     ProviderActionParamsSchema,
     ProviderSecretParamsSchema,
     ProviderSecretSetSchema,
@@ -129,10 +129,10 @@ const LISTEN_PATH = '/api/v1/assistant/listen';
 const DEVICE_REMOVED_CLOSE = 4001;
 /** The APK's content type. */
 const APK_TYPE = 'application/vnd.android.package-archive';
-/** A module's WebSocket (docs/modules.md, Its socket): `/api/v1/module/<id>/socket`. */
-const MODULE_SOCKET_PATH = /^\/api\/v1\/module\/([a-z0-9][a-z0-9-]{0,29})\/socket$/;
-/** The most a screen sends a module at once: clicks, keys and text, not files. */
-const MODULE_MESSAGE_MAX = 64 * 1024;
+/** A plugin's WebSocket (docs/plugins.md, Its socket): `/api/v1/plugin/<id>/socket`. */
+const PLUGIN_SOCKET_PATH = /^\/api\/v1\/plugin\/([a-z0-9][a-z0-9-]{0,29})\/socket$/;
+/** The most a screen sends a plugin at once: clicks, keys and text, not files. */
+const PLUGIN_MESSAGE_MAX = 64 * 1024;
 
 /** Where the ledger viewer is mounted on the `authed` router. */
 const DATABASE_PREFIX = '/system/database';
@@ -166,10 +166,10 @@ export class Routes {
         handleProtocols: (protocols) => (protocols.has(DICTATION_PROTOCOL) ? DICTATION_PROTOCOL : false)
     });
 
-    /** Takes the modules' WebSockets from `upgrade`: the same protocol and token as dictation, small messages. */
-    private readonly moduleSockets = new WebSocketServer({
+    /** Takes the plugins' WebSockets from `upgrade`: the same protocol and token as dictation, small messages. */
+    private readonly pluginSockets = new WebSocketServer({
         noServer: true,
-        maxPayload: MODULE_MESSAGE_MAX,
+        maxPayload: PLUGIN_MESSAGE_MAX,
         handleProtocols: (protocols) => (protocols.has(DICTATION_PROTOCOL) ? DICTATION_PROTOCOL : false)
     });
 
@@ -294,9 +294,9 @@ export class Routes {
         authed.post('/assistant/tool/provider/:id/action/:action', this.tool.act);
         authed.put('/assistant/tool/provider/:id/secret/:name', this.tool.setSecret);
         authed.delete('/assistant/tool/provider/:id/secret/:name', this.tool.removeSecret);
-        // The modules that are on, for the client's screens (docs/modules.md); a module's socket is `upgrade`.
-        authed.get('/module', this.module.list);
-        authed.put('/module/:id', this.module.update);
+        // The plugins that are on, for the client's screens (docs/plugins.md); a plugin's socket is `upgrade`.
+        authed.get('/plugin', this.plugin.list);
+        authed.put('/plugin/:id', this.plugin.update);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
         // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
@@ -462,10 +462,10 @@ export class Routes {
         };
         socket.on('error', () => socket.destroy());
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/\/+$/, '').toLowerCase();
-        // A module's socket: only a running module that takes one.
-        const moduleId = MODULE_SOCKET_PATH.exec(path)?.[1];
-        const moduleSocket = moduleId ? this.model.modules.socket(moduleId) : null;
-        if (path !== DICTATION_PATH && path !== LISTEN_PATH && !moduleSocket) return refuse(404);
+        // A plugin's socket: only a running plugin that takes one.
+        const pluginId = PLUGIN_SOCKET_PATH.exec(path)?.[1];
+        const pluginSocket = pluginId ? this.model.plugins.socket(pluginId) : null;
+        if (path !== DICTATION_PATH && path !== LISTEN_PATH && !pluginSocket) return refuse(404);
         const offered = String(request.headers['sec-websocket-protocol'] ?? '')
             .split(',')
             .map((item) => item.trim());
@@ -492,7 +492,7 @@ export class Routes {
         const token = offered.find((item) => item.startsWith(DICTATION_TOKEN_PREFIX))?.slice(DICTATION_TOKEN_PREFIX.length);
         void this.model.auth.authenticate(token ? `Bearer ${token}` : undefined).then(
             () => {
-                if (moduleSocket) return this.moduleSockets.handleUpgrade(request, socket, head, (ws) => moduleSocket(moduleSocketOf(ws)));
+                if (pluginSocket) return this.pluginSockets.handleUpgrade(request, socket, head, (ws) => pluginSocket(pluginSocketOf(ws)));
                 this.sockets.handleUpgrade(request, socket, head, (ws) => (path === LISTEN_PATH ? this.model.listen.run(ws) : this.model.dictation.run(ws)));
             },
             (error: unknown) => {
@@ -502,16 +502,16 @@ export class Routes {
         );
     };
 
-    /** The modules' handlers (docs/modules.md). */
-    private readonly module = {
-        /** GET /module: `{ modules }`, the ids of the modules running (the client shows the Browser screen when it is). */
+    /** The plugins' handlers (docs/plugins.md). */
+    private readonly plugin = {
+        /** GET /plugin: `{ plugins }`, the ids of the plugins running (the client shows the Browser screen when it is). */
         list: (_request: Request, response: Response): void => {
-            response.json({ modules: this.model.modules.ids() });
+            response.json({ plugins: this.model.plugins.ids() });
         },
 
-        /** PUT /module/:id: `{ enabled }`, a module on or off, written into the config file and applied at once. `404 api.module.notFound`. */
+        /** PUT /plugin/:id: `{ enabled }`, a plugin on or off, written into the config file and applied at once. `404 api.plugin.notFound`. */
         update: async (request: Request, response: Response): Promise<void> => {
-            await this.model.tool.setModule(ProviderIdSchema.parse(request.params.id), ModuleUpdateSchema.parse(request.body).enabled);
+            await this.model.tool.setPlugin(ProviderIdSchema.parse(request.params.id), PluginUpdateSchema.parse(request.body).enabled);
             response.json({ success: true });
         }
     };
@@ -695,12 +695,12 @@ export class Routes {
 
     /** The tools' handlers (docs/tools.md). */
     private readonly tool = {
-        /** GET /assistant/tool: every provider with its tools (effect, on or off), the effects' switches, and the plugins' problems. */
+        /** GET /assistant/tool: every provider with its tools (effect, on or off), the effects' switches, and the MCP servers' problems. */
         list: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.tool.list());
         },
 
-        /** PUT /assistant/tool/:name: any of `{ enabled, effect, external }`; `null` puts a plugin tool's effect or external back. */
+        /** PUT /assistant/tool/:name: any of `{ enabled, effect, external }`; `null` puts an MCP tool's effect or external back. */
         update: async (request: Request, response: Response): Promise<void> => {
             await this.model.tool.update(ToolNameSchema.parse(request.params.name), ToolUpdateSchema.parse(request.body));
             response.json({ success: true });
@@ -725,7 +725,7 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** PUT /assistant/tool/provider/:id/secret/:name: `{ value }`, a module's own secret kept in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        /** PUT /assistant/tool/provider/:id/secret/:name: `{ value }`, a plugin's own secret kept in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
         setSecret: async (request: Request, response: Response): Promise<void> => {
             const { id, name } = ProviderSecretParamsSchema.parse(request.params);
             await this.model.tool.setSecret(id, name, ProviderSecretSetSchema.parse(request.body).value);
@@ -739,7 +739,7 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /assistant/tool/reload: finds the plugins again (the plugins folder and `tools.mcp`); starts the ones that changed or failed. */
+        /** POST /assistant/tool/reload: finds the MCP servers again (the MCP folder and `tools.mcp`); starts the ones that changed or failed. */
         reload: async (_request: Request, response: Response): Promise<void> => {
             response.json({ success: true, issues: await this.model.tool.reload() });
         }
@@ -1688,13 +1688,13 @@ export class Routes {
             response.json(await this.model.vault.change(VaultIdParamSchema.parse(request.params.id), VaultAccountInputSchema.parse(request.body)));
         },
 
-        /** PUT /system/vault/account/:id/choices: `{ module, values }`, a module's choices for it. */
+        /** PUT /system/vault/account/:id/choices: `{ plugin, values }`, a plugin's choices for it. */
         choose: async (request: Request, response: Response): Promise<void> => {
             await this.model.vault.choose(VaultIdParamSchema.parse(request.params.id), VaultChoicesSchema.parse(request.body));
             response.json({ success: true });
         },
 
-        /** GET /system/vault/:id: an account for its page, with the modules' choices; never its secret. */
+        /** GET /system/vault/:id: an account for its page, with the plugins' choices; never its secret. */
         page: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.vault.page(VaultIdParamSchema.parse(request.params.id)));
         },
@@ -1860,8 +1860,8 @@ export function isLoopbackAddress(ip: string | undefined): boolean {
     return v4.startsWith('127.') || ip === '::1';
 }
 
-/** A WebSocket as a module sees it (`ModuleSocket`, @jarvis/module): it never sees `ws` itself. */
-function moduleSocketOf(ws: WebSocket): ModuleSocket {
+/** A WebSocket as a plugin sees it (`PluginSocket`, @jarvis/plugin): it never sees `ws` itself. */
+function pluginSocketOf(ws: WebSocket): PluginSocket {
     return {
         send: (data) => {
             if (ws.readyState === ws.OPEN) ws.send(data);

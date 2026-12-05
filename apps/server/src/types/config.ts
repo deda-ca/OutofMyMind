@@ -44,7 +44,7 @@ export interface SettingsView {
     issues: ConfigIssue[];
     /** Every setting, from the schema. */
     settings: Setting[];
-    /** `safeMode` in the config file: every module and MCP server off. */
+    /** `safeMode` in the config file: every plugin and MCP server off. */
     safeMode: boolean;
 }
 

@@ -31,7 +31,7 @@ export function isOffered(tool: ToolView, effects: ToolEffects): boolean {
     return tool.enabled && effectAllowed(tool, effects);
 }
 
-/** The providers a picker lists: not a module that is off (it has no tools to pick until it is turned on). */
+/** The providers a picker lists: not a plugin that is off (it has no tools to pick until it is turned on). */
 export function pickerProviders(view: ToolListView | null): ToolProviderView[] {
     return (view?.providers ?? []).filter((provider) => provider.status !== 'off');
 }
@@ -59,7 +59,7 @@ export function missingTools(needed: readonly string[], agentTools: readonly str
     return needed.filter((name) => !has.has(name));
 }
 
-/** The tool names in a list that no provider has any more (a plugin removed): kept, and shown as gone. */
+/** The tool names in a list that no provider has any more (an MCP server removed): kept, and shown as gone. */
 export function goneTools(view: ToolListView | null, names: readonly string[]): string[] {
     if (!view) return [];
     const known = new Set(allTools(view).map(({ tool }) => tool.name));

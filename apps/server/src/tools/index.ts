@@ -26,7 +26,7 @@ export * from './transcript.ts';
 export * from './screen.ts';
 export * from './scripts.ts';
 export * from './mcp.ts';
-export * from './plugins.ts';
+export * from './mcp-folder.ts';
 export * from './toolset.ts';
 
 /** What the built-in providers need. */
@@ -51,7 +51,7 @@ export interface BuiltInProviderContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools: a getter too; without it there are none (tests). */
     transcript?: () => TranscriptBackend;
-    /** The to-do lists, the conversations and the modules on, for the Screen tool: a getter too; without it there is none (tests). */
+    /** The to-do lists, the conversations and the plugins on, for the Screen tool: a getter too; without it there is none (tests). */
     screen?: () => ScreenBackend;
     /** Scripts and commands, for the Scripts tools: a getter too; without it there are none (tests). How long a conversation waits for a run. */
     script?: () => ScriptBackend;

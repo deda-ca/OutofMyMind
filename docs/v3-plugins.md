@@ -1,6 +1,6 @@
 # v3: Plugins
 
-> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Modules](modules.md) already has, Telegram with notification channels on the host (built 2026-12-04, step 3 below, under today's names), and the untrusted MCP text of step 2 (built 2026-12-04). It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
+> **Status: plan, for review (2026-12-04).** Nothing on this page is built yet, except what [Plugins](plugins.md) already has, Telegram with notification channels on the host (built 2026-12-04, step 3 below), the untrusted MCP text of step 2 (built 2026-12-04), and the rename of step 1 (done 2026-12-05, but for the MCP merge). It turns the v2 notes into a plan: the principle, the rename, what becomes a plugin, what the host must grow, how plugins are added, and the order of the work. The v2 notes it came from are kept at the end.
 
 ## The principle: the core is data, plugins reach the outside
 
@@ -13,13 +13,13 @@ So a plugin is _the only external thing_. Turning every plugin off leaves a Jarv
 
 The rule decides where a feature goes: **does it reach outside Jarvis's own data?** If not, it is core. If it does, the part that reaches out is a plugin, and the part that keeps data stays core when the rest of Jarvis needs it (notifications are core; the Telegram channel that carries them is a plugin).
 
-The existing modules already fit it: all seven (Web, Browser, Weather, Mail, Calendar, Contacts, and Telegram since 2026-12-04) reach the outside, and none of the core does.
+The existing plugins already fit it: all seven (Web, Browser, Weather, Mail, Calendar, Contacts, and Telegram since 2026-12-04) reach the outside, and none of the core does.
 
 ## One word, two kinds
 
-Today "module" means an in-process feature package, and "plugin" means an MCP server. v3 uses one word, **plugin**, for both, because that is what people expect a thing that adds abilities to be called. The difference is how it runs, and so how far it is trusted:
+Until 2026-12-05 "module" meant an in-process feature package, and "plugin" an MCP server. Now **plugin** is the in-process package and **MCP server** is an MCP server ([The rename](#the-rename)); v3 uses one word, **plugin**, for both, because that is what people expect a thing that adds abilities to be called. The difference is how it runs, and so how far it is trusted:
 
-|            | **Native plugin** (today's modules)                                 | **MCP plugin** (today's plugins)         |
+|            | **Native plugin** (today's plugins)                                 | **MCP plugin** (today's MCP servers)     |
 | ---------- | ------------------------------------------------------------------- | ---------------------------------------- |
 | Whose code | Jarvis's own, or the owner's                                        | anyone's                                 |
 | Runs       | in Jarvis's process                                                 | a process of its own, over a pipe        |
@@ -33,22 +33,24 @@ The owner sees one list of plugins, each with a badge for its kind. The kind onl
 
 ### The rename
 
-| Today                                          | v3                                                                                                                                |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `modules/<id>/`, `@jarvis/module-<id>`         | `plugins/<id>/`, `@jarvis/plugin-<id>`                                                                                            |
-| `apps/module`, `@jarvis/module`                | `apps/plugin`, `@jarvis/plugin`                                                                                                   |
-| `defineModule`, `ModuleHost`, `ModuleProvider` | `definePlugin`, `PluginHost`, `PluginProvider`                                                                                    |
-| `apps/server/src/modules/`                     | `apps/server/src/plugins/`                                                                                                        |
-| config `modules.<id>`                          | a `plugins.<id>` settings record in [Ledger DB](ledger-db.md#settings) (the owner's moved by the one-off conversion, not by code) |
-| `tools.mcp` entries                            | `plugins.<id>` with `kind: "mcp"`                                                                                                 |
-| `ProviderSource` `'module' \| 'plugin'`        | `'native' \| 'mcp'`                                                                                                               |
-| `module.<id>.…` text keys, `/api/v1/module/…`  | `plugin.<id>.…`, `/api/v1/plugin/…`                                                                                               |
-| data `system/modules/<id>/`                    | `system/plugins/<id>/data/` (see below)                                                                                           |
-| MCP code `system/plugins/<id>/`                | `system/plugins/<id>/` (unchanged)                                                                                                |
+Done 2026-12-05, but for the MCP merge (the last row), which waits for the Plugins screen. Until then each word has one meaning: built-in tools are **built-in** (`'builtin'`), Jarvis's own packages are **plugins** (`'plugin'`), and the owner's MCP servers are **MCP servers** (`'mcp'`).
 
-One folder per plugin, whatever its kind: `system/plugins/<id>/` holds an MCP plugin's code and every plugin's `data/`. Removing a plugin is removing one folder (or keeping its `data/`, an open question below).
+| Before                                                                                 | Now                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `modules/<id>/`, `@jarvis/module-<id>`                                                 | `plugins/<id>/`, `@jarvis/plugin-<id>`                                                                                                                               |
+| `apps/module`, `@jarvis/module`                                                        | `apps/plugin`, `@jarvis/plugin`                                                                                                                                      |
+| `defineModule`, `ModuleHost`, `ModuleProvider`, `ModuleInstance`…                      | `definePlugin`, `PluginHost`, `PluginProvider`, `PluginInstance`…                                                                                                    |
+| `apps/server/src/modules/`                                                             | `apps/server/src/plugins/`                                                                                                                                           |
+| settings `modules.<id>`, records `settings.module`; data `modules.value`               | settings `plugins.<id>` ([Ledger DB](ledger-db.md#settings)), records `settings.plugin`; data `plugin.value`; the owner's moved by a one-off conversion, not by code |
+| `ProviderSource` `'module'` (and `'plugin'` for an MCP server)                         | `'plugin'` (and `'mcp'`)                                                                                                                                             |
+| `module.<id>.…` text keys, `api.module.*`, `/api/v1/module/…`                          | `plugin.<id>.…`, `api.plugin.*`, `/api/v1/plugin/…`                                                                                                                  |
+| data `system/modules/<id>/`                                                            | `system/plugins/<id>/data/`                                                                                                                                          |
+| MCP servers called plugins: `system/plugins/<id>/`, `plugin.json`, `<plugin source>`   | MCP servers: `system/mcp/<id>/`, `mcp.json`, `<mcp source>` ([Tools → MCP servers](tools.md#mcp-servers))                                                            |
+| **Later**, the MCP merge: `tools.mcp` entries, `system/mcp/<id>/`, `'plugin' \| 'mcp'` | `plugins.<id>` with `kind: "mcp"`, `system/plugins/<id>/` beside the plugin's `data/`, `'native' \| 'mcp'`                                                           |
 
-About 31 source files and most of [Tools → Plugins](tools.md#plugins), [Modules](modules.md), [Scripts](scripts.md) and [Configuration](config.md) say "plugin" or "module" today. The rename is mechanical, no behaviour changes, and its tests pass unchanged: done as one change of its own, before anything else here.
+After the merge, one folder per plugin, whatever its kind: `system/plugins/<id>/` holds an MCP plugin's code and every plugin's `data/`. Removing a plugin is removing one folder (or keeping its `data/`, an open question below).
+
+The rename was mechanical, with no behaviour change, and its tests pass renamed where they name things. The Vault's own name for a plugin's secret stays `module-<id>-<name>`: the id is sealed with the secret, so it can't change without the passphrase. The owner's data is carried over once, by hand, with the server stopped: `node apps/server/src/cli/convert-plugins.ts --env .data/.env` renames the collections (and their records' `module` field), history kept, the file as it was kept as `db.ledger.pre-plugins`, and moves the MCP servers to `system/mcp/` before the plugins' folders to `system/plugins/<id>/data/`; the script goes once it has run.
 
 ## What becomes a plugin
 
@@ -62,7 +64,7 @@ Found by going through every tool provider, channel, engine and model in `apps/s
 
 | Plugin                                                                        | Comes from                                                                                        | What it reaches                                                | Effort | Needs from the host                                                                           |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------- |
-| **Telegram** (built 2026-12-04: `modules/telegram/`, [Telegram](telegram.md)) | `channels/telegram.ts`, `utility/telegram.ts` (out of Notify)                                     | the Telegram Bot API                                           | small  | add a notification channel                                                                    |
+| **Telegram** (built 2026-12-04: `plugins/telegram/`, [Telegram](telegram.md)) | `channels/telegram.ts`, `utility/telegram.ts` (out of Notify)                                     | the Telegram Bot API                                           | small  | add a notification channel                                                                    |
 | **Google**                                                                    | `accounts/google.ts`, Google's parts of `models/vault.ts`, `vault/discover.ts`                    | Google's sign-in and token endpoints                           | medium | add a sign-in provider to the Vault                                                           |
 | **Gateway**                                                                   | `models/gateway.ts`                                                                               | other programs, on a port of its own (6082)                    | medium | read the engines (with their keys: a trust question)                                          |
 | **Sound**                                                                     | planned ([Sound](sound.md))                                                                       | PipeWire, ffmpeg                                               | medium | routes of its own; the device a request came from                                             |
@@ -86,10 +88,10 @@ Found by going through every tool provider, channel, engine and model in `apps/s
 
 ## What the host must grow
 
-Today a native plugin gets a logger, its settings, a key-value store, the model, a data folder, notifications, events, the Vault, one socket and actions on the Tools screen ([Modules → The host](modules.md#the-host)). In the order the plugins above need it:
+Today a native plugin gets a logger, its settings, a key-value store, the model, a data folder, notifications, events, the Vault, one socket and actions on the Tools screen ([Plugins → The host](plugins.md#the-host)). In the order the plugins above need it:
 
-1. **Add a notification channel.** `NotificationChannel` and `ChannelHandlers` move into `@jarvis/plugin`; `create` may return `channels`; the notification model takes channels as plugins start and stop. Unlocks Telegram, then Android. **Built 2026-12-04** (in `@jarvis/module` until the rename; [Modules → Its channels](modules.md#its-channels)).
-   **Add a messenger**, its pair: `Messenger` and `MessengerHandlers` in the contract; `create` may return `messengers`; the core's `MessengerModel` takes them as plugins start and stop, and answers what they hand over. Unlocks chatting on Telegram, then WhatsApp. **Built 2026-12-05** ([Modules → Its messengers](modules.md#its-messengers), [Messengers](messengers.md)).
+1. **Add a notification channel.** `NotificationChannel` and `ChannelHandlers` move into `@jarvis/plugin`; `create` may return `channels`; the notification model takes channels as plugins start and stop. Unlocks Telegram, then Android. **Built 2026-12-04** (in `@jarvis/plugin` until the rename; [Plugins → Its channels](plugins.md#its-channels)).
+   **Add a messenger**, its pair: `Messenger` and `MessengerHandlers` in the contract; `create` may return `messengers`; the core's `MessengerModel` takes them as plugins start and stop, and answers what they hand over. Unlocks chatting on Telegram, then WhatsApp. **Built 2026-12-05** ([Plugins → Its messengers](plugins.md#its-messengers), [Messengers](messengers.md)).
 2. **Collections of its own**, with schemas, instead of one key-value store: what [Ledger DB](ledger-db.md) gives once Jarvis has moved to it. Scripts alone has about 36 queries today. This is why the Ledger DB migration comes before the large moves.
 3. **Routes of its own**: signed in, with a link token, or public and rate-limited, under `/api/v1/plugin/<id>/`. For Sound, Android's APK and pairing, and webhooks.
 4. **A sign-in provider for the Vault**: consent URL, exchange, refresh, revoke, scopes per use. Google comes out of the Vault.
@@ -105,7 +107,7 @@ Each is added when the first plugin needing it moves, never ahead of it.
 ### Today
 
 - **An MCP plugin** can be added by hand: its folder copied into `system/plugins/<id>/` (or an entry in `tools.mcp`), then Reload on the Tools screen. Its tools start off. Nothing downloads it, and no screen adds it.
-- **A module** can't be added: each is wired in about nine places when Jarvis is built (the registry, the server's and the client's `package.json`, the client's text catalog, `LOG_MODULES`, the menu, the router, the deploy script, the config schema), and the client is built again.
+- **A plugin** can't be added: each is wired in about nine places when Jarvis is built (the registry, the server's and the client's `package.json`, the client's text catalog, `LOG_MODULES`, the menu, the router, the deploy script, the config schema), and the client is built again.
 
 ### The plan
 
@@ -139,12 +141,12 @@ An MCP plugin from someone else comes from wherever its author keeps it (a URL, 
 
 **Jarvis cleans up, not the plugin.** Not every plugin would do it well, so none is asked to. Everything a plugin keeps goes through places the host gives it, all named by its id:
 
-| What it keeps                                       | Where                                                                                                        | Removed by                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                       | deleting the folder          |
-| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                                   | deleting the folder          |
-| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.value` in the database) | purging them, in one call    |
-| Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (a `settings.module` record, built 2026-12-04)     | purging it, with its records |
+| What it keeps                                       | Where                                                                                                       | Removed by                   |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                      | deleting the folder          |
+| Its files                                           | `system/plugins/<id>/data/` (before 2026-12-05 `system/modules/<id>/`)                                      | deleting the folder          |
+| Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `plugin.value` in the database) | purging them, in one call    |
+| Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (a `settings.plugin` record, built 2026-12-04)    | purging it, with its records |
 
 So removing a plugin is the host's code, a few lines, and the same for every plugin. A native plugin writes only there (it is Jarvis's own code, and the host gives it no other place); an MCP plugin can write anywhere today, until it is sandboxed to its folder ([Trust](#trust)). This is why **Ledger DB's collections carry their plugin's id** from the start.
 
@@ -152,7 +154,7 @@ So removing a plugin is the host's code, a few lines, and the same for every plu
 
 **Three ways to stop using one**, on the Plugins screen:
 
-- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every module has a card, on or off, and its switch writes `modules.<id>.enabled` and starts or stops it at once ([Modules → Settings](modules.md#settings)). The Plugins screen takes the switch over, and it becomes a write of the plugin's settings record ([Ledger DB → Settings](ledger-db.md#settings)).
+- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every plugin has a card, on or off, and its switch writes `plugins.<id>.enabled` and starts or stops it at once ([Plugins → Settings](plugins.md#settings)). The Plugins screen takes the switch over, and it becomes a write of the plugin's settings record ([Ledger DB → Settings](ledger-db.md#settings)).
 - **Remove**: its code goes, its data stays; installing it again brings everything back. The default.
 - **Remove and delete its data**: a choice of its own, confirmed, saying what goes ("Mail's watch choices and its triage history") and that the backups still hold it.
 
@@ -187,17 +189,17 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 
 - **Its own settings and data only, through the host.** A plugin's `host.settings()` gives its own section, without `enabled`, and never the rest of the config. Its `host.store` holds only its own keys, and its files go under its own folder. There is no host call that reads another plugin's settings or records, or the core's. With [settings as records](ledger-db.md#settings), the host hands a plugin its own settings record and its own collections, tagged with its id, and nothing else. Changing its own settings goes through the host too: a plugin can't turn another one on or off.
 - **The limit**: that is a boundary of the API, not a sandbox. A native plugin runs in Jarvis's process, so code that wants to can open `config.jsonc`, `db.ledger` or `.env` itself. The host's scoping keeps honest plugins in their lane and makes clean removal possible. Only running a plugin in a process of its own (as MCP plugins already are, once they are sandboxed below) keeps out one that isn't honest. So native plugins come only from Jarvis's signed catalog.
-- **The Vault, scoped per plugin.** Built (2026-12-04): a module declares `vault: { uses, scopes? }` on its definition and its `host.vault` gives only those; anything else is refused (`notAllowed`), and a module without it gets nothing ([Vault → What the Browser and the modules get](vault.md#what-the-browser-and-the-modules-get)).
-- **MCP instructions and results as untrusted text.** Built (2026-12-04): a plugin's results, errors and MCP `instructions` reach the model labelled and wrapped as its text (`<plugin source="…">`), as the Web's pages are; its instructions are no longer the system prompt's own words but a wrapped part after the tools list, and its tool descriptions are cut short with no tag whole ([Tools → What the model sees of a plugin](tools.md#what-the-model-sees-of-a-plugin)).
+- **The Vault, scoped per plugin.** Built (2026-12-04): a plugin declares `vault: { uses, scopes? }` on its definition and its `host.vault` gives only those; anything else is refused (`notAllowed`), and a plugin without it gets nothing ([Vault → What the Browser and the plugins get](vault.md#what-the-browser-and-the-plugins-get)).
+- **MCP instructions and results as untrusted text.** Built (2026-12-04): a plugin's results, errors and MCP `instructions` reach the model labelled and wrapped as its text (`<plugin source="…">`), as the Web's pages are; its instructions are no longer the system prompt's own words but a wrapped part after the tools list, and its tool descriptions are cut short with no tag whole ([Tools → What the model sees of a plugin](tools.md#what-the-model-sees-of-an-mcp-server)).
 - **A native plugin's `external` checked**, not only declared: a plugin whose tools reach the network should taint a reply even if a tool says it doesn't (for instance, every native plugin's tools are external unless the plugin is one of Jarvis's own).
 - **MCP plugins sandboxed**, as Scripts are with `bwrap`: their own folder, the network only when they say they need it. Today they run with the owner's full access.
 
 ## Order of the work
 
-1. **The rename** (module → plugin, MCP under the same word). Mechanical, tests unchanged.
+1. **The rename** (module → plugin; plugin → MCP server). Mechanical, tests renamed. **Done 2026-12-05**; MCP under the same word (the merge) is left for step 4.
 2. **Vault scoping** and **untrusted MCP text** (both built 2026-12-04). Small, and needed before anything is added from outside.
-3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
-4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox. Its **Turn off / on** is built already (2026-12-04), on the Tools screen: a module's card switch writes `modules.<id>.enabled` and applies it at once.
+3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `plugins/telegram/`, config `plugins.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
+4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox. Its **Turn off / on** is built already (2026-12-04), on the Tools screen: a plugin's card switch writes `plugins.<id>.enabled` and applies it at once.
 5. **Ledger DB migration** (separate, under review), which gives plugins collections, and then **settings as records** ([Ledger DB → Settings](ledger-db.md#settings)): a plugin's on/off and settings left `config.jsonc` (built 2026-12-04), so the host can remove them by id like the rest.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
 7. **Engine backends**, the largest, last.
@@ -212,18 +214,18 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 
 ## v2 notes this plan came from
 
-### What the host gives a module
+### What the host gives a plugin
 
-The 🌐 Web provider was written against one interface, `WebBackend`. It never imported the database, the config, the engines or Express. What that interface held was the first draft of the host: a logger, its settings section, a place for its data, the model, notices on the Tools screen, its own text, its tools with their effects, a cache folder, and its own npm packages. [Modules](modules.md) built most of it.
+The 🌐 Web provider was written against one interface, `WebBackend`. It never imported the database, the config, the engines or Express. What that interface held was the first draft of the host: a logger, its settings section, a place for its data, the model, notices on the Tools screen, its own text, its tools with their effects, a cache folder, and its own npm packages. [Plugins](plugins.md) built most of it.
 
 ### The Web, as the first case
 
-> Done (2026-12-03): the Web is `modules/web/` ([Modules](modules.md)).
+> Done (2026-12-03): the Web is `plugins/web/` ([Plugins](plugins.md)).
 
 What moved out as a folder, untouched: the provider and its tools (`tools/web.ts`), fetching and reading pages (`utility/web-page.ts`), the search APIs (`utility/web-search/`), its types, tests and doc. What it touched outside that folder was about 160 lines in 16 files, of two kinds:
 
 - **Made for it, but generic**, so they stayed in the host: notices on the Tools screen, the reply's model passed to every tool.
-- **Wiring for the Web alone**, which the host now does for every module: building its backend, reading its settings again on save, registering its provider, its config section, its data in the database, its text, its log name.
+- **Wiring for the Web alone**, which the host now does for every plugin: building its backend, reading its settings again on save, registering its provider, its config section, its data in the database, its text, its log name.
 
 ### Building v2 features so they lift out
 

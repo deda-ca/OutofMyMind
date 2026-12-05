@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { VaultAccount } from '@jarvis/module';
+import type { VaultAccount } from '@jarvis/plugin';
 import { discover, parseAutoconfig, withKnownCarddav, type DiscoverDeps } from '../src/vault/index.ts';
 
 // Finding an account's servers (docs/vault.md, Adding an account) against fake DNS and a fake web: no network. And the

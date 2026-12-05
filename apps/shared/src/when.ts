@@ -1,6 +1,6 @@
 // When schedules go off (docs/schedules.md): the first time, how they repeat, the next time after a moment, and how to
 // say it. Pure functions (the clock is passed in). Ported from v1's schedule/when.ts, with its tests. Shared: the server's
-// schedule, to-do and memory tools use it, and the modules through `@jarvis/module` (the Calendar's times).
+// schedule, to-do and memory tools use it, and the plugins through `@jarvis/plugin` (the Calendar's times).
 //
 // Repeats are kept in local wall-clock time: "every weekday at 06:45" stays at
 // 06:45 across daylight-saving changes. Minute and hour repeats are plain

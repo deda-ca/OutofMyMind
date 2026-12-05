@@ -1,6 +1,6 @@
 # Sign in with Google: the OAuth sign-in the Vault keeps
 
-> **Status: built (2026-12-03), folded into the [Vault](vault.md).** This was Connected accounts: a host piece that kept Google accounts (`accounts.account` in `db.json`), with its own Accounts page, routes and `host.accounts`. The owner found that Gmail and Google Calendar both take an app password (Calendar on Google's older CalDAV address), so accounts are now added in the [Vault](vault.md) from an email address, and this sign-in is **one way a Vault account signs in**: for when Google refuses app passwords (some Google Workspace accounts, or the day it stops taking them). Its refresh token is the account's `signIn`, encrypted with the vault key and under its lock. The Accounts page, its routes (`/system/account/…`), `host.accounts` and the modules' `need` are gone. Tested against a fake Google token endpoint; not yet tried with a real Google client.
+> **Status: built (2026-12-03), folded into the [Vault](vault.md).** This was Connected accounts: a host piece that kept Google accounts (`accounts.account` in `db.json`), with its own Accounts page, routes and `host.accounts`. The owner found that Gmail and Google Calendar both take an app password (Calendar on Google's older CalDAV address), so accounts are now added in the [Vault](vault.md) from an email address, and this sign-in is **one way a Vault account signs in**: for when Google refuses app passwords (some Google Workspace accounts, or the day it stops taking them). Its refresh token is the account's `signIn`, encrypted with the vault key and under its lock. The Accounts page, its routes (`/system/account/…`), `host.accounts` and the plugins' `need` are gone. Tested against a fake Google token endpoint; not yet tried with a real Google client.
 
 **Sign in with Google** is offered on the Vault's account form only when `accounts.google` is set up ([Setting up Google](#setting-up-google-once-per-install)). You allow Jarvis on Google's own page, and Jarvis keeps the permission (a refresh token) without ever seeing your password. The access token (an hour long) is kept in memory only, fetched again a minute before it expires, one fetch at a time per account; neither is logged, shown or given to the model ([Vault → Never to the model](vault.md#never-to-the-model)).
 
@@ -8,7 +8,7 @@
 
 - **A password is enough for most**: an app password for Gmail, iCloud and Fastmail, your own server's password. The Vault keeps them.
 - **Some accounts refuse passwords**: Google Workspace accounts whose admin turned app passwords off, and Microsoft's mail (Outlook.com, Microsoft 365; [Later](#later)). For them, OAuth is the only way in.
-- **One sign-in serves both modules**: the account is asked for mail and calendar together and lends both an access token (`host.vault.token(id, scope)`, each module only for the scope it declares: [Vault → What the Browser and the modules get](vault.md#what-the-browser-and-the-modules-get)).
+- **One sign-in serves both plugins**: the account is asked for mail and calendar together and lends both an access token (`host.vault.token(id, scope)`, each plugin only for the scope it declares: [Vault → What the Browser and the plugins get](vault.md#what-the-browser-and-the-plugins-get)).
 
 ## The flow
 
@@ -26,20 +26,20 @@ Signing in again for an account already there replaces its token and scopes: tha
 
 Three ways, the first that applies:
 
-1. **Jarvis's browser**, when the 🧭 Browser module is on and there is a screen: its **Sign in window** ([Browser](browser.md)), Chromium with nothing driving it, so Google doesn't refuse it as automated. Jarvis never reads or touches the page: it only waits for the redirect at step 4.
-2. **A new tab in the browser you are in**, when the Browser module is off or there is no screen: the answer carries the address and the screen opens it. This works when that browser is on Jarvis's machine (step 4's `127.0.0.1` is then Jarvis).
+1. **Jarvis's browser**, when the 🧭 Browser plugin is on and there is a screen: its **Sign in window** ([Browser](browser.md)), Chromium with nothing driving it, so Google doesn't refuse it as automated. Jarvis never reads or touches the page: it only waits for the redirect at step 4.
+2. **A new tab in the browser you are in**, when the Browser plugin is off or there is no screen: the answer carries the address and the screen opens it. This works when that browser is on Jarvis's machine (step 4's `127.0.0.1` is then Jarvis).
 3. **From another device** (your phone, Jarvis on another machine): you open the address there and press Allow; the page Google then goes to won't load (`127.0.0.1` is your phone). **Copy its address into the box on the Vault screen**, and Jarvis reads the code from it (the `state` must match). The same trick rclone and others use.
 
-### The seam: a module opening a page for you
+### The seam: a plugin opening a page for you
 
-The host gains one optional thing a module may offer, so the host doesn't import the browser:
+The host gains one optional thing a plugin may offer, so the host doesn't import the browser:
 
 ```ts
 // what create returns, beside provider and stop: null when it can't (no screen, Chromium still downloading)
 return { provider, signInPage: async (url) => (browser.canShow() ? browser.signIn({ url }) : null) };
 ```
 
-It resolves to a `SignInWindow` (`close()`), closed once the sign-in ends; `signIn` closes only the window it opened. The host uses the first running module that offers it, in step 1; null or a failure, and the answer has `opened: false`. The Browser's `signIn` gains a start address: the Sign in window opens **with Jarvis's own profile**, on Google's page. Where that profile is already signed in to Google, there is nothing to type: you pick the account and press Allow (the owner's choice, 2026-12-03). As with any Sign in, Jarvis's driven browser is closed while the window is open, and its tools wait until you close it (or the sign-in ends and closes it). A Sign in window already open is handed the page (Chromium started again on the same profile passes it on).
+It resolves to a `SignInWindow` (`close()`), closed once the sign-in ends; `signIn` closes only the window it opened. The host uses the first running plugin that offers it, in step 1; null or a failure, and the answer has `opened: false`. The Browser's `signIn` gains a start address: the Sign in window opens **with Jarvis's own profile**, on Google's page. Where that profile is already signed in to Google, there is nothing to type: you pick the account and press Allow (the owner's choice, 2026-12-03). As with any Sign in, Jarvis's driven browser is closed while the window is open, and its tools wait until you close it (or the sign-in ends and closes it). A Sign in window already open is handed the page (Chromium started again on the same profile passes it on).
 
 ## Setting up Google, once per install
 
@@ -65,7 +65,7 @@ A desktop client's secret isn't really secret (Google says so; PKCE is what prot
 
 ## When Google says no
 
-- **The refresh token is refused** (`invalid_grant`: you removed Jarvis's access in your Google account, changed your password, it went unused for 6 months, or the app was left in Testing): the account is marked, **one notification** says to sign in with Google again, the Vault screen shows it, and the modules' tools fail saying so (a `VaultFailure` with reason `reconnect`).
+- **The refresh token is refused** (`invalid_grant`: you removed Jarvis's access in your Google account, changed your password, it went unused for 6 months, or the app was left in Testing): the account is marked, **one notification** says to sign in with Google again, the Vault screen shows it, and the plugins' tools fail saying so (a `VaultFailure` with reason `reconnect`).
 - **Google unreachable**: the call fails as a network failure; the account is fine.
 
 Deleting the account in the Vault only marks it (Restore brings it back); Jarvis doesn't revoke its token at Google. Remove Jarvis in your Google account to do that.

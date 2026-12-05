@@ -1,6 +1,6 @@
 // The data folder's layout (docs/config.md, The data folder): the user's files in `workspace/`, everything Jarvis needs
 // to run in `system/`, grouped by what it is, and `.env` and `config.jsonc` at the top. Standalone: nothing here reads
-// the config or the server, so the config, the modules' host and the tests all use it.
+// the config or the server, so the config, the plugins' host and the tests all use it.
 
 /** Where things live in the data folder, from its top, with `/`. A new feature picks one of `system/`'s groups. */
 export const DATA_PATHS = {
@@ -18,12 +18,12 @@ export const DATA_PATHS = {
     people: 'system/media/people',
     /** The voices Jarvis speaks with: a folder each, with the recording and its transcript (docs/voices.md). */
     voices: 'system/media/voices',
-    /** The modules' own folders: `system/modules/<id>/` (docs/modules.md). */
-    modules: 'system/modules',
+    /** The plugins' own folders: `system/plugins/<id>/data/` (docs/plugins.md). */
+    plugins: 'system/plugins',
     /** Scripts and commands (docs/scripts.md): the runs' output, the scripts' state and versions, and the undo snapshots. */
     scripts: 'system/scripts',
-    /** The plugins: an MCP server per folder (docs/tools.md, The plugins folder). */
-    plugins: 'system/plugins',
+    /** The MCP servers: an MCP server per folder (docs/tools.md, The MCP folder). */
+    mcp: 'system/mcp',
     /** Model files Jarvis runs itself, kept with the data so they never depend on a download: the voiceprint model (docs/hands-free.md). */
     models: 'system/models',
     /** The files Jarvis writes for the engines: llama.cpp router presets, audio.cpp's config (docs/engines.md). */
@@ -47,3 +47,11 @@ export const DATA_PATHS = {
     /** Keeps a second server off the data folder (`InstanceLock`). */
     lock: 'system/server.lock'
 } as const;
+
+/** A plugin's own data, inside its folder: `system/plugins/<id>/data/` (docs/plugins.md). */
+export const PLUGIN_DATA = 'data';
+
+/** A plugin's data folder, from the data folder's top: `system/plugins/web/data`. */
+export function pluginDataPath(id: string): string {
+    return `${DATA_PATHS.plugins}/${id}/${PLUGIN_DATA}`;
+}

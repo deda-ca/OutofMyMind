@@ -1,4 +1,4 @@
-import type { Messenger, MessengerAnswer, MessengerHandlers, MessengerMessage, MessengerOutcome } from '@jarvis/module';
+import type { Messenger, MessengerAnswer, MessengerHandlers, MessengerMessage, MessengerOutcome } from '@jarvis/plugin';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { SentenceCutter, toMono, type PcmAudio } from '../utility/speech.ts';
 import { sorry } from '../utility/sorry.ts';
@@ -8,7 +8,7 @@ import type { ConversationModel, ReplyEnd, ReplyEvents } from './conversation.ts
 import type { LiveReply } from './listen-device.ts';
 
 // Messengers (docs/messengers.md): the owner writes to Jarvis on a messaging app (Telegram) and Jarvis answers there. A
-// module moves the messages (`Messenger`, `@jarvis/module`); this answers them: the owner only, a chat's messages one at
+// plugin moves the messages (`Messenger`, `@jarvis/plugin`); this answers them: the owner only, a chat's messages one at
 // a time, the commands, the message sent to the last conversation opened as a paired phone's is, the reply followed and
 // shown live on the screens, sent back once written, a tool that asks first asked in the chat, and voice notes heard
 // with the dictation model and answered by voice.
@@ -57,7 +57,7 @@ export interface MessengerVoice {
 /** What the messenger model receives. */
 export interface MessengerContext {
     logger: Logger;
-    /** The conversations: a getter, as they are made after the modules. */
+    /** The conversations: a getter, as they are made after the plugins. */
     conversations: () => MessengerConversations;
     /** A reply as it is written, to the open screens (the event stream's `reply`), as a phone's is. */
     publish?: (reply: LiveReply) => void;
@@ -108,7 +108,7 @@ interface Chat {
 }
 
 /**
- * The messengers (docs/messengers.md): a module's are added as it starts and taken away as it stops; each is started
+ * The messengers (docs/messengers.md): a plugin's are added as it starts and taken away as it stops; each is started
  * with handlers that bring its messages and its questions' answers here.
  */
 export class MessengerModel {
@@ -139,13 +139,13 @@ export class MessengerModel {
         await Promise.all([...this.messengers.values()].map((messenger) => this.stopOne(messenger)));
     }
 
-    /** A module's messenger, as it starts: started now when the model is. */
+    /** A plugin's messenger, as it starts: started now when the model is. */
     public add(messenger: Messenger): void {
         this.messengers.set(messenger.id, messenger);
         if (this.started) this.startOne(messenger);
     }
 
-    /** A module's messenger, as it stops: its replies stop, and it is stopped. */
+    /** A plugin's messenger, as it stops: its replies stop, and it is stopped. */
     public async remove(messenger: Messenger): Promise<void> {
         if (this.messengers.get(messenger.id) !== messenger) return;
         this.messengers.delete(messenger.id);
@@ -266,7 +266,7 @@ export class MessengerModel {
         await this.reply(chat, message, text, dictation, saved);
     }
 
-    /** Already answered: its id is on one of the last messages of the conversation it would go to (a restart before the module confirmed it). */
+    /** Already answered: its id is on one of the last messages of the conversation it would go to (a restart before the plugin confirmed it). */
     private async known(message: MessengerMessage): Promise<boolean> {
         const conversations = this.ctx.conversations();
         const last = await conversations.lastOpened().catch(() => null);

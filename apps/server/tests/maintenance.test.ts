@@ -103,7 +103,7 @@ describe('config', () => {
                 dir: path.join(base, 'data', 'system', 'backups'),
                 configDir: path.join(base, 'data', 'system', 'backups', 'config'),
                 keep: { daily: 14, weekly: 8, monthly: 12 },
-                // The modules' own: the browser's Chromium and profile, not its sign-ins (docs/browser.md, Backups).
+                // The plugins' own: the browser's Chromium and profile, not its sign-ins (docs/browser.md, Backups).
                 exclude: [
                     'system/logs',
                     'system/backups',
@@ -111,9 +111,9 @@ describe('config', () => {
                     'system/secrets/.admin-password',
                     'system/data/db.ledger.lock',
                     'system/data/db.ledger.compact',
-                    'system/modules/browser/chromium',
-                    'system/modules/browser/profile',
-                    'system/modules/browser/cdp.json',
+                    'system/plugins/browser/data/chromium',
+                    'system/plugins/browser/data/profile',
+                    'system/plugins/browser/data/cdp.json',
                     'system/scripts/runs',
                     'system/scripts/undo'
                 ].map((item) => path.join(base, 'data', item))

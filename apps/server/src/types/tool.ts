@@ -1,14 +1,14 @@
 import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
 import { IsoDate } from './common.ts';
-import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/plugin';
 import { SCREEN_PROVIDER_ID } from '@jarvis/shared';
 
-import { MODULE_IDS } from '../modules/registry.ts';
+import { PLUGIN_IDS } from '../plugins/registry.ts';
 
 // Tools and tool calling (docs/tools.md): what Jarvis can do while it replies. Built-in tools are classes in
-// `src/tools/`; modules bring theirs (docs/modules.md); plugins are MCP servers, from the plugins folder or the config file (`tools.mcp`). What you changed about
-// each tool (on or off, a plugin tool's effect) and the effects' switches are kept in the database.
+// `src/tools/`; plugins bring theirs (docs/plugins.md); MCP servers come from the MCP folder or the config file (`tools.mcp`). What you changed about
+// each tool (on or off, an MCP tool's effect) and the effects' switches are kept in the database.
 
 /** A provider's id: a slug. It starts its tools' names (`workspace__write`), so no `_` and no `/`. */
 export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/, 'Expected a slug: lower-case letters, digits and -, up to 30, e.g. "stocks"');
@@ -16,13 +16,13 @@ export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/
 /** `POST /assistant/tool/provider/:id/action/:action`. */
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
-/** `/assistant/tool/provider/:id/secret/:name`: a module's own secret (docs/vault.md, A module's secrets). */
+/** `/assistant/tool/provider/:id/secret/:name`: a plugin's own secret (docs/vault.md, A plugin's secrets). */
 export const ProviderSecretParamsSchema = z.object({ id: ProviderIdSchema, name: z.string().regex(/^[a-z][a-z0-9-]{0,29}$/) });
 
 /** `PUT /assistant/tool/provider/:id/secret/:name`: the secret, typed once. */
 export const ProviderSecretSetSchema = z.object({ value: z.string().trim().min(1).max(1000) }).strict();
 
-/** The built-in providers' ids (`src/tools/`): a plugin can't take one. */
+/** The built-in providers' ids (`src/tools/`): an MCP server can't take one. */
 export const BUILTIN_PROVIDER_IDS: readonly string[] = ['workspace', 'calculator', 'clock', 'notify', 'schedule', 'todo', 'skills', 'memory', 'people', 'transcript', SCREEN_PROVIDER_ID, 'scripts'];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
@@ -32,10 +32,10 @@ export const PEOPLE_PROVIDER_ID = 'people';
 export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 /** The Screen tool (docs/bubble.md, Step 3): every agent's, offered only when the message was sent from a screen (the bubble). */
 export { SCREEN_PROVIDER_ID };
-/** The provider of `skill__load` (docs/skills.md): not a real provider, and no plugin can take it. */
+/** The provider of `skill__load` (docs/skills.md): not a real provider, and no MCP server can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
-/** Ids a plugin can't take: the built-in providers', the modules' (docs/modules.md), and `skill`. */
-export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, ...MODULE_IDS, SKILL_PROVIDER_ID];
+/** Ids an MCP server can't take: the built-in providers', the plugins' (docs/plugins.md), and `skill`. */
+export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, ...PLUGIN_IDS, SKILL_PROVIDER_ID];
 
 /** The longest summary of what a call will do, in characters. */
 export const APPROVAL_SUMMARY_MAX = 300;
@@ -83,8 +83,8 @@ const Duration = z
     }, 'Expected a duration above zero, e.g. "30s" or "2min"')
     .transform((value) => parseDuration(value));
 
-/** How a plugin is run and shown: a `tools.mcp` entry without its id, or a plugin folder's `plugin.json`. */
-const pluginFields = {
+/** How an MCP server is run and shown: a `tools.mcp` entry without its id, or an MCP folder's `mcp.json`. */
+const mcpFields = {
     name: z.string().trim().min(1).max(60).meta({ kind: 'text', description: 'The name shown for it.', example: 'Stocks' }),
     icon: z.string().trim().max(16).default('').meta({ kind: 'text', description: 'An emoji shown with its name.', example: '🌦️' }),
     description: z.string().trim().max(300).default('').meta({ kind: 'text', description: 'What it does, for the Tools screen. Default: the name the server gives itself.' }),
@@ -98,8 +98,8 @@ const pluginFields = {
         .array(z.string().max(4000))
         .max(100)
         .default([])
-        .meta({ kind: 'json', description: 'Its arguments as a JSON list, passed exactly as written (no shell). ${NAME} is replaced from .env.', example: ['/opt/plugins/stocks/server.ts'] }),
-    cwd: z.string().trim().min(1).max(1000).optional().meta({ kind: 'text', description: "The folder it runs in. Default: the command's folder when it is a path.", example: '/opt/plugins/stocks' }),
+        .meta({ kind: 'json', description: 'Its arguments as a JSON list, passed exactly as written (no shell). ${NAME} is replaced from .env.', example: ['/opt/mcp/stocks/server.ts'] }),
+    cwd: z.string().trim().min(1).max(1000).optional().meta({ kind: 'text', description: "The folder it runs in. Default: the command's folder when it is a path.", example: '/opt/mcp/stocks' }),
     env: z
         .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Expected an environment variable name'), z.string().max(10_000))
         .default({})
@@ -111,7 +111,7 @@ const pluginFields = {
     timeout: Duration.default(parseDuration('60s')).meta({ kind: 'duration', default: '60s', description: 'How long one call may take before it fails.' })
 };
 
-/** One plugin in `tools.mcp`: an MCP server run over stdio, its tools a provider's. */
+/** One MCP server in `tools.mcp`: run over stdio, its tools a provider's. */
 export const McpEntrySchema = z
     .object({
         id: ProviderIdSchema.meta({
@@ -119,52 +119,48 @@ export const McpEntrySchema = z
             description: 'A slug that names it: its tools are offered as <id>__<tool>. Not a built-in provider’s (files, calculator, clock) nor "skill".',
             example: 'stocks'
         }),
-        ...pluginFields
+        ...mcpFields
     })
     .strict();
 
 export type McpEntry = z.infer<typeof McpEntrySchema>;
 
 /**
- * A plugin folder's `plugin.json` (docs/tools.md, The plugins folder): as a `tools.mcp` entry, without the id (the
+ * An MCP server's folder's `mcp.json` (docs/tools.md, The MCP folder): as a `tools.mcp` entry, without the id (the
  * folder's name), and all of it optional: the name defaults to the folder's, the command to running its server file.
  */
-export const PluginFileSchema = z.object({ ...pluginFields, name: pluginFields.name.optional(), command: pluginFields.command.optional() }).strict();
+export const McpFileSchema = z.object({ ...mcpFields, name: mcpFields.name.optional(), command: mcpFields.command.optional() }).strict();
 
-export type PluginFile = z.infer<typeof PluginFileSchema>;
+export type McpFile = z.infer<typeof McpFileSchema>;
 
-/** The `tools` section of the config file: plugins kept elsewhere than the plugins folder. Applied when the file is saved (and on Reload). */
+/** The `tools` section of the config file: MCP servers kept elsewhere than the MCP folder. Applied when the file is saved (and on Reload). */
 export const ToolsSchema = z
     .object({
-        mcp: z
-            .array(McpEntrySchema)
-            .max(50)
-            .default([])
-            .meta({ description: 'MCP servers (stdio) whose tools Jarvis may use, a plugin each, besides the plugins folder. v1’s plugins work as they are.' })
+        mcp: z.array(McpEntrySchema).max(50).default([]).meta({ description: 'MCP servers (stdio) whose tools Jarvis may use, besides the MCP folder. v1’s plugins (MCP servers) work as they are.' })
     })
     .strict()
     .superRefine((tools, context) => {
         const seen = new Set<string>();
         tools.mcp.forEach((entry, index) => {
             if (RESERVED_PROVIDER_IDS.includes(entry.id)) context.addIssue({ code: 'custom', path: ['mcp', index, 'id'], message: `"${entry.id}" is a built-in provider` });
-            else if (seen.has(entry.id)) context.addIssue({ code: 'custom', path: ['mcp', index, 'id'], message: `Another plugin is "${entry.id}" already` });
+            else if (seen.has(entry.id)) context.addIssue({ code: 'custom', path: ['mcp', index, 'id'], message: `Another MCP server is "${entry.id}" already` });
             seen.add(entry.id);
         });
     });
 
 export type ToolsSettings = z.infer<typeof ToolsSchema>;
 
-/** Where a provider comes from, whether it is ready, and what it reports: from @jarvis/module (docs/modules.md). */
-export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+/** Where a provider comes from, whether it is ready, and what it reports: from @jarvis/plugin (docs/plugins.md). */
+export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/plugin';
 
 /**
  * What was changed about a tool, as the database keeps it. A tool with no record has its defaults: on when built in, off when
- * a plugin; its effect as it declares it.
+ * an MCP server; its effect as it declares it.
  */
 export const ToolStateSchema = z.object({
     name: ToolNameSchema,
     enabled: z.boolean().optional(),
-    /** A plugin tool's effect, changed from its hint. */
+    /** An MCP tool's effect, changed from its hint. */
     effect: ToolEffectSchema.optional(),
     external: z.boolean().optional(),
     /** Whether its calls ask the owner first (docs/tools.md, Asking before acting): every call, or none. Absent: as the tool says. */
@@ -217,27 +213,27 @@ export interface ToolProviderView {
     icon: string;
     description: string;
     source: ProviderSource;
-    /** A plugin's: its folder (`plugins/stocks`), or `settings` (`tools.mcp`). */
+    /** An MCP server's: its folder (`mcp/stocks`), or `settings` (`tools.mcp`). */
     from: string | null;
-    /** `off`: a module turned off (it has no tools then). */
+    /** `off`: a plugin turned off (it has no tools then). */
     status: ProviderStatus | 'off';
-    /** Why it failed (a plugin that exited or didn't start, a module that didn't start), in its own words. */
+    /** Why it failed (an MCP server that exited or didn't start, a plugin that didn't start), in its own words. */
     error: string | null;
     /**
      * Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. A
-     * module's is the module itself on or off (`modules.<id>.enabled`, `PUT /module/:id`).
+     * plugin's is the plugin itself on or off (`plugins.<id>.enabled`, `PUT /plugin/:id`).
      */
     enabled: boolean;
     /** What a provider says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
-    /** A module's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
+    /** A plugin's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
     secrets: ProviderSecretView[];
     tools: ToolView[];
 }
 
-/** One of a module's secrets on its card. */
+/** One of a plugin's secrets on its card. */
 export interface ProviderSecretView {
     name: string;
     /** An i18n key. */
@@ -247,7 +243,7 @@ export interface ProviderSecretView {
     set: boolean;
 }
 
-/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/stocks`). */
+/** A problem with the MCP servers: by path in the config file (`tools.mcp[0].id`), or an MCP server's folder (`mcp/stocks`). */
 export interface ToolIssue {
     path: string;
     message: string;
@@ -261,7 +257,7 @@ export interface ToolListView {
     issues: ToolIssue[];
 }
 
-/** `PUT /assistant/tool/:name`: `null` puts a plugin tool's effect or external back to what it declares. */
+/** `PUT /assistant/tool/:name`: `null` puts an MCP tool's effect or external back to what it declares. */
 export const ToolUpdateSchema = z.object({
     enabled: z.boolean().optional(),
     effect: ToolEffectSchema.nullable().optional(),
@@ -275,8 +271,8 @@ export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
 /** `PUT /assistant/tool/provider/:id`. */
 export const ToolProviderUpdateSchema = z.object({ enabled: z.boolean() });
 
-/** `PUT /module/:id`: a module on or off (`modules.<id>.enabled` in the config file), from its card on the Tools screen. */
-export const ModuleUpdateSchema = z.object({ enabled: z.boolean() }).strict();
+/** `PUT /plugin/:id`: a plugin on or off (`plugins.<id>.enabled` in the config file), from its card on the Tools screen. */
+export const PluginUpdateSchema = z.object({ enabled: z.boolean() }).strict();
 
 /** `PUT /assistant/tool/effects`. */
 export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();

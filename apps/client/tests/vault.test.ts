@@ -26,9 +26,9 @@ describe('System → Vault', () => {
         expect(usesLine([])).toBe('For nothing yet');
     });
 
-    test('shows a check with its module, in the module’s words when the catalog has them', () => {
-        expect(checkLine({ module: { id: 'mail', name: 'Mail', icon: '📧' }, server: 'imap.example.com', ok: true, key: 'not.a.key', params: {} })).toBe('📧 Mail: not.a.key');
-        expect(checkLine({ module: null, server: '', ok: false, key: 'system.vault.tryError', params: { error: 'refused' } })).toBe('refused');
+    test('shows a check with its plugin, in the plugin’s words when the catalog has them', () => {
+        expect(checkLine({ plugin: { id: 'mail', name: 'Mail', icon: '📧' }, server: 'imap.example.com', ok: true, key: 'not.a.key', params: {} })).toBe('📧 Mail: not.a.key');
+        expect(checkLine({ plugin: null, server: '', ok: false, key: 'system.vault.tryError', params: { error: 'refused' } })).toBe('refused');
     });
 
     test('tells the bubble the accounts, and nothing when locked', () => {

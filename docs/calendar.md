@@ -1,6 +1,6 @@
 # Calendar: your calendars, through CalDAV
 
-> **Status: built (2026-12-03); its accounts in the [Vault](vault.md) since 2026-12-03.** 📅 Calendar, a [module](modules.md) (`modules/calendar/`). Any number of accounts from the Vault, each with several calendars, read and written; Google Calendar with an app password (Google's older CalDAV address) or [Sign in with Google](accounts.md). Listing a real Gmail account's calendars with an app password was tried through the Vault's Try it ([Vault → As built](vault.md#as-built)). Built: steps 1–4 of [Building it](#building-it), tested against a fake CalDAV server (finding calendars with tsdav, time-range and UID queries, writes with ETags and a `412`, read-only calendars, a `401` answered with a fresh token) and v1's calendar tests ported. Not tried: the tools on Google, iCloud or Fastmail, nor whether Google's CalDAV lists calendars shared into the account ([below](#google-calendar-and-a-calendar-shared-into-it)); see [Trying it](#trying-it).
+> **Status: built (2026-12-03); its accounts in the [Vault](vault.md) since 2026-12-03.** 📅 Calendar, a [plugin](plugins.md) (`plugins/calendar/`). Any number of accounts from the Vault, each with several calendars, read and written; Google Calendar with an app password (Google's older CalDAV address) or [Sign in with Google](accounts.md). Listing a real Gmail account's calendars with an app password was tried through the Vault's Try it ([Vault → As built](vault.md#as-built)). Built: steps 1–4 of [Building it](#building-it), tested against a fake CalDAV server (finding calendars with tsdav, time-range and UID queries, writes with ETags and a `412`, read-only calendars, a `401` answered with a fresh token) and v1's calendar tests ported. Not tried: the tools on Google, iCloud or Fastmail, nor whether Google's CalDAV lists calendars shared into the account ([below](#google-calendar-and-a-calendar-shared-into-it)); see [Trying it](#trying-it).
 
 "What's on today?", "when am I free Thursday afternoon?", "move the dentist to next week", "add lunch with Maria Friday at noon". Jarvis reads and changes **any CalDAV calendar**: Google, iCloud, Fastmail, Nextcloud, your own server. Google Calendar is one of them, read **and** written.
 
@@ -36,10 +36,10 @@ A calendar Jarvis can only read says so: adding to it fails with "that calendar 
 
 ### Settings
 
-`modules.calendar` holds only what isn't about one account:
+`plugins.calendar` holds only what isn't about one account:
 
 ```jsonc
-"modules": {
+"plugins": {
     "calendar": {
         "default": "personal/Charbel",  // where new events go unless the model names a calendar: <account>/<calendar>
         "reminderMinutes": 15,          // before an event with no alarm of its own
@@ -68,7 +68,7 @@ Provider `calendar`, 📅 Calendar. Every tool is **external**. Event titles, pl
 | `calendar__update` | write       | `id`, what changes (as `add`), `series?`                                                                            | Changed, said back.                                                                                                        |
 | `calendar__delete` | destructive | `id`, `series?`                                                                                                     | Deleted. **Asks first.**                                                                                                   |
 
-- **The model never works out a date**, as in [Schedules](schedules.md): it passes what was said (`"start": "friday 12:00"`, `"tomorrow 3pm"`, `"Dec 12"`, `"2026-12-12 15:00"`, `"in 2 hours"`) through the same `when.ts` (now in `@jarvis/shared`, lent to modules by `@jarvis/module`), and the tool says back the real date and time. A time alone is today, or tomorrow once passed; a day alone is all day (or, moving a timed event, the same time that day); an `end` time alone is on the start's day, or the next when it would be before (overnight). Times are Jarvis's time zone (the server's), as Schedules'.
+- **The model never works out a date**, as in [Schedules](schedules.md): it passes what was said (`"start": "friday 12:00"`, `"tomorrow 3pm"`, `"Dec 12"`, `"2026-12-12 15:00"`, `"in 2 hours"`) through the same `when.ts` (now in `@jarvis/shared`, lent to plugins by `@jarvis/plugin`), and the tool says back the real date and time. A time alone is today, or tomorrow once passed; a day alone is all day (or, moving a timed event, the same time that day); an `end` time alone is on the start's day, or the next when it would be before (overnight). Times are Jarvis's time zone (the server's), as Schedules'.
 - **`repeat`** takes Schedules' words (`daily`, `weekdays`, `weekly`, `monthly`, `yearly`, day names) and intervals (`every 2 weeks`); daily at most often; `none` stops a series. Said back as Schedules says it ("every Tuesday at 19:00").
 - **Ids** are `<account>/<calendar>/<event uid>`, with `@<when it was due>` (its `RECURRENCE-ID`, in UTC) for one occurrence of a repeating event: a moved occurrence keeps its id. An id without it on a repeating event is the series.
 - **Repeating events**: `update` and `delete` change just that occurrence unless `series`, as v1: deleted, it becomes a skipped date (`EXDATE`, and a changed copy of it goes too); changed, it leaves the series (a skipped date there) and is added as an event of its own, with a new id. Changing the series moves every occurrence by as much as the one named moved.
@@ -92,13 +92,13 @@ Each is a failed result in words: no such account or calendar; signing in refuse
 
 ## Data and undo
 
-- **Kept** (in the database's `modules.value`, through `host.store`): `reminded`, the reminders given, and `history`, **the event as it was before each change Jarvis made**: the iCalendar text of the last 200 updates and deletes, with when, which calendar, its id and address, and which conversation. So a wrong move or delete can be put back, by hand today and with a tool when [undo](ledger-db.md) is built ([Later](#later)). Your calendars themselves stay on their servers.
+- **Kept** (in the database's `plugin.value`, through `host.store`): `reminded`, the reminders given, and `history`, **the event as it was before each change Jarvis made**: the iCalendar text of the last 200 updates and deletes, with when, which calendar, its id and address, and which conversation. So a wrong move or delete can be put back, by hand today and with a tool when [undo](ledger-db.md) is built ([Later](#later)). Your calendars themselves stay on their servers.
 - **Backup**: the settings and the store.
 
 ## Pieces
 
 ```
-modules/calendar/
+plugins/calendar/
   index.ts              its definition, settings schema; the Vault's events; the account hooks (try, choices, choose)
   src/accounts.ts       CalendarAccounts: the Vault's accounts with Calendar's choices
   src/try.ts            trying an account for the Vault: its calendars listed, nothing changed

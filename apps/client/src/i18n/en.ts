@@ -1,12 +1,12 @@
-import browser from '@jarvis/module-browser/i18n';
-import calendar from '@jarvis/module-calendar/i18n';
-import contacts from '@jarvis/module-contacts/i18n';
-import mail from '@jarvis/module-mail/i18n';
-import telegram from '@jarvis/module-telegram/i18n';
-import web from '@jarvis/module-web/i18n';
+import browser from '@jarvis/plugin-browser/i18n';
+import calendar from '@jarvis/plugin-calendar/i18n';
+import contacts from '@jarvis/plugin-contacts/i18n';
+import mail from '@jarvis/plugin-mail/i18n';
+import telegram from '@jarvis/plugin-telegram/i18n';
+import web from '@jarvis/plugin-web/i18n';
 import ledgerViewer from '@jarvis/ledger-viewer/i18n';
 
-/** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
+/** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A plugin's text is its own, under `plugin.<id>` (docs/plugins.md). */
 export default {
     api: {
         error: {
@@ -78,8 +78,8 @@ export default {
             noCalendarServer: 'Calendar needs a CalDAV address.',
             noContactsServer: 'Contacts needs a CardDAV address.',
             tryFailed: 'Not saved: signing in failed (see below). Fix it, or save anyway.',
-            moduleOff: 'That module is off.',
-            notForModule: 'That module doesn’t use this kind of account.',
+            pluginOff: 'That plugin is off.',
+            notForPlugin: 'That plugin doesn’t use this kind of account.',
             googleNotSetUp: 'Sign in with Google isn’t set up: add accounts.google to the config file first.',
             googleSignInExpired: 'That sign-in has ended. Start it again.',
             googleStateMismatch: 'That address is from another sign-in. Start again, and paste the address from this one.',
@@ -130,13 +130,13 @@ export default {
             actionNotFound: 'That can’t be done to this tool group now (“{action}”). Reload the Tools screen.',
             secretNotFound: 'This tool group has no secret “{name}” now. Reload the Tools screen.',
             secretLocked: 'The Vault is locked, so {name}’s secret can’t be changed: unlock it on System → Vault, then try again.',
-            builtInEffect: 'A built-in tool’s effect is fixed: only a plugin’s can be changed.',
+            builtInEffect: 'A built-in tool’s effect is fixed: only an MCP server’s can be changed.',
             alwaysAsks: 'This tool always asks first: what it does can’t be undone.',
             asksByRule: 'This tool asks by your rules: what you allowed with Always runs, anything else asks. Remove rules under Assistant → Scripts → Allowed.',
-            moduleProvider: '“{id}” is a module: its switch turns the module on or off. Reload the Tools screen.'
+            pluginProvider: '“{id}” is a plugin: its switch turns the plugin on or off. Reload the Tools screen.'
         },
-        module: {
-            notFound: 'There is no module “{id}”. Reload the Tools screen.',
+        plugin: {
+            notFound: 'There is no plugin “{id}”. Reload the Tools screen.',
             configInvalid: 'Not saved: {reason}'
         },
         conversation: {
@@ -516,11 +516,11 @@ export default {
             trying: 'Signing in to each server…',
             tryOk: 'It works.',
             tryFailedTitle: 'Signing in failed.',
-            tryModuleOff: '{use}: its module is off, so it wasn’t tried.',
+            tryPluginOff: '{use}: its plugin is off, so it wasn’t tried.',
             tryError: '{error}',
             saveAnyway: 'Save anyway',
             saved: 'Saved.',
-            choicesTitle: '{icon} {module}: its choices for this account',
+            choicesTitle: '{icon} {plugin}: its choices for this account',
             historyTitle: 'Earlier versions',
             historyEntry: '{when}: {why}',
             whyChanged: 'before a change',
@@ -600,7 +600,7 @@ export default {
             import: 'Import',
             importTitle: 'Open a settings file exported from Jarvis: it is checked, and saved only when you press Save',
             importConfirm: 'Replace the changes not saved with the file?',
-            safeMode: 'Safe mode is on (safeMode in the config file): every module and MCP server is off, whatever the settings say.',
+            safeMode: 'Safe mode is on (safeMode in the config file): every plugin and MCP server is off, whatever the settings say.',
             unread: 'These settings could not be read when the server read them, and their defaults are used:'
         },
         maintenance: {
@@ -1522,17 +1522,17 @@ export default {
             hintDestructive: 'Removes something',
             hintExternal: 'Leaves this machine',
             builtin: 'Built in',
-            module: 'Module',
             plugin: 'Plugin',
+            mcp: 'MCP server',
             from: 'From {from}',
             providerSwitch: 'Turn {name} on or off',
             providerOnHint: 'On: its tools are offered, each while its own switch is on. Turn off to switch the whole group off.',
             providerOffHint: 'Off: none of its tools is offered, whatever their own switches say.',
-            moduleSwitch: 'Turn the {name} module on or off',
-            moduleOnHint: 'On: the module runs and its tools are offered, each while its own switch is on. Turn off to stop it.',
-            moduleOffHint: 'Off: the module isn’t running. Turn on to start it (saved in the configuration).',
-            moduleOff: 'Turned off: turn it on to use its tools.',
-            moduleFailed: 'Didn’t start',
+            pluginSwitch: 'Turn the {name} plugin on or off',
+            pluginOnHint: 'On: the plugin runs and its tools are offered, each while its own switch is on. Turn off to stop it.',
+            pluginOffHint: 'Off: the plugin isn’t running. Turn on to start it (saved in the configuration).',
+            pluginOff: 'Turned off: turn it on to use its tools.',
+            pluginFailed: 'Didn’t start',
             allOn: 'All on',
             allOff: 'All off',
             on: 'On',
@@ -1553,17 +1553,17 @@ export default {
             usedBy: 'Used by',
             unused: 'No agent has it.',
             changeEffect: 'What it does',
-            changeEffectHint: 'The plugin says {effect}{external}. Change it if that is wrong: the effects decide which agents may be offered it.',
+            changeEffectHint: 'The MCP server says {effect}{external}. Change it if that is wrong: the effects decide which agents may be offered it.',
             externalFlag: ', external',
             changed: 'changed',
-            reset: 'Back to the plugin’s',
+            reset: 'Back to the MCP server’s',
             reload: 'Reload',
-            reloadTitle: 'Find the plugins again (the plugins folder and the configuration), and start the ones that changed or failed',
-            reloaded: 'Plugins reloaded.',
-            settings: 'Plugin settings',
-            settingsTitle: 'Add or change plugins kept outside the plugins folder (tools.mcp)',
-            issues: 'Some plugins were left out:',
-            pluginsHint: 'Add a plugin by putting its folder in the data folder’s plugins/ (an MCP server: plugin.json, or server.ts), then Reload. A new plugin’s tools start off.',
+            reloadTitle: 'Find the MCP servers again (the MCP folder and the configuration), and start the ones that changed or failed',
+            reloaded: 'MCP servers reloaded.',
+            settings: 'MCP settings',
+            settingsTitle: 'Add or change MCP servers kept outside the MCP folder (tools.mcp)',
+            issues: 'Some MCP servers were left out:',
+            mcpHint: 'Add an MCP server by putting its folder in the data folder’s system/mcp/ (mcp.json, or server.ts), then Reload. A new MCP server’s tools start off.',
             listLabel: 'Tools used',
             running: 'Running',
             done: 'Done',
@@ -2312,7 +2312,7 @@ export default {
     },
     /** The ledger viewer's own text (`@jarvis/ledger-viewer`, docs/ledger-viewer.md), as it ships: `ledgerViewer.<domain>.<leaf>`. */
     ledgerViewer,
-    module: {
+    plugin: {
         web,
         browser,
         mail,

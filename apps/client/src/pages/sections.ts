@@ -17,8 +17,8 @@ export interface AppSectionItem {
     description: TranslationKey;
     /** A count next to the label when above 0. */
     badge?: Readonly<Ref<number>>;
-    /** A module's screen (docs/modules.md): shown only while that module is on. */
-    module?: string;
+    /** A plugin's screen (docs/plugins.md): shown only while that plugin is on. */
+    plugin?: string;
 }
 
 /** A group of screens under a heading: one area of the app (`assistant`, `system`), which starts their paths. */
@@ -72,11 +72,11 @@ export const SECTIONS: AppSection[] = MENU_AREAS.map((area) => ({
     header: HEADERS[area],
     items: MENU_SCREENS.filter((screen) => screen.area === area).map((screen: MenuScreen) => {
         const name = menuScreenName(screen);
-        return { domain: screen.domain, name, path: `/${screen.area}/${screen.domain}`, ...LOOKS[name], ...(screen.module ? { module: screen.module } : {}) };
+        return { domain: screen.domain, name, path: `/${screen.area}/${screen.domain}`, ...LOOKS[name], ...(screen.plugin ? { plugin: screen.plugin } : {}) };
     })
 }));
 
-/** The sections as the menu shows them: a module's screens only while it is on. */
+/** The sections as the menu shows them: a plugin's screens only while it is on. */
 export function visibleSections(on: ReadonlySet<string>): AppSection[] {
-    return SECTIONS.map((section) => ({ ...section, items: section.items.filter((item) => !item.module || on.has(item.module)) }));
+    return SECTIONS.map((section) => ({ ...section, items: section.items.filter((item) => !item.plugin || on.has(item.plugin)) }));
 }

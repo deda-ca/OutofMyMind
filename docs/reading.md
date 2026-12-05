@@ -17,7 +17,7 @@
 
 ## Where reading stopped
 
-Each text has `sentence`: the sentence reading is at. It is sent to the server 5 s after the highlight moves, and at once on Pause, Stop, ⏮ ⏭, reaching the end (back to 0), and opening another text. The reading tells its source where it is (`progress`), so this goes on after the page is left. The saves go through **one saver for the app** (`createSentenceSaver`, made in the page's module, not per visit): a page that comes back while the reading it started goes on makes a new store, and two stores saving on their own could land out of order. Opening a text highlights that sentence, and Play starts there. A sentence is counted on screen (`SpokenWords.starts`), so it is only as stable as the text: editing the text sets it back to 0.
+Each text has `sentence`: the sentence reading is at. It is sent to the server 5 s after the highlight moves, and at once on Pause, Stop, ⏮ ⏭, reaching the end (back to 0), and opening another text. The reading tells its source where it is (`progress`), so this goes on after the page is left. The saves go through **one saver for the app** (`createSentenceSaver`, made in the page's plugin, not per visit): a page that comes back while the reading it started goes on makes a new store, and two stores saving on their own could land out of order. Opening a text highlights that sentence, and Play starts there. A sentence is counted on screen (`SpokenWords.starts`), so it is only as stable as the text: editing the text sets it back to 0.
 
 ## Storage
 

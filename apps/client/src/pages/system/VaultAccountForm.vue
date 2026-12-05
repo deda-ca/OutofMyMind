@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { AccountChoice, VaultAccountPage, VaultDiscovery, VaultModuleChoices, VaultTryResult, VaultUse } from '@jarvis/api';
+import type { AccountChoice, VaultAccountPage, VaultDiscovery, VaultPluginChoices, VaultTryResult, VaultUse } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t } from '../../i18n/index.ts';
@@ -11,7 +11,7 @@ import { checkLine, domainOf, keyText, emptyForm, formFromAccount, formFromDisco
  * An account of the Vault (docs/vault.md, Adding an account): for a new one, the address first and Find its servers
  * (Thunderbird's list asked only with a yes, sending only the domain); then the servers, what it is for, how it signs in
  * (an app password, a password, or Sign in with Google when it is set up), Try it and Save (or Save anyway). A saved one
- * also shows the modules' choices for it, its earlier versions with Bring this back, and Delete.
+ * also shows the plugins' choices for it, its earlier versions with Bring this back, and Delete.
  */
 const props = defineProps<{ id: string | null; google: boolean; busy: boolean }>();
 const emit = defineEmits<{ back: []; saved: [id: string]; google: [account: string | null, uses: VaultUse[]] }>();
@@ -83,18 +83,18 @@ function save(force = false): Promise<void> {
     });
 }
 
-function choose(module: VaultModuleChoices, choice: AccountChoice, value: boolean | string[]): Promise<void> {
+function choose(plugin: VaultPluginChoices, choice: AccountChoice, value: boolean | string[]): Promise<void> {
     if (!props.id) return Promise.resolve();
     const id = props.id;
     return run(async () => {
-        await api.vault.choose(id, module.module.id, { [choice.key]: value });
+        await api.vault.choose(id, plugin.plugin.id, { [choice.key]: value });
         await load();
     });
 }
 
-function toggle(module: VaultModuleChoices, choice: AccountChoice & { kind: 'set' }, option: string): Promise<void> {
+function toggle(plugin: VaultPluginChoices, choice: AccountChoice & { kind: 'set' }, option: string): Promise<void> {
     const value = choice.value.includes(option) ? choice.value.filter((item) => item !== option) : [...choice.value, option];
-    return choose(module, choice, value);
+    return choose(plugin, choice, value);
 }
 
 function restoreVersion(version: number): Promise<void> {
@@ -252,21 +252,21 @@ defineExpose({ load });
             </div>
         </form>
 
-        <!-- The modules' choices for this account. -->
+        <!-- The plugins' choices for this account. -->
         <template v-if="page">
-            <section v-for="module in page.choices" :key="module.module.id" class="card">
+            <section v-for="plugin in page.choices" :key="plugin.plugin.id" class="card">
                 <div class="card-body d-grid gap-2">
-                    <h3 class="h6 mb-0">{{ t('system.vault.choicesTitle', { icon: module.module.icon, module: module.module.name }) }}</h3>
-                    <div v-for="choice in module.choices" :key="choice.key" class="d-grid gap-1">
+                    <h3 class="h6 mb-0">{{ t('system.vault.choicesTitle', { icon: plugin.plugin.icon, plugin: plugin.plugin.name }) }}</h3>
+                    <div v-for="choice in plugin.choices" :key="choice.key" class="d-grid gap-1">
                         <label v-if="choice.kind === 'bool'" class="d-flex align-items-center gap-2">
-                            <span class="switch"><input type="checkbox" role="switch" :checked="choice.value" :disabled="disabled" @change="choose(module, choice, !choice.value)" /></span
+                            <span class="switch"><input type="checkbox" role="switch" :checked="choice.value" :disabled="disabled" @change="choose(plugin, choice, !choice.value)" /></span
                             >{{ keyText(choice.label) }}
                         </label>
                         <template v-else>
                             <span class="text-sm fw-semibold">{{ keyText(choice.label) }}</span>
                             <span v-if="!choice.value.length" class="text-xs fg-2">{{ keyText(choice.noneMeans) }}</span>
                             <label v-for="option in choice.options" :key="option" class="d-flex align-items-center gap-2 text-sm">
-                                <input type="checkbox" class="check" :checked="choice.value.includes(option)" :disabled="disabled" @change="toggle(module, choice, option)" />{{ option }}
+                                <input type="checkbox" class="check" :checked="choice.value.includes(option)" :disabled="disabled" @change="toggle(plugin, choice, option)" />{{ option }}
                             </label>
                         </template>
                     </div>

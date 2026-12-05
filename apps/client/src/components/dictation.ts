@@ -84,10 +84,10 @@ class Pcm16k extends AudioWorkletProcessor {
 registerProcessor('${WORKLET}', Pcm16k);
 `;
 
-/** The worklet's module, as a URL: made once (an object URL, so nothing is fetched). */
+/** The worklet's plugin, as a URL: made once (an object URL, so nothing is fetched). */
 let workletUrl: string | null = null;
 
-/** The worklet's module URL (hands-free uses it too). */
+/** The worklet's plugin URL (hands-free uses it too). */
 export function pcmWorkletUrl(): string {
     workletUrl ??= URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
     return workletUrl;

@@ -10,7 +10,7 @@ import { SETTING_SECTIONS } from '../src/db/collections.ts';
 import { Server } from '../src/server.ts';
 
 /** The keys of a test's settings that are settings set in the app (docs/settings.md), not the config file's. */
-const APP_SETTINGS: readonly string[] = [...SETTING_SECTIONS, 'modules'];
+const APP_SETTINGS: readonly string[] = [...SETTING_SECTIONS, 'plugins'];
 
 /** A test's settings, split: the config file's, and the app's (put in the database at start). */
 export function splitSettings(settings: Record<string, unknown>): { file: Record<string, unknown>; app: Record<string, unknown> } {
@@ -38,7 +38,7 @@ export interface TestServer {
 
 /**
  * Starts a server for a test: its own data folder, the user created from `settings`, and a free port. The settings set in
- * the app (`ai`, `listen`, `modules`…) are put in the database once it is open, the rest in the config file.
+ * the app (`ai`, `listen`, `plugins`…) are put in the database once it is open, the rest in the config file.
  */
 export async function startTestServer(settings: Record<string, unknown> = {}): Promise<TestServer> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));

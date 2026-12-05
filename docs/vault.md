@@ -20,7 +20,7 @@ The owner's choices (2026-12-03):
 
 ## Two kinds of entry
 
-**The Vault keeps who you are and how to get in; the modules keep what to do with it.** An account's servers and password are the Vault's; whether Mail watches its inbox, or which of its calendars give reminders, is the module's (shown on the same screen, but not secret and not locked).
+**The Vault keeps who you are and how to get in; the plugins keep what to do with it.** An account's servers and password are the Vault's; whether Mail watches its inbox, or which of its calendars give reminders, is the plugin's (shown on the same screen, but not secret and not locked).
 
 ### An account
 
@@ -34,12 +34,12 @@ For Mail and Calendar. Kept in the database (`vault.account`):
 | `user`                                          | The sign-in name, when it isn't the address.                                                                                                                                                                                                                                            |
 | `provider`                                      | What it was found to be: `gmail`, `icloud`, `fastmail`, `outlook`, or `other`. Only for what is said on the screen and which sign-ins are offered.                                                                                                                                      |
 | `servers`                                       | What was found ([Finding the servers](#finding-the-servers)), or typed: `imap`, `smtp` (host, port, security), `caldav` and `carddav` (addresses; `carddav` since [Contacts](contacts.md), null on accounts kept before), each optional: an account may be mail only, or calendar only. |
-| `uses`                                          | `mail`, `calendar`, `contacts`: which modules may use it.                                                                                                                                                                                                                               |
+| `uses`                                          | `mail`, `calendar`, `contacts`: which plugins may use it.                                                                                                                                                                                                                               |
 | `signIn`                                        | `{ password }` (an app password, or your server's password) **encrypted**; or `{ oauth: provider, refreshToken, scopes }` (Sign in with Google), the token **encrypted**.                                                                                                               |
 | `createdAt`, `updatedAt`, `usedAt`, `deletedAt` | When. Deleting marks it ([Undo](#undo)).                                                                                                                                                                                                                                                |
 | `history`                                       | The sign-in and servers before each change, encrypted, never trimmed.                                                                                                                                                                                                                   |
 
-The **check that a password goes only where it belongs** is the account's servers: Mail gets the password only for its `imap` and `smtp` hosts, Calendar only for its `caldav` host ([What the modules get](#what-the-browser-and-the-modules-get)).
+The **check that a password goes only where it belongs** is the account's servers: Mail gets the password only for its `imap` and `smtp` hosts, Calendar only for its `caldav` host ([What the plugins get](#what-the-browser-and-the-plugins-get)).
 
 ### A login
 
@@ -79,15 +79,15 @@ The third kind of entry, smaller than the other two: a name and a secret, no ser
 - **Undo**: replacing keeps the old value in the history; removing (or deleting the engine) marks it deleted. Neither is on the Vault screen yet: the keys are listed with their engines on AI → Engines.
 - `Vault.setApiKey(id, value)`, `apiKey(id)` (throws `locked`), `hasApiKey(id)`, `removeApiKey(id)`. **Reset the Vault** deletes them with the rest.
 
-### A module's secrets
+### A plugin's secrets
 
-Built 2026-12-04, for ✈️ [Telegram](telegram.md)'s bot token: the step to **no secret in `.env`**. A module's own secret (not an account's) is an API key named by the module.
+Built 2026-12-04, for ✈️ [Telegram](telegram.md)'s bot token: the step to **no secret in `.env`**. A plugin's own secret (not an account's) is an API key named by the plugin.
 
-- **Declared on its definition**: `secrets: [{ name: 'bot-token', label, hint? }]` ([Modules → A module](modules.md#a-module)): a slug and its i18n label and hint.
-- **Typed on its card on the Tools screen**, as an engine's key is: a password box and **Save**; once set, only "Set, kept in the Vault" with **Replace** and **Remove**. `PUT` and `DELETE /assistant/tool/provider/:id/secret/:name` (`{ value }`); `423 api.tool.secretLocked` while the Vault is locked, `404 api.tool.secretNotFound` for a name the module doesn't declare (or a module that isn't running). Never sent to the client.
+- **Declared on its definition**: `secrets: [{ name: 'bot-token', label, hint? }]` ([Plugins → A plugin](plugins.md#a-plugin)): a slug and its i18n label and hint.
+- **Typed on its card on the Tools screen**, as an engine's key is: a password box and **Save**; once set, only "Set, kept in the Vault" with **Replace** and **Remove**. `PUT` and `DELETE /assistant/tool/provider/:id/secret/:name` (`{ value }`); `423 api.tool.secretLocked` while the Vault is locked, `404 api.tool.secretNotFound` for a name the plugin doesn't declare (or a plugin that isn't running). Never sent to the client.
 - **Kept as the API key `module-<id>-<name>`** (`module-telegram-bot-token`): encrypted, its history kept, filtered out of tool results and the log, deleted by Reset, as the others.
-- **Read by the module with `host.secrets.get(name)`**, only its own declared names: another is `notAllowed`, and no module can name another's (the id is the module's). A locked Vault throws `locked` (the owner told once, as for accounts); `host.vault.locked()` says so first. `host.secrets.set(name, value)` keeps one: a module moving a secret from its settings in.
-- **A module that declares secrets hears the Vault's events** (`vault.changed`, `vault.unlocked`, `vault.locked`), as one that declares `vault` does: a secret typed or removed is a `vault.changed`.
+- **Read by the plugin with `host.secrets.get(name)`**, only its own declared names: another is `notAllowed`, and no plugin can name another's (the id is the plugin's). A locked Vault throws `locked` (the owner told once, as for accounts); `host.vault.locked()` says so first. `host.secrets.set(name, value)` keeps one: a plugin moving a secret from its settings in.
+- **A plugin that declares secrets hears the Vault's events** (`vault.changed`, `vault.unlocked`, `vault.locked`), as one that declares `vault` does: a secret typed or removed is a `vault.changed`.
 
 What is never in the Vault: the key that opens it (the key file, and the passphrase), as a safe's key isn't kept inside it.
 
@@ -102,7 +102,7 @@ What is never in the Vault: the key that opens it (the key file, and the passphr
     - **Sign in with Google**, for when Google refuses app passwords (Google Workspace accounts, or the day it stops taking them for personal accounts): the flow already built ([Connected accounts](accounts.md#the-flow)), which needs a Google client once ([Signing in with Google](#signing-in-with-google)). Offered only once one is set up.
 3. **What for**: Mail, Calendar, Contacts, or several (what was found is ticked).
 4. **Tried before it is saved**: Jarvis signs in to each server and says what it found ("Inbox: 1,204 emails. Calendars: alex.brox42@gmail.com, Holidays in Canada") or what failed, in words ("Google refused the password: is it an app password?"). Nothing is saved until it works, unless you choose **Save anyway**.
-5. **The module's choices for it**, on the same page: Mail's watch (tell me about new mail), Calendar's calendars to use and which give reminders.
+5. **The plugin's choices for it**, on the same page: Mail's watch (tell me about new mail), Calendar's calendars to use and which give reminders.
 
 Changing an account later is the same page; a changed password is tried the same way.
 
@@ -146,7 +146,7 @@ Optional, off until you set one. With it, **a backup zip or a copied data folder
 ### While it is locked
 
 - **Names, addresses and sites are still known** (they aren't secret): the model still knows a login or an account exists, and what needs a secret fails in words it can pass on: "The Vault is locked: ask {{user}} to unlock it on System → Vault".
-- **Mail and Calendar wait**: their tools fail saying so, and watching new mail and reminders pause; unlocking resumes them (a `vault.unlocked` event to the modules).
+- **Mail and Calendar wait**: their tools fail saying so, and watching new mail and reminders pause; unlocking resumes them (a `vault.unlocked` event to the plugins).
 - **One notification** the first time something needed it while locked, not one for each.
 - The screen shows only **Unlock**, and the names. Nothing can be added, changed or shown until it is unlocked.
 
@@ -210,9 +210,9 @@ When **you** sign in yourself in Jarvis's browser (through the Browser panel, or
 - **The Browser panel** shows forms as the page does: passwords as dots.
 - **Debug** shows the requests to the model, which never had them.
 
-## What the Browser and the modules get
+## What the Browser and the plugins get
 
-`host.vault`, added to [the host](modules.md#the-host) in place of `host.accounts`. Every call that gives a secret **checks the host it is for** (the tab's, or the server's) against the entry, in the host, so a module can't skip it:
+`host.vault`, added to [the host](plugins.md#the-host) in place of `host.accounts`. Every call that gives a secret **checks the host it is for** (the tab's, or the server's) against the entry, in the host, so a plugin can't skip it:
 
 | `host.vault.`                                      | What                                                                                                                     |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -226,9 +226,9 @@ When **you** sign in yourself in Jarvis's browser (through the Browser panel, or
 | `save({ name, host, username, password }, source)` | A new login, or a new password for one; the old values to its history.                                                   |
 | `offer({ host, username, password })`              | A login you typed, held for "Save this login?".                                                                          |
 
-**Scoped per module** (built 2026-12-04). A module declares what it uses on its definition, `vault: { uses, scopes? }` ([Modules → A module](modules.md#a-module)), and gets a `host.vault` of its own: `accounts(use)` only for its uses; `password` and `token` only for an account with one of its uses; `token` only for a scope in `scopes`. Anything else throws a `VaultFailure` with reason `notAllowed` ("Mail isn't allowed Contacts accounts in the Vault: …"), logged as a warning. A module without `vault` gets nothing: every call refused, none of the Vault's events. The account hooks (`try`, `choices`, `choose`) are called only for accounts of the module's uses, and a try's secrets are scoped the same way (the account by its uses as typed). Today Mail declares `mail`, Calendar `calendar`, Contacts `contacts`, each with the same Google scope; the Browser, the Web and Weather declare nothing.
+**Scoped per plugin** (built 2026-12-04). A plugin declares what it uses on its definition, `vault: { uses, scopes? }` ([Plugins → A plugin](plugins.md#a-plugin)), and gets a `host.vault` of its own: `accounts(use)` only for its uses; `password` and `token` only for an account with one of its uses; `token` only for a scope in `scopes`. Anything else throws a `VaultFailure` with reason `notAllowed` ("Mail isn't allowed Contacts accounts in the Vault: …"), logged as a warning. A plugin without `vault` gets nothing: every call refused, none of the Vault's events. The account hooks (`try`, `choices`, `choose`) are called only for accounts of the plugin's uses, and a try's secrets are scoped the same way (the account by its uses as typed). Today Mail declares `mail`, Calendar `calendar`, Contacts `contacts`, each with the same Google scope; the Browser, the Web and Weather declare nothing.
 
-A locked Vault throws a `VaultFailure` (reason `locked`) from each, with the words above. The modules hear `vault.unlocked`, `vault.locked` and `vault.changed` (an account added, changed or deleted) through `host.events.on(name, listener)`, so Mail starts or stops watching an inbox without a restart. `vault.changed` carries no account, so every module that declares `vault` hears every change, of any use; it only reads its own accounts again. (Built: `accounts`, `password`, `token` and `locked()`; the logins' calls come with step 4.)
+A locked Vault throws a `VaultFailure` (reason `locked`) from each, with the words above. The plugins hear `vault.unlocked`, `vault.locked` and `vault.changed` (an account added, changed or deleted) through `host.events.on(name, listener)`, so Mail starts or stops watching an inbox without a restart. `vault.changed` carries no account, so every plugin that declares `vault` hears every change, of any use; it only reads its own accounts again. (Built: `accounts`, `password`, `token` and `locked()`; the logins' calls come with step 4.)
 
 Mail and Calendar keep their own settings for each account (watch; calendars, reminders) in their store, by the account's `id`, set on the account's page. Their `accounts` in the config file go ([The accounts in `config.jsonc` today](#the-accounts-in-configjsonc-today)); what stays in the config is what isn't about one account (Mail's triage rules, Calendar's default calendar and reminder minutes).
 
@@ -240,14 +240,14 @@ The Vault keeps its entries in **one store, its own** (the database's `vault.*` 
 
 **System → Vault**. Locked: **Unlock**, and the names. Unlocked: **Lock now**, the passphrase (**Set**, **Change**, **Remove**; **Reset the Vault** under them), then two tabs:
 
-- **Accounts**: each account (name, address, what it is used for, how it signs in, last used, any error from its modules: "Google refused the password"), **Add account**; an account opens on its page (servers, sign-in, the modules' choices), with **Try it**, **Delete** and its history.
+- **Accounts**: each account (name, address, what it is used for, how it signs in, last used, any error from its plugins: "Google refused the password"), **Add account**; an account opens on its page (servers, sign-in, the plugins' choices), with **Try it**, **Delete** and its history.
 - **Logins**: each login (name, sites, two-factor or not, last used), a search, **Add**; a login opens to edit (👁 shows the password; **Generate**; the two-factor secret and the current code), **Delete**, its history. "Save this login?" offers waiting, at the top.
 
 Deleted entries are under **Deleted**, with **Restore**.
 
 ## Undo
 
-As [Memory](memory.md) does: nothing is deleted for real. Delete marks an entry; each change keeps the old secrets and servers in its `history`, encrypted, never trimmed. A wrong edit, a sign-up's new password that didn't take, or a delete is one Restore. An account in use by a module can be deleted (the module stops using it and says so); Restore brings it back. With [Ledger DB](ledger-db.md) this becomes its general undo.
+As [Memory](memory.md) does: nothing is deleted for real. Delete marks an entry; each change keeps the old secrets and servers in its `history`, encrypted, never trimmed. A wrong edit, a sign-up's new password that didn't take, or a delete is one Restore. An account in use by a plugin can be deleted (the plugin stops using it and says so); Restore brings it back. With [Ledger DB](ledger-db.md) this becomes its general undo.
 
 ## How safe this is, honestly
 
@@ -265,8 +265,8 @@ apps/server/src/vault/            Vault: the vault key and passphrase, the store
 apps/server/src/vault/discover.ts finding the servers from an address
 apps/server/src/accounts/         the Google sign-in (built): oauth.ts and google.ts kept; the tokens now an account's sign-in
 apps/server/src/models/vault.ts   the model
-modules/mail, modules/calendar    their accounts from host.vault, their per-account choices in their store
-modules/browser/src/              browser__sign_in, browser__new_password, the page script for offers, the instructions' saved logins
+plugins/mail, plugins/calendar    their accounts from host.vault, their per-account choices in their store
+plugins/browser/src/              browser__sign_in, browser__new_password, the page script for offers, the instructions' saved logins
 ```
 
 ### Routes (area `system`, domain `vault`, on the `authed` router)
@@ -277,12 +277,12 @@ As built (the logins' routes come with step 4):
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /system/vault`                                          | The state (locked, passphrase, `lockAfter`, locked out until), the accounts and deleted ones without their secrets, whether Sign in with Google is set up, the sign-in waiting. |
 | `POST /system/vault/discover`                                | `{ email, ispdb? }`: what was found for it (provider, servers, the sign-ins offered, `askIspdb`).                                                                               |
-| `POST /system/vault/account/try`                             | An account as typed (`id` for a saved one being changed): signed in to each server through its module, what was found or what failed. Nothing saved.                            |
+| `POST /system/vault/account/try`                             | An account as typed (`id` for a saved one being changed): signed in to each server through its plugin, what was found or what failed. Nothing saved.                            |
 | `POST /system/vault/account`, `PUT …/account/:id`            | Add, change (tried first, unless `force`): `{ id, tried }`, `id` null when the try failed.                                                                                      |
-| `PUT /system/vault/account/:id/choices`                      | `{ module, values }`: a module's choices for the account (Mail's watch; Calendar's calendars and remind).                                                                       |
+| `PUT /system/vault/account/:id/choices`                      | `{ plugin, values }`: a plugin's choices for the account (Mail's watch; Calendar's calendars and remind).                                                                       |
 | `POST /system/vault/account/google`                          | `{ account?, uses }`: starts Sign in with Google for a new account or one there (`409 api.vault.googleNotSetUp` without `accounts.google`).                                     |
 | `POST`, `DELETE /system/vault/account/google/:signIn`        | `{ address }`: finishes it with the address pasted from another device; cancels it.                                                                                             |
-| `GET /system/vault/:id`                                      | An account for its page, with the modules' choices. **No secret**: a changed password is typed again, never shown.                                                              |
+| `GET /system/vault/:id`                                      | An account for its page, with the plugins' choices. **No secret**: a changed password is typed again, never shown.                                                              |
 | `DELETE /system/vault/:id`, `POST /system/vault/:id/restore` | Mark deleted; back, or `{ version }` for an earlier one.                                                                                                                        |
 | `POST /system/vault/unlock`, `/lock`                         | `{ passphrase }` to unlock; lock now.                                                                                                                                           |
 | `PUT /system/vault/passphrase`, `DELETE …`                   | `{ current?, passphrase }`: set or change; `{ current }`: remove.                                                                                                               |
@@ -290,7 +290,7 @@ As built (the logins' routes come with step 4):
 
 The Connected accounts routes (`/system/account/…`) are gone, with the Accounts page.
 
-Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.tryFailed`, `.moduleOff`, `.notForModule` (choices for an account of a use the module doesn't declare), and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
+Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.noPassphrase`, `.currentNeeded`, `.weakPassphrase`, `.notFound`, `.duplicateName`, `.duplicateEmail`, `.passwordMissing`, `.noMailServers`, `.noCalendarServer`, `.noContactsServer`, `.tryFailed`, `.pluginOff`, `.notForPlugin` (choices for an account of a use the plugin doesn't declare), and the Google sign-in's (`.googleNotSetUp`, `.googleSignInExpired`, `.googleStateMismatch`, `.googleBadAddress`, `.googleRefused`, `.googleExchangeFailed`).
 
 ## Building it
 
@@ -305,38 +305,38 @@ Errors: `api.vault.locked` (423), `.wrongPassphrase`, `.tooManyTries` (429), `.n
 Steps 1–3, on 2026-12-03. The code:
 
 ```
-apps/module/src/vault.ts           VaultAccount, VaultFailure, ModuleVault, ModuleVaultAccess (a module's uses and scopes), the account hooks (try, choices, choose)
-apps/module/src/module.ts          host.vault and host.events (HostEventName: vault.unlocked, vault.locked, vault.changed)
+apps/plugin/src/vault.ts           VaultAccount, VaultFailure, PluginVault, PluginVaultAccess (a plugin's uses and scopes), the account hooks (try, choices, choose)
+apps/plugin/src/plugin.ts          host.vault and host.events (HostEventName: vault.unlocked, vault.locked, vault.changed)
 apps/server/src/vault/keys.ts      the vault key, wrapped; the passphrase (scrypt); FieldBox (AAD: id and field)
 apps/server/src/vault/index.ts     Vault: the lock, the accounts and their history, what it lends, Google's tokens
 apps/server/src/vault/discover.ts  finding the servers: the list, autoconfig, MX, ISPDB (when allowed), SRV and .well-known/caldav
 apps/server/src/secrets/filter.ts  SecretFilter, on tool results (Toolset.run) and the log (LoggerOptions.filter)
-apps/server/src/models/vault.ts    VaultModel: the routes' rules; tries through the modules' hooks; Sign in with Google
+apps/server/src/models/vault.ts    VaultModel: the routes' rules; tries through the plugins' hooks; Sign in with Google
 apps/client/src/pages/system/VaultPage.vue, VaultAccountForm.vue, common/vault.ts
-modules/mail/src/accounts.ts, try.ts; modules/calendar/src/accounts.ts, try.ts
+plugins/mail/src/accounts.ts, try.ts; plugins/calendar/src/accounts.ts, try.ts
 ```
 
 **How it differs from the design above, and why:**
 
 - **Logins** (and their store, the Logins tab, `forSite`, `use`, `code`, `generate`, `save`, `offer`) are not built: they are steps 4–5.
 - **`GET /system/vault/:id` gives no secret.** The account's page never shows its password; a new one is typed to change it (left empty, the one saved is kept). Nothing on the screen needs a secret, so none leaves the server.
-- **Trying goes through the modules.** Only Mail has IMAP and SMTP code and only Calendar CalDAV, so each offers `accounts.try` (and `choices`, `choose` for its per-account choices) on its instance; the Vault asks them. A use whose module is off isn't tried, and the try says so (it doesn't fail).
+- **Trying goes through the plugins.** Only Mail has IMAP and SMTP code and only Calendar CalDAV, so each offers `accounts.try` (and `choices`, `choose` for its per-account choices) on its instance; the Vault asks them. A use whose plugin is off isn't tried, and the try says so (it doesn't fail).
 - **"Open the app-password page"** is a link (a new tab), not Jarvis's browser.
 - **Sign in with Google** creates the account (or updates the one with its address) itself when it finishes; it is offered on the account form only when `accounts.google` is set up.
 - **The wrong-passphrase count is in memory**, as signing in to Jarvis's is: a restart starts it again.
-- **Errors from the modules** aren't shown on the Accounts list; they stay on the Tools screen, as before.
+- **Errors from the plugins** aren't shown on the Accounts list; they stay on the Tools screen, as before.
 
 **Tried against a real Gmail account on 2026-12-03** (read-only; no mail sent, no calendar changed): finding the servers gave Jarvis's list (imap.gmail.com, smtp.gmail.com, and the older CalDAV address); with an app password, IMAP signed in and counted the inbox, SMTP accepted the sign-in (nothing sent), and CalDAV, followed from the principal to the calendar home on the same host, listed the two calendars. The password was asked only for imap.gmail.com, smtp.gmail.com and www.google.com. Finding the servers was also tried live for yahoo.com (DNS gave only a calendar; Thunderbird's list gave its mail servers), google.com (MX: Google Workspace, given Gmail's servers), posteo.de (autoconfig, and the calendar from SRV) and fastmail.com (the list). **Not tried for real**: Sign in with Google (no `accounts.google` in that config; tested against a fake Google), iCloud and Fastmail with their app passwords, and the screen in a browser.
 
 ## Later
 
-- **Your Bitwarden behind the Vault** (the owner's, self-hosted; not soon, decided 2026-12-03). As a module (`modules/bitwarden/`), turned on in the config, providing a second store:
+- **Your Bitwarden behind the Vault** (the owner's, self-hosted; not soon, decided 2026-12-03). As a plugin (`plugins/bitwarden/`), turned on in the config, providing a second store:
     - Through Bitwarden's own command line (`bw`), pointed at **your server** (`bw config server <your address>`), never Bitwarden's cloud, with `bw serve` answering on `127.0.0.1` only: reading and saving items, its password generator, two-factor codes (whether your server gives them is checked then).
     - **Only one folder** you name (**Jarvis** by default): Jarvis sees and saves only there; your other items stay out of its reach.
     - **Unlocked like the passphrase**, after each start, with your master password on the Vault screen. Jarvis never keeps the master password, only the session key, in memory.
-    - Adding an entry then asks where it lives (Jarvis or Bitwarden); an account's servers and module choices stay in Jarvis either way.
-    - `bw` installed by the module only when turned on, into its data folder.
-    - KeePassXC (`keepassxc-cli`) or 1Password (`op`) would be modules of the same shape.
+    - Adding an entry then asks where it lives (Jarvis or Bitwarden); an account's servers and plugin choices stay in Jarvis either way.
+    - `bw` installed by the plugin only when turned on, into its data folder.
+    - KeePassXC (`keepassxc-cli`) or 1Password (`op`) would be plugins of the same shape.
 - **Import** from a password manager's or browser's export (Chrome, Firefox, Bitwarden, 1Password), sites and two-factor secrets included where the export has them.
-- **The other API keys** (now `${NAME}` in `.env`: the gateway's, the web search providers'; Telegram's moved 2026-12-04, [A module's secrets](#a-modules-secrets)) as [API keys](#api-keys), and the API keys listed on the Vault screen with their history.
+- **The other API keys** (now `${NAME}` in `.env`: the gateway's, the web search providers'; Telegram's moved 2026-12-04, [A plugin's secrets](#a-plugins-secrets)) as [API keys](#api-keys), and the API keys listed on the Vault screen with their history.
 - **Sign in with Microsoft** for Outlook and Microsoft 365, which refuse passwords for mail: the same flow as Google's, with its own registered client.

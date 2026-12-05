@@ -6,7 +6,7 @@ import { AppError, StatusCode } from '../src/utility/index.ts';
 import type { Notification, NotificationListView, NotificationSend, NotificationSource } from '../src/types/index.ts';
 
 // Notifications through the API and the Notify tools (docs/notifications.md). The model's rules, and Telegram, are
-// tested in tests/models/notification.test.ts and modules/telegram/tests.
+// tested in tests/models/notification.test.ts and plugins/telegram/tests.
 
 let t: TestServer | null = null;
 
@@ -45,22 +45,22 @@ describe('Notification routes', () => {
         expect((await fetch(`${t.url}/assistant/notification`)).status).toBe(401);
     });
 
-    it('has the Telegram module’s channel while the module is on, and not once it is turned off', async () => {
+    it('has the Telegram plugin’s channel while the plugin is on, and not once it is turned off', async () => {
         // On, with no bot token (nothing goes to Telegram): its channel is there, off, saying why.
-        const { t, jwt } = await signedIn({ modules: { telegram: { enabled: true } } });
+        const { t, jwt } = await signedIn({ plugins: { telegram: { enabled: true } } });
         const channels = async () =>
             ((await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView).channels.map((channel) => [
                 channel.id,
                 channel.status
             ]);
-        await expect.poll(() => t.server.model.modules.ids()).toContain('telegram');
+        await expect.poll(() => t.server.model.plugins.ids()).toContain('telegram');
         expect(await channels()).toEqual([
             ['screen', 'ready'],
             ['android', 'ready'],
             ['telegram', 'off']
         ]);
         // Turned off on save: its channel goes with it.
-        await t.server.model.modules.reload({ telegram: { enabled: false } });
+        await t.server.model.plugins.reload({ telegram: { enabled: false } });
         expect(await channels()).toEqual([
             ['screen', 'ready'],
             ['android', 'ready']

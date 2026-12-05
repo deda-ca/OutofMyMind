@@ -9,7 +9,7 @@ Two wishes, one feature:
 1. **Hear Jarvis over the music.** Today Jarvis's voice comes out at the same level as whatever is playing, and gets lost under it. While Jarvis speaks, everything else is turned down (**ducking**), so its voice stands out without being made louder.
 2. **Hear the computer anywhere.** See what is playing on the computer (music, a game, a video, anything) and listen to it on the phone, away from home, by asking Jarvis ("send the music to my phone") or with a button.
 
-Both need Jarvis to **see and touch the computer's sound system**, so they are one module, 🔊 **Sound** (`modules/sound/`, id `sound`). It runs only where the server runs on a Linux machine with PipeWire, which is [where Jarvis runs](where-jarvis-runs.md). It can be turned off, and it uses only programs that are already installed.
+Both need Jarvis to **see and touch the computer's sound system**, so they are one plugin, 🔊 **Sound** (`plugins/sound/`, id `sound`). It runs only where the server runs on a Linux machine with PipeWire, which is [where Jarvis runs](where-jarvis-runs.md). It can be turned off, and it uses only programs that are already installed.
 
 ```
 "What's playing?"                    →  sound__streams                         →  "Spotify and Hades II."
@@ -51,7 +51,7 @@ The computer's sound goes through **PipeWire**. Every app that plays sound is a 
 
 ## Devices
 
-Every open Jarvis page that connects to the module's socket is a **device**: an id kept in the browser, and a name ("Pixel 8 · Chrome", from the browser, which you can rename on the screen; kept in the module's store). The module keeps, per device, whether it is **here** (the computer's own browser, playing through "Jarvis voice") or **away** (anything else, the phone), whether it is speaking, and what it is listening to.
+Every open Jarvis page that connects to the plugin's socket is a **device**: an id kept in the browser, and a name ("Pixel 8 · Chrome", from the browser, which you can rename on the screen; kept in the plugin's store). The plugin keeps, per device, whether it is **here** (the computer's own browser, playing through "Jarvis voice") or **away** (anything else, the phone), whether it is speaking, and what it is listening to.
 
 Nothing in the design assumes one phone: two devices can listen to the same source or different ones, speak at once, and duck on their own. The MVP is tried on **Android Chrome**. Another browser (an iPhone's Safari) needs only another codec ([Later](#later)).
 
@@ -59,7 +59,7 @@ Nothing in the design assumes one phone: two devices can listen to the same sour
 
 ### Jarvis's own output: "Jarvis voice"
 
-While the module runs, it keeps a **virtual output named "Jarvis voice"** (a `pw-loopback` child process, started with the module and stopped with it). It passes sound to the real speakers (the default output, and it follows the default when that changes).
+While the plugin runs, it keeps a **virtual output named "Jarvis voice"** (a `pw-loopback` child process, started with the plugin and stopped with it). It passes sound to the real speakers (the default output, and it follows the default when that changes).
 
 On the computer's browser, the [speaker choice](../apps/client/src/components/speakers.ts) **picks "Jarvis voice" by itself** when it is in the list and you haven't picked another one. No setup. Jarvis's voice is then a **stream of its own** in PipeWire, apart from Chrome's other tabs and every other app. It gets **its own volume**, set on System → Sound and kept (100 % by default, up to 150 %).
 
@@ -69,7 +69,7 @@ That alone is the **first thing to try**: Jarvis at 130 % over music. It is the 
 
 **At home.** When a device that is _here_ starts speaking, every other stream is turned down to a share of its volume (`duck.level`, 30 % by default) with a short fade. When the last speaking device stops and stays quiet for a moment (`duck.hold`, 800 ms, so the gaps between sentences don't pump the music up and down), they come back up. The volumes they had are **put back exactly**, and if you changed one while it was ducked, your change is kept.
 
-**How it knows.** The [speech player](../apps/client/src/components/speech-player.ts) already knows when it starts playing and when its queue runs dry (`playing`). It sends `{ "type": "speaking", "on": true | false }` on the module's socket. The server counts the devices speaking, so two speaking at once duck once. A device that disconnects counts as quiet, and a duck never lasts longer than `duck.max` (60 s) without a fresh `speaking`, so a lost message can't leave the music down.
+**How it knows.** The [speech player](../apps/client/src/components/speech-player.ts) already knows when it starts playing and when its queue runs dry (`playing`). It sends `{ "type": "speaking", "on": true | false }` on the plugin's socket. The server counts the devices speaking, so two speaking at once duck once. A device that disconnects counts as quiet, and a duck never lasts longer than `duck.max` (60 s) without a fresh `speaking`, so a lost message can't leave the music down.
 
 **Away, on the phone.** Nothing on the computer can turn the phone's own apps down, and turning the source down at home would reach the phone 1 to 3 seconds late (the stream's delay). So the phone **ducks its own Sound player**: when its speech player starts, the `<audio>` playing the computer's sound fades to the same `duck.level`, and comes back after the hold. It happens in the browser, at once, and needs nothing from the server. A device away never ducks the streams at home, so your music at home isn't turned down because Jarvis answered you on the phone.
 
@@ -79,7 +79,7 @@ Hands-free already drops Jarvis's voice when you talk over it ([Interrupting](ha
 
 ### System → Sound
 
-The screen lists **what is playing now**, live (over the module's socket):
+The screen lists **what is playing now**, live (over the plugin's socket):
 
 ```
 🔊 Sound                                              Output: Beats Pill ▾
@@ -101,7 +101,7 @@ Each row has the app's name and icon (from PipeWire), a dot while it plays (leve
 **Listen** (or `sound__listen`) starts a **player** on the device. It goes on over other pages on the Jarvis bubble, as a [Read aloud](reading.md) reading does ([Bubble → Step 4](bubble.md#step-4-the-apps-one-voice)), and keeps playing with the phone's screen locked. How:
 
 ```
-the app  ──►  pw-record --target <node>  ──►  ffmpeg (Opus)  ──►  GET /api/v1/module/sound/listen/<source>?token=…  ──►  <audio> on the phone
+the app  ──►  pw-record --target <node>  ──►  ffmpeg (Opus)  ──►  GET /api/v1/plugin/sound/listen/<source>?token=…  ──►  <audio> on the phone
 ```
 
 - **One recorder per source**, shared by every device listening to it, and **one encoder per listener** (Opus is light; each listener then gets a stream with its own start, which an Ogg file needs). The recorder starts with the first listener and stops a few seconds after the last one leaves.
@@ -119,7 +119,7 @@ Asked for **another device** ("send it to my phone" while you're at the computer
 
 ### Only there, not here
 
-While you listen from away, the music may still be playing out of the speakers at home. **"Only on this device"** on the player (or `only: true` on the tool) moves the app to a silent virtual output ("Jarvis away", made as "Jarvis voice" is), so it plays only to you. Stopping the last listener, the module stopping, or the module starting after a crash (from what its store recorded) **puts it back** on the output it was on.
+While you listen from away, the music may still be playing out of the speakers at home. **"Only on this device"** on the player (or `only: true` on the tool) moves the app to a silent virtual output ("Jarvis away", made as "Jarvis voice" is), so it plays only to you. Stopping the last listener, the plugin stopping, or the plugin starting after a crash (from what its store recorded) **puts it back** on the output it was on.
 
 ## The tools: 🔊 Sound (`sound`)
 
@@ -138,12 +138,12 @@ Everything Sound changes on the computer is recorded before it is made and put b
 
 | Change                               | Put back                                                                             |
 | ------------------------------------ | ------------------------------------------------------------------------------------ |
-| An app ducked                        | Its volume restored after Jarvis speaks, after `duck.max`, and when the module stops |
+| An app ducked                        | Its volume restored after Jarvis speaks, after `duck.max`, and when the plugin stops |
 | An app's volume set (screen or tool) | Not undone by itself (it is your choice); the volume before is kept, and shown       |
-| An app moved to "Jarvis away"        | Moved back when listening stops, the module stops, or after a crash                  |
-| The virtual outputs                  | Removed when the module stops (they are child processes)                             |
+| An app moved to "Jarvis away"        | Moved back when listening stops, the plugin stops, or after a crash                  |
+| The virtual outputs                  | Removed when the plugin stops (they are child processes)                             |
 
-## Settings (`modules.sound`)
+## Settings (`plugins.sound`)
 
 | Setting          | Default | What                                                               |
 | ---------------- | ------- | ------------------------------------------------------------------ |
@@ -154,16 +154,16 @@ Everything Sound changes on the computer is recorded before it is made and put b
 | `duck.max`       | `60000` | The longest a duck lasts without a fresh `speaking` from a device. |
 | `listen.bitrate` | `128`   | Opus kbit/s for listening.                                         |
 
-## What the module needs from the host
+## What the plugin needs from the host
 
-Things modules don't have yet ([Modules → Its screen](modules.md#its-screen): "Not yet: routes of its own"):
+Things plugins don't have yet ([Plugins → Its screen](plugins.md#its-screen): "Not yet: routes of its own"):
 
-1. **A route of its own** for the stream. The socket can't do it: Android's background playback needs a plain `<audio src>`. The module answers `get(path)` with a body; the host serves it.
-2. **Link tokens** for that route, kept in the host as the Workspace has them: the screen asks for a link to one path (signed in), the route checks it. The module never sees a token.
+1. **A route of its own** for the stream. The socket can't do it: Android's background playback needs a plain `<audio src>`. The plugin answers `get(path)` with a body; the host serves it.
+2. **Link tokens** for that route, kept in the host as the Workspace has them: the screen asks for a link to one path (signed in), the route checks it. The plugin never sees a token.
 3. **The asking device in a tool call's context** (`context.device`), from the message, so `sound__listen` knows where "here" is.
-4. **A client hook for the speech player**: the Sound socket hears when the speech player starts and stops. The speech player is in the client, not the module, so the client sends `speaking` while the module is on.
+4. **A client hook for the speech player**: the Sound socket hears when the speech player starts and stops. The speech player is in the client, not the plugin, so the client sends `speaking` while the plugin is on.
 
-The live list, the meters, `speaking` and the `listen` event go over the module's **socket**, which exists already.
+The live list, the meters, `speaking` and the `listen` event go over the plugin's **socket**, which exists already.
 
 ## Difficulty
 
@@ -181,7 +181,7 @@ The live list, the meters, `speaking` and the `listen` event go over the module'
 
 ## Architecture, and the build plan
 
-Sound is a **module** and is built as one: [Modules](modules.md) (the contract, the host, its socket, its screen, its text), [Adding a module](adding-a-module.md) (the checklist), [Architecture](architecture.md) (the layers and the naming), [Tools](tools.md) (its provider and tools), [Client](client.md) (its screen), [Authentication → Link tokens](auth.md#link-tokens) (the stream's URL). Where it needs more of the host, the host grows, as the Browser made it grow.
+Sound is a **plugin** and is built as one: [Plugins](plugins.md) (the contract, the host, its socket, its screen, its text), [Adding a feature](adding-a-feature.md) (the checklist), [Architecture](architecture.md) (the layers and the naming), [Tools](tools.md) (its provider and tools), [Client](client.md) (its screen), [Authentication → Link tokens](auth.md#link-tokens) (the stream's URL). Where it needs more of the host, the host grows, as the Browser made it grow.
 
 **[Sound: the build plan](sound-build.md)** splits the work into packages with fixed contracts between them, so separate agents can build them at once, and says the order, the tests and where the owner tries each step.
 
