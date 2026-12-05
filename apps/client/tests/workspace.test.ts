@@ -13,6 +13,7 @@ import {
     isMarkdown,
     normalizePath,
     resolveFilePath,
+    restoreName,
     loadExpanded,
     parentFolders,
     saveExpanded,
@@ -171,7 +172,10 @@ describe('the store', () => {
             }),
             version: vi.fn(async (_path: string) => ({ success: true as const, versioned: true })),
             file: vi.fn(async (path: string) => ({ id: 1, path, bytes: 4, type: 'text/markdown', kept: true })),
-            fileVersion: vi.fn(async (id: number, version: number) => ({ id, version, path: 'a.md', bytes: 4, type: 'text/markdown', deleted: false, text: 'One.' }))
+            fileVersion: vi.fn(async (id: number, version: number) => ({ id, version, path: 'a.md', bytes: 4, type: 'text/markdown', deleted: false, text: 'One.' })),
+            trash: vi.fn(async () => []),
+            restore: vi.fn(async (_id: number, as?: string) => ({ success: true as const, path: as ?? 'a.md' })),
+            emptyTrash: vi.fn(async () => ({ success: true as const, removed: 0 }))
         } satisfies WorkspaceApi;
         return { api, files, setConflict: (value: boolean) => (conflict = value) };
     }
@@ -362,5 +366,15 @@ describe('the store', () => {
         await store.open('gone.md');
         expect(store.state.file).toBeNull();
         expect(store.state.error).not.toBe('');
+    });
+});
+
+describe('restoreName', () => {
+    it('offers the path with " (restored)" before its extension, in its folder', () => {
+        expect(restoreName('pics/cat.png')).toBe('pics/cat (restored).png');
+        expect(restoreName('notes.md')).toBe('notes (restored).md');
+        expect(restoreName('archive.tar.gz')).toBe('archive.tar (restored).gz');
+        expect(restoreName('a/b/README')).toBe('a/b/README (restored)');
+        expect(restoreName('dir.v2/notes')).toBe('dir.v2/notes (restored)');
     });
 });

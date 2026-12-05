@@ -49,6 +49,19 @@ export function baseName(path: string): string {
     return path.slice(path.lastIndexOf('/') + 1);
 }
 
+/**
+ * The path offered when a file restored from the Trash finds its own taken (docs/workspace.md, Trash): " (restored)"
+ * before its extension, in its folder: `pics/cat.png` → `pics/cat (restored).png`. A name starting with a dot has no
+ * extension here.
+ */
+export function restoreName(path: string): string {
+    const name = baseName(path);
+    const folder = path.slice(0, path.length - name.length);
+    const dot = name.lastIndexOf('.');
+    const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    return `${folder}${stem} (restored)${extension}`;
+}
+
 /** The tree of a flat list of files and folders. A folder missing from the list (a file's parent) is made. */
 export function buildTree(entries: WorkspaceEntry[]): FileNode[] {
     const root: FileNode = { name: '', path: '', folder: true, bytes: 0, updatedAt: '', children: [] };

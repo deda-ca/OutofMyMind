@@ -22,6 +22,7 @@ import { useTextSize } from '../../components/text-size.ts';
 import { formatBytes } from '../system/common/maintenance.ts';
 import WorkspaceTree from './WorkspaceTree.vue';
 import WorkspaceFileHistory from './WorkspaceFileHistory.vue';
+import WorkspaceTrash from './WorkspaceTrash.vue';
 import {
     FILE_MAX_BYTES,
     LAST_KEY,
@@ -362,6 +363,23 @@ onUnmounted(() => window.removeEventListener('keydown', onSaveKey));
 // The file's History, in place of the file: its versions, what each changed, Undo and Restore.
 const historyOpen = ref(false);
 
+// The Trash, in place of the file (docs/workspace.md, Trash): the deleted files, Restore and Empty trash.
+const trashOpen = ref(false);
+function toggleTrash(): void {
+    trashOpen.value = !trashOpen.value;
+    if (trashOpen.value) {
+        historyOpen.value = false;
+        stopReading();
+        closeNarrowPanel();
+    }
+}
+/** A file restored: the tree again, and the file opened. */
+async function restored(at: string): Promise<void> {
+    trashOpen.value = false;
+    await store.loadList();
+    openFile(at);
+}
+
 // The text size: A− and A+, remembered in this browser (shared with Read aloud and To-do, its own key).
 const { zoom, setZoom } = useTextSize(ZOOM_KEY);
 
@@ -408,6 +426,7 @@ watch(
         stopReading();
         editing.value = false;
         historyOpen.value = false;
+        trashOpen.value = false;
         speechError.value = '';
         notice.value = '';
         await store.open(at);
@@ -558,7 +577,10 @@ useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.t
                 :disabled="!state.file"
                 :aria-pressed="historyOpen"
                 :title="t('assistant.workspace.historyTitle')"
-                @click="historyOpen = !historyOpen"
+                @click="
+                    historyOpen = !historyOpen;
+                    trashOpen = false;
+                "
             >
                 <i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>{{ t('assistant.workspace.history') }}
             </button>
@@ -590,7 +612,8 @@ useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.t
         <p v-else-if="voice.state.loaded && !canSpeak" class="form-text mt-2 mb-0">{{ t('app.reading.noSpeech') }}</p>
 
         <div class="flex-grow-1 min-h-0 overflow-auto pt-3" :style="{ fontSize: `${zoom}rem` }">
-            <WorkspaceFileHistory v-if="historyOpen && state.file" class="file-text" :path="state.file.path" @close="historyOpen = false" />
+            <WorkspaceTrash v-if="trashOpen" class="file-text" @close="trashOpen = false" @restored="restored" />
+            <WorkspaceFileHistory v-else-if="historyOpen && state.file" class="file-text" :path="state.file.path" @close="historyOpen = false" />
             <p v-else-if="state.loading" class="fg-2">{{ t('app.reading.loading') }}</p>
             <p v-else-if="!state.file && !state.error" class="fg-2">{{ state.entries.length ? t('assistant.workspace.pick') : t('assistant.workspace.noFiles') }}</p>
             <template v-else-if="state.file && editing">
@@ -655,6 +678,17 @@ useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.t
                     </button>
                     <button type="button" class="btn-text btn-icon btn-sm" :title="t('assistant.workspace.refresh')" :aria-label="t('assistant.workspace.refresh')" @click="refresh">
                         <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-text btn-icon btn-sm"
+                        :class="{ active: trashOpen }"
+                        :aria-pressed="trashOpen"
+                        :title="t('assistant.workspace.trashTitle')"
+                        :aria-label="t('assistant.workspace.trash')"
+                        @click="toggleTrash"
+                    >
+                        <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
                     </button>
                 </div>
             </template>
