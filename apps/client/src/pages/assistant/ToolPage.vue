@@ -25,7 +25,7 @@ import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common
 import { onScreenEvent } from '../../alerts.ts';
 
 /**
- * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a plugin,
+ * AI → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a plugin,
  * on or off, or an MCP server) with its tools: what each does, who has it, and its On/Off switch. A plugin's card switch
  * turns the plugin itself on or off. An MCP tool's effect can be changed. Reload finds
  * the MCP servers again; MCP settings opens the configuration at `tools.mcp`.

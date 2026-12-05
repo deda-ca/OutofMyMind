@@ -552,7 +552,7 @@ export class SettingsProvider extends BuiltInProvider {
         await this.backend().setSecret(slot.plugin.id, slot.secret.name, value);
         const plugin = (await this.backend().plugins()).find((item) => item.id === slot.plugin.id);
         const state = plugin ? ` ${plugin.name} is ${this.pluginState(plugin)}` : '';
-        return `Done. ${slot.plugin.name}’s ${slot.secret.label} is kept in the Vault.${state} To remove it, its card on Assistant → Tools.`;
+        return `Done. ${slot.plugin.name}’s ${slot.secret.label} is kept in the Vault.${state} To remove it, its card on AI → Tools.`;
     }
 
     // Checking.

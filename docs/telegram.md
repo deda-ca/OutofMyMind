@@ -10,8 +10,8 @@ How it sends and receives (HTML messages, a repeat as a new message, long pollin
 
 All on the screen, nothing in a file (2026-12-04):
 
-1. **Turn Telegram on** with the switch on its card, Assistant → Tools → ✈️ Telegram (off by default, as it needs a bot). It starts at once, and the card then asks for the token. The switch writes `plugins.telegram.enabled` for you ([Plugins → Settings](plugins.md#settings)).
-2. **Make a bot** with @BotFather in Telegram (`/newbot`), and **paste its token** on Assistant → Tools → ✈️ Telegram. It is kept in the [Vault](vault.md#a-plugins-secrets), never shown again: the card says only that it is set, with **Replace** and **Remove**.
+1. **Turn Telegram on** with the switch on its card, AI → Tools → ✈️ Telegram (off by default, as it needs a bot). It starts at once, and the card then asks for the token. The switch writes `plugins.telegram.enabled` for you ([Plugins → Settings](plugins.md#settings)).
+2. **Make a bot** with @BotFather in Telegram (`/newbot`), and **paste its token** on AI → Tools → ✈️ Telegram. It is kept in the [Vault](vault.md#a-plugins-secrets), never shown again: the card says only that it is set, with **Replace** and **Remove**.
 3. **Pair your chat**: the card shows a link (`https://t.me/<bot>?start=<code>`) and a six-digit code. Open the link on your phone and press **Start**, or send the bot the code. That chat becomes the owner's, the bot answers "✓ Connected" and says what can be sent, and the card shows no more link.
 4. **Send a test** on Assistant → Notifications.
 
@@ -29,7 +29,7 @@ With a passphrase on the Vault, a locked Vault means **no Telegram**, as Mail st
 
 ## Settings
 
-`plugins.telegram.enabled` in the settings (default `false`: it needs a bot first), set by the switch on its card on Assistant → Tools, and `plugins.telegram.voiceReplies` (`voice`, the default: a voice note is answered with one too; `always`; `off`), set by the **Voice replies** button on its card, which steps through the three. The token is in the Vault and the chat in the plugin's store, both set up on its card.
+`plugins.telegram.enabled` in the settings (default `false`: it needs a bot first), set by the switch on its card on AI → Tools, and `plugins.telegram.voiceReplies` (`voice`, the default: a voice note is answered with one too; `always`; `off`), set by the **Voice replies** button on its card, which steps through the three. The token is in the Vault and the chat in the plugin's store, both set up on its card.
 
 ## The plugin
 
