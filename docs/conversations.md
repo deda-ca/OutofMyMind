@@ -254,7 +254,7 @@ event: error     data: { statusCode, key, params?, id?, message? }   // instead 
 
 ### Error keys
 
-`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." `api.conversation.replyFailed`: a reply that failed unexpectedly (a responder that throws an `AppError` passes its own key, such as `api.engine.notRunning`, `starting`, `unreachable`, `noAnswer` or `replyFailed`). `api.conversation.noModel`: no model chosen and no `ai.defaultModel`. `api.conversation.emptyReply`: the model wrote nothing. An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
+`api.conversation.notFound`: "That conversation no longer exists." `api.conversation.nothingToRetry`: "There is no message waiting for a reply." `api.conversation.replyFailed`: a reply that failed unexpectedly (a responder that throws an `AppError` passes its own key, such as `api.engine.notRunning`, `starting`, `unreachable`, `noAnswer`, `replyFailed`, `outOfMemory` or `contextFull`: [Engines → Why a reply failed](engines.md#why-a-reply-failed)). `api.conversation.noModel`: no model chosen and no `ai.defaultModel`. `api.conversation.emptyReply`: the model wrote nothing. An empty or overlong message is caught by zod (`api.error.validation`), and the client prevents it before sending anyway.
 
 ### Said on a device
 

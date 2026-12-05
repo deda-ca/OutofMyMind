@@ -303,6 +303,10 @@ export default {
             unreachable: '{name} could not be reached at {url}.',
             noAnswer: '{name} stopped answering, so the reply was given up.',
             replyFailed: '{name} could not reply: {reason}',
+            outOfMemory: '{name} could not run {model}: the GPU is out of memory. Choose a smaller model or context on AI → Engines → Models, or free the GPU.',
+            outOfMemoryShared:
+                '{name} could not run {model}: the GPU is out of memory. Also running: {others}, which may be using it. Stop what you don’t need on AI → Engines, or give the engines different GPUs.',
+            contextFull: '{name} could not reply: {reason}. Raise the model’s context on AI → Engines → Models, or start a new conversation.',
             replyCut: '{name} stopped part-way through the reply: the model may have crashed (out of memory, for example). Its log on AI → Engines says why.',
             noVoice: 'There is no voice to speak with: set ai.voice.tts in the configuration.',
             speechFailed: '{name} could not speak: {reason}',

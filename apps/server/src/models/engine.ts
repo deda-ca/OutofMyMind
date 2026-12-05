@@ -10,6 +10,7 @@ import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudge
 import type { Database, JsonObject } from '../db/index.ts';
 import { AudioPresets, Presets } from '../db/collections.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
+import { replyFailureCause } from '../utility/engine-failure.ts';
 import {
     cloudProvider,
     cloudTask,
@@ -583,6 +584,8 @@ export class EngineModel {
                 ...(options.tools?.length ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto' } : {})
             };
             trace = this.debug?.begin({ engine: engine.name, model, url, headers, body }) ?? null;
+            // Where its log ends now: a refusal reads what it wrote since (a model that failed to load says why only there).
+            const logFrom = await this.logSize(id);
             let response: Response;
             try {
                 response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: both });
@@ -597,8 +600,9 @@ export class EngineModel {
                 const text = await response.text().catch(() => '');
                 trace?.received(text);
                 const reason = engineErrorText(text) || `HTTP ${response.status}`;
-                this.logger.warn({ engine: id, model, status: response.status, reason }, 'The engine refused a reply.');
-                throw failed(reason);
+                const cause = replyFailureCause(`${reason}\n${text}`, await this.logSince(id, logFrom));
+                this.logger.warn({ engine: id, model, status: response.status, reason, cause }, 'The engine refused a reply.');
+                throw this.refused(engine, model, reason, cause);
             }
 
             let stats: ChatStats = {};
@@ -1747,6 +1751,37 @@ export class EngineModel {
 
     private logFile(id: string): string {
         return path.join(this.config.logDir, `${id}.log`);
+    }
+
+    /** The size of an engine's log now; 0 when it has none. */
+    private async logSize(id: string): Promise<number> {
+        try {
+            return (await fs.promises.stat(this.logFile(id))).size;
+        } catch {
+            return 0;
+        }
+    }
+
+    /** What an engine's log says since byte `from`: its last `LOG_TAIL_BYTES` at most (the Engines screen's reader). */
+    private async logSince(id: string, from: number): Promise<string> {
+        return (await this.log(id, Math.max(from, (await this.logSize(id)) - LOG_TAIL_BYTES))).text;
+    }
+
+    /**
+     * A refused reply, said with its cause (docs/engines.md, Why a reply failed): `outOfMemory` names the other engines Jarvis
+     * has running, which may hold the memory; `contextFull` and the rest carry the engine's reason.
+     */
+    private refused(engine: EngineEntry, model: string, reason: string, cause: ReturnType<typeof replyFailureCause>): AppError {
+        if (cause === 'outOfMemory') {
+            const others = this.processes()
+                .filter((other) => other.id !== engine.id)
+                .map((other) => other.name);
+            const params = { name: engine.name, model, reason };
+            if (others.length === 0) return new AppError(StatusCode.BadGateway, 'api.engine.outOfMemory', { params });
+            return new AppError(StatusCode.BadGateway, 'api.engine.outOfMemoryShared', { params: { ...params, others: others.join(', ') } });
+        }
+        if (cause === 'contextFull') return new AppError(StatusCode.BadGateway, 'api.engine.contextFull', { params: { name: engine.name, model, reason: reason.replace(/[.\s]+$/, '') } });
+        return new AppError(StatusCode.BadGateway, 'api.engine.replyFailed', { params: { name: engine.name, reason } });
     }
 }
 
