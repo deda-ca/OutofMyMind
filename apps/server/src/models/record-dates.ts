@@ -128,26 +128,34 @@ function monthDay(text: string, today: string): string | null {
     return !m[5] && found > today ? `${year - 1}-${pad(month + 1)}-${pad(day)}` : found;
 }
 
-/** A day said in words, and whether it hints at the morning or the evening; `null` when the words aren't a day. */
-function saidDay(words: string, now: Date): { day: string; hint?: 'am' | 'pm' } | null {
+/**
+ * A day said in words, and the part of it named: `hour` the time it means when no time is said (morning 8, afternoon 15,
+ * evening 19), `pm` whether a time said with it is after noon ("this evening at 7"); `null` when the words aren't a day.
+ * "Last night" and "tonight" take a late hour as the evening's and a small one (1 to 5) as after midnight.
+ */
+function saidDay(words: string, now: Date): { day: string; hour?: number; pm?: boolean; night?: boolean } | null {
     const today = localDay(now);
     switch (words) {
         case 'today':
             return { day: today };
         case 'this morning':
-            return { day: today, hint: 'am' };
+            return { day: today, hour: 8 };
         case 'this afternoon':
+            return { day: today, hour: 15, pm: true };
         case 'this evening':
+            return { day: today, hour: 19, pm: true };
         case 'tonight':
-            return { day: today, hint: 'pm' };
+            return { day: today, hour: 19, pm: true, night: true };
         case 'yesterday':
             return { day: addDays(today, -1) };
         case 'yesterday morning':
-            return { day: addDays(today, -1), hint: 'am' };
+            return { day: addDays(today, -1), hour: 8 };
         case 'yesterday afternoon':
+            return { day: addDays(today, -1), hour: 15, pm: true };
         case 'yesterday evening':
+            return { day: addDays(today, -1), hour: 19, pm: true };
         case 'last night':
-            return { day: addDays(today, -1), hint: 'pm' };
+            return { day: addDays(today, -1), hour: 19, pm: true, night: true };
         case 'tomorrow':
             return { day: addDays(today, 1) };
     }
@@ -205,8 +213,8 @@ export function parseSaidMoment(text: string, now: Date): Date {
             if (!day) continue;
             if (!timeWords) {
                 if (!dayWords) continue;
-                if (day.day === localDay(now) && !day.hint) return new Date(now);
-                return at(day.day, day.hint === 'am' ? 8 : day.hint === 'pm' ? 19 : 12, 0);
+                if (day.day === localDay(now) && day.hour === undefined) return new Date(now);
+                return at(day.day, day.hour ?? 12, 0);
             }
             let time: [number, number];
             try {
@@ -216,8 +224,10 @@ export function parseSaidMoment(text: string, now: Date): Date {
                 throw error;
             }
             let [hours, minutes] = time;
-            // "this evening at 7": the evening's 7. A time said with am or pm, or past 12, is as said.
-            if (day.hint === 'pm' && hours < 12 && !/am|pm/.test(timeWords)) hours += 12;
+            // "this evening at 7": the evening's 7. A time said with am or pm, or past 12, is as said. "Last night at 1":
+            // after midnight, so the next day's 1 am.
+            if (day.night && hours >= 1 && hours <= 5 && !/am|pm/.test(timeWords)) return at(addDays(day.day, 1), hours, minutes);
+            if (day.pm && hours < 12 && !/am|pm/.test(timeWords)) hours += 12;
             return at(day.day, hours, minutes);
         }
     }

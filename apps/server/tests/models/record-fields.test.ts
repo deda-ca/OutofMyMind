@@ -184,6 +184,11 @@ describe('dates as said, in the owner’s time zone', () => {
         expect(local('yesterday 7pm')).toBe('Fri Dec 04 2026 19:00');
         expect(local('7pm yesterday')).toBe('Fri Dec 04 2026 19:00');
         expect(local('last night at 11')).toBe('Fri Dec 04 2026 23:00');
+        expect(local('last night at 1')).toBe('Sat Dec 05 2026 01:00'); // after midnight
+        expect(local('last night')).toBe('Fri Dec 04 2026 19:00');
+        expect(local('this afternoon')).toBe('Sat Dec 05 2026 15:00');
+        expect(local('yesterday afternoon at 3')).toBe('Fri Dec 04 2026 15:00');
+        expect(local('this morning')).toBe('Sat Dec 05 2026 08:00');
         expect(local('friday 08:30')).toBe('Fri Dec 04 2026 08:30');
         expect(local('saturday')).toBe('Sat Dec 05 2026 17:04'); // today, with no time: now
         expect(local('monday')).toBe('Mon Nov 30 2026 12:00'); // another day with no time: its noon
