@@ -310,6 +310,29 @@ describe('maintenance', () => {
     });
 });
 
+describe('todo: stages, the Now board and dragging (docs/todos.md)', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('reaches each route', async () => {
+        const seen = withToken(() => json({ success: true }));
+        const api = client();
+        await api.todo.board();
+        await api.todo.stages();
+        await api.todo.setStages({ stages: [{ id: 'doing', name: 'Doing' }, { name: 'Review' }], confirm: true });
+        await api.todo.moveStage(5, { stage: 'next', index: 0 });
+        await api.todo.move(5, { listId: 2, headingId: null, index: 1 });
+        await api.todo.moveList(2, 0);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/assistant/todo/now`, undefined],
+            ['GET', `${BASE}/assistant/todo/stages`, undefined],
+            ['PUT', `${BASE}/assistant/todo/stages`, JSON.stringify({ stages: [{ id: 'doing', name: 'Doing' }, { name: 'Review' }], confirm: true })],
+            ['POST', `${BASE}/assistant/todo/item/5/stage`, JSON.stringify({ stage: 'next', index: 0 })],
+            ['POST', `${BASE}/assistant/todo/item/5/move`, JSON.stringify({ listId: 2, headingId: null, index: 1 })],
+            ['POST', `${BASE}/assistant/todo/list/2/move`, JSON.stringify({ index: 0 })]
+        ]);
+    });
+});
+
 describe('change (System → History, docs/undo.md)', () => {
     const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
 

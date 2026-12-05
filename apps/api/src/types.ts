@@ -1,5 +1,5 @@
 import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
-import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
+import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort, TodoStage } from '@jarvis/shared';
 
 export const ApiMethod = {
     GET: 'GET',
@@ -1344,6 +1344,8 @@ export interface TodoList {
     sort: TodoSort;
     /** In order. */
     headings: TodoHeading[];
+    /** Its place in the right-hand panel (dragged). */
+    order: number;
     /** How many to-dos are open, and how many of those are overdue. */
     open: number;
     overdue: number;
@@ -1374,6 +1376,18 @@ export interface Todo {
     doneAt: string | null;
     /** Who made it: on the screen, in a conversation (its id), or brought over from v1. */
     createdBy: { kind: 'screen' | 'conversation' | 'import'; id?: Id };
+    /** Its stage's id (docs/todos.md, Stages); null: in no stage. One no longer in the stages counts as none. */
+    stage: string | null;
+    /** When it entered its stage. */
+    stageAt: string | null;
+    /** What it waits on, or where it got to. */
+    stageNote: string;
+    /** Its place in its stage's column. */
+    stageOrder: number;
+    /** How long it should take, in minutes. */
+    estimate: number | null;
+    /** Its place among the to-dos its list's sort can't tell apart (dragged); null: by when it was made. */
+    order: number | null;
 }
 
 /** A to-do in the master: with its list's and heading's names. */
@@ -1425,9 +1439,53 @@ export interface TodoCreate {
     master?: Todo['master'];
 }
 
-/** PUT /assistant/todo/item/:id: any of its fields; `listId` and `headingId` move it. */
+/** PUT /assistant/todo/item/:id: any of its fields; `listId` and `headingId` move it; `stage` puts it in a stage (last), or back in its list (null). */
 export interface TodoUpdate extends Partial<TodoCreate> {
     done?: boolean;
+    stage?: string | null;
+    stageNote?: string;
+    estimate?: number | null;
+}
+
+/** POST /assistant/todo/item/:id/move: dragged in a list. `index`: its place among the heading's open to-dos, as shown without it. */
+export interface TodoMove {
+    listId?: Id;
+    headingId?: Id | null;
+    index?: number;
+}
+
+/** POST /assistant/todo/item/:id/stage: moved on the board. `index`: its place in the column, as shown without it (none: last). */
+export interface TodoStageMove {
+    stage: string | null;
+    index?: number;
+    note?: string;
+}
+
+/** A column of the Now board: a stage, its open to-dos in order, and their estimates added up (minutes). */
+export interface TodoColumn {
+    stage: TodoStage;
+    todos: TodoMasterItem[];
+    minutes: number;
+}
+
+/** GET /assistant/todo/now: the Now board, and the lists. */
+export interface TodoBoardView {
+    columns: TodoColumn[];
+    lists: TodoList[];
+}
+
+/** GET /assistant/todo/stages: the stages, each with how many open to-dos it holds. */
+export interface TodoStagesView {
+    stages: (TodoStage & { count: number })[];
+}
+
+/**
+ * PUT /assistant/todo/stages: all of them, in order; one without an `id` is new. One left out that holds to-dos needs
+ * `confirm` (`409 api.todo.stageInUse` without): they go back to their lists, in the same change.
+ */
+export interface TodoStagesUpdate {
+    stages: { id?: string; name: string; icon?: string; limit?: number | null }[];
+    confirm?: boolean;
 }
 
 /** A skill: how to do a task (docs/skills.md). Dates are ISO strings. */
