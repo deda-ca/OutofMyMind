@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "What a Jarvis plugin sees of Jarvis: defining a plugin and its tools, and the host it is given (docs/plugins.md)",
     "main": "index.ts",
     "exports": {

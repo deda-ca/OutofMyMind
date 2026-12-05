@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/api",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "The Jarvis REST API client.",
     "main": "index.ts",
     "type": "module",

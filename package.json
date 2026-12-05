@@ -1,6 +1,6 @@
 {
     "name": "jarvis",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "A private, fully local voice assistant.",
     "license": "ISC",
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",

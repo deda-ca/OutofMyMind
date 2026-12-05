@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-browser",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "🧭 Browser: Jarvis's own Chromium, downloaded and driven in-process with playwright-core through eight tools (docs/browser.md)",
     "main": "index.ts",
     "exports": {

@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-basalt",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "🪨 Basalt: the basalt engine kind, a Basalt server Jarvis starts and talks to on AI → Engines (docs/engine-plugins.md)",
     "main": "index.ts",
     "exports": {

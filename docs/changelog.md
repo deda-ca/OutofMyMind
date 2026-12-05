@@ -3,6 +3,33 @@
 Release notes for Jarvis, newest first. `scripts/release.sh` writes each section from the commits since the
 previous release.
 
+## v2.2.0 - 2026-12-05
+
+### Features
+
+- **engines:** say why an engine couldn't reply, with a hint for out-of-memory and a full context (1f382ed)
+- **engines:** one models dialog for every kind, with Import; Basalt's models on AI → Engines (84599fe)
+- **engines:** the engine kinds route, and importPreset and kinds in the API client (736e2a1)
+- **basalt:** Basalt's models written as its version 2 JSON, and imported from its basalt_config.json (c0f5b00)
+- **engines:** models set up as rows for any kind that says how to write them; import from the engine's own file (2a59258)
+- **basalt:** the Basalt plugin brings the basalt engine kind; Basalt leaves the core's kinds (fbcfd38)
+- **engines:** engine kinds a plugin brings, held back while their plugin is off (cc27eb3)
+
+### Fixes
+
+- the Tools screen is AI → Tools, not Assistant → Tools, in the screens, Telegram's messages and the docs (bd6dbc7)
+- **engines:** read a model's context window from meta.n_ctx in its list, so Basalt's replies show the context meter (c03e7ed)
+- **release:** commit every workspace's version bump, not only apps/ (4cd7a78)
+
+### Other
+
+- Merge fix-tools-wording: AI → Tools everywhere (e0dcc70)
+- Merge context-meter-basalt: a model's context window from meta.n_ctx, so Basalt's replies show the context meter (e63884a)
+- Merge engine-error-hints: say why an engine couldn't reply, with a hint for out-of-memory and a full context (d5259ed)
+- Merge engine-plugins: a plugin brings an engine kind, Basalt first (2d575c3)
+- **engines:** Basalt's own doc, engine kinds in Plugins and Engines (f1c5d07)
+- **engines:** engine plugins design: a plugin brings an engine kind, Basalt first (5b531b3)
+
 ## v2.1.0 - 2026-12-05
 
 ### Breaking changes
