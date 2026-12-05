@@ -20,6 +20,23 @@ export function formatPcie(gen: number | null, width: number | null): string | n
     return parts.filter(Boolean).join(' ');
 }
 
+const GIB = 1024 ** 3;
+
+/**
+ * Used out of the total, short enough for the menu's bars: `9.6/24G`, `410G/1.8T`. Both in the total's unit (G, or T from
+ * 1 TiB), but the used part in G when the total is in T and the used is under 1 TiB. Under 10 with one decimal, else whole.
+ */
+export function formatUsage(usedBytes: number, totalBytes: number): string {
+    if (!(totalBytes > 0) || !Number.isFinite(usedBytes)) return '–';
+    const amount = (bytes: number, unit: number): string => {
+        const value = Math.max(0, bytes) / unit;
+        return value < 10 ? String(Math.round(value * 10) / 10) : String(Math.round(value));
+    };
+    if (totalBytes < 1024 * GIB) return `${amount(usedBytes, GIB)}/${amount(totalBytes, GIB)}G`;
+    const used = usedBytes < 1024 * GIB ? `${amount(usedBytes, GIB)}G` : amount(usedBytes, 1024 * GIB);
+    return `${used}/${amount(totalBytes, 1024 * GIB)}T`;
+}
+
 /** The temperature (°C) above which a card's reading is shown as a warning. */
 export const HOT_C = 80;
 

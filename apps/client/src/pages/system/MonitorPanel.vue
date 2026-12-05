@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { t } from '../../i18n/index.ts';
-import { HOT_C, formatPcie, loadTheme, percentOf } from './common/monitor.ts';
+import { HOT_C, formatPcie, formatUsage, loadTheme, percentOf } from './common/monitor.ts';
 import { useMonitor } from './common/use-monitor.ts';
 import CoreStrip from './CoreStrip.vue';
 import MiniMeter from './MiniMeter.vue';
@@ -28,7 +28,13 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
                         >{{ t(gpu.vendor === 'nvidia' ? 'system.monitor.vendorNvidia' : 'system.monitor.vendorAmd') }} {{ gpu.index }}</span
                     >
                 </div>
-                <MiniMeter :label="t('system.monitor.miniMemory')" :name="t('system.monitor.memory')" :percent="percentOf(gpu.memoryUsedMb, gpu.memoryTotalMb)" theme="info" />
+                <MiniMeter
+                    :label="t('system.monitor.miniMemory')"
+                    :name="t('system.monitor.memory')"
+                    :percent="percentOf(gpu.memoryUsedMb, gpu.memoryTotalMb)"
+                    :value="formatUsage(gpu.memoryUsedMb * 1024 ** 2, gpu.memoryTotalMb * 1024 ** 2)"
+                    theme="info"
+                />
                 <MiniMeter
                     v-if="gpu.utilizationPct !== null"
                     :label="t('system.monitor.miniUtilization')"
@@ -49,10 +55,23 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
             </div>
             <div class="d-flex flex-column gap-1">
                 <span class="mini-text fw-semibold">{{ t('system.monitor.system') }}</span>
-                <MiniMeter :label="t('system.monitor.miniRam')" :name="t('system.monitor.ram')" :percent="ram" theme="info" />
+                <MiniMeter
+                    :label="t('system.monitor.miniRam')"
+                    :name="t('system.monitor.ram')"
+                    :percent="ram"
+                    :value="formatUsage(view.system.ram.usedBytes, view.system.ram.totalBytes)"
+                    theme="info"
+                />
                 <MiniMeter :label="t('system.monitor.cpu')" :name="t('system.monitor.cpu')" :percent="view.system.cpu.overallPercent" :theme="loadTheme(view.system.cpu.overallPercent)" />
                 <CoreStrip v-if="!mini" compact :per-core="view.system.cpu.perCore" :core-count="view.system.cpu.coreCount" />
-                <MiniMeter v-if="!mini" :label="t('system.monitor.miniDisk')" :name="t('system.monitor.disk')" :percent="disk" theme="accent" />
+                <MiniMeter
+                    v-if="!mini"
+                    :label="t('system.monitor.miniDisk')"
+                    :name="t('system.monitor.disk')"
+                    :percent="disk"
+                    :value="formatUsage(view.system.disk.usedBytes, view.system.disk.totalBytes)"
+                    theme="accent"
+                />
             </div>
         </template>
     </div>

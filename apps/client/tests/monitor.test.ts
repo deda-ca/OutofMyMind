@@ -1,5 +1,22 @@
 import { describe, expect, test } from 'vitest';
-import { formatPcie, loadTheme, monitorGauges, nextMonitorMode, percentOf, readMonitorMode } from '../src/pages/system/common/monitor.ts';
+import { formatPcie, formatUsage, loadTheme, monitorGauges, nextMonitorMode, percentOf, readMonitorMode } from '../src/pages/system/common/monitor.ts';
+
+describe('formatUsage', () => {
+    const G = 1024 ** 3;
+    test('in G, with one decimal under 10', () => {
+        expect(formatUsage(9.6 * G, 24 * G)).toBe('9.6/24G');
+        expect(formatUsage(12.4 * G, 31.3 * G)).toBe('12/31G');
+        expect(formatUsage(0, 8 * G)).toBe('0/8G');
+    });
+    test('in T from 1 TiB, the used in G while it is under 1 TiB', () => {
+        expect(formatUsage(410 * G, 1.8 * 1024 * G)).toBe('410G/1.8T');
+        expect(formatUsage(1.2 * 1024 * G, 3.6 * 1024 * G)).toBe('1.2/3.6T');
+    });
+    test('a dash without a total', () => {
+        expect(formatUsage(5, 0)).toBe('–');
+        expect(formatUsage(Number.NaN, 8 * G)).toBe('–');
+    });
+});
 
 describe('percentOf', () => {
     test('rounds, and stays within 0 to 100', () => {
