@@ -22,6 +22,7 @@
         "@jarvis/ledger-db": "*",
         "@jarvis/ledger-viewer": "*",
         "@jarvis/plugin": "*",
+        "@jarvis/plugin-basalt": "*",
         "@jarvis/plugin-browser": "*",
         "@jarvis/plugin-calendar": "*",
         "@jarvis/plugin-contacts": "*",

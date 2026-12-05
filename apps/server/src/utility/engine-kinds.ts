@@ -27,7 +27,6 @@ export interface EngineKindEntry extends EngineKindInfo {
 export const CORE_KINDS: Readonly<Record<string, EngineKindInfo>> = {
     openai: { apis: ['openai'], task: 'chat', healthPath: '/v1/models' },
     llamacpp: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    basalt: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
     audiocpp: { apis: ['openai'], task: null, healthPath: '/health' },
     anthropic: { apis: ['anthropic'], task: 'chat', healthPath: '/v1/models' }
 };

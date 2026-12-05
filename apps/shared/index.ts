@@ -64,6 +64,7 @@ export const LOG_MODULES = [
     'Calendar',
     'Contacts',
     'Telegram',
+    'Basalt',
     'Messenger',
     'Debug',
     'Change',

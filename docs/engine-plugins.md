@@ -1,6 +1,6 @@
 # Engine plugins
 
-> **Status: being built**, branch `engine-plugins`. Step 1 of the [order of work](#order-of-work) is built: the interface, the registry of kinds, and an engine held back while its kind's plugin is off.
+> **Status: being built**, branch `engine-plugins`. Steps 1 and 2 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, and the Basalt plugin bringing the `basalt` kind.
 
 An **engine kind** (Basalt, llama.cpp, audio.cpp, …) should be something anyone can write and add, not a branch in Jarvis's core. This doc adds one extension point to [Plugins](plugins.md): **a plugin may bring an engine kind**, and the file its models are written to. **Basalt** is the first, and the only one this work moves: its models are set up on AI → Engines → **Models** in the same dialog as llama.cpp's, without editing `basalt_config.json` by hand.
 
@@ -141,7 +141,7 @@ The dialog is llama.cpp's ([above](#the-screen-llamacpps-dialog-for-every-kind))
 - **Shared settings** are Basalt's `engine` block (applied to every model that takes it). A setting named `server.<name>` goes to the `server` block instead: `server.model-cache-mib = 65536`. `server.host` and `server.port` are refused (`check`): the engine's arguments and URL set them.
 - **The file** is Basalt's `version: 2` JSON: `engine`, `server`, and one entry per model that is On (`model` absolute, `alias`, then its settings that are On, in order). A value is written as JSON reads it: a number as a number, `true` and `false` as booleans, a flag (no value) as `true`, the rest as text. Headers and notes aren't in it, so changing them asks for no restart. It is `system/engines/<id>.json`.
 - **File settings** (`fileKeys`): `tokenizer` and `image-dir`, besides the model file, as Basalt reads them relative to its file.
-- **Starting it.** `run.sh` already passes `--config basalt_config.json`; Jarvis's `--config <file>` comes after it, and Basalt's argument parser keeps the last one. So `run.sh` stays the command (its `PATH` and folder setup stays in one place), and Basalt's own file is left alone. _To check in step 2:_ that `basalt serve` passes its arguments on unchanged.
+- **Starting it.** `run.sh` already passes `--config basalt_config.json`; Jarvis's `--config <file>` comes after it, and Basalt's argument parser keeps the last one. So `run.sh` stays the command (its `PATH` and folder setup stays in one place), and Basalt's own file is left alone. Checked in step 2: `basalt serve` passes each `--config` on in order, and the last one wins.
 - **Import** reads a `basalt_config.json`: each model as a model (its alias as both name and alias, its other keys as rows, On), `engine` as the shared settings, `server` as `server.<name>` rows without `host` and `port` (a warning says they were left out).
 
 ### Your Basalt now
@@ -166,7 +166,7 @@ New in core: `utility/engine-kinds.ts` (the registry of kinds: core's and the pl
 Each step tested before the next, server → API → client.
 
 1. ✅ **The interface and the registry.** `EngineKindDefinition` in `@jarvis/plugin`; `engine-kinds.ts`; `kindInfo()` in place of `ENGINE_KIND_INFO`; the kind a slug checked against the registry; an engine whose plugin is off is held back (`api.engine.kindOff`). Tests: a fake kind from a test plugin, an unknown kind refused, two plugins with one kind refused, a kind whose plugin is off.
-2. **The Basalt plugin, kind only.** `plugins/basalt/` with its `engine` (no `models` yet); Basalt leaves core. The owner's engine works as before. Check `--config` coming last.
+2. ✅ **The Basalt plugin, kind only.** `plugins/basalt/` with its `engine` (no `models` yet), on by default; Basalt leaves the core's kinds. The owner's engine works as before. The Add engine form keeps its Basalt preset in the client until step 6. `--config` coming last: `basalt serve` (`src/program/cli/serve.cpp`) passes every `--config` on in order, made absolute, and the server's `argparse` keeps the last; tried on a real start in step 6.
 3. **Models for any kind, server side.** `EngineModelsData` in `@jarvis/plugin`; the preset code made kind-neutral, with llama.cpp's INI as core's own `EngineModelsDefinition`; the import route. llama.cpp's tests pass unchanged, then the fake kind's.
 4. **Basalt's models.** Its `file`, `check` and `import`, tested against a copy of the real `basalt_config.json` (import, then write, gives the same models).
 5. **The API client**: `engine.kinds`, `importPreset`.

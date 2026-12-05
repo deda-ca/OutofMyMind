@@ -1,4 +1,5 @@
 import type { PluginDefinition } from '@jarvis/plugin';
+import basalt from '@jarvis/plugin-basalt';
 import browser from '@jarvis/plugin-browser';
 import calendar from '@jarvis/plugin-calendar';
 import contacts from '@jarvis/plugin-contacts';
@@ -17,7 +18,8 @@ export const PLUGINS: readonly PluginDefinition[] = [
     mail as unknown as PluginDefinition,
     calendar as unknown as PluginDefinition,
     contacts as unknown as PluginDefinition,
-    telegram as unknown as PluginDefinition
+    telegram as unknown as PluginDefinition,
+    basalt as unknown as PluginDefinition
 ];
 
 /** The plugins' ids: their config sections, and provider ids no MCP server can take. */

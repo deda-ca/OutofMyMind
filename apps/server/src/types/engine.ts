@@ -123,7 +123,7 @@ export const EngineEntrySchema = z
         name: z.string().trim().min(1).max(80).meta({ kind: 'text', description: 'The name shown for it.', example: 'llama.cpp' }),
         kind: EngineKindSchema.meta({
             description:
-                'What it is, which says what to expect from it: basalt, llamacpp, audiocpp, openai (anything else that serves the OpenAI API, a cloud service included), or anthropic (Anthropic’s Messages API).',
+                'What it is, which says what to expect from it: llamacpp, audiocpp, openai (anything else that serves the OpenAI API, a cloud service included), anthropic (Anthropic’s Messages API), or a kind a plugin brings (basalt, with the Basalt plugin on).',
             example: 'llamacpp'
         }),
         url: z
