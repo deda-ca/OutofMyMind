@@ -140,7 +140,12 @@ import {
     type WorkspaceEntry,
     type WorkspaceSave,
     type WorkspaceMediaLink,
-    type FileSaved
+    type FileSaved,
+    type RecordCollectionView,
+    type RecordFind,
+    type RecordInput,
+    type RecordQueryResult,
+    type RecordRow
 } from './types.ts';
 
 /** The header a call that changed something answers with: the changes it made (docs/undo.md). */
@@ -665,6 +670,30 @@ export default class ApiClient {
         /** Any of its fields; `done` ticks it. `404 api.todo.notFound`. */
         update: (id: Id, input: TodoUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/todo/item/${id}`, input),
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`)
+    };
+
+    /**
+     * Records (docs/records.md): the collections the owner keeps by talking, to look at and tidy; made and changed by
+     * talking, not here. `name` is the whole name, `user.meal`. Each write answers with `Jarvis-Change`.
+     */
+    record = {
+        /** Every collection, in the order made. */
+        collections: (): Promise<{ collections: RecordCollectionView[] }> => this.fetch<{ collections: RecordCollectionView[] }>('GET', '/assistant/record'),
+        /** One collection. `404 api.record.collectionNotFound`. */
+        collection: (name: string): Promise<RecordCollectionView> => this.fetch<RecordCollectionView>('GET', `/assistant/record/${encodeURIComponent(name)}`),
+        /** Rows, or one figure. `400 api.record.queryInvalid`, with the problems as `issues`. */
+        find: (name: string, query: RecordFind): Promise<RecordQueryResult> => this.fetch<RecordQueryResult>('POST', `/assistant/record/${encodeURIComponent(name)}/find`, query),
+        /** Adds records, in one change; as added. `422 api.record.invalid`. */
+        add: (name: string, records: RecordInput[]): Promise<{ records: RecordRow[] }> => this.fetch<{ records: RecordRow[] }>('POST', `/assistant/record/${encodeURIComponent(name)}`, { records }),
+        /** Changes records, in one change (`null` takes a field off); as they are now. `404 api.record.notFound`. */
+        change: (name: string, changes: { id: Id; fields: RecordInput }[]): Promise<{ records: RecordRow[] }> =>
+            this.fetch<{ records: RecordRow[] }>('PATCH', `/assistant/record/${encodeURIComponent(name)}`, { changes }),
+        /** Deletes records, in one change. */
+        delete: (name: string, ids: Id[]): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/record/${encodeURIComponent(name)}/delete`, { ids }),
+        /** Deletes the collection with its records, in one change (undone with undo). */
+        deleteCollection: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/record/${encodeURIComponent(name)}`),
+        /** Gone from the file for good: `confirm` is its whole name, typed. `400 api.record.purgeConfirm`. */
+        purgeCollection: (name: string, confirm: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/record/${encodeURIComponent(name)}/purge`, { confirm })
     };
 
     /** What Jarvis is told to remember, with every change kept (docs/memory.md). */

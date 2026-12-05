@@ -38,7 +38,22 @@ export default {
             changedSince: '“{title}” was changed since. Undo the later change first, or undo both.',
             nothingToUndo: 'There is nothing to undo.',
             nothingToRedo: 'There is nothing to redo.',
-            alreadyThat: 'It is already as it was then.'
+            alreadyThat: 'It is already as it was then.',
+            schemaChange: 'A change of a collection’s fields can’t be undone: ask Jarvis to change them back.',
+            collectionNotEmpty: 'That collection holds records now: making it is undone only while it is empty. Delete it instead.',
+            nameTaken: 'Its old name is taken by another collection now: rename that one first.'
+        },
+        record: {
+            collectionNotFound: 'There is no collection {name}.',
+            notFound: 'Record {id} is not in {collection}.',
+            invalid: 'That record doesn’t fit its collection’s fields.',
+            queryInvalid: 'That query doesn’t fit the collection’s fields.',
+            nameInvalid: '“{name}” can’t be a name: a letter, then letters and digits, at most 40, as in oilChange.',
+            nameTaken: 'There is a collection {name} already.',
+            fieldsInvalid: 'Those fields can’t be used as they are.',
+            changeRefused: 'That change of fields is refused: some records wouldn’t pass it.',
+            tooMany: 'That is over a limit ({what}: at most {limit}).',
+            purgeConfirm: 'Type the collection’s name, {name}, to delete it for good.'
         },
         log: {
             streamBusy: 'Too many live log views are open. Close one and try again.',
@@ -360,7 +375,8 @@ export default {
             setting: 'setting',
             engine: 'engine',
             plugin: 'plugin',
-            record: 'record'
+            record: 'record',
+            collection: 'collection'
         },
         nouns: {
             todo: 'to-dos',
@@ -383,7 +399,11 @@ export default {
             setting: 'settings',
             engine: 'engines',
             plugin: 'plugins',
-            record: 'records'
+            record: 'records',
+            collection: 'collections'
+        },
+        app: {
+            record: 'Records'
         },
         verb: {
             added: 'added',

@@ -118,7 +118,7 @@ describe('schema versions', () => {
         const size = storage.size();
         const bare = await LedgerDB.open({ storage, newId, clock });
         expect(await bare.collection('app.todo').get(1)).toEqual({ _id: 1, title: 'a', due: '2026-12-05T08:00:00.000Z' });
-        await expect(bare.as(owner).renameCollection('app.todo', 'x')).resolves.toBeUndefined(); // not declared here
+        await expect(bare.as(owner).renameCollection('app.todo', 'x')).resolves.toMatchObject({ records: [{ collection: 'system.collection' }] }); // not declared here
         expect(storage.size()).toBeGreaterThan(size);
     });
 });
@@ -160,7 +160,7 @@ describe('a parent rule', () => {
         await db.as(owner).createCollection('files', { parent: { field: 'folderId', collection: 'folders' } });
         await db.as(owner).collection('folders').insertOne({ _id: 1 });
         await db.as(owner).collection('files').insertOne({ _id: 2, folderId: 1 });
-        await expect(db.as(owner).updateCollection('files', { parent: null })).resolves.toBeUndefined();
+        await expect(db.as(owner).updateCollection('files', { parent: null })).resolves.toMatchObject({ records: [{ collection: 'system.collection' }] });
         await db.as(owner).collection('folders').deleteOne(1); // no rule now: nothing cascades, nothing refused
         expect(await db.collection('files').get(2)).toEqual({ _id: 2, folderId: 1 });
     });

@@ -1,6 +1,6 @@
 # Records: collections you keep by talking
 
-> **Status: design (2026-12-05), for review; not built.** Step 8 of [Ledger DB's order of work](ledger-db.md#order-of-work) ("Collections Jarvis keeps: the Records tool"), and step 5 of [A2UI's](a2ui.md#order-of-work), whose saved views are its main user. What Ledger DB and A2UI already decided is under [Decided](#decided); every choice this page makes that the owner should check is a numbered [open question](#open-questions), with a recommendation, so the answer can be "1 yes, 2 no…". What A2UI's design should change to match is under [Changes to A2UI's design](#changes-to-a2uis-design): a2ui.md is left as it is while it is being built.
+> **Status: built, steps 1 to 6 (2026-12-05), for the owner to try ([What to try](#what-to-try)).** Step 8 of [Ledger DB's order of work](ledger-db.md#order-of-work) ("Collections Jarvis keeps: the Records tool"), and step 5 of [A2UI's](a2ui.md#order-of-work), whose saved views are its main user. Reviewed by the owner 2026-12-05: every open question answered as recommended ([Decided](#decided)), and [A2UI's design](a2ui.md) changed to match. Built: Ledger DB's changes, the fields and the query, `db.records` and History's naming, `RecordModel`, the 🗂️ Records tools, the routes and the API client ([Built: notes](#built-notes)). Not built yet: step 7 (the owner's trial) and step 8 (Assistant → Records).
 
 Some records belong to no app: meals, sleep, weight, workouts, a reading list, the car's oil changes. Today each is a Markdown table in `workspace/logs/`, which a skill's instructions spend most of their words laying out, and which the model adds up by hand (and gets wrong). **Records** lets the owner make a collection by talking ("keep track of my oil changes: the date, the odometer and the cost"), each a typed collection in the ledger, `user.<name>`, with a 🗂️ **Records** tool for the model, and one query language shared by the tool (`records__find`) and A2UI's saved views (a view's `sources`).
 
@@ -50,7 +50,7 @@ And on any field: **`required`** (a record without it is refused; an empty text 
 - **A choice from a view.** A2UI's `ChoicePicker` gives a list even for one choice (`"meal": ["Evening"]`); a one-item list for a `choice` field is taken as its value, from any caller ([A2UI → Its buttons](a2ui.md#its-buttons-host-functions)).
 - **Units are a label.** `unit: "kcal"` is shown and said ("385 kcal"), never converted. A collection that holds values in more than one unit says so with a field of its own (`user.weight`'s `unit`: one of kg, lb). Conversion is [Later](#later).
 - **Names.** A field's name is a letter, then letters and digits, at most 40 (`^[a-z][a-zA-Z0-9]{0,39}$`), unique in its collection without case; `_id` is the record's id, never a field. Shown on the screen made into words (`bodyFat` → "Body fat").
-- **No list kind in v1** (a list of tags, of several choices): nothing the owner keeps needs one yet ([Open questions](#open-questions), 2).
+- **No list kind in v1** (a list of tags, of several choices): nothing the owner keeps needs one yet ([Decided](#decided), 2).
 
 ### Where the fields are kept
 
@@ -90,7 +90,7 @@ And on any field: **`required`** (a record without it is refused; an empty text 
 }
 ```
 
-Why split them: **a change of `schema` raises the collection's version and writes every record again** (the ledger carries the current records to the new schema in the same change, and checks each), and **can't be undone** (the ledger refuses to undo a schema's change). A description reworded or a unit added checks nothing, so it shouldn't cost 3,000 new versions or lose undo: a change of `info` alone is a new version of the collection's record only, undone like any change. The other way, a Jarvis collection beside collection 0 holding the words, was considered and left out: two records to keep in step for one collection, and the file no longer describing itself whole ([Open questions](#open-questions), 1).
+Why split them: **a change of `schema` raises the collection's version and writes every record again** (the ledger carries the current records to the new schema in the same change, and checks each), and **can't be undone** (the ledger refuses to undo a schema's change). A description reworded or a unit added checks nothing, so it shouldn't cost 3,000 new versions or lose undo: a change of `info` alone is a new version of the collection's record only, undone like any change. The other way, a Jarvis collection beside collection 0 holding the words, was considered and left out: two records to keep in step for one collection, and the file no longer describing itself whole ([Decided](#decided), 1).
 
 - **The kind is read from the schema**, not stored twice: `type: "string", format: "date-time"` is a `datetime`, `enum` a `choice`, and so on, by one pure function and its inverse (`fieldsToStored`, `storedToFields`), tested to round-trip every kind and option.
 - **The order of the fields** is the order of `properties`.
@@ -138,7 +138,7 @@ The ledger refuses to undo a change of schema, and Records doesn't work round it
 - **So a change of fields asks first**, with what it does in words and what it touches: "Rename km to odometer in oilChange (3 records). The view Car log uses km. This can't be undone with undo." The owner's Allow is the safeguard undo would have been.
 - **Nothing is lost.** Every record's versions before the change are kept (history `forever`), a dropped field's values with them; a field added by mistake is dropped again by asking.
 - **"Undo that" after one says so**, through History's refusal (`api.change.schemaChange`: "A change of a collection's fields can't be undone: ask Jarvis to change it back"), and the model offers the change that reverses it.
-- **Reversing it for the owner** (rename back, drop the field just added, a dropped field brought back from the versions before it) is [Later](#later): `ChangeModel` handing a change of a `user.*` schema to `RecordModel.reverse`, which writes the opposite change forward ([Open questions](#open-questions), 5).
+- **Reversing it for the owner** (rename back, drop the field just added, a dropped field brought back from the versions before it) is [Later](#later): `ChangeModel` handing a change of a `user.*` schema to `RecordModel.reverse`, which writes the opposite change forward ([Decided](#decided), 5).
 
 ## Records
 
@@ -186,16 +186,16 @@ At most one of `sum`, `avg`, `min`, `max`, `count`.
 
 ### Dates relative to now
 
-Resolved when the query runs (a view: when it opens), **in the owner's time zone**: the machine's, as the schedules' and the to-dos' ([Open questions](#open-questions), 3). Weeks start on Monday, as the master to-do's do.
+Resolved when the query runs (a view: when it opens), **in the owner's time zone**: the machine's, as the schedules' and the to-dos' ([Decided](#decided), 3). Weeks start on Monday, as the master to-do's do.
 
-| Value                                        | Means                                                                                                                                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `now`                                        | This moment.                                                                                                                                |
-| `today`, `yesterday`, `tomorrow`             | The start of that day.                                                                                                                      |
-| `startOfWeek`, `startOfMonth`, `startOfYear` | The start of this week (Monday), month, year.                                                                                               |
-| `-30d`, `-12h`, `-2w`; `+3d`                 | That long before (or after) now, to the minute: `-7d` is the last 7 × 24 hours, a window that moves ([Open questions](#open-questions), 4). |
-| `2026-12-04`                                 | The start of that day.                                                                                                                      |
-| `2026-12-04T19:30`, `2026-12-04T19:30:00Z`   | That moment: without a zone in the owner's, with one as given.                                                                              |
+| Value                                        | Means                                                                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `now`                                        | This moment.                                                                                                                  |
+| `today`, `yesterday`, `tomorrow`             | The start of that day.                                                                                                        |
+| `startOfWeek`, `startOfMonth`, `startOfYear` | The start of this week (Monday), month, year.                                                                                 |
+| `-30d`, `-12h`, `-2w`; `+3d`                 | That long before (or after) now, to the minute: `-7d` is the last 7 × 24 hours, a window that moves ([Decided](#decided), 4). |
+| `2026-12-04`                                 | The start of that day.                                                                                                        |
+| `2026-12-04T19:30`, `2026-12-04T19:30:00Z`   | That moment: without a zone in the owner's, with one as given.                                                                |
 
 - **`on` takes the day of its value**: `on: "-1d"` is all of yesterday, `on: "today"` all of today.
 - **On a `date` field** everything is by day: `after: "-7d"` is the day 7 days ago or later.
@@ -213,7 +213,7 @@ type RecordQueryResult = { kind: 'rows'; rows: RecordRow[]; total: number } | { 
 
 ## The tools
 
-🗂️ **Records**, a built-in provider (`apps/server/src/tools/records.ts`, `RecordsProvider`, over a `RecordBackend` that is `RecordModel`'s methods, as the To-do tools' is). **Every agent has its tools**, as every agent has Memory's and History's ([Open questions](#open-questions), 9); the Tools screen can still turn the provider off.
+🗂️ **Records**, a built-in provider (`apps/server/src/tools/records.ts`, `RecordsProvider`, over a `RecordBackend` that is `RecordModel`'s methods, as the To-do tools' is). **Every agent has its tools**, as every agent has Memory's and History's ([Decided](#decided), 9); the Tools screen can still turn the provider off.
 
 | Tool                         | Effect      | Arguments                                                                                                                                                                                                                | Does                                                                                                                                                                                |
 | ---------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -221,14 +221,14 @@ type RecordQueryResult = { kind: 'rows'; rows: RecordRow[]; total: number } | { 
 | `records__find`              | read        | A query ([above](#the-query)), `collection` with or without `user.`                                                                                                                                                      | Rows as lines, or one figure in a sentence.                                                                                                                                         |
 | `records__add`               | write       | `collection`, `records` (1 to 50, field → value; dates as said)                                                                                                                                                          | Adds them, the defaults filled in; says each back with its id.                                                                                                                      |
 | `records__change`            | write       | `collection`, `changes` (1 to 50: `{ id, fields }`; `null` empties a field)                                                                                                                                              | Changes them; says each as it is now.                                                                                                                                               |
-| `records__delete`            | destructive | `collection`, `ids` (1 to 50)                                                                                                                                                                                            | Deletes them (undone like any change). **Asks when more than one** ([Open questions](#open-questions), 7).                                                                          |
-| `records__create_collection` | write       | `name`, `description`, `fields` (1 to 30), `noun?`, `title?`, `icon?`                                                                                                                                                    | Makes it. **Doesn't ask**: it is empty and undone with undo ([Open questions](#open-questions), 6). Answers with the fields as they were taken.                                     |
+| `records__delete`            | destructive | `collection`, `ids` (1 to 50)                                                                                                                                                                                            | Deletes them (undone like any change). **Asks when more than one** ([Decided](#decided), 7).                                                                                        |
+| `records__create_collection` | write       | `name`, `description`, `fields` (1 to 30), `noun?`, `title?`, `icon?`                                                                                                                                                    | Makes it. **Doesn't ask**: it is empty and undone with undo ([Decided](#decided), 6). Answers with the fields as they were taken.                                                   |
 | `records__change_collection` | destructive | `collection`, then either `rename` (the new name), or any of `description`, `noun`, `title`, `icon`, `add` (fields, each with `fill?`), `renameFields` (`[[from, to]]`), `drop` (names), `change` (`{ name, …options }`) | Changes it, in one change. **Asks** whenever the change can't be undone (any field added, renamed, dropped or its checks changed) or renames the collection; words alone don't ask. |
 | `records__delete_collection` | destructive | `collection`                                                                                                                                                                                                             | Deletes it with every record, in one change (undone with undo). **Always asks**, saying how many records and which views and skills use it.                                         |
 
 **After reading from outside** (`readOutside`: a web page, an email, an MCP server; [Tools → Asking before acting](tools.md#asking-before-acting)):
 
-- **`records__add` and `records__change` ask**, showing what they will write ([Open questions](#open-questions), 8). Logging a receipt from an email is a fair use; a page planting rows in the owner's weight log is not, and the ask is where the owner tells them apart. Each is undone like any change.
+- **`records__add` and `records__change` ask**, showing what they will write ([Decided](#decided), 8). Logging a receipt from an email is a fair use; a page planting rows in the owner's weight log is not, and the ask is where the owner tells them apart. Each is undone like any change.
 - **`records__delete` and the three collection tools refuse**: "Not done: this reply has read from outside (a web page, an email, an MCP server), and collections aren't changed or emptied on what that said. Ask {{user}} to ask again in a new message." As setup by talking's writes and A2UI's view tools do.
 - **In a reply no one can answer** (a scheduled task's, `unattended`), a call that would ask isn't run, as for any tool; the rest run.
 
@@ -288,7 +288,7 @@ The domain is **`record`**, in the area **`assistant`** (the owner's data, as th
 | Tools          | 🗂️ Records, `records__…` ([The tools](#the-tools)).                                                                                                                                                                                                                                                                                                                |
 | History        | `CHANGE_APPS` gains `record`; `CHANGE_NOUNS` gains `collection` ([Naming for Undo](#naming-for-undo)).                                                                                                                                                                                                                                                             |
 
-**`db.records`, not `db.assistant.record`**: the queries are grouped `db.<area>.<entity>`, and an entity is one collection; Records' collections are many and made while running, so its queries take the collection's name, under a group of their own ([Open questions](#open-questions), 14).
+**`db.records`, not `db.assistant.record`**: the queries are grouped `db.<area>.<entity>`, and an entity is one collection; Records' collections are many and made while running, so its queries take the collection's name, under a group of their own ([Decided](#decided), 14).
 
 **Who holds what.** `RecordModel` holds no state: it reads the collections from the ledger each time (`listCollections` is in memory, and a collection's zod schema is the ledger's). So an undo of a collection's change needs no follower to bring it in step ([Undo → When an undo changes what a model holds](undo.md#when-an-undo-changes-what-a-model-holds)).
 
@@ -356,7 +356,7 @@ Each with its text in `en.ts`:
 
 ## The screen
 
-**Assistant → Records** ([Open questions](#open-questions), 11), for **looking and tidying**: the owner sets things up by talking, and a screen is for status and testing ("build only what is used"). Collections are made and changed by talking; records are added and edited by talking and in views.
+**Assistant → Records** ([Decided](#decided), 11), for **looking and tidying**: the owner sets things up by talking, and a screen is for status and testing ("build only what is used"). Collections are made and changed by talking; records are added and edited by talking and in views.
 
 ```
 ┌ Records ─────────────────────────────────────────────────────────┬──────────────────────┐
@@ -375,7 +375,7 @@ Each with its text in `en.ts`:
 - **Empty**: "Ask Jarvis to keep track of something: _keep track of my car's oil changes_".
 - **It follows changes**: the page listens to the socket's `change` events and reads again when one names a `user.*` collection it shows, so a meal logged by voice appears.
 - **The bubble**: the page describes itself (`useScreen`): `app: 'record'`, `title: 'Records › meal'`, the open collection's fields and the rows shown; a selected row is `{ kind: 'user.meal', _id, label }` (its title field), the same shape a view's selected row has, so "delete this one" or "make it 120 calories" goes to the Records tools with its id. Its actions (for `screen__act`): `select`, `unselect`, `open` a collection.
-- **Its table**: built after Views' client (A2UI step 7), the page draws the records with `@jarvis/a2ui`'s `Table`, from a surface made by code (the `code` profile: a column per field, each formatted by its kind), so the app has one table of records, not two ([Open questions](#open-questions), 12).
+- **Its table**: built after Views' client (A2UI step 7), the page draws the records with `@jarvis/a2ui`'s `Table`, from a surface made by code (the `code` profile: a column per field, each formatted by its kind), so the app has one table of records, not two ([Decided](#decided), 12).
 
 **How it relates to System → Database** ([Ledger Viewer](ledger-viewer.md)): the viewer is the raw, read-only view of every collection, Jarvis's included, for when something looks wrong: blocks, versions, typed JSON, the schema as JSON Schema. Records is the owner's view of the owner's collections only, in words: fields by kind, dates in the time zone, units, deletes and purges. Each links to the other (**Raw**; the viewer's collection page needs nothing new).
 
@@ -429,19 +429,7 @@ Points 2 and 3 are read from the code (`stageCollectionUndo`), not tried: the bu
 
 ## Changes to A2UI's design
 
-a2ui.md is being built from as it is tonight, so it isn't edited; these are the changes to make in it once this page is reviewed:
-
-1. **The date kinds** ([The owner's three logs](a2ui.md#the-owners-three-logs)): "date and time" is the kind `datetime`; the note "a point for its design, step 8" can go. A `date` field's value is `"2026-12-05"`, a day with no zone: the renderer's `formatDate` and a `Table`'s `date` format and `groupBy` by day must read it as that local day, never as `new Date("2026-12-05")` (UTC midnight, the day before west of Greenwich).
-2. **Relative dates** ([Its data: sources](a2ui.md#its-data-sources)): `-30d` is the last 30 × 24 hours (a moving window), `today` the start of today, `on` a whole local day; plus `yesterday`, `tomorrow`, `startOfYear`, `now`, `-12h`, `-2w`, `+3d`; weeks start on Monday. The examples stand as they are.
-3. **`count`** takes `true` (records that match) or a field (that match and have a value). "A `sum`, `count`… of a field" becomes that.
-4. **A source's answer**: rows fill `/<name>` with the array; a figure fills it with the value. `RecordModel` answers `{ kind, rows, total }` or `{ kind, value, count }`, and "the view says when there are more" reads `total`. A figure ignores `sort`, `limit` and `skip`.
-5. **`ViewModel.problems`** also finds a collection that is gone or renamed (in `collections`, a source, or a function's `collection`), and a source whose `where` no longer fits its field's kind, through `RecordModel.checkQuery` (the same words the tool gives).
-6. **A view open across midnight** asks its sources again when the local day turns, since `today` was resolved when it opened.
-7. **`changeRecord`'s `fields`**: `null` or `""` empties a field. The one-item list for a choice is `RecordModel`'s rule for every caller, not only views'.
-8. **The Records tools are every agent's** (if [question 9](#open-questions) is yes): [What a skill holds](a2ui.md#what-a-skill-holds) says "the Records and Views tools are the agent's, as the Workspace tools are today".
-9. **History's words for a view's click** ([Its buttons](a2ui.md#its-buttons-host-functions), point 4): with Records' naming the line is "You added the meal 'Apple'"; the "(Meals)" after it needs the view in the change's meta (`viewId`) and `ChangeSummary` saying it (`via: { view, name }`), a small addition to Undo's naming, made with Views.
-10. **Renaming or deleting a collection** breaks its views as a renamed field does: the tool's answer names the views, and the view shows the problem ([When a collection's fields change](a2ui.md#when-a-collections-fields-change) covers collections too).
-11. **Adding a field asks** (it can't be undone), as the "Add a protein column" walk-through already has it; nothing to change there but the reason.
+The eleven changes this page asked of A2UI's design (the date kinds, relative dates, `count`, a source's answer, `ViewModel.problems`, a view open across midnight, `changeRecord`'s empty fields, the Records tools every agent's, History's words for a view's click, a collection renamed or deleted, adding a field asks) were made in [a2ui.md](a2ui.md) on 2026-12-05, once the owner had answered.
 
 ## v1 and Later
 
@@ -481,40 +469,71 @@ Server, then API, then client, each step tested before the next. This is A2UI's 
 5. **🗂️ Records**: the eight tools, their descriptions and words, `Tool.describe`, the asks and the refusals. Tests through the tool loop with the echo responder: add with "yesterday 7pm", find with a sum, a field renamed after Allow, a delete of two that asks, writes after reading from outside asking, collection tools refused.
 6. **Routes, error keys, the API client**, with `Jarvis-Change`.
 7. **Tried by the owner** by voice, with the local models: "keep track of my oil changes", logging, "how much this year", a field added and renamed, a record deleted and each undone, History's lines. Before Views.
-8. **Assistant → Records**, after A2UI's step 7 so its table is A2UI's `Table` ([Open questions](#open-questions), 12).
+8. **Assistant → Records**, after A2UI's step 7 so its table is A2UI's `Table` ([Decided](#decided), 12).
 
 The owner's three logs move afterwards, in a change of their own with their views ([A2UI → The one-off conversion](a2ui.md#the-one-off-conversion)): the throwaway script makes `user.meal`, `user.sleep` and `user.weight` through `RecordModel`, with the fields A2UI lists.
 
+## What to try
+
+By voice or in a conversation, with any agent (every agent has the 🗂️ Records tools), then System → History:
+
+1. **"Keep track of my car's oil changes: the date, the odometer and the cost."** Jarvis makes `user.oilChange` without asking and says its fields back. History: "Jarvis added the collection “oilChange”".
+2. **"I changed the oil yesterday at 84,200 km, $79 at Jiffy."** Logged with the day worked out ("Fri 4 Dec") and said back with its id. History names it by its own noun: "Jarvis added the oil change “Jiffy”" (or the day, when no text field names it).
+3. **Log two or three more**, one "on March 1", one "today", then **"how much did I spend on oil changes this year?"**: `records__find` with `sum`, answered from the query ("$236, over 3 oil changes"), never added up by the model.
+4. **"Add a field for the place"**, then **"rename odometer to km"**: each asks first, saying how many records it touches and that undo can't take it back. Allow. "Undo that" after one is refused in words (`api.change.schemaChange`), and Jarvis offers to change it back.
+5. **"Delete the last oil change"**: one record, no ask; **"delete the first two"**: asks, listing them. "Undo that" brings them back.
+6. **"Rename the collection to carService"**: asks; "undo that" puts the old name back. **"Delete the collection"**: asks, with its count; "undo that" brings it back with every record.
+7. **"Undo"** right after making a new, empty collection takes it away; once it holds records, undo refuses, saying to delete it instead.
+8. **System → History**, filtered by **Records**: the lines above, each with you or Jarvis, and the collection's own lines ("changed the collection “oilChange” (fields)").
+
+Assistant → Records (the screen) is step 8, after Views' client: until then System → Database shows the records as stored.
+
+## Built: notes
+
+The choices made while building that the design left open, and what changed beyond it:
+
+- **The time zone is the machine's**, through `Date`'s local methods, as decided (3). Tests run in America/Toronto with a fixed clock, across both daylight-saving changes.
+- **Dates as said** are worked out by `models/record-dates.ts` (an extra file beside `record-fields.ts` and `record-query.ts`), with `@jarvis/shared`'s `parseTime` for the time of day but day words of its own: `parseDate` is the to-dos' due words ("this week", "end of month"), which look ahead where a log looks back. It takes "now", "today", "yesterday 7pm", "this morning at 8", "friday", "next friday", "Dec 4", "2026-12-04", "2026-12-04 19:30", ISO with or without a zone, and "-2h"/"+3d". **A weekday alone is the latest one** (today included), "next" looks ahead; **a month and day without a year is the latest one, never in the future**; **a day without a time is now when it is today, else noon** ("this morning" 08:00, "this afternoon" 15:00, "this evening", "tonight" and "last night" 19:00; "at 7" after the afternoon or the evening is 19:00, and "last night at 1" is 1 am, after midnight).
+- **`eq` and `ne` on a date field mean "on" and "not on"** that day; on other fields, as written.
+- **A `limit` over the most is clamped**, not refused (the tool's 200, a view's 5,000): the model asking for 500 gets 200 and "200 of 412; the next with skip 200".
+- **`db.records.find` isn't built**: a query runs in memory over `db.records.all(name)` (the collections are loaded at start), so the matching lives in one pure place, `record-query.ts`. `updateMany` is `replaceMany` (the model merges a change over the record and writes it whole); `lastAdded(name)` is new, for a collection's `last`.
+- **Field names are found without case** in a record given (`Calories` is `calories`) and in a change of fields; choices too (`lunch` is `Lunch`). Numbers are taken from text where they plainly are ("84,200"), yes and no from "yes"/"no".
+- **A required field added without `fill`** to a collection that holds records is refused before writing, with how many and which ("2 records (…) have no place: give fill…"), as an option removed that records hold.
+- **`records__change_collection` refuses a rename with other changes** in the same call, saying to make it a call of its own (it is undone, a change of fields isn't).
+- **The title follows its field**: renamed with it, and when its field is dropped the collection falls back to the first text field.
+- **`api.record.*` errors carry their words as `issues`** of zod's `custom` code (the message is the English the tools read; the screen will show it as is). `api.record.collectionNotFound` gives the closest name in `data.closest`. A route's `:collection` that isn't `user.*` is answered `404 collectionNotFound`, like one that isn't there.
+- **History, beyond the design**: a change of a collection's own record reads "(fields)", "(words)" or "(name)" for what changed, and its records come after it ("deleted the collection “test” and 12 records"); the History tools' `kind` takes `user.oilChange`; two new refusals, `api.change.collectionNotEmpty` (making a collection, undone once it holds records) and `api.change.nameTaken` (a drop or rename, its old name taken since), with their text in `en.ts`. The ledger's own records of Jarvis's collections in collection 0 (written at open, by the server) are kept out of the **Records** filter. The client's app filter links Records to System → Database until the screen exists.
+- **Ledger DB, beyond its three changes**: the watchers are told of a collection's record too, with its names before and after (`ChangeEvent.names`), so History and the screens hear a collection made, renamed or dropped; the collection calls (`createCollection`, `updateCollection`, `renameCollection`, `dropCollection`, `purgeCollection`) answer with their change; `collection('system.collection')` reads collection 0's versions by a collection's number; and a change's records in a collection dropped since are named by its last name, not "(collection n)".
+- **What is stored that wasn't**: a collection's record in collection 0 may hold `info` (optional, typed JSON, read by nothing in the package). No collection's record was rewritten, and none of the owner's data was moved: no `user.*` collection exists until one is made by talking.
+
 ## Decided
 
-Nothing on this page has been reviewed by the owner yet. Already decided elsewhere, and followed here:
+By the owner, 2026-12-05, each as recommended:
+
+1. **The words in collection 0's record (`info`)**, a small new field of Ledger DB's, not a Jarvis collection beside it.
+2. **The kinds in v1**: `text`, `number`, `yesNo`, `choice`, `date`, `datetime`; a list kind Later.
+3. **The owner's time zone is the machine's**, with no setting.
+4. **`-7d` is the last 7 × 24 hours** (a moving window); `today`, `startOfWeek` and `on` for whole days.
+5. **A change of fields asks first and isn't undone in v1**; reversing it Later.
+6. **`records__create_collection` doesn't ask.**
+7. **`records__delete` asks only for more than one record.**
+8. **After reading from outside, `records__add` and `records__change` ask**; delete and the collection tools refuse.
+9. **The Records tools are every agent's**, as Memory's and History's.
+10. **Renaming a collection is in v1.**
+11. **The screen is Assistant → Records**, for looking and tidying; no making or editing on it in v1.
+12. **The screen waits for Views' client** and draws with A2UI's `Table`.
+13. **Purge only on the screen**, a whole collection, the name typed; never by the model.
+14. **The queries are `db.records.*`**, taking the collection's name.
+15. **The limits** as in [Limits and safety](#limits-and-safety).
+16. **Grouped figures Later**; the model asks a day at a time meanwhile.
+
+Already decided elsewhere, and followed here:
 
 - **`user.<name>` collections in the ledger, versioned for ever, made by a Records tool**, with their fields kept as JSON Schema in their record in collection 0 and changed by data steps (`rename`, `add`, `drop`) kept in that record ([Ledger DB → Collections Jarvis keeps](ledger-db.md#collections-jarvis-keeps), [The collections Jarvis keeps](ledger-db.md#the-collections-jarvis-keeps)); the package's `createCollection`, `updateCollection` with steps, `renameCollection`, `dropCollection`, `purgeCollection` are built.
 - **One query language** for `records__find` and a view's `sources`; only `user.*`; a view's buttons through the Records model, written as the owner, undoable; grouping and totals per row are the view's ([A2UI → Its data: sources](a2ui.md#its-data-sources)).
 - **`records__change_collection` asks** ([A2UI → Building and changing a view by talking](a2ui.md#building-and-changing-a-view-by-talking)).
 - **The owner's three logs move in a change of their own**, after Records and Views ([A2UI → Decided](a2ui.md#decided), 11).
 - **"Undo" is the latest change by you or Jarvis**, a schema's change and a purge aren't undone ([Ledger DB → Changes](ledger-db.md#changes-undo-and-redo)).
-
-## Open questions
-
-Each with a recommendation; "1 yes, 2 no…" answers them.
-
-1. **The words in collection 0's record (`info`)**, a small new field of Ledger DB's, rather than a Jarvis collection beside it holding each collection's description, noun and field notes? Recommended: **yes**, `info`: one record per collection, the file still describes itself, and rewording doesn't rewrite every record or lose undo.
-2. **The kinds in v1**: `text`, `number`, `yesNo`, `choice`, `date`, `datetime`, with a list kind Later? Recommended: **yes**. Nothing kept today needs a list; yes/no costs nothing and A2UI's `CheckBox` writes it.
-3. **The owner's time zone is the machine's**, as for schedules and to-dos, with no setting? Recommended: **yes**; a setting when the owner travels with Jarvis.
-4. **`-7d` is the last 7 × 24 hours** (a moving window), with `today`, `startOfWeek` and `on` for whole days? Recommended: **yes**: "the last week" is a window, "this week" is `startOfWeek`.
-5. **A change of fields asks first and isn't undone in v1** (the ledger refuses a schema's undo; every value stays in the history), with reversing it Later? Recommended: **yes**.
-6. **`records__create_collection` doesn't ask**: it is empty, it is undone with undo, and the answer lists the fields as taken? Recommended: **yes**, as `view__create` doesn't.
-7. **`records__delete` asks only for more than one record** (one is undone from "undo that")? Recommended: **yes**. The other ways: always ask, or never (A2UI's view deletes don't).
-8. **After reading from outside, `records__add` and `records__change` ask** (not refuse), and delete and the collection tools refuse? Recommended: **yes**: logging a receipt from an email is a real use, and the ask shows what will be written.
-9. **The Records tools are every agent's**, as Memory's and History's, rather than ticked per agent? Recommended: **yes**: a log is as basic as a memory, and the owner never has to find a new tool on the Agents dialog. A2UI's line on it changes ([Changes to A2UI's design](#changes-to-a2uis-design), 8).
-10. **Renaming a collection is in v1**? Recommended: **yes**: it is cheap (its number stays, no record is written), undoable, and a collection named wrongly by talking is a likely first mistake.
-11. **The screen is Assistant → Records**, for looking and tidying (records, deletes, History, delete for good), with no making or editing on it in v1? Recommended: **yes**. System → Database stays the raw view.
-12. **The screen waits for Views' client and draws with A2UI's `Table`**, rather than a table of its own built sooner? Recommended: **yes**: one table of records in the app; the tools work without a screen until then.
-13. **Purge only on the screen, a whole collection, the name typed**; never by the model; a single record's purge Later? Recommended: **yes**.
-14. **The queries are `db.records.*`** (taking the collection's name), not `db.assistant.record.*`? Recommended: **yes**: the collections are many and made while running, not one entity.
-15. **The limits** as in [Limits and safety](#limits-and-safety) (100 collections, 30 fields, 100,000 records a collection, 50 a call)? Recommended: **yes**; each is one constant.
-16. **Grouped figures** ("calories by day") Later, the model asking a day at a time meanwhile? Recommended: **yes**: the owner's skills ask for one figure (today's calories, the week's average sleep), and views group their own rows.
 
 ## Later
 

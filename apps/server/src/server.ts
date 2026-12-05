@@ -195,6 +195,7 @@ export class Server {
         await this.model.script.start();
         await this.model.schedule.start();
         this.model.todo.start();
+        this.model.record.start();
         this.model.change.start();
 
         // Log the server start.
@@ -243,6 +244,7 @@ export class Server {
         await this.model.script.stop();
         this.model.vault.stop();
         this.model.todo.stop();
+        this.model.record.stop();
         await this.model.messenger.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.

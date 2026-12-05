@@ -57,7 +57,10 @@ import {
     type VoiceClip
 } from '../types/index.ts';
 import { changeAuthor, noteChange, type ChangeMeta } from './change-meta.ts';
-import { KEPT_COLLECTIONS } from './naming.ts';
+import { RecordInfoSchema, type RecordInfo, type RecordRow } from '../types/index.ts';
+import { formatDay, formatMoment } from '../models/record-dates.ts';
+import { nounFromName, storedToFields, titleFieldOf } from '../models/record-fields.ts';
+import { isKept, isUserCollection, nameUserCollections, type CollectionNaming } from './naming.ts';
 import {
     Agents,
     AudioPresets,
@@ -184,6 +187,21 @@ const MEMORY_ACTION_OF: Record<string, MemoryAction> = {
     'assistant.memory.restoreOne': 'restored'
 };
 
+/** A `user.*` collection as the ledger keeps it (docs/records.md): its checks, its words, its schema's version, its count. */
+export interface StoredRecordCollection {
+    name: string;
+    schema: unknown;
+    info: RecordInfo;
+    version: number;
+    count: number;
+}
+
+/** A `user.*` collection's fields changed: the new schema and the steps from the version before, as data. */
+export interface RecordSchemaChange {
+    schema: Record<string, unknown>;
+    steps: ({ rename: [string, string] } | { add: { field: string; value: unknown } } | { drop: string })[];
+}
+
 /** Compacted each night when over this share of the file is no longer wanted. */
 const COMPACT_RATIO = 1 / 3;
 
@@ -253,6 +271,8 @@ export class Database {
             throw new Error(`The database ${this.file} could not be opened: ${(error as Error).message}. It was left as is.`, { cause: error });
         }
         logger.debug({ file: this.file }, 'Database opened.');
+        // History names a user.* collection's records by its own words, read from the ledger each time (docs/records.md).
+        nameUserCollections((collection) => this.userNaming(collection));
         this.ledgerDb.watch((event) => {
             for (const watcher of this.watchers) watcher(event);
         });
@@ -990,6 +1010,82 @@ export class Database {
     };
 
     /**
+     * Records (docs/records.md): the `user.*` collections the owner keeps by talking, made while running, their fields
+     * kept as JSON Schema in their record in collection 0 and their words in its `info`. The queries take the collection's
+     * name, and refuse any that isn't `user.*`: nothing here reaches Jarvis's own. Each write is one change, with who made it.
+     */
+    readonly records = {
+        /** Every `user.*` collection, in the order they were made. */
+        collections: (): StoredRecordCollection[] => this.ledger.listCollections().flatMap((info) => (isUserCollection(info.name) ? [this.storedCollection(info)] : [])),
+
+        /** One, by its whole name; `null` when there is none. */
+        collection: (name: string): StoredRecordCollection | null => {
+            const info = isUserCollection(name) ? this.ledger.listCollections().find((item) => item.name === name) : undefined;
+            return info ? this.storedCollection(info) : null;
+        },
+
+        /** Makes a collection, its schema and words in its record; kept for ever, loaded at start. */
+        create: async (name: string, stored: { schema: Record<string, unknown>; info: RecordInfo }): Promise<ChangeInfo | null> =>
+            this.writeCollection('records.create', name, (ledger) => ledger.createCollection(name, { schema: stored.schema, info: stored.info, history: 'forever', load: 'start' })),
+
+        /**
+         * Its words (`info`), and its fields: a new schema with the steps from the version before, which carries the records
+         * over and checks each, in the same change (a schema's change isn't undone).
+         */
+        update: async (name: string, change: { info?: RecordInfo; schema?: RecordSchemaChange }): Promise<ChangeInfo | null> =>
+            this.writeCollection('records.update', name, (ledger) =>
+                ledger.updateCollection(name, {
+                    ...(change.info ? { info: change.info } : {}),
+                    ...(change.schema ? { schema: change.schema.schema, migrate: change.schema.steps } : {})
+                })
+            ),
+
+        /** Renames it: its number stays, no record is touched. */
+        rename: async (from: string, to: string): Promise<ChangeInfo | null> => this.writeCollection('records.rename', from, (ledger) => ledger.renameCollection(from, this.userName(to))),
+
+        /** Deletes it and every record, in one change: undone like any. */
+        drop: async (name: string): Promise<ChangeInfo | null> => this.writeCollection('records.drop', name, (ledger) => ledger.dropCollection(name)),
+
+        /** Gone from the file, every version: never undone. */
+        purge: async (name: string): Promise<ChangeInfo | null> => this.writeCollection('records.purge', name, (ledger) => ledger.purgeCollection(name)),
+
+        /** Its records, as stored. */
+        all: async (name: string): Promise<RecordRow[]> => this.ledger.collection<RecordRow>(this.userName(name)).find(),
+
+        /** One record; `null` when there is none. */
+        get: async (name: string, id: Id): Promise<RecordRow | null> => (await this.ledger.collection<RecordRow>(this.userName(name)).get(id)) ?? null,
+
+        /** When the newest record was added: its first version's change; `null` when there is none. */
+        lastAdded: async (name: string): Promise<Date | null> => {
+            const collection = this.ledger.collection(this.userName(name));
+            const [newest] = await collection.entries({ order: -1, limit: 1 });
+            if (!newest) return null;
+            return (await collection.versions(newest.id))[0]?.at ?? null;
+        },
+
+        /** Adds them, in one change; their ids. The ledger checks each against the collection's schema. */
+        insertMany: async (name: string, records: Record<string, unknown>[]): Promise<Id[]> => this.write('records.insertMany', async (tx) => tx.collection(this.userName(name)).insertMany(records)),
+
+        /** Writes each as it is now, in one change; `false` when one isn't there (and nothing is written). */
+        replaceMany: async (name: string, records: RecordRow[]): Promise<boolean> =>
+            this.write('records.replaceMany', async (tx) => {
+                const collection = tx.collection(this.userName(name));
+                for (const record of records) if (!(await collection.get(record._id))) return false;
+                for (const record of records) await collection.replaceOne(record._id, record);
+                return true;
+            }),
+
+        /** Deletes them, in one change (each a version with no body, undone like any); how many were there. */
+        deleteMany: async (name: string, ids: Id[]): Promise<number> =>
+            this.write('records.deleteMany', async (tx) => {
+                const collection = tx.collection(this.userName(name));
+                let count = 0;
+                for (const id of ids) if (await collection.deleteOne(id)) count++;
+                return count;
+            })
+    };
+
+    /**
      * The changes themselves (docs/undo.md): read, undone, redone (an undo undone) and a record put back to a version.
      * Undo and revert are changes no model made: the database's own lists, and then the models that follow these
      * records (`follow`), are brought in step before they resolve.
@@ -1264,7 +1360,50 @@ export class Database {
 
     /** A change that can be undone is noted in the context that made it: a request answers with it (`Jarvis-Change`). */
     private noted(change: ChangeInfo): void {
-        if (change.records.some((record) => KEPT_COLLECTIONS.has(record.collection))) noteChange(change.id);
+        if (change.records.some((record) => isKept(record.collection))) noteChange(change.id);
+    }
+
+    /** A `user.*` collection's name, or a refusal: Records' queries reach nothing of Jarvis's. */
+    private userName(name: string): string {
+        if (!isUserCollection(name)) throw new Error(`Records keeps only user.* collections, not ${name}.`);
+        return name;
+    }
+
+    /** One change to a `user.*` collection's record, with who made it, noted for the request's `Jarvis-Change`. */
+    private async writeCollection(action: string, name: string, write: (ledger: LedgerDB) => Promise<ChangeInfo | null>): Promise<ChangeInfo | null> {
+        this.userName(name);
+        const change = await write(this.ledger.as(this.meta(action)));
+        if (change) this.noted(change);
+        return change;
+    }
+
+    /** A collection as the ledger lists it, as Records reads it. */
+    private storedCollection(info: { name: string; schema: unknown; info?: Record<string, unknown>; version: number; documents: number }): StoredRecordCollection {
+        const words = RecordInfoSchema.safeParse(info.info ?? {});
+        return { name: info.name, schema: info.schema, info: words.success ? words.data : { description: '' }, version: info.version, count: info.documents };
+    }
+
+    /**
+     * How a `user.*` collection's records are named (docs/records.md, Naming for Undo): its noun and title field from its
+     * info; one since deleted, from its name.
+     */
+    private userNaming(collection: string): CollectionNaming {
+        const stored = this.ledgerDb ? this.records.collection(collection) : null;
+        const fields = stored ? storedToFields(stored.schema, stored.info) : [];
+        const title = titleFieldOf(fields, stored?.info.title);
+        const kind = fields.find((field) => field.name === title)?.kind;
+        return {
+            noun: 'record',
+            nounText: stored?.info.noun ?? nounFromName(collection),
+            app: 'record',
+            title: (record) => {
+                const value = title ? (record as Record<string, unknown>)[title] : undefined;
+                if (typeof value !== 'string') return value === undefined || value === null ? '' : String(value);
+                if (kind === 'date') return formatDay(value, new Date());
+                if (kind === 'datetime') return formatMoment(value, new Date());
+                return value;
+            }
+        };
     }
 
     /**

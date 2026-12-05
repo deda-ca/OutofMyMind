@@ -192,7 +192,7 @@ One catalog, `jarvis:catalog/1`, so a surface names one `catalogId` and no compo
 | ---------------------------------- | -------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The basic catalog's, but `openUrl` | In the browser                                           | `rendererOnly`                           | As the spec                                                                                                                                                      |
 | `addRecord`                        | On the server (schema-only: sent as `callAgentFunction`) | `rendererOnly`, `requiresUserActivation` | `{ collection, record: { field: DynamicValue… }, clear?: path }` → `{ _id, change }`; on success the renderer puts `clear` back to the view's starting data      |
-| `changeRecord`                     | On the server                                            | the same                                 | `{ collection, id, fields }` → `{ change }`                                                                                                                      |
+| `changeRecord`                     | On the server                                            | the same                                 | `{ collection, id, fields }` → `{ change }`; `null` or `""` empties a field                                                                                      |
 | `deleteRecord`                     | On the server                                            | the same                                 | `{ collection, id }` → `{ change }`                                                                                                                              |
 | `openPlace`                        | In the browser: Jarvis's router                          | `rendererOnly`, `requiresUserActivation` | `{ place }`, a [screen place](bubble.md#step-3-opening-places) (`{ place: 'file', path }`, a to-do list, a conversation, another view): never an address outside |
 
@@ -334,9 +334,10 @@ A view's data is not stored with it: it is **queried when it opens**. Each **sou
 }
 ```
 
-- **Rows** (`/meals`): each record as JSON, `_id` and its fields, dates as ISO strings. **A figure** (`/today`): a `sum`, `count`, `avg`, `min` or `max` of a field.
-- **Dates relative to now**: `today`, `-7d`, `-30d`, `startOfWeek`, `startOfMonth`, resolved when the view opens, in the owner's time zone.
-- **Only `user.*` collections**, and a row limit (1,000 by default, 5,000 at most; the view says when there are more). At most 8 sources.
+- **Rows** (`/meals`): each record as JSON, `_id` and its fields, a `datetime` as its ISO string, a `date` as `"2026-12-05"`; `/meals` is the array. **A figure** (`/today`): a `sum`, `avg`, `min` or `max` of a field, or a `count`, which takes `true` (the records that match) or a field (those that match and have a value in it); `/today` is the value. A figure is over every record that matches: it ignores `sort`, `limit` and `skip`.
+- **What `RecordModel` answers**: `{ kind: 'rows', rows, total }` or `{ kind: 'figure', value, count }`; the view puts `rows` or `value` under the source's name, and reads `total` to say when there are more.
+- **Dates relative to now**: `now`, `today`, `yesterday`, `tomorrow` (the start of that day), `startOfWeek` (weeks start on Monday), `startOfMonth`, `startOfYear`, and `-30d`, `-12h`, `-2w`, `+3d`, resolved when the view opens, in the owner's time zone. `-30d` is the last 30 × 24 hours, a window that moves; `on` takes a whole local day (`on: "today"`, `on: "-1d"`). [Records → Dates relative to now](records.md#dates-relative-to-now) has them all.
+- **Only `user.*` collections**, and a row limit (1,000 by default, 5,000 at most; the view says when there are more, from `total`). At most 8 sources.
 - **Grouping and totals are the view's**, not the query's: a `Table` groups `/meals` by day and adds each day's calories; a `Chart` by week. So one source serves the table, the chart and the day's totals.
 - **The rest of the data model** is the view's `dataModel`: the draft an add form binds to (`/draft/food`), its starting values.
 - **Lists use A2UI's templates** where a table isn't the shape: a `List` with `{ "componentId": "meal_card", "path": "/meals" }` draws a card per record, its bindings relative (`{ "@path": "food" }`).
@@ -345,7 +346,7 @@ A view's data is not stored with it: it is **queried when it opens**. Each **sou
 
 `GET /api/v1/assistant/view/:id/open` answers `{ messages }`: one `createSurface`, the components and the data model filled from the sources. The page hands it to `A2uiSurface`. Nothing else: a view never streams, and is drawn in the time its queries take (a few milliseconds over records held in memory).
 
-**It follows its data.** The page listens to the socket's `change` events ([Undo → When an undo changes what a model holds](undo.md#when-an-undo-changes-what-a-model-holds)): when one of its collections changes (Jarvis logged a meal by voice, an undo, another tab), it asks for the sources again and applies them as `updateDataModel`s, leaving the draft the owner is typing alone. When the view itself changes (Jarvis edited it, or an undo), it reopens.
+**It follows its data.** The page listens to the socket's `change` events ([Undo → When an undo changes what a model holds](undo.md#when-an-undo-changes-what-a-model-holds)): when one of its collections changes (Jarvis logged a meal by voice, an undo, another tab), it asks for the sources again and applies them as `updateDataModel`s, leaving the draft the owner is typing alone. When the view itself changes (Jarvis edited it, or an undo), it reopens. **A view open across midnight** asks its sources again when the local day turns, since `today` was resolved when it opened.
 
 ### Its buttons: host functions
 
@@ -374,8 +375,8 @@ and the answer is the messages for the renderer, the change's id in the `Jarvis-
 
 1. The view exists, and the function is one of the three (`api.view.unknownFunction`).
 2. The collection is in **the view's own `collections`** (stored with the view, not taken from the call) and is `user.*` (`api.view.collectionNotAllowed`). A view can't reach to-dos, settings, the Vault or anything else of Jarvis's, whatever its JSON says.
-3. The record **passes the collection's schema**, through the Records model (a `ChoicePicker`'s one-item list taken as the value of a one-of field; an empty value taking the field's default, `now` for a date); `changeRecord` and `deleteRecord`'s `id` is a record of that collection. The schema's words come back in the error.
-4. Written **`by: 'owner'`** (the owner clicked), with `action: 'view.addRecord'` and the view's id in the meta: in History as "You added 'Apple' (Meals)", undone like anything else. No conversation, no model.
+3. The record **passes the collection's schema**, through the Records model (a `ChoicePicker`'s one-item list taken as the value of a one-of field, and an empty value taking the field's default, `now` for a `datetime`: `RecordModel`'s rules for every caller, not only views'; in `changeRecord`'s `fields`, `null` or `""` empties a field); `changeRecord` and `deleteRecord`'s `id` is a record of that collection. The schema's words come back in the error.
+4. Written **`by: 'owner'`** (the owner clicked), with `action: 'view.addRecord'` and the view's id in the meta (`viewId`): in History as "You added the meal 'Apple' (Meals)" (Records' naming gives "the meal 'Apple'"; the "(Meals)" is `ChangeSummary` saying the view, `via: { view, name }`, a small addition to Undo's naming made with Views), undone like anything else. No conversation, no model.
 
 **Only a click calls them** (`requiresUserActivation`): a binding or a check that names one is refused when the view is saved, and the renderer would refuse it anyway. **Deleting doesn't ask**: the toast's Undo is there ([Decided](#decided), 9).
 
@@ -402,7 +403,7 @@ and the answer is the messages for the renderer, the change's id in the `Jarvis-
 | `view__delete` | destructive | Deletes it (a version, so undone like any change); asks first. Its skills lose it from their lists.                                                                                                                                                                                                                                            |
 
 - **Saved at once, no ask** for create and change: a view is data, it is opened so the owner sees it, and "undo that" takes it back ([Decided](#decided), 6).
-- **"Add a protein column"**, on the Meals view, from the bubble: the screen says which view; the model reads it (`view__read`), sees `user.meal` has no `protein` (`records__collections`), adds the field (`records__change_collection`, which asks: it changes the collection), then `view__change` with the `Table`'s new column. The page reopens on the change. "Show it as a weekly table": the `Table`'s `groupBy` becomes `{ "field": "at", "by": "week" }`.
+- **"Add a protein column"**, on the Meals view, from the bubble: the screen says which view; the model reads it (`view__read`), sees `user.meal` has no `protein` (`records__collections`), adds the field (`records__change_collection`, which asks: a field added can't be undone), then `view__change` with the `Table`'s new column. The page reopens on the change. "Show it as a weekly table": the `Table`'s `groupBy` becomes `{ "field": "at", "by": "week" }`.
 - **The tools' text says what is wrong in words** the model can fix: "components/7 (Table 'meal_table'): column field 'protien' isn't a field of user.meal (fields: at, meal, food, amount, calories, notes)".
 
 ### Versions and undo
@@ -414,7 +415,8 @@ Every view is a record with history `forever` ([Undo](undo.md)): "undo that" aft
 A view names fields: a source's `where` and `sort`, a column's `field`, a chart's `x` and `y`, a template's relative paths, `addRecord`'s keys. When `records__change_collection` renames or drops a field, views that use it would show empty columns.
 
 - **The tool's answer says so**, at the moment it matters: "Changed user.car: renamed km to odometer. The view Car log uses km (its table, its add form): change it with view\_\_change." The model fixes it in the same reply.
-- **The view checks its fields when it opens**, against the collection's fields then (`ViewModel.problems(view)`), and **draws what still works** (a missing field is empty, as the spec's progressive rendering allows) under a banner: "This view uses km, which user.car no longer has. Ask Jarvis to fix it." `view__read` and `view__list` show the same problems.
+- **Renaming or deleting a collection** breaks its views as a renamed field does: the tool's answer names the views, and the view shows the problem.
+- **The view checks its fields when it opens**, against the collection's fields then (`ViewModel.problems(view)`: a field gone, a collection gone or renamed, in `collections`, a source or a function's `collection`, and a source whose `where` no longer fits its field's kind, through `RecordModel.checkQuery`, in the same words the tool gives), and **draws what still works** (a missing field is empty, as the spec's progressive rendering allows) under a banner: "This view uses km, which user.car no longer has. Ask Jarvis to fix it." `view__read` and `view__list` show the same problems.
 - **Not rewritten by the code.** A rename could be followed automatically, but a view's paths live in bindings, templates and arguments; a mistake there would be silent, and the model fixing it is one call the owner can watch and undo.
 
 ## Skills with collections and views
@@ -429,7 +431,7 @@ A [skill](skills.md) today is instructions and the tools it needs. It gains two 
 | `views`       | Its views, by id. Shown on its card as buttons that open them.                      |
 
 - **`skill__load` tells the model both**, after the instructions: "Its data: user.meal (at: date and time; meal: one of Breakfast, Lunch…; food: text; amount: text; calories: number; notes: text). Its views: Meals (view 12), open it with screen\_\_open." So the instructions say how ("log each food as its own record; ask how much when unsure"), not where the table is.
-- **A skill never adds tools** ([Skills → Decided](skills.md#decided)): the Records and Views tools are the agent's, as the Workspace tools are today.
+- **A skill never adds tools** ([Skills → Decided](skills.md#decided)): the Records tools are every agent's, as Memory's and History's are ([Records → Decided](records.md#decided), 9), and the Views tools are the agent's, as the Workspace tools are today.
 - **On the skill, not the view**: a skill is what is shared, and one view may serve two skills. Deleting a view takes it off its skills; deleting a skill leaves its collections and views (they are data).
 - **Shipped together, Later**: a skill exported as a folder (`SKILL.md`, each collection's fields, each view's JSON) and imported with them, with [Skills → Later](skills.md#later)'s import and export.
 
@@ -441,7 +443,7 @@ Today the Meal log, Sleep Tracker and Weight log skills keep Markdown tables in 
 
 | Field      | Kind                                                                | From the file                             |
 | ---------- | ------------------------------------------------------------------- | ----------------------------------------- |
-| `at`       | date and time, required (default now)                               | the day's heading and the Time column     |
+| `at`       | `datetime`, required (default now)                                  | the day's heading and the Time column     |
 | `meal`     | one of: Late night, Morning, Mid-morning, Lunch, Afternoon, Evening | Meal (the values the file uses)           |
 | `food`     | text, required                                                      | Food/Drink                                |
 | `amount`   | text                                                                | Amount ("1 cup + ⅓ cup milk" stays words) |
@@ -454,24 +456,24 @@ The **Daily Total** lines are not records: the view adds them up.
 
 | Field     | Kind                            | From the file                                                              |
 | --------- | ------------------------------- | -------------------------------------------------------------------------- |
-| `bedtime` | date and time, required         | the heading's day and Bedtime                                              |
-| `wake`    | date and time, required         | Wake-up: the first such time after the bedtime (the next day when earlier) |
+| `bedtime` | `datetime`, required            | the heading's day and Bedtime                                              |
+| `wake`    | `datetime`, required            | Wake-up: the first such time after the bedtime (the next day when earlier) |
 | `minutes` | number                          | Duration ("7h 27m" → 447), stored as the skill works it out                |
 | `quality` | one of: Poor, Fair, Good, Great | Quality (empty stays empty)                                                |
 | `notes`   | text                            | Notes                                                                      |
 
 **`user.weight`**: "A weighing."
 
-| Field     | Kind                    | From the file                  |
-| --------- | ----------------------- | ------------------------------ |
-| `at`      | date and time, required | Date and Time                  |
-| `weight`  | number, required        | Weight                         |
-| `unit`    | one of: kg, lb          | Unit                           |
-| `bodyFat` | number                  | Body Fat % (`--` → empty)      |
-| `bmi`     | number                  | BMI, as the skill works it out |
-| `notes`   | text                    | Notes                          |
+| Field     | Kind                 | From the file                  |
+| --------- | -------------------- | ------------------------------ |
+| `at`      | `datetime`, required | Date and Time                  |
+| `weight`  | number, required     | Weight                         |
+| `unit`    | one of: kg, lb       | Unit                           |
+| `bodyFat` | number               | Body Fat % (`--` → empty)      |
+| `bmi`     | number               | BMI, as the skill works it out |
+| `notes`   | text                 | Notes                          |
 
-The Records design lists a field kind `date`; these need a time too (a date field that keeps a time when given one, or a `datetime` kind): a point for its design, step 8.
+"Date and time" is Records' kind `datetime`, an instant stored in UTC and shown in the owner's time zone. Records' other date kind, `date` (a birthday, an oil change), is a day with no zone, `"2026-12-05"`: the renderer's `formatDate` and a `Table`'s `date` format and `groupBy` by day read it as that local day, never as `new Date("2026-12-05")` (UTC midnight, the day before west of Greenwich).
 
 **The Meals view**, as `view__create` would save it (the flat list; the model may send it nested):
 

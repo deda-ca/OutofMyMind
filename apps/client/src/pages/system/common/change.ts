@@ -26,7 +26,9 @@ export const CHANGE_APP_SCREENS: Record<ChangeApp, { label: TranslationKey; rout
     tool: { label: 'menu.item.tool', route: 'ai-tool' },
     skill: { label: 'menu.item.skill', route: 'ai-skill' },
     engine: { label: 'menu.item.engine', route: 'ai-engine' },
-    settings: { label: 'menu.item.config', route: 'system-config' }
+    settings: { label: 'menu.item.config', route: 'system-config' },
+    // Records has no screen yet (docs/records.md, step 8): its records are seen in Database.
+    record: { label: 'undo.app.record', route: 'system-database' }
 };
 
 function cut(text: string, max: number): string {
@@ -39,21 +41,23 @@ export function changeText(change: Pick<ChangeSummary, 'line' | 'records'>): str
     const line = change.line;
     let text: string;
     if (line.verb === 'purged') {
-        text = t('undo.line.purged', { count: change.records, nouns: nounText(line.noun, change.records) });
+        text = t('undo.line.purged', { count: change.records, nouns: nounText(line, change.records) });
     } else {
         const verb = t(`undo.verb.${line.verb}` as TranslationKey);
-        const noun = t(`undo.noun.${line.noun}` as TranslationKey);
+        const noun = nounText(line, 1);
         const title = cut(line.title, TITLE_MAX);
         text = title ? t('undo.line.named', { verb, noun, title }) : t('undo.line.unnamed', { verb, noun });
         if (line.verb === 'changed' && line.fields.length) text = t('undo.line.fields', { line: text, fields: line.fields.join(', ') });
-        if (line.more.length) text = t('undo.line.more', { line: text, more: line.more.map((item) => t('undo.line.count', { count: item.count, nouns: nounText(item.noun, item.count) })).join(', ') });
+        if (line.more.length) text = t('undo.line.more', { line: text, more: line.more.map((item) => t('undo.line.count', { count: item.count, nouns: nounText(item, item.count) })).join(', ') });
     }
     if (line.undo) text = t(line.undo === 'undid' ? 'undo.line.undid' : 'undo.line.redid', { line: text });
     return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function nounText(noun: ChangeSummary['line']['noun'], count: number): string {
-    return t(`undo.${count === 1 ? 'noun' : 'nouns'}.${noun}` as TranslationKey);
+/** A noun's words, one or many: a `user.*` collection's own (the owner's words, shown as they are), else the catalog's. */
+function nounText(item: { noun: ChangeSummary['line']['noun']; nounText?: [string, string] }, count: number): string {
+    if (item.nounText) return item.nounText[count === 1 ? 0 : 1];
+    return t(`undo.${count === 1 ? 'noun' : 'nouns'}.${item.noun}` as TranslationKey);
 }
 
 /** Who made a change: You, Jarvis, Server. */

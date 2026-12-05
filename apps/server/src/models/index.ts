@@ -31,6 +31,7 @@ import { ScheduleModel } from './schedule.ts';
 import { ScriptModel } from './script.ts';
 import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
+import { RecordModel } from './record.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
@@ -80,6 +81,7 @@ export * from './schedule.ts';
 export * from './script.ts';
 export * from './event.ts';
 export * from './todo.ts';
+export * from './record.ts';
 export * from './transcript.ts';
 export * from './vault.ts';
 export * from './device.ts';
@@ -143,6 +145,8 @@ export interface Model {
     event: EventModel;
     /** To-do lists and the master to-do (docs/todos.md). */
     todo: TodoModel;
+    /** Records: the collections the owner keeps by talking, user.* in the ledger (docs/records.md). */
+    record: RecordModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
     /** The messaging apps the owner talks to Jarvis through (Telegram): their messages answered there (docs/messengers.md). */
@@ -377,6 +381,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         scriptWait: () => settings.current.script.wait,
         // The History tools (docs/undo.md): the change model, made below.
         change: () => change,
+        // The Records tools (docs/records.md): the records model, made below.
+        record: () => record,
         // The Form tool (docs/a2ui.md): the conversation model's wait for a form's answer.
         form: () => ({ awaitForm: (conversationId, callId, form, signal) => conversation.awaitForm(conversationId, callId, form, signal) }),
         // The Settings tools (docs/setup-by-talking.md): the settings model, the plugins as the Tools screen sees them (their
@@ -563,6 +569,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
     // Every change is told to the open screens, which reload.
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
+    // Records keeps no state: the change events name its collections, and the screens reload (docs/records.md).
+    const record = new RecordModel({ logger: log('Record'), db });
     const schedule = new ScheduleModel({
         logger: log('Schedule'),
         db,
@@ -681,6 +689,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         script,
         event,
         todo,
+        record,
         transcript,
         vault: vaultModel,
         device,

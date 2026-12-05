@@ -14,6 +14,7 @@ import { ChangeProvider, type ChangeBackend } from './change.ts';
 import { FormProvider, type FormBackend } from './form.ts';
 import { SettingsProvider, type SettingsBackend } from './settings.ts';
 import { VaultProvider, type VaultBackend } from './vault.ts';
+import { RecordsProvider, type RecordBackend } from './records.ts';
 import type { ToolProvider } from './tool.ts';
 
 export * from './tool.ts';
@@ -33,6 +34,7 @@ export * from './change.ts';
 export * from './form.ts';
 export * from './settings.ts';
 export * from './vault.ts';
+export * from './records.ts';
 export * from './mcp.ts';
 export * from './mcp-folder.ts';
 export * from './toolset.ts';
@@ -72,6 +74,8 @@ export interface BuiltInProviderContext {
     settings?: () => SettingsBackend;
     /** The Vault's Add account, for the Vault tools (docs/setup-by-talking.md): a getter too; without it there are none (tests). */
     vault?: () => VaultBackend;
+    /** The collections the owner keeps by talking, for the Records tools (docs/records.md): a getter too; without it there are none (tests). */
+    record?: () => RecordBackend;
 }
 
 /**
@@ -93,6 +97,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.screen ? [new ScreenProvider(ctx.workspaceDir, ctx.screen)] : []),
         ...(ctx.script ? [new ScriptsProvider(ctx.script, ctx.scriptWait)] : []),
         ...(ctx.change ? [new ChangeProvider(ctx.change)] : []),
+        ...(ctx.record ? [new RecordsProvider(ctx.record)] : []),
         ...(ctx.form ? [new FormProvider(ctx.form)] : []),
         ...(ctx.settings ? [new SettingsProvider(ctx.settings)] : []),
         ...(ctx.vault ? [new VaultProvider(ctx.vault)] : [])

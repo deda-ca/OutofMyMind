@@ -1,7 +1,7 @@
 import { LedgerError, type ChangeInfo, type ChangeEvent } from '@jarvis/ledger-db';
 import type { Mask } from '@jarvis/ledger-viewer';
 
-import { CHILD_COLLECTIONS, DELETED_FIELD, KEPT_COLLECTIONS, QUIET_FIELDS, collectionsOf, namingOf, togglesOf, undoableByLatest, type Database } from '../db/index.ts';
+import { CHILD_COLLECTIONS, DELETED_FIELD, KEPT_COLLECTIONS, QUIET_FIELDS, SYSTEM_COLLECTION, isKept, isUserCollection, namingOf, togglesOf, undoableByLatest, type Database } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import {
     CHANGE_NOUNS,
@@ -10,6 +10,7 @@ import {
     type ChangeLine,
     type ChangeListQuery,
     type ChangeListView,
+    type ChangeApp,
     type ChangeNoun,
     type ChangeRecordView,
     type ChangeSummary,
@@ -83,7 +84,8 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     setting: ['setting', 'settings'],
     engine: ['engine', 'engines'],
     plugin: ['plugin', 'plugins'],
-    record: ['record', 'records']
+    record: ['record', 'records'],
+    collection: ['collection', 'collections']
 };
 
 /** Who made a change, from its meta: the server when it says nothing. */
@@ -118,6 +120,11 @@ function changedFields(before: unknown, after: unknown): string[] {
 export function verbOf(collection: string, version: number, before: unknown, after: unknown): { verb: ChangeVerb; fields: string[] } {
     if (after === null || after === undefined) return { verb: 'deleted', fields: [] };
     if (before === null || before === undefined) return { verb: version > 1 ? 'restored' : 'added', fields: [] };
+    // A collection's own record (docs/records.md, Naming for Undo): its name, its fields, or its words changed.
+    if (collection === SYSTEM_COLLECTION && isObject(before) && isObject(after)) {
+        const fields = [...(before.name !== after.name ? ['name'] : []), ...(!same(before.schema, after.schema) ? ['fields'] : []), ...(!same(before.info, after.info) ? ['words'] : [])];
+        return { verb: 'changed', fields };
+    }
     const fields = changedFields(before, after);
     if (isObject(before) && isObject(after) && fields.includes(DELETED_FIELD)) {
         if (before[DELETED_FIELD] === null && after[DELETED_FIELD] !== null) return { verb: 'deleted', fields };
@@ -134,25 +141,37 @@ export function verbOf(collection: string, version: number, before: unknown, aft
     return { verb: 'changed', fields };
 }
 
-/** A collection's noun; `record` for one with none. */
-function nounOf(collection: string): ChangeNoun {
-    return namingOf(collection)?.noun ?? 'record';
+/** A collection's noun, and its own words for it (a `user.*` collection's); `record` for one with none. */
+function nounOf(collection: string): { noun: ChangeNoun; nounText?: [string, string] } {
+    const naming = namingOf(collection);
+    return { noun: naming?.noun ?? 'record', ...(naming?.nounText ? { nounText: naming.nounText } : {}) };
 }
 
-/** The record a change reads as: a parent before its children (the list before its to-dos), then in the order written. */
+/**
+ * The record a change reads as: a collection's own record first (the collection deleted, then its records), a parent
+ * before its children (the list before its to-dos), then in the order written.
+ */
 function primaryFirst<R extends { collection: string }>(records: R[]): R[] {
-    return [...records].sort((a, b) => Number(CHILD_COLLECTIONS.has(a.collection)) - Number(CHILD_COLLECTIONS.has(b.collection)));
+    const rank = (collection: string) => (collection === SYSTEM_COLLECTION ? 0 : CHILD_COLLECTIONS.has(collection) ? 2 : 1);
+    return [...records].sort((a, b) => rank(a.collection) - rank(b.collection));
 }
 
 /** How many of each noun, the first record left out. */
-function moreOf(records: { collection: string }[]): { noun: ChangeNoun; count: number }[] {
-    const counts = new Map<ChangeNoun, number>();
-    for (const record of records) counts.set(nounOf(record.collection), (counts.get(nounOf(record.collection)) ?? 0) + 1);
-    return [...counts].map(([noun, count]) => ({ noun, count }));
+function moreOf(records: { collection: string }[]): { noun: ChangeNoun; nounText?: [string, string]; count: number }[] {
+    const counts = new Map<string, { noun: ChangeNoun; nounText?: [string, string]; count: number }>();
+    for (const record of records) {
+        const noun = nounOf(record.collection);
+        const key = `${noun.noun}:${noun.nounText?.[0] ?? ''}`;
+        const known = counts.get(key);
+        if (known) known.count++;
+        else counts.set(key, { ...noun, count: 1 });
+    }
+    return [...counts.values()];
 }
 
-/** The kind the screen gives a selected record (`todo`), or a collection's name, as a collection. */
+/** The kind the screen gives a selected record (`todo`, or `user.meal` for a record of one), or a collection's name, as a collection. */
 export function collectionOfKind(kind: string): string | null {
+    if (isUserCollection(kind)) return /^user\.[a-z][a-zA-Z0-9]{0,39}$/.test(kind) ? kind : null;
     if (KEPT_COLLECTIONS.has(kind)) return kind;
     if (!(CHANGE_NOUNS as readonly string[]).includes(kind)) return null;
     for (const name of KEPT_COLLECTIONS) if (namingOf(name)?.noun === kind) return name;
@@ -190,7 +209,7 @@ export class ChangeModel {
     /** A page of changes, newest first, by who, the app, a collection or one record, and a time. */
     public async list(query: ChangeListQuery): Promise<ChangeListView> {
         const by = query.by && query.by.length ? new Set(query.by) : null;
-        const app = query.app ? new Set(collectionsOf(query.app)) : null;
+        const app = query.app ?? null;
         const found: ChangeInfo[] = [];
         let cursor = query.before;
         let scanned = 0;
@@ -209,7 +228,7 @@ export class ChangeModel {
                 scanned++;
                 cursor = change.id;
                 if (by && !by.has(byOf(change))) continue;
-                if (app && !this.writtenIn(change).some((name) => app.has(name))) continue;
+                if (app && !(await this.inApp(change, app))) continue;
                 found.push(change);
                 full = found.length === query.limit;
                 if (full) break;
@@ -266,7 +285,7 @@ export class ChangeModel {
         const change = await this.require(id);
         if (change.purged?.length) throw new AppError(StatusCode.Gone, 'api.change.purged');
         if (byOf(change) === 'system') throw new AppError(StatusCode.Conflict, 'api.change.notUndoable');
-        if (!change.records.some((record) => KEPT_COLLECTIONS.has(record.collection))) throw new AppError(StatusCode.Conflict, 'api.change.notUndoable');
+        if (!change.records.some((record) => isKept(record.collection))) throw new AppError(StatusCode.Conflict, 'api.change.notUndoable');
         if (await this.undoneBy(change)) throw new AppError(StatusCode.Conflict, 'api.change.undone');
         let undo: ChangeInfo;
         try {
@@ -324,7 +343,7 @@ export class ChangeModel {
      * change. `404 api.change.notFound` for no such record or version; `409 api.change.alreadyThat` when it is so now.
      */
     public async revert(collection: string, id: Id, version: number): Promise<ChangeSummary> {
-        if (!KEPT_COLLECTIONS.has(collection) || !namingOf(collection)) throw new AppError(StatusCode.NotFound, 'api.change.notFound');
+        if (!isKept(collection) || collection === SYSTEM_COLLECTION || !namingOf(collection)) throw new AppError(StatusCode.NotFound, 'api.change.notFound');
         const versions = await this.db.change.versions(collection, id);
         if (!versions.some((entry) => entry.v === version)) throw new AppError(StatusCode.NotFound, 'api.change.notFound');
         const now = versions.at(-1)!;
@@ -351,7 +370,7 @@ export class ChangeModel {
         const by = byOf(change);
         const purge = !!change.purged?.length;
         const undoneBy = purge ? null : await this.undoneBy(change);
-        const kept = change.records.some((record) => KEPT_COLLECTIONS.has(record.collection));
+        const kept = change.records.some((record) => isKept(record.collection));
         const line = await this.describe(change);
         const conversationId = change.meta?.conversationId;
         const primary = primaryFirst(purge ? change.purged! : change.records.filter((record) => namingOf(record.collection)))[0];
@@ -389,7 +408,7 @@ export class ChangeModel {
         }
         if (change.purged?.length) {
             const [first, ...rest] = primaryFirst(change.purged);
-            return { verb: 'purged', noun: nounOf(first!.collection), title: '', fields: [], more: moreOf(rest) };
+            return { verb: 'purged', ...nounOf(first!.collection), title: '', fields: [], more: moreOf(rest) };
         }
         const named = primaryFirst(change.records.filter((record) => namingOf(record.collection)));
         const [first, ...rest] = named;
@@ -403,18 +422,18 @@ export class ChangeModel {
             };
         const { before, after } = await this.versionsOf(first);
         const { verb, fields } = verbOf(first.collection, first.v, before, after);
-        return { verb, noun: nounOf(first.collection), title: this.titleOf(first.collection, after ?? before), fields, more: moreOf(rest) };
+        return { verb, ...nounOf(first.collection), title: this.titleOf(first.collection, after ?? before), fields, more: moreOf(rest) };
     }
 
     /** A change in English, for the model: "Jarvis ticked the to-do 'Buy milk' (change 123)". The screens say it through `t()`. */
     public sentence(summary: ChangeSummary): string {
         const line = summary.line;
         const who = summary.by === 'owner' ? 'The user' : summary.by === 'jarvis' ? 'Jarvis' : 'The server';
-        const noun = NOUN_TEXT[line.noun][0];
-        const what =
-            line.verb === 'purged' ? `purged ${summary.records} ${NOUN_TEXT[line.noun][summary.records === 1 ? 0 : 1]}` : `${VERB_TEXT[line.verb]} the ${noun}${line.title ? ` "${line.title}"` : ''}`;
+        const nouns = (item: { noun: ChangeNoun; nounText?: [string, string] }): [string, string] => item.nounText ?? NOUN_TEXT[item.noun];
+        const noun = nouns(line)[0];
+        const what = line.verb === 'purged' ? `purged ${summary.records} ${nouns(line)[summary.records === 1 ? 0 : 1]}` : `${VERB_TEXT[line.verb]} the ${noun}${line.title ? ` "${line.title}"` : ''}`;
         const fields = line.verb === 'changed' && line.fields.length ? ` (${line.fields.join(', ')})` : '';
-        const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${NOUN_TEXT[item.noun][item.count === 1 ? 0 : 1]}`).join(', ')}`;
+        const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${nouns(item)[item.count === 1 ? 0 : 1]}`).join(', ')}`;
         const undo = line.undo === 'undid' ? 'undid: ' : line.undo === 'redid' ? 'redid: ' : '';
         const undone = summary.undoneBy ? ` [undone by change ${summary.undoneBy.id}]` : '';
         return `${who} ${undo}${what}${fields}${more}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
@@ -428,9 +447,19 @@ export class ChangeModel {
         return change;
     }
 
-    /** The collections a change wrote, or forgot. */
-    private writtenIn(change: ChangeInfo): string[] {
-        return [...change.records, ...(change.purged ?? [])].map((record) => record.collection);
+    /**
+     * Whether a change wrote, or forgot, a record of the app's. A collection's own record is Records' only when it is a
+     * `user.*` collection's: the ledger's records of Jarvis's own collections (set at open, by the server) are no app's.
+     */
+    private async inApp(change: ChangeInfo, app: ChangeApp): Promise<boolean> {
+        for (const record of [...change.records, ...(change.purged ?? [])]) {
+            if (namingOf(record.collection)?.app !== app) continue;
+            if (record.collection !== SYSTEM_COLLECTION) return true;
+            const { before, after } = 'v' in record ? await this.versionsOf(record as { collection: string; id: number; v: number }) : { before: null, after: null };
+            const names = [before, after].map((version) => (isObject(version) ? version.name : undefined));
+            if (names.some((name) => typeof name === 'string' && isUserCollection(name)) || !('v' in record)) return true;
+        }
+        return false;
     }
 
     /** A record's version before a change and the one it wrote: `null` for none, or a delete. */
@@ -457,7 +486,7 @@ export class ChangeModel {
      */
     private async undoneBy(change: ChangeInfo, depth = 0): Promise<ChangeInfo | null> {
         if (depth > DEPTH_MAX) return null;
-        const record = change.records.find((item) => KEPT_COLLECTIONS.has(item.collection));
+        const record = change.records.find((item) => isKept(item.collection));
         if (!record) return null;
         const later = (await this.db.change.versions(record.collection, record.id)).filter((entry) => entry.v > record.v && entry.change).slice(0, UNDONE_SCAN);
         for (const id of new Set(later.map((entry) => entry.change))) {
@@ -480,7 +509,7 @@ export class ChangeModel {
         if (error.code === 'not-found') return new AppError(StatusCode.NotFound, 'api.change.notFound', { cause: error });
         if (error.code === 'conflict') {
             for (const record of change.records) {
-                if (!KEPT_COLLECTIONS.has(record.collection)) continue;
+                if (!isKept(record.collection)) continue;
                 const latest = (await this.db.change.versions(record.collection, record.id)).at(-1);
                 if (!latest || latest.v === record.v || !latest.change) continue;
                 const later = await this.db.change.findOne(latest.change);
@@ -491,6 +520,11 @@ export class ChangeModel {
             return new AppError(StatusCode.Conflict, 'api.change.changedSince', { cause: error, params: { title: '' } });
         }
         if (/purged/.test(error.message)) return new AppError(StatusCode.Gone, 'api.change.purged', { cause: error });
+        // A collection's (docs/records.md, Undoing a change of fields): its fields changed, made and holding records since,
+        // or its old name taken again.
+        if (/schema, which isn't undone/.test(error.message)) return new AppError(StatusCode.Conflict, 'api.change.schemaChange', { cause: error });
+        if (/holds records now/.test(error.message)) return new AppError(StatusCode.Conflict, 'api.change.collectionNotEmpty', { cause: error });
+        if (error.code === 'exists') return new AppError(StatusCode.Conflict, 'api.change.nameTaken', { cause: error });
         return new AppError(StatusCode.Conflict, 'api.change.notUndoable', { cause: error });
     }
 
@@ -509,13 +543,15 @@ export class ChangeModel {
 
     /** A record written: its change is told once every record of it has been heard. */
     private heard(event: ChangeEvent): void {
-        if (!KEPT_COLLECTIONS.has(event.collection)) return; // the server's own records: nothing History shows or undoes
+        if (!isKept(event.collection)) return; // the server's own records: nothing History shows or undoes
+        // A collection's own record names the collection too, by its names before and after (a view of it reopens).
+        const names = [event.collection, ...(event.collection === SYSTEM_COLLECTION ? (event.names ?? []).filter(isUserCollection) : [])];
         const known = this.pending.get(event.change);
         if (known) {
-            known.add(event.collection);
+            for (const name of names) known.add(name);
             return;
         }
-        this.pending.set(event.change, new Set([event.collection]));
+        this.pending.set(event.change, new Set(names));
         queueMicrotask(() => void this.tell(event.change));
     }
 

@@ -107,6 +107,11 @@ export interface ChangeEvent {
     to: number;
     deleted: boolean;
     purged?: true;
+    /**
+     * For a collection's record (`collection` is `system.collection`, `id` its number): its names before and after the
+     * change, the same name once when it kept it (made, changed, dropped, purged: one; renamed: two).
+     */
+    names?: string[];
 }
 
 export interface HistoryEntry<T> {
@@ -127,6 +132,8 @@ export interface CollectionInfo {
     parent: ParentRule | null;
     version: number;
     schema: unknown;
+    /** The caller's words about it, as given to `createCollection` or `updateCollection`. */
+    info?: Record<string, unknown>;
     documents: number;
 }
 
@@ -136,6 +143,12 @@ export interface CollectionOptions {
     history?: HistoryRule;
     load?: LoadRule;
     parent?: ParentRule | null;
+    /**
+     * The caller's own words about the collection (a description, notes per field), a plain object kept in its record
+     * as typed JSON and never read by the package; `null` removes them. Changed alone, it is a new version of the
+     * collection's record only: its schema version unchanged, no document written, undone like any change.
+     */
+    info?: Record<string, unknown> | null;
 }
 
 export interface FindOptions<T> {
@@ -574,11 +587,29 @@ export class Engine {
         return out;
     }
 
+    /** The name a collection had last, from its record's versions in collection 0: for one dropped since. */
+    private async lastNameOf(n: number): Promise<string | undefined> {
+        const versions = this.records.get(COLLECTIONS)?.get(n) ?? [];
+        for (let k = versions.length - 1; k >= 0; k--) {
+            if (isDeleted(versions[k]!)) continue;
+            try {
+                const record = await this.readStored(versions[k]!);
+                return isPlain(record) && typeof record.name === 'string' ? record.name : undefined;
+            } catch {
+                return undefined;
+            }
+        }
+        return undefined;
+    }
+
     async changeInfo(id: number, keep = true): Promise<ChangeInfo | undefined> {
         const entry = this.changes.get(id);
         const body = await this.changeBody(id, keep);
         if (!entry || !body) return undefined;
-        const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? `(collection ${c})`));
+        // A collection since dropped is named by the last name its record had (read once for the change).
+        const gone = new Map<number, string>();
+        for (const { c } of [...body.records, ...(body.purged ?? [])]) if (c !== COLLECTIONS && !this.cols.has(c) && !gone.has(c)) gone.set(c, (await this.lastNameOf(c)) ?? `(collection ${c})`);
+        const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? gone.get(c)!));
         const info: ChangeInfo = { id, at: this.at(entry.a), records: body.records.map((r) => ({ collection: name(r.c), id: r.i, v: r.v })) };
         if (body.meta !== undefined) info.meta = copy(body.meta) as Meta; // the cache's own stays as written
         if (body.undoes !== undefined) info.undoes = body.undoes;
@@ -662,6 +693,10 @@ export class Engine {
         }
         if (!writes.length && !extra.purged?.length) return null;
         this.checkFamily(tx, writes, extra.purged ?? []);
+        // A collection's names before the change, for its event: a rename or a drop forgets the old one.
+        const namesBefore = new Map<number, string>();
+        for (const w of writes) if (w.op.col.n === COLLECTIONS) namesBefore.set(w.op.id, this.cols.get(w.op.id)?.name ?? '');
+        for (const { c, i } of extra.purged ?? []) if (c === COLLECTIONS) namesBefore.set(i, this.cols.get(i)?.name ?? '');
 
         const id = this.nextId();
         if (this.changes.has(id)) throw new LedgerError('invalid', `The id maker gave ${id}, which is not a new id`);
@@ -686,12 +721,19 @@ export class Engine {
         // Kept as written, not the caller's own `meta`: changed after, it would change what a compaction writes again.
         this.cacheBody(id, toChangeBody(parseTyped(changeBody)) as ChangeBody);
         this.order.push(id);
-        const events: ChangeEvent[] = writes
-            .filter((w) => w.op.col.n !== COLLECTIONS)
-            .map((w) => ({ change: id, collection: w.op.col.name, id: w.op.id, from: w.from, to: w.from + 1, deleted: w.op.value === null }));
+        const namesOf = (n: number, after: string | undefined): string[] => [...new Set([namesBefore.get(n), after].filter((name): name is string => !!name))];
+        const events: ChangeEvent[] = writes.map((w) => {
+            const event: ChangeEvent = { change: id, collection: w.op.col.name, id: w.op.id, from: w.from, to: w.from + 1, deleted: w.op.value === null };
+            if (w.op.col.n === COLLECTIONS) event.names = namesOf(w.op.id, (w.held as CollectionRecord | undefined)?.name);
+            return event;
+        });
         for (const { c, i } of extra.purged ?? []) {
-            const col = c === COLLECTIONS ? undefined : this.cols.get(c);
-            if (col) events.push({ change: id, collection: col.name, id: i, from: this.records.get(c)?.get(i)?.at(-1)?.v ?? 0, to: 0, deleted: true, purged: true });
+            const col = c === COLLECTIONS ? this.system : this.cols.get(c);
+            if (col) {
+                const event: ChangeEvent = { change: id, collection: col.name, id: i, from: this.records.get(c)?.get(i)?.at(-1)?.v ?? 0, to: 0, deleted: true, purged: true };
+                if (c === COLLECTIONS) event.names = namesOf(i, undefined);
+                events.push(event);
+            }
             this.forget(c, i);
         }
         for (const event of events)
@@ -960,7 +1002,8 @@ export class Engine {
                     if (!before) throw new LedgerError('not-undoable', `${col.name} ${record.i} version ${record.v - 1} isn't kept`);
                     if (!isDeleted(before)) value = isCollection ? await this.readStored(before) : await this.read(col, record.i, before);
                 }
-                if (isCollection) this.stageCollectionUndo(tx, changeId, record.i, value as CollectionRecord | null);
+                if (isCollection)
+                    this.stageCollectionUndo(tx, changeId, record.i, value as CollectionRecord | null, new Set(target.records.filter((r) => r.c === record.i && r.v === 1).map((r) => r.i)));
                 else tx.put(col, record.i, value, true);
             }
             if (!tx.ops.size) throw new LedgerError('not-undoable', `Change ${changeId} changed only collections that keep no history`);
@@ -969,11 +1012,21 @@ export class Engine {
         });
     }
 
-    private stageCollectionUndo(tx: Tx, changeId: number, n: number, before: CollectionRecord | null): void {
+    private stageCollectionUndo(tx: Tx, changeId: number, n: number, before: CollectionRecord | null, wrote: Set<number>): void {
         const now = this.cols.get(n)?.stored ?? null;
         const name = now?.name ?? before?.name;
         if ((name && this.declared.has(name)) || (before?.name && this.declared.has(before.name))) throw new LedgerError('not-undoable', `Change ${changeId} changed ${name}, which the code declares`);
         if (now && before && (now.kind !== before.kind || now.version !== before.version)) throw new LedgerError('not-undoable', `Change ${changeId} changed ${name}'s schema, which isn't undone`);
+        // Making a collection is undone only while it holds no records but those the change itself wrote (which the undo
+        // takes back): others would be left in a collection that is gone.
+        if (now && !before) {
+            const col = this.cols.get(n);
+            if (col && this.ids(col).some((id) => !wrote.has(id)))
+                throw new LedgerError('not-undoable', `Change ${changeId} made ${name}, which holds records now: it is undone only while it is empty`);
+        }
+        // Brought back (a drop undone) or renamed back: its name must be free.
+        const taken = before ? tx.col(before.name) : undefined;
+        if (before && taken && taken.n !== n) throw new LedgerError('exists', `Change ${changeId} can't be undone: ${before.name} is the name of another collection now`);
         if (before) {
             const col = colOf(n, before, undefined);
             if (now) tx.cols.set(now.name, null);
@@ -1273,6 +1326,11 @@ export class Collection<T = Document> {
         return (tx ?? this.tx)?.col(this.name) ?? this.engine.byName.get(this.name);
     }
 
+    /** For a read: collection 0 is read as any (its records are the collections', by number: their versions and history), never written. */
+    private readCol(): Col | undefined {
+        return this.name === SYSTEM.name ? this.engine.system : this.col();
+    }
+
     /** The collection for a write: made with no schema by its first write, when it isn't there. */
     private writable(tx: Tx): Col {
         const col = tx.col(this.name);
@@ -1333,7 +1391,7 @@ export class Collection<T = Document> {
     /** The document, or `undefined`. A copy. */
     get(id: number): Promise<T | undefined> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             return col ? this.getIn(this.tx, col, id) : undefined;
         });
     }
@@ -1341,7 +1399,7 @@ export class Collection<T = Document> {
     /** The documents that match, as copies. */
     find(filter?: Filter<T>, options: FindOptions<T> = {}): Promise<T[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             let found = (await this.allIn(this.tx, col)).map(([, doc]) => doc).filter((doc) => matches(doc, filter));
             if (options.sort) found = found.sort(sorter(options.sort));
@@ -1361,7 +1419,7 @@ export class Collection<T = Document> {
     /** The current documents' ids, in the order they were first written. */
     ids(): Promise<number[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             if (!this.tx) return this.engine.ids(col);
             return (await this.allIn(this.tx, col)).map(([id]) => id);
@@ -1372,7 +1430,7 @@ export class Collection<T = Document> {
     childIds(parentId: number): Promise<number[]> {
         if (this.tx) return this.children(parentId).then((docs) => docs.map((doc) => (doc as { _id: number })._id));
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             return [...(this.engine.family.get(col.n)?.get(parentId) ?? [])];
         });
@@ -1381,7 +1439,7 @@ export class Collection<T = Document> {
     /** The documents whose parent is `parentId` (a conversation's messages), found by the index. */
     children(parentId: number): Promise<T[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             const ids = new Set(this.engine.family.get(col.n)?.get(parentId) ?? []);
             for (const op of this.tx?.ops.values() ?? []) if (op.col.n === col.n) ids.add(op.id);
@@ -1397,7 +1455,7 @@ export class Collection<T = Document> {
     /** Every version, oldest first, with the change that wrote it and when. Versions that can't be read are left out. */
     history(id: number): Promise<HistoryEntry<T>[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             const out: HistoryEntry<T>[] = [];
             for (const version of this.engine.records.get(col.n)?.get(id) ?? []) {
@@ -1413,7 +1471,7 @@ export class Collection<T = Document> {
     /** One version: the document, `null` when it was a delete, `undefined` when it isn't kept. */
     version(id: number, v: number): Promise<T | null | undefined> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             const version =
                 col &&
                 this.engine.records
@@ -1431,7 +1489,7 @@ export class Collection<T = Document> {
      */
     entries(options: EntriesOptions = {}): Promise<VersionEntry[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             const byId = col && this.engine.records.get(col.n);
             if (!col || !byId) return [];
             const { after, before } = options;
@@ -1453,7 +1511,7 @@ export class Collection<T = Document> {
     /** Every version's index entry, oldest first: no body read. Empty when there is no such record (or it was purged). */
     versions(id: number): Promise<VersionEntry[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             return (this.engine.records.get(col.n)?.get(id) ?? []).map((version) => this.engine.entryOf(id, version));
         });
@@ -1747,6 +1805,7 @@ export class LedgerDB {
                 parent: col.stored.parent,
                 version: col.stored.version,
                 schema: col.stored.schema,
+                ...(col.stored.info ? { info: copy(col.stored.info) } : {}),
                 documents: this.engine.ids(col).length
             }));
     }
@@ -1775,8 +1834,8 @@ export class LedgerDB {
     }
 
     /** Makes a collection while running; its schema (zod or JSON Schema) kept in the file as JSON Schema. */
-    async createCollection(name: string, options: CollectionOptions = {}): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async createCollection(name: string, options: CollectionOptions = {}): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             if (!name || name.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(name)}`);
             if (tx.col(name) || this.engine.declared.has(name)) throw new LedgerError('exists', `${name} is already there`);
             const schema = schemaJson(options.schema, name);
@@ -1789,15 +1848,18 @@ export class LedgerDB {
                 version: schema === null ? 0 : 1,
                 schema
             };
+            const info = infoOf(options.info, name);
+            if (info) record.info = info;
             const col = colOf(this.engine.nextCollection(tx), record, undefined);
             tx.cols.set(name, col);
             tx.put(this.engine.system, col.n, record);
         });
+        return change;
     }
 
     /** A new version of its record: its number stays, so no block is touched. */
-    async renameCollection(from: string, to: string): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async renameCollection(from: string, to: string): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, from);
             if (!to || to.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(to)}`);
             if (tx.col(to) || this.engine.declared.has(to)) throw new LedgerError('exists', `${to} is already there`);
@@ -1812,6 +1874,7 @@ export class LedgerDB {
                 tx.put(this.engine.system, child.n, childRecord);
             }
         });
+        return change;
     }
 
     /**
@@ -1819,13 +1882,18 @@ export class LedgerDB {
      * data), removed (`schema: null`), or its history, load or parent. The current documents are carried to a new
      * schema in the same change, and checked by it.
      */
-    async updateCollection(name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async updateCollection(name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, name);
             const record: CollectionRecord = { ...col.stored };
             if (options.history) record.history = options.history;
             if (options.load) record.load = options.load;
             if (options.parent !== undefined) record.parent = options.parent;
+            if (options.info !== undefined) {
+                const info = infoOf(options.info, name);
+                if (info) record.info = info;
+                else delete record.info;
+            }
             const reschema = options.schema !== undefined;
             if (reschema) {
                 const schema = schemaJson(options.schema, name);
@@ -1861,24 +1929,26 @@ export class LedgerDB {
                 tx.put(next, id, value, true);
             }
         });
+        return change;
     }
 
     /** Every document deleted, and the collection with them, in one change: undone like any. */
-    async dropCollection(name: string): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async dropCollection(name: string): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, name);
             for (const id of this.engine.ids(col)) await deleteWithChildren(this.engine, tx, col, id);
             tx.cols.set(name, null);
             tx.put(this.engine.system, col.n, null);
         });
+        return change;
     }
 
     /** The collection and every version of every document gone from the file. */
-    async purgeCollection(name: string): Promise<void> {
+    async purgeCollection(name: string): Promise<ChangeInfo | null> {
         const col = this.engine.byName.get(name);
         if (!col) throw new LedgerError('not-found', `There is no collection ${name}`);
         if (col.declared) throw new LedgerError('declared', `${name} is declared by the code: change its declaration instead`);
-        await this.engine.purge(this.meta, [{ c: COLLECTIONS, i: col.n }]);
+        return this.engine.purge(this.meta, [{ c: COLLECTIONS, i: col.n }]);
     }
 
     private undeclared(tx: Tx, name: string): Col {
@@ -1928,6 +1998,17 @@ function nameOf(engine: Engine, collection: string | CollectionDeclaration): str
     if (typeof collection === 'string') return collection;
     if (engine.declared.get(collection.name) !== collection) throw new LedgerError('not-found', `${collection.name} wasn't declared when the database was opened`);
     return collection.name;
+}
+
+function infoOf(info: CollectionOptions['info'], name: string): Record<string, unknown> | null {
+    if (info === undefined || info === null) return null;
+    if (!isPlain(info)) throw new LedgerError('invalid', `${name}: its info is a plain object`);
+    try {
+        toTyped(info); // what typed JSON can't carry is refused here, not when the change is written
+    } catch (error) {
+        throw new LedgerError('invalid', `${name}: its info: ${message(error)}`, { cause: error });
+    }
+    return copy(info);
 }
 
 function schemaJson(schema: CollectionOptions['schema'], name: string): unknown {

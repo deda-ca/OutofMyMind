@@ -19,7 +19,10 @@ export interface ChangeBackend {
     collectionOf(kind: string): string | null;
 }
 
-const kind = z.string().max(80).describe('What the record is, as the screen names it ("todo", "schedule", "memory", "skill") or its collection ("assistant.todo").');
+const kind = z
+    .string()
+    .max(80)
+    .describe('What the record is, as the screen names it ("todo", "schedule", "memory", "skill") or its collection ("assistant.todo", or "user.oilChange" for a record kept in Records).');
 
 /**
  * 🕘 History (docs/undo.md, The tools): what was changed, by whom, and taking it back. Every agent has these tools. An
@@ -156,6 +159,9 @@ export class ChangeProvider extends BuiltInProvider {
             'api.change.nothingToUndo': 'there is nothing to undo.',
             'api.change.nothingToRedo': 'there is nothing to redo.',
             'api.change.alreadyThat': 'it is as it was then already.',
+            'api.change.schemaChange': 'a change of a collection’s fields isn’t undone: change them back with records__change_collection.',
+            'api.change.collectionNotEmpty': 'that collection holds records now: making it is undone only while it is empty (delete it instead, with records__delete_collection).',
+            'api.change.nameTaken': 'its old name is taken by another collection now: rename that one first.',
             'api.change.changedSince': later
                 ? `it was changed since: ${this.backend().sentence(later)}. ${later.undoable ? `To undo both, undo change ${later.id} first, then this one.` : 'That change can’t be undone here.'}`
                 : 'a record it changed has changed since.'
