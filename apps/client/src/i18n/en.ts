@@ -136,7 +136,7 @@ export default {
         },
         module: {
             notFound: 'There is no module “{id}”. Reload the Tools screen.',
-            configInvalid: 'Not saved: the config file doesn’t read as settings (it has errors, or its modules section isn’t one). Fix it on System → Configuration first.'
+            configInvalid: 'Not saved: {reason}'
         },
         conversation: {
             notFound: 'That conversation no longer exists.',
@@ -210,6 +210,10 @@ export default {
             invalid: 'Not saved: the file has {count} errors. Fix them first.',
             changed: 'Not saved: the config file changed on the server since it was opened. Reload it, then make the changes again.',
             noFile: 'The server has no config file to edit.'
+        },
+        settings: {
+            invalid: 'Not saved: {reason}',
+            none: 'The server keeps no settings here.'
         },
         engine: {
             notFound: 'There is no engine "{id}" in the configuration.',
@@ -536,12 +540,12 @@ export default {
             exampleConfirm: 'Replace the text with the example? Nothing is saved until you press Save.',
             save: 'Save',
             saveBlocked: 'Fix the errors to save.',
-            saved: 'Saved. The AI engines apply at once; the other settings apply when the server restarts.',
+            saved: 'Saved. The config file applies when the server restarts.',
             savedBackup: 'The old file was kept as {name} in the config backups folder.',
             edited: 'Not saved',
+            backupNote: 'Save keeps a copy of the old file in the config backups folder.',
             changed: '{count} changed',
             changedTitle: '{count} settings in here are not at their default.',
-            note: 'Save keeps a copy of the old file in the config backups folder.',
             checking: 'Checking…',
             valid: 'No problems found.',
             errors: '{count} errors',
@@ -567,7 +571,21 @@ export default {
             removeUnusedTitle: 'Remove the commented-out settings, the settings at their default, and the sections left empty',
             undo: 'Undo',
             leaveConfirm: 'Leave without saving your changes?',
-            close: 'Close'
+            close: 'Close',
+            sourceLabel: 'What to edit',
+            sourceSettings: 'Settings',
+            sourceFile: 'Config file',
+            settingsNote: 'What is set in the app, as one JSON document: Save applies it at once, and undo can take it back.',
+            fileNote: 'How Jarvis starts (config.jsonc): it applies when the server restarts.',
+            settingsSaved: 'Saved and applied.',
+            notObject: 'The settings must be a JSON object: { ... }',
+            export: 'Export',
+            exportTitle: 'Save the settings as they are here to a JSON file',
+            import: 'Import',
+            importTitle: 'Open a settings file exported from Jarvis: it is checked, and saved only when you press Save',
+            importConfirm: 'Replace the changes not saved with the file?',
+            safeMode: 'Safe mode is on (safeMode in the config file): every module and MCP server is off, whatever the settings say.',
+            unread: 'These settings could not be read when the server read them, and their defaults are used:'
         },
         maintenance: {
             refresh: 'Refresh',
@@ -1988,14 +2006,13 @@ export default {
             added: 'Added “{name}”.'
         },
         engine: {
-            file: 'Configured in',
             noEngines: 'No engines yet: add one with Add engine.',
             editAll: 'Edit the engine settings',
             editAllTitle: 'Open the configuration at the AI section',
             editSettings: 'Settings',
             editSettingsTitle: 'Edit this engine’s settings in the configuration',
             reload: 'Reload',
-            reloadTitle: 'Read the engine settings from the configuration again (saving the configuration does this too)',
+            reloadTitle: 'Apply the engine settings again: stops the engines no longer there or turned off, and takes back the ones already running',
             reloaded: 'Engines reloaded.',
             refresh: 'Refresh',
             loading: 'Loading…',
@@ -2085,7 +2102,7 @@ export default {
             more: 'More actions',
             openConfig: 'Open in Configuration',
             delete: 'Delete',
-            deleteConfirm: 'Delete {name}? It is removed from config.jsonc (a copy of the file is kept) and stopped if Jarvis runs it; its key is removed from the Vault.',
+            deleteConfirm: 'Delete {name}? It is removed from the settings (undo can bring it back) and stopped if Jarvis runs it; its key is removed from the Vault.',
             deleted: 'Deleted {name}.',
             saved: 'Saved {name}.',
             modelCount: '{count} model(s)',
@@ -2154,7 +2171,7 @@ export default {
             apisHint: 'None ticked: what its kind serves.',
             fromEnv: 'From the configuration: {value}',
             key: 'API key',
-            keyHint: 'Kept in the Vault, never in config.jsonc, and never shown again.',
+            keyHint: 'Kept in the Vault, never in the settings, and never shown again.',
             keyOptional: 'Optional for an engine on this machine (one started with --api-key).',
             keyPlaceholder: 'Paste the key',
             keySet: 'Key set (in the Vault)',

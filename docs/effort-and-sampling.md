@@ -66,7 +66,7 @@ Tried on this machine (Qwen3.6-35B-A3B, whose preset says `reasoning = off`): Of
 
 ### The budgets: `ai.thinkingBudgets`
 
-In `config.jsonc`, editable in System → Configuration, and read again when it is saved (like the engines):
+In the `ai` settings, editable in System → Configuration, applied on save (like the engines):
 
 ```jsonc
 "ai": {

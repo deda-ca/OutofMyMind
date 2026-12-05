@@ -1,6 +1,8 @@
 import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc-parser';
 
-import { checkSettings, describeSettings, formatPath, hasReference, type Setting } from '../config.ts';
+import type z from 'zod';
+
+import { ConfigFileSchema, checkAgainst, describeSettings, formatPath, hasReference, type Setting } from '../config.ts';
 
 // The config editor's pure parts (docs/config-editor.md): checking a file's text against the schema, and writing
 // config.example.jsonc. Nothing here reads or writes a file, or resolves a ${NAME} reference. Ported from JustWash v4.
@@ -49,9 +51,16 @@ export function checkConfigText(text: string): ConfigIssue[] {
     const { value, errors } = parseText(text);
     if (errors.length > 0) return errors.map((message) => ({ path: '', message, level: 'error' }));
     if (!isPlainObject(value)) return [{ path: '', message: 'The file must hold a JSON object: { ... }', level: 'error' }];
+    return checkConfigValue(value, ConfigFileSchema);
+}
 
+/**
+ * Checks settings by a schema, as `checkConfigText` does a file: every invalid value an error, except one that is a
+ * `${NAME}` reference (not resolved here); every unknown key a warning.
+ */
+export function checkConfigValue(value: Record<string, unknown>, schema: z.ZodType): ConfigIssue[] {
     const unchecked = uncheckedPaths(value);
-    const { unknown, issues } = checkSettings(value);
+    const { unknown, issues } = checkAgainst(schema, value);
     const result: ConfigIssue[] = [];
     for (const issue of issues) {
         if (unchecked.some((path) => startsWith(issue.path, path))) continue;

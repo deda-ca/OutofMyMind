@@ -2,7 +2,7 @@
 
 > **Status: being built.** Steps 1 to 4 of the [order of work](#order-of-work) are built (engines: file, processes, routes, screen; streamed replies in Conversations, with each reply's stats; Jarvis speaking them; you speaking, live, through [Dictation](dictation.md)), and so are [llama.cpp's models](#llamacpp-models-the-router-preset), [audio.cpp's models](#audiocpp-models-the-config-file), [adding and editing engines on the screen](#adding-and-editing-engines-on-the-screen) and [cloud engines](#cloud-engines-openai-and-anthropic) (OpenAI, Anthropic and OpenAI-compatible services). It borrows from `~/Projects/llama-cpp-config-gui` (the "old GUI"), keeping its process layer and leaving out its proxy.
 
-Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are defined in **one JSON file**, `config.jsonc`, which AI → Engines writes for you (**Add engine**, **Edit**, **Delete**) and which you may still edit by hand. Beside the local engines, a **cloud engine** (OpenAI, Anthropic, or any OpenAI-compatible service) can answer too, clearly marked as sending your messages off the machine.
+Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later stable-diffusion.cpp and perhaps speech.cpp), lists the models each one serves, and lets a conversation pick **one model from one engine** to reply. The reply is **streamed word by word** and **spoken aloud**, and you can **speak your message** instead of typing it: Jarvis is meant to be talked to. Engines are **settings records** in the database ([Settings](settings.md)), set on AI → Engines (**Add engine**, **Edit**, **Delete**) or on System → Configuration, each change kept with its history. Beside the local engines, a **cloud engine** (OpenAI, Anthropic, or any OpenAI-compatible service) can answer too, clearly marked as sending your messages off the machine.
 
 ## Goals
 
@@ -11,7 +11,7 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 - **Talk to a model** from Conversations: the echo becomes the selected model's reply, written word by word as it arrives.
 - **Voice both ways:** your speech is typed into the message as you say it (live speech-to-text, [Dictation](dictation.md)), and the reply is read aloud as it is written (text-to-speech). Both run on audio.cpp or llama.cpp, with the model chosen in a picker.
 - **Let other projects use the engines through one entry point**, the [gateway](#the-gateway-one-entry-point-by-path): `http://<jarvis>:6082/basalt/v1` for OpenAI clients and `http://<jarvis>:6082/basalt` for Anthropic clients. Each engine's own URL works too.
-- **Keep it simple.** Configuration is JSON in `config.jsonc`, which the Engines screen writes for you; llama.cpp's and audio.cpp's models have their own dialogs.
+- **Keep it simple.** An engine's settings are JSON, set on the Engines screen; llama.cpp's and audio.cpp's models have their own dialogs.
 
 **Not in scope (for now):** choosing an engine from the request body, translating between API dialects at the gateway, token totals across all traffic ([later](#token-counts-later); each of Jarvis's own replies shows its counts already), parameter editors, GPU monitoring. Strata is not used.
 
@@ -19,7 +19,7 @@ Jarvis starts local AI engines (**Basalt, llama.cpp and audio.cpp**, and later s
 
 The first release is [steps 1 to 5 of the order of work](#order-of-work), and nothing else:
 
-1. **Engines and their config:** the `ai` section of `config.jsonc`, start and stop (by hand or `autoStart`), status, logs, Reload.
+1. **Engines and their settings:** the `ai` settings, start and stop (by hand or `autoStart`), status, logs, Reload.
 2. ✅ **Jarvis responds, word by word:** pick an `engine/model` in a conversation, and its reply is streamed into the transcript as it is written. Under each reply: the model, the tokens it wrote, tokens per second and how long it took; by the message box, how full the model's context is.
 3. ✅ **Jarvis speaks:** the reply is read aloud while it streams, one sentence at a time, through audio.cpp's text-to-speech.
 4. ✅ **You speak:** press the microphone, talk, and the words are typed at the cursor as you say them; Enter sends. See [Dictation](dictation.md).
@@ -80,7 +80,7 @@ The gateway listens on **its own port**, separate from Jarvis's app port, but in
 
 **Why not nginx or Caddy?** A separate program to install and keep in step with the engine settings. Here the routes are the engine ids, so they change when the settings do, with nothing else to update.
 
-### Settings (in `config.jsonc`, new `ai.gateway` section)
+### Settings (`ai.gateway`)
 
 | Path                 | Default     | Description                                                                                                                                                                                                                                                                                 |
 | -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -89,7 +89,7 @@ The gateway listens on **its own port**, separate from Jarvis's app port, but in
 | `ai.gateway.port`    | `6082`      | Its port (6080 is the app, 6081 the client's dev server).                                                                                                                                                                                                                                   |
 | `ai.gateway.keys`    | `[]`        | Accepted keys, each from `.env` (`["${JARVIS_GATEWAY_KEY}"]`), at least 16 characters. **Required when `host` is not `127.0.0.1`, `localhost` or `::1`**: the config doesn't validate without one, so the gateway is never open to the network with no key. Empty and local: no key needed. |
 
-These go in `config.jsonc` next to the engines (`ai.gateway`) because they describe the server, like its own port, and a change applies at the next start. Each engine can opt out with `"gateway": false` in its settings.
+These are settings next to the engines (`ai.gateway`), and a change applies at the next start, since they describe the server, like its own port. Each engine can opt out with `"gateway": false` in its settings.
 
 Jarvis's own replies (Conversations) **don't** go through the gateway. The responder calls the engine's `url` directly, since it's in the same process.
 
@@ -97,7 +97,7 @@ Jarvis's own replies (Conversations) **don't** go through the gateway. The respo
 
 ```mermaid
 flowchart LR
-    F["config.jsonc: ai.engines"] --> E1["Engine: llama<br/>llama-server :7001"]
+    F["settings: ai.engines"] --> E1["Engine: llama<br/>llama-server :7001"]
     F --> E3["Engine: basalt<br/>run.sh :5554"]
     E1 -->|"GET /v1/models"| M1["llama/qwen3-8b<br/>llama/gemma-3-12b"]
     E3 -->|"GET /v1/models"| M3["basalt/Qwen3.8-Flash-Next<br/>basalt/Inkling-2-Mini…"]
@@ -110,16 +110,16 @@ flowchart LR
 - A **model** is whatever the engine lists on `GET /v1/models`. Jarvis never sets models up itself: llama.cpp's router preset and `basalt_config.json` are named in the engine's arguments, as you would on the command line.
 - A **model reference** is `"<engine id>/<model id>"`, for example `llama/qwen3-8b`. Engine ids are slugs without `/`, so the text is split at the first `/`, and model ids that contain slashes (`unsloth/Qwen3-8B-GGUF`) still work.
 
-## The settings: `ai` in `config.jsonc`
+## The settings: `ai`
 
-The engines, the default model and the voice models are the **`ai` section of `config.jsonc`**, the one file all of Jarvis's settings are in. (They started in a file of their own, `engines.jsonc`, because `config.jsonc` only applied at a restart and a restart used to stop every engine. Engines now outlive a restart, and the `ai` section applies **at once**: see below.) Secrets stay in `.env`, referred to as `${NAME}`; the llama.cpp models, which are edited in a dialog, are data in the database.
+The engines, the default model and the voice models are the **`ai` settings**, kept in the database: a record per engine (`settings.engine`) and one for the rest of the section (`settings.section`), each change with its history ([Settings](settings.md)). (They started in a file of their own, `engines.jsonc`, then moved into `config.jsonc`'s `ai` section; since 2026-12-04 they are settings, which apply at once and can be undone.) Secrets stay in `.env`, referred to as `${NAME}`, or in the Vault; the llama.cpp models, which are edited in a dialog, are data in the database.
 
-- **Edit it** on AI → Engines (**Add engine**, and **Edit** and **Delete** on each engine: see [Adding and editing engines on the screen](#adding-and-editing-engines-on-the-screen)), on System → Configuration (a form with a block per engine, or the source), or by hand. Each engine's ⋯ menu still has **Open in Configuration**, which opens the Configuration page at that engine's block, outlined.
-- **It applies without a restart.** Saving the config file in the editor reads the `ai` section again at once, and so does **Reload** on AI → Engines. A new engine appears, a changed one shows **Restart to apply** while it runs, and an engine removed from the settings is stopped. An invalid section is reported (on the Engines screen, and in the editor) and the engines stay as they were. Everything else in the file applies at the next start.
-- It is JSONC with `${NAME}` replaced from `.env`, and is checked by the schema in `apps/server/src/config.ts` and `types/engine.ts`, which also gives the form its descriptions. `config.example.jsonc` shows an engine to copy.
+- **Edit it** on AI → Engines (**Add engine**, and **Edit** and **Delete** on each engine: see [Adding and editing engines on the screen](#adding-and-editing-engines-on-the-screen)), or on System → Configuration (a form with a block per engine, or the JSON). Each engine's ⋯ menu still has **Open in Configuration**, which opens the Configuration page at that engine, outlined.
+- **It applies at once.** A change is given to the engines as it is saved ([Settings → The settings model](settings.md#the-settings-model)): a new engine appears, a changed one shows **Restart to apply** while it runs, and an engine removed or turned off is stopped. **Reload** on AI → Engines applies them again. A change that would make the section invalid is refused, saying why. An engine that can't be read at start is left out, and System → Configuration lists why.
+- It is JSON with `${NAME}` replaced from `.env`, checked by the schema in `apps/server/src/config.ts` and `types/engine.ts`, which also gives the form its descriptions.
 
 ```jsonc
-// config.jsonc
+// The ai settings, as System → Configuration shows them
 {
     "ai": {
     {
@@ -214,7 +214,7 @@ An engine can be **turned off** without deleting it: `"enabled": false` in its b
 
 The port appears twice, once in `args` and once in `url`. That is on purpose: Jarvis does not need to understand each engine's flags. A reload warns when the port in `url` does not appear anywhere in `args` and both are set.
 
-**Security.** The command line comes **only from the config file**, which only the signed-in user can change: by hand, on System → Configuration, or on AI → Engines. The routes that write it are on the `authed` router like every other; the model has no tool that reaches them. Starting and stopping go by `id`.
+**Security.** The command line comes **only from the settings**, which only the signed-in user can change: on System → Configuration, or on AI → Engines. The routes that write it are on the `authed` router like every other; the model has no tool that reaches them. Starting and stopping go by `id`.
 
 ## Kinds
 
@@ -386,12 +386,12 @@ Jarvis can stop, crash or restart (and under `npm run dev`, `node --watch` resta
 - **Jarvis records what it started**, in the database (`db.ai.engine`, collection `ai.engineRun`): `{ id, pid, startTime, spec, startedAt }` per running engine. `startTime` is the process's start time from `/proc/<pid>/stat`, so a PID reused by another program after a reboot is never mistaken for the engine. `spec` is a hash of the command, arguments, working folder and environment.
 - **At start-up Jarvis takes its engines back.** For each record: if the process is alive and its start time matches, the engine is **adopted**. It is `running` (or `starting` until `/health` answers), and Stop works as for one started in this run. If its `spec` no longer matches the settings, it is shown as **outdated** ("restart to apply"). An engine that is **not in the settings** at start-up (a config that moved or has a typo) is **left running, with its record kept**, and a warning is logged: stopping a loaded model for that would lose it. It is taken back as soon as its engine is in the settings again. An engine removed from the settings **while Jarvis runs** (a Reload, or a save in the config editor) is stopped: that was asked for. A record whose process is gone is dropped, and one whose engine is [turned off](#turning-an-engine-off) is stopped instead of adopted (logged). Then the `autoStart` engines that are on and aren't running are started.
 - **Port already in use.** Starting an engine whose `url` already answers, and which Jarvis didn't record, fails with `api.engine.portInUse` instead of starting a second copy. The list shows such an engine as **Running outside Jarvis** (`elsewhere`), with the models it reports, so a copy started by hand or by the old GUI is visible: stop that copy to manage it from Jarvis.
-- **When Jarvis stops**, the engines are stopped only when `ai.stopOnExit` is on (in `config.jsonc`). Its default is **off in `development`** (saving a file doesn't touch the engines) and **on otherwise** (a shutdown or **Restart server** stops everything, and the `autoStart` engines come back). Either way, a crash leaves them running, and the next start adopts them.
+- **When Jarvis stops**, the engines are stopped only when `ai.stopOnExit` is on (a setting). Its default is **off in `development`** (saving a file doesn't touch the engines) and **on otherwise** (a shutdown or **Restart server** stops everything, and the `autoStart` engines come back). Either way, a crash leaves them running, and the next start adopts them.
 - **Linux only** for adoption (`/proc`). Elsewhere, a recorded engine that is still alive is adopted by PID alone.
 
-| Setting (`config.jsonc`) | Default                       | Description                                                   |
-| ------------------------ | ----------------------------- | ------------------------------------------------------------- |
-| `ai.stopOnExit`          | off in `development`, else on | Stop the engines when Jarvis stops. A crash never stops them. |
+| Setting         | Default                       | Description                                                   |
+| --------------- | ----------------------------- | ------------------------------------------------------------- |
+| `ai.stopOnExit` | off in `development`, else on | Stop the engines when Jarvis stops. A crash never stops them. |
 
 Log module: `'Engine'` in `LOG_MODULES`. Starts, stops, exits, adoptions and failed health checks are logged at `info` or `warn`. The engine's own output goes only to its log file, so it does not fill Jarvis's log.
 
@@ -403,7 +403,7 @@ Log module: `'Engine'` in `LOG_MODULES`. Starts, stops, exits, adoptions and fai
 | `POST /api/v1/ai/engine/reload`                |               | `{ success, issues }`                                                                                                                       |
 | `POST /api/v1/ai/engine/:id/start`             |               | `{ success }`. Returns right away; the status goes from `starting` to `running`.                                                            |
 | `POST /api/v1/ai/engine/:id/stop`              |               | `{ success }`                                                                                                                               |
-| `POST /api/v1/ai/engine/:id/enabled`           | `{ enabled }` | `{ success, issues }`: turns it on or off in the config file ([Turning an engine off](#turning-an-engine-off)), applied at once.            |
+| `POST /api/v1/ai/engine/:id/enabled`           | `{ enabled }` | `{ success, issues }`: turns it on or off in its settings ([Turning an engine off](#turning-an-engine-off)), applied at once.               |
 | `GET /api/v1/ai/engine/:id/log?after=<offset>` |               | `{ text, offset, reset }`: the log from `after` on, and where to read next. `reset` when the file was replaced (a new start) since `after`. |
 
 The domain is `engine`, not `model`, because the server's "model" layer would turn `model` into `ModelModel` and `Model.model`. The model catalog is a sub-resource of the engines.
@@ -517,7 +517,6 @@ A new area in the side menu, `ai` (heading "AI"), with one screen for now, `ai-e
 
 ```
 Engines                         [+ Add engine] [Expand all] [Collapse all] [Reload]
-Configured in: /…/.data/config.jsonc
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ ▾ llama.cpp  llamacpp  Running            [✎ Edit] [Models] [Stop]   [⋯]    │
 │   OpenAI     http://jarvis:6082/llama/v1   [copy]                            │
@@ -541,7 +540,7 @@ Configured in: /…/.data/config.jsonc
 
 ## Adding and editing engines on the screen
 
-Every engine, local or cloud, can be added, edited and deleted on AI → Engines, so engines never need System → Configuration or the file. **The engines stay in `config.jsonc`** under `ai.engines`: the screen writes that section for you, and a hand edit keeps working (the screen shows what the file says).
+Every engine, local or cloud, can be added, edited and deleted on AI → Engines, so engines never need System → Configuration. Each engine is a settings record ([Settings](settings.md)); the screen and the Configuration page edit the same ones.
 
 ### The dialog
 
@@ -551,25 +550,21 @@ Every engine, local or cloud, can be added, edited and deleted on AI → Engines
 2. **The fields**, each with the schema's description as its hint: **Name**, **Id** (filled from the name while it is new; fixed once saved: it starts every model reference and names the engine's preset and its Vault key), **Kind**, **URL**, **Enabled** (`enabled`, on by default: the card's switch). Then, under **Runs on this machine** (hidden for a cloud preset, shown with a switch for the rest): **Command**, **Arguments** (one per line), **Working folder**, **Environment** (`NAME=value`, one per line), **Model folder** (llama.cpp), **Models set up here** (`preset`, llama.cpp and audio.cpp), **Start with Jarvis** (`autoStart`), **Start timeout**. Under **More**: **Offer through the gateway** (`gateway`) and **APIs** (`apis`, both shown only for a local engine).
 3. **API key**: for a cloud preset and for the `openai` and `anthropic` kinds; optional for the others (an engine started with `--api-key`). It is typed once, in a password box, and goes to the Vault ([Keys](#keys-in-the-vault)). After that the dialog only says **Key set (in the Vault)** with **Replace** and **Remove**, or **Key from .env: `${NAME}`** for a hand-written `apiKey`. A key is never shown or sent back.
 4. **Test** (before or after saving): asks the engine for its models (`GET /v1/models`, with the key) and says **Answers: 9 models** or why not ("Anthropic refused the key", "No answer from https://…"). For a local engine that isn't running it says so.
-5. **Save**: the server writes the engine into the file, checked by the same rules as the Configuration page; an error names the setting ("url: Invalid URL"). Saved, the engines are read again at once (no restart): a running engine whose command changed shows **Restart to apply**.
+5. **Save**: the server keeps the engine's settings, checked with the rest of `ai` by the same rules as the Configuration page; an error names the setting ("ai.engines[1].url: Invalid URL"). Saved, it applies at once (no restart): a running engine whose command changed shows **Restart to apply**.
 
-A `${NAME}` in a field (an argument, a variable) is kept as written: the dialog edits what the file says, not what `.env` makes of it, so no secret from `.env` ever reaches the screen.
+A `${NAME}` in a field (an argument, a variable) is kept as written: the dialog edits the settings as written, not what `.env` makes of them, so no secret from `.env` ever reaches the screen.
 
-**Delete** (⋯ menu) asks first ("Delete Claude? It is removed from config.jsonc (a copy of the file is kept) and stopped if Jarvis runs it; its key is removed from the Vault."), then removes the block from the file. A running engine is stopped by the reload, as when it is removed by hand. **To undo** a save or a delete: the copy of the file kept before it (as for the Configuration page), and the key's history in the Vault.
+**Delete** (⋯ menu) asks first ("Delete Claude? It is removed from the settings (undo can bring it back) and stopped if Jarvis runs it; its key is removed from the Vault."), then removes its record. A running engine is stopped as the change applies. **To undo** a save or a delete: the record's history in the database (the undo screens are [to come](ledger-db.md#changes-undo-and-redo)), and the key's history in the Vault.
 
-### How the file is written
+### How an engine is kept
 
-The screen goes through **the Configuration page's own save** (`ConfigModel.save`, [Config editor → Saving](config-editor.md#saving)): the whole text is checked by the server's rules (`checkConfigText`), the file as it was is copied to the config backup folder, and the new text is written beside it and renamed over it. What changes in the text is only the engine's block, edited with `jsonc-parser`'s `modify`, **field by field**: a field the dialog didn't change keeps its place and its comments, a field set back to its default is removed (so the default applies), fields the dialog doesn't know are left alone, and every other part of the file (its comments, its order) is untouched. A new engine is added at the end of `ai.engines` (the list and the `ai` section are made when missing). Deleting removes the block.
-
-- **The file as it is now** is edited, not the text the dialog was opened with, so a hand edit elsewhere in the file meanwhile is kept.
-- **Errors elsewhere in the file** stop the save too (the save checks the whole file), and are named.
-- The save reloads the engines and returns their list, so the screen shows the result at once.
+An engine is a `settings.engine` record, `{ id, entry }`, its settings as written ([Settings](settings.md)). The dialog's save sets it **field by field** (`mergeBlock`, `utility/engine-settings.ts`): a field set back to its default or emptied is removed (so the default applies), fields the dialog doesn't know are left alone. A new engine goes last; a changed one keeps its place. The settings model checks the whole `ai` section with it first, writes it as one change, and gives the engines the new settings before the answer, so the screen shows the result at once.
 
 ### Keys in the Vault
 
-API keys are **never written in `config.jsonc`, never sent to the client, the model or the log**:
+API keys are **never written in the settings, never sent to the client, the model or the log**:
 
-- A key typed on the screen is kept in the [Vault](vault.md#api-keys) as an **API key** entry named by the engine's id, encrypted with the vault key like a password, its earlier values in its history. The engine's block says only `"vaultKey": "<id>"`.
+- A key typed on the screen is kept in the [Vault](vault.md#api-keys) as an **API key** entry named by the engine's id, encrypted with the vault key like a password, its earlier values in its history. The engine's settings say only `"vaultKey": "<id>"`.
 - The Vault's filter learns it, so it is replaced in any tool result or log line by `[from the Vault: <id>]`, as passwords are.
 - Jarvis reads it from the Vault for each request to the engine (the replies, the model list, Test). **While the Vault is locked** (a passphrase, after a start) the engine can't be used: its status says "The Vault is locked", and a reply fails with `api.engine.keyLocked`, which says to unlock it on System → Vault.
 - The screen shows only how a key is kept (`key` on the engine: `vault`, `missing`, `config` or `none`; the dialog's `key.state`: `vault`, `missing`, `env` with the `${NAME}`, `file` or `none`), never the key; **Replace** types a new one, **Remove** deletes it (marked deleted, with its history).
@@ -641,11 +636,11 @@ These count every request, whether it came through the gateway, straight to the 
 
 **Three tiers:**
 
-| Tier | What                                      | How                                                                                                                                                                                                                                                                                                                                                                                              | Verdict                                                                                                                                                                  |
-| ---- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1    | Tokens for each of Jarvis's own replies   | ✅ Built with step 2. The reply carries `usage: { prompt_tokens, completion_tokens }` (Jarvis asks for it with `stream_options.include_usage`), stored on the assistant message as `stats.inputTokens` / `outputTokens` and shown under the reply.                                                                                                                                               | Build first. Almost free.                                                                                                                                                |
+| Tier | What                                      | How                                                                                                                                                                                                                                                                                                                                                                                                 | Verdict                                                                                                                                                                  |
+| ---- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1    | Tokens for each of Jarvis's own replies   | ✅ Built with step 2. The reply carries `usage: { prompt_tokens, completion_tokens }` (Jarvis asks for it with `stream_options.include_usage`), stored on the assistant message as `stats.inputTokens` / `outputTokens` and shown under the reply.                                                                                                                                                  | Build first. Almost free.                                                                                                                                                |
 | 2    | Totals per engine and model, by day       | Every 30 s, read `/metrics` from each running engine. Add the increase since the last reading to that day's total for the engine and model in the database (`db.ai.usage`). A counter that went down means the engine restarted, so its new value is the increase. Keep a capped number of days (like `MAX_SESSIONS`). The Engines screen shows tokens in and out for today, the week and all time. | Build next. Small, and covers all traffic. Can't tell which client used the tokens.                                                                                      |
-| 3    | Per request or per client, at the gateway | Read a copy of each response for its `usage`. Anthropic streams always include it (`message_start`, `message_delta`). OpenAI streams include it only when the client sets `stream_options.include_usage`, so getting it anyway would mean **rewriting request bodies**.                                                                                                                          | Leave out. This is the old proxy again. If per-client numbers are ever needed, give each client its own gateway key and attribute requests by key, without parsing them. |
+| 3    | Per request or per client, at the gateway | Read a copy of each response for its `usage`. Anthropic streams always include it (`message_start`, `message_delta`). OpenAI streams include it only when the client sets `stream_options.include_usage`, so getting it anyway would mean **rewriting request bodies**.                                                                                                                             | Leave out. This is the old proxy again. If per-client numbers are ever needed, give each client its own gateway key and attribute requests by key, without parsing them. |
 
 ## Later
 
@@ -664,7 +659,7 @@ These count every request, whether it came through the gateway, straight to the 
 - **MVP:** engines and their config, replies streamed word by word, Jarvis speaking them, you speaking to it (push to talk), and the gateway ([MVP](#mvp)). Token counts wait for a later release.
 - **Engines:** Basalt and llama.cpp for chat, audio.cpp (Qwen3-ASR, Qwen3-TTS) for voice. Strata is not used. speech.cpp later, if needed.
 - **Basalt** is the `basalt` kind, started through its `run.sh` (see [Basalt](#basalt)).
-- **One file for settings.** The engines, default model and voice models are the `ai` section of `config.jsonc` (no separate `engines.jsonc`), edited on System → Configuration, with jump links from each engine and hot reload on save.
+- **One place for settings.** The engines, default model and voice models are the `ai` settings (no separate `engines.jsonc`; since 2026-12-04 records in the database, [Settings](settings.md)), edited on System → Configuration, with jump links from each engine, applied at once.
 - **llama.cpp models** keep a **name** (identity, INI section) apart from an **alias** (llama.cpp's `alias`, what clients ask for), so variants of a model can be set up and swapped with On/Off.
 - **Engines outlive Jarvis.** Output goes to a log file, Jarvis records the engines it started and takes them back when it starts again (also after a crash), and `ai.engines.stopOnExit` decides whether stopping Jarvis stops them (off in development). Then the `autoStart` engines that aren't running are started.
 - **Your audio.cpp config** (Qwen3-TTS, the `task` array) is sorted out later; the code is built for Qwen3-ASR and Qwen3-TTS.
@@ -672,7 +667,7 @@ These count every request, whether it came through the gateway, straight to the 
 - **Basalt keeps its Python server.** The native engine has no HTTP and doesn't read the JSON ([Basalt](#basalt)).
 - **One entry point, by path.** A pass-through gateway on its own port (`/<engine>/…`), with no body parsing ([The gateway](#the-gateway-one-entry-point-by-path)).
 - **Local network is a setting:** `ai.gateway.host` (`127.0.0.1` or `0.0.0.0`). It requires a key when the gateway is open to the network. The engines themselves stay on `127.0.0.1`.
-- **Engines are added and edited on AI → Engines**, every kind, and **stay in `config.jsonc`**: the screen writes their block through the Configuration page's save (checked, a copy kept, comments kept), and hand edits keep working ([Adding and editing engines](#adding-and-editing-engines-on-the-screen)).
+- **Engines are added and edited on AI → Engines**, every kind: each is a settings record, checked with the rest of `ai`, its history kept ([Adding and editing engines](#adding-and-editing-engines-on-the-screen)).
 - **API keys typed on the screen are kept in the Vault**, never in the file, the client, the model or the log; `${NAME}` from `.env` still works by hand ([Keys in the Vault](#keys-in-the-vault)).
 - **Cloud engines:** OpenAI and compatible services are the `openai` kind, Anthropic the new `anthropic` kind with its own dialect for Jarvis's replies. They have no process (their status is whether they answer), are **marked ☁️ with their provider** on the screen and in the picker, and are **not on the gateway**, so their key is never lent ([Cloud engines](#cloud-engines-openai-and-anthropic)).
 - **Engine cards collapse** to one line, remembered per engine in the browser.

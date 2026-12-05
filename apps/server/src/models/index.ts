@@ -11,6 +11,7 @@ import { BackupModel } from './backup.ts';
 import { MaintenanceModel } from './maintenance.ts';
 import { MonitorModel } from './monitor.ts';
 import { ConfigModel } from './config.ts';
+import { SettingsModel } from './settings.ts';
 import { ConversationModel, EngineResponder } from './conversation.ts';
 import { EngineModel } from './engine.ts';
 import { AgentModel } from './agent.ts';
@@ -50,6 +51,7 @@ export * from './backup.ts';
 export * from './maintenance.ts';
 export * from './monitor.ts';
 export * from './config.ts';
+export * from './settings.ts';
 export * from './conversation.ts';
 export * from './engine.ts';
 export * from './agent.ts';
@@ -137,6 +139,8 @@ export interface Model {
     transcript: TranscriptModel;
     /** AI → Devices: the paired phones (and later satellites), pairing, their tokens, who is online, the APK (docs/devices.md). */
     device: DeviceModel;
+    /** The settings set in the app (docs/settings.md): read once the database is open, before the other models start. */
+    settings: SettingsModel;
     /** System → Vault: the accounts Mail and Calendar use, their passwords encrypted, the lock and Sign in with Google (docs/vault.md). */
     vault: VaultModel;
 }
@@ -146,14 +150,17 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     // Each model logs with its module name (see LOG_MODULES), so the log can be filtered on it.
     const log = (module: LogModule) => rootLogger.child({ module });
     const system = new SystemModel({ logger: log('System'), config, version });
+    // The settings set in the app (docs/settings.md): read once the database is open, before the models start; each model
+    // listens to its part below, and is given it at load and on each change. Until then, the defaults.
+    const settings = new SettingsModel({ db, logger: log('Settings'), mode: config.env, safeMode: config.safeMode });
+    const initial = settings.current;
     // Built first: the config model tells it when the config file is saved.
     // What the models are sent and answer, for System → Debug: nothing unless a Debug page listens.
     const debug = new DebugModel({ logger: log('Debug') });
-    // AI → Engines writes the engines' block of the config file through the config editor's save, and keeps the API keys
-    // typed there in the Vault (docs/engines.md, Adding and editing engines on the screen). Both are made further down.
+    // AI → Engines writes the engines as settings records, and keeps the API keys typed there in the Vault (docs/engines.md,
+    // Adding and editing engines on the screen). The Vault is made further down.
     const engine = new EngineModel({
-        config: config.ai,
-        file: config.file,
+        config: { ...initial.ai, ...config.ai },
         db,
         logger: log('Engine'),
         debug,
@@ -164,31 +171,23 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
             set: (name, value) => vault.setApiKey(name, value),
             remove: (name) => vault.removeApiKey(name)
         },
-        settingsFile: {
-            read: () => {
-                const view = configModel.get();
-                return { text: view.text, version: view.version };
-            },
-            save: (text, version) => configModel.save({ text, version })
-        }
+        settings: { engines: () => settings.engines(), setEngine: (id, entry, invalidKey) => settings.setEngine(id, entry, invalidKey) }
     });
     // The channels set up in the config file, sent on together: the Jarvis screens and the phones (a module adds its own: Telegram).
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
     const skill = new SkillModel({ logger: log('Skill'), db, onChange: () => event.publish({ type: 'skill' }) });
     // What it is told to remember: a change, by hand or by Jarvis, is told to the open screens too.
-    const memory = new MemoryModel({ logger: log('Memory'), db, settings: config.memory, file: config.file, onChange: () => event.publish({ type: 'memory' }) });
-    const channels: NotificationChannel[] = [];
-    if (config.notification.screen.enabled) channels.push(new ScreenChannel(event));
+    const memory = new MemoryModel({ logger: log('Memory'), db, settings: initial.memory, onChange: () => event.publish({ type: 'memory' }) });
+    const screenChannel = new ScreenChannel(event);
     // The paired Android phones (docs/android.md, Notifications): their listen sockets, and the timers and alarms coming.
-    const android = config.notification.android.enabled
-        ? new AndroidChannel({
-              logger: log('Android'),
-              schedules: () => ({ kind: async (id) => (await db.assistant.schedule.findOne(id))?.kind ?? null, upcoming: () => schedule.upcoming() })
-          })
-        : null;
-    if (android) channels.push(android);
-    const notification = new NotificationModel({ logger: log('Notification'), db, channels, repeat: config.notification.repeat });
+    const android = new AndroidChannel({
+        logger: log('Android'),
+        schedules: () => ({ kind: async (id) => (await db.assistant.schedule.findOne(id))?.kind ?? null, upcoming: () => schedule.upcoming() })
+    });
+    // Both on by default; the `notification` settings take one away when it is turned off (below).
+    const channelsOn = new Set<NotificationChannel>([screenChannel, android]);
+    const notification = new NotificationModel({ logger: log('Notification'), db, channels: [...channelsOn], repeat: initial.notification.repeat });
     // The Vault (docs/vault.md): the accounts and their secrets, encrypted with the vault key, lent to the modules only for
     // their own servers; its secrets kept out of tool results and the log by the filter. Google refusing a token, or
     // something needing it while it is locked, is a notification; any change is told to the open screens.
@@ -197,8 +196,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         db,
         secret: config.auth.keyEncryptionSecret,
         ...(filter ? { filter } : {}),
-        google: config.accounts.google,
-        lockAfterMs: config.vault.lockAfter,
+        google: initial.accounts.google,
+        lockAfterMs: initial.vault.lockAfter,
         maxTries: config.auth.password.maxTries,
         lockTimeoutMs: config.auth.password.lockTimeout,
         notify: async (text, title) => {
@@ -227,7 +226,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         // Work no reply waits on (Mail's triage) uses the model a scheduled task with no agent does (docs/schedules.md).
         model: async () => (await agent.resolve()).model ?? engine.defaultModel() ?? null,
-        settings: config.modules,
+        settings: initial.modules,
         modulesDir: config.modulesDir,
         // The browser's handoff ("take over to sign in"): to the screens, the phones and the modules' channels.
         notify: async (text, title) => {
@@ -260,18 +259,12 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         // Jarvis changed a file: the Workspace screen showing it shows it again (docs/workspace.md, A change made meanwhile).
         onFileChange: (path) => event.publish({ type: 'workspace', path }),
         pluginsDir: config.pluginsDir,
-        mcp: config.tools.mcp,
-        file: config.file,
+        mcp: initial.tools.mcp,
+        safeMode: config.safeMode,
         // The modules (docs/modules.md): the Web, and those to come.
         modules,
-        // A module turned on or off on the Tools screen is written into the config file through the config editor's save.
-        settingsFile: {
-            read: () => {
-                const view = configModel.get();
-                return { text: view.text, version: view.version };
-            },
-            save: (text, version) => configModel.save({ text, version })
-        },
+        // A module turned on or off on the Tools screen is a settings record.
+        settings: { module: (id) => settings.module(id), setModule: (id, value, invalidKey) => settings.setModule(id, value, invalidKey) },
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.
@@ -326,7 +319,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         }),
         // The Scripts tools (docs/scripts.md): the script model, made below.
         script: () => script,
-        scriptWait: config.script.wait,
+        scriptWait: () => settings.current.script.wait,
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -379,8 +372,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         dir: config.dictationDir,
         engines: engine,
         voice,
-        settings: config.listen,
-        file: config.file,
+        settings: initial.listen,
         people: person,
         scribe: transcript,
         // A paired device's voice turn is the server's (docs/android.md): its requests go to the last conversation opened,
@@ -397,7 +389,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
             publish: (reply) => event.publish({ type: 'reply', ...reply }),
             // The workspace images its messages show, pushed on its socket (docs/android.md, Images).
             images: workspace,
-            ...(android ? { alerts: android } : {})
+            alerts: android
         }
     });
     const backup = new BackupModel({
@@ -437,11 +429,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         tasks: conversation,
         // A script schedule runs a saved script (docs/scripts.md, On a schedule): the script model, made below.
         scripts: () => script,
-        settings: config.schedule,
+        settings: initial.schedule,
         onChange: () => {
             event.publish({ type: 'schedule' });
             // The phones set the timers and alarms coming ahead: they are sent them again when they change.
-            android?.refresh();
+            if (channelsOn.has(android)) android.refresh();
         }
     });
     // Scripts and commands (docs/scripts.md): in the sandbox; the switches as the Tools screen has them; a run handed to the
@@ -450,7 +442,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         logger: log('Script'),
         db,
         workspaceDir: config.workspaceDir,
-        settings: config.script,
+        settings: { ...initial.script, dir: config.scriptDir },
         notifier: notification,
         filter: (text: string) => filter?.apply(text) ?? text,
         switches: async () => {
@@ -464,21 +456,42 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         onChange: () => event.publish({ type: 'script' }),
         onFileChange: (path) => event.publish({ type: 'workspace', path })
     });
-    const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, file: config.file, onChange: () => event.publish({ type: 'vault' }) });
-    // A save applies the engines and the plugins at once; the rest of the file at the next start.
-    const configModel: ConfigModel = new ConfigModel({
-        file: config.file,
-        dir: config.backup.configDir,
-        logger: log('Config'),
-        onSaved: () => {
-            void engine.reload();
-            void tool.reload();
-            memory.reload();
-            listen.reload();
-            vaultModel.reload();
+    const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, onChange: () => event.publish({ type: 'vault' }) });
+    // System → Configuration: the config file, how Jarvis starts. It applies at the next start.
+    const configModel: ConfigModel = new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') });
+    const gateway = new GatewayModel({ config: initial.ai.gateway, engines: engine, logger: log('Gateway') });
+
+    // Each part of the settings to the models that use it: at load, then at once on each change (docs/settings.md).
+    settings.onChange('ai', async (ai) => {
+        await engine.applySettings(ai);
+        gateway.applySettings(ai.gateway);
+    });
+    settings.onChange('memory', (value) => memory.applySettings(value));
+    settings.onChange('listen', (value) => listen.applySettings(value));
+    settings.onChange('schedule', (value) => schedule.applySettings(value));
+    settings.onChange('script', (value) => script.applySettings(value));
+    settings.onChange('tools', (value) => tool.applyMcp(value.mcp));
+    settings.onChange('modules', (value) => tool.applyModules(value));
+    settings.onChange('vault', (value) => vaultModel.applySettings({ lockAfterMs: value.lockAfter, google: settings.current.accounts.google }));
+    settings.onChange('accounts', (value) => vaultModel.applySettings({ lockAfterMs: settings.current.vault.lockAfter, google: value.google }));
+    settings.onChange('notification', async (value) => {
+        notification.applyRepeat(value.repeat);
+        for (const [channel, on] of [
+            [screenChannel, value.screen.enabled],
+            [android, value.android.enabled]
+        ] as const) {
+            if (on && !channelsOn.has(channel)) {
+                channelsOn.add(channel);
+                notification.addChannel(channel);
+            } else if (!on && channelsOn.has(channel)) {
+                channelsOn.delete(channel);
+                await notification.removeChannel(channel);
+            }
         }
     });
+
     return {
+        settings,
         system,
         modules,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
@@ -500,7 +513,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         dictation: new DictationModel({ logger: log('Dictation'), dir: config.dictationDir, engines: engine, voice }),
         listen,
         person,
-        gateway: new GatewayModel({ config: config.ai.gateway, engines: engine, logger: log('Gateway') }),
+        gateway,
         tool,
         skill,
         memory,

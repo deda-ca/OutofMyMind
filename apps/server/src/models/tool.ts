@@ -1,8 +1,6 @@
-import { formatPath, readConfigFile } from '../config.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { modulesSchema, type ModuleState, type Modules, type ModulesSettings } from '../modules/index.ts';
-import { setModuleEnabled } from '../utility/module-settings.ts';
+import type { ModuleState, Modules, ModulesSettings } from '../modules/index.ts';
 import {
     McpProvider,
     ScreenProvider,
@@ -44,11 +42,12 @@ import {
 import { SCREEN_ACT_TOOL, type ScreenAction } from '@jarvis/shared';
 
 /** The config file as a module's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
-export interface ToolSettingsFile {
-    /** The file's text now, and its version. */
-    read(): { text: string; version: string };
-    /** Saves the text (`api.config.invalid`, `api.config.changed`). */
-    save(text: string, version: string): unknown;
+/** The modules' settings as a module's switch writes them: settings records (docs/settings.md). */
+export interface ToolSettingsStore {
+    /** A module's settings as written; undefined when none. */
+    module(id: string): JsonObject | undefined;
+    /** Sets them; `422 invalidKey` when they would be invalid. Resolves once the modules have them. */
+    setModule(id: string, value: JsonObject, invalidKey: string): Promise<void>;
 }
 
 /** What the tool model receives. */
@@ -65,11 +64,11 @@ export interface ToolContext {
     onFileChange?: (path: string) => void;
     /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
     pluginsDir: string;
-    /** The plugins in the config file, as it said at start. */
+    /** The plugins in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
     mcp: readonly McpEntry[];
-    /** The config file, read again on Reload and when the config editor saves it; null when the configuration was built in code. */
-    file: string | null;
-    /** Where `${NAME}` in the config file and in `plugin.json`, and the plugins' base environment, come from. */
+    /** `safeMode` in the config file: no plugin starts, from the settings or the plugins folder (docs/settings.md). */
+    safeMode?: boolean;
+    /** Where `${NAME}` in `plugin.json`, and the plugins' base environment, come from. */
     env?: NodeJS.ProcessEnv;
     /** The skills, by id: an agent's are put in its toolset (docs/skills.md). */
     skills: () => Promise<Skill[]>;
@@ -91,11 +90,11 @@ export interface ToolContext {
     screen?: () => ScreenBackend;
     /** Scripts and commands, for the Scripts tools (docs/scripts.md): a getter too; and how long a conversation waits for a run. */
     script?: () => ScriptBackend;
-    scriptWait?: number;
+    scriptWait?: number | (() => number);
     /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
     modules?: Modules;
-    /** The config file, for a module's switch on the Tools screen. Absent: it answers `api.config.noFile`. */
-    settingsFile?: ToolSettingsFile;
+    /** The settings, for a module's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
+    settings?: ToolSettingsStore;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
 }
@@ -115,19 +114,19 @@ export interface ToolsetAgent {
 export class ToolModel {
     private readonly logger: Logger;
     private readonly db: Database;
-    private readonly file: string | null;
+    private readonly safeMode: boolean;
     private readonly env: NodeJS.ProcessEnv;
     private readonly workspaceDir: string;
     private readonly filter: ((text: string) => string) | undefined;
     private readonly pluginsDir: string;
     private readonly skills: () => Promise<Skill[]>;
     private readonly builtIn: ToolProvider[];
-    /** The config file's plugins as it says now. */
+    /** The settings' plugins as they say now. */
     private mcpEntries: readonly McpEntry[];
     private readonly modules: Modules | null;
-    private readonly settingsFile: ToolSettingsFile | null;
+    private readonly settings: ToolSettingsStore | null;
+    private started = false;
     private plugins: McpProvider[] = [];
-    private configIssues: ToolIssue[] = [];
     private folderIssues: ToolIssue[] = [];
     /** The plugins being started, from `start()` or a reload. */
     private launching: Promise<void> = Promise.resolve();
@@ -135,14 +134,14 @@ export class ToolModel {
     constructor(ctx: ToolContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
-        this.file = ctx.file;
+        this.safeMode = ctx.safeMode ?? false;
         this.env = ctx.env ?? process.env;
         this.workspaceDir = ctx.workspaceDir;
         this.filter = ctx.filter;
         this.pluginsDir = ctx.pluginsDir;
         this.skills = ctx.skills;
         this.modules = ctx.modules ?? null;
-        this.settingsFile = ctx.settingsFile ?? null;
+        this.settings = ctx.settings ?? null;
         this.builtIn =
             ctx.builtIn ??
             builtInProviders({
@@ -165,6 +164,7 @@ export class ToolModel {
 
     /** Finds the plugins and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
     public start(): void {
+        this.started = true;
         this.launching = (async () => {
             await Promise.all([this.modules?.start(), this.apply(this.mcpEntries)]);
         })();
@@ -238,21 +238,15 @@ export class ToolModel {
     }
 
     /**
-     * Turns a module on or off (its switch on the Tools screen): writes `modules.<id>.enabled` into the config file through
-     * the config editor's save (its comments kept, a copy made first), and applies it at once, as a save does: a module
-     * turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just starts, and its card
-     * says what is missing. Throws `api.module.notFound`, `api.config.noFile`, `api.module.configInvalid`, and the save's
-     * `api.config.invalid`, `api.config.changed`.
+     * Turns a module on or off (its switch on the Tools screen): its settings record's `enabled` (docs/settings.md), applied
+     * at once: a module turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just
+     * starts, and its card says what is missing. Throws `api.module.notFound`, `api.settings.none`, `api.module.configInvalid`.
      */
     public async setModule(id: string, enabled: boolean): Promise<void> {
         if (!this.modules?.has(id)) throw new AppError(StatusCode.NotFound, 'api.module.notFound', { params: { id } });
-        if (!this.settingsFile) throw new AppError(StatusCode.NotFound, 'api.config.noFile');
-        const { text, version } = this.settingsFile.read();
-        const next = setModuleEnabled(text, id, enabled);
-        if (next === null) throw new AppError(StatusCode.UnprocessableEntity, 'api.module.configInvalid');
-        this.settingsFile.save(next, version);
+        if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
+        await this.settings.setModule(id, { ...this.settings.module(id), enabled }, 'api.module.configInvalid');
         this.logger.info({ module: id, enabled }, enabled ? 'A module was turned on on the Tools screen.' : 'A module was turned off on the Tools screen.');
-        await this.reload();
     }
 
     /**
@@ -303,18 +297,22 @@ export class ToolModel {
     }
 
     private async reloadNow(): Promise<ToolIssue[]> {
-        let entries = this.mcpEntries;
-        let modules: ModulesSettings | null = null;
-        if (this.file) {
-            const read = this.readConfig(this.file);
-            if (read) {
-                entries = read.mcp;
-                modules = read.modules;
-            }
-        }
-        await Promise.all([modules ? this.modules?.reload(modules) : undefined, this.apply(entries)]);
+        await this.apply(this.mcpEntries);
         this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
         return this.issues();
+    }
+
+    /** The `tools.mcp` settings changed (docs/settings.md), or were read at start: the plugins are started, stopped or kept. */
+    public async applyMcp(entries: readonly McpEntry[]): Promise<void> {
+        this.mcpEntries = entries;
+        if (this.started) await this.reload();
+    }
+
+    /** The `modules` settings changed, or were read at start: those turned on are started, those turned off stopped. */
+    public async applyModules(settings: ModulesSettings): Promise<void> {
+        if (!this.modules) return;
+        if (this.started) await this.modules.reload(settings);
+        else this.modules.setSettings(settings);
     }
 
     /** Every built-in tool's full name, the modules' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
@@ -397,7 +395,7 @@ export class ToolModel {
     }
 
     private issues(): ToolIssue[] {
-        return [...this.configIssues, ...this.folderIssues].map((issue) => ({ ...issue }));
+        return this.folderIssues.map((issue) => ({ ...issue }));
     }
 
     private find(name: string): { provider: ToolProvider; tool: Tool } | null {
@@ -422,40 +420,15 @@ export class ToolModel {
         return enabled && effects[effect] && (!external || effects.external);
     }
 
-    /**
-     * The config file's plugins and modules' sections, or null when the file can't be read or either isn't valid (the
-     * issues say why).
-     */
-    private readConfig(file: string): { mcp: readonly McpEntry[]; modules: ModulesSettings } | null {
-        let read: Record<string, unknown>;
-        try {
-            read = readConfigFile(file, this.env);
-        } catch (error) {
-            this.configIssues = [{ path: '', message: (error as Error).message, level: 'error' }];
-            return null;
-        }
-        const tools = ToolsSchema.safeParse(read.tools ?? {});
-        const modules = (this.modules ? modulesSchema(this.modules.modules) : modulesSchema()).safeParse(read.modules ?? {});
-        if (!tools.success || !modules.success) {
-            const at = (section: string, path: PropertyKey[]) => (path.length ? `${section}.${formatPath(path)}` : section);
-            this.configIssues = [
-                ...(tools.success ? [] : tools.error.issues.map((issue) => ({ path: at('tools', issue.path), message: issue.message, level: 'error' as const }))),
-                ...(modules.success ? [] : modules.error.issues.map((issue) => ({ path: at('modules', issue.path), message: issue.message, level: 'error' as const })))
-            ];
-            this.logger.warn({ issues: this.configIssues }, 'The tools or modules settings are not valid; the plugins and modules stay as they were.');
-            return null;
-        }
-        this.configIssues = [];
-        return { mcp: tools.data.mcp, modules: modules.data as ModulesSettings };
-    }
-
     /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
     private async apply(entries: readonly McpEntry[]): Promise<void> {
         this.mcpEntries = entries;
-        const found = findPlugins(this.pluginsDir, new Set(entries.map((entry) => entry.id)), this.env);
+        const found = this.safeMode
+            ? { plugins: [], issues: [{ path: 'safeMode', message: 'Safe mode is on in the config file: no plugin starts.', level: 'warning' as const }] }
+            : findPlugins(this.pluginsDir, new Set(entries.map((entry) => entry.id)), this.env);
         this.folderIssues = found.issues;
         if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some plugins in the plugins folder were left out.');
-        const wanted: FoundPlugin[] = [...entries.map((entry) => ({ entry, from: 'config.jsonc' })), ...found.plugins];
+        const wanted: FoundPlugin[] = [...entries.map((entry) => ({ entry, from: 'settings' })), ...found.plugins];
         const before = new Map(this.plugins.map((plugin) => [plugin.id, plugin]));
         const next: McpProvider[] = [];
         const toStart: McpProvider[] = [];

@@ -87,6 +87,7 @@ export class Server {
         this.express.use(cookieParser());
         // The config editor sends the whole file: up to MAX_CONFIG_TEXT characters, escaped. Before the global parser.
         this.express.use('/api/v1/system/config', express.json({ limit: '512kb' }));
+        this.express.use('/api/v1/system/settings', express.json({ limit: '512kb' }));
         // A new voice carries its recording (up to 5 MB) as base64.
         this.express.use('/api/v1/ai/voice', express.json({ limit: '8mb' }));
         // A text to read aloud: up to READING_TEXT_MAX characters, escaped.
@@ -139,6 +140,8 @@ export class Server {
     private async startServices() {
         // Read the database, then start the models (the auth model needs it).
         await this.db.connect();
+        // The settings set in the app, before any model that uses them starts (docs/settings.md).
+        await this.model.settings.load();
         this.model.system.start();
         await this.model.auth.start();
         this.model.log.start();

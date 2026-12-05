@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
 
 import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
@@ -35,7 +35,6 @@ import {
     parseModels,
     presetBase,
     presetFiles,
-    readAiSettings,
     resolveAudioPaths,
     resolvePresetPaths,
     specHash,
@@ -45,8 +44,7 @@ import {
 } from '../utility/engine.ts';
 import type { ProcessSpec } from '../utility/index.ts';
 import { AnthropicReply, AnthropicStreamError, anthropicRequest, isAnthropicApi, refusedSetting } from '../utility/anthropic.ts';
-import { ENGINE_FORM_FIELDS, engineBlocks, engineIndex, removeEngineBlock, setEngineBlock, type EngineBlock } from '../utility/engine-settings.ts';
-import { checkConfigText } from '../utility/config-editor.ts';
+import { ENGINE_FORM_FIELDS, cleanBlock, mergeBlock, type EngineBlock } from '../utility/engine-settings.ts';
 import type { ChatTool } from '../tools/toolset.ts';
 import { debugCopy, type DebugExchange, type DebugTap } from './debug.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
@@ -138,13 +136,16 @@ export interface EngineKeys {
     remove(name: string): Promise<void>;
 }
 
-/** The config file as AI → Engines writes it: through the Configuration page's own save (checked, a copy kept first). */
-export interface EngineSettingsFile {
-    /** The file's text now, and its version. */
-    read(): { text: string; version: string };
-    /** Saves the text (`api.config.invalid`, `api.config.changed`); the warnings left. */
-    save(text: string, version: string): { issues: EngineFileIssue[] };
+/** The engines as AI → Engines writes them: settings records (docs/settings.md), checked with the rest of `ai` first. */
+export interface EngineSettingsStore {
+    /** The engines as written, in their order. */
+    engines(): JsonObject[];
+    /** Sets one (`null`: removes it); `422 invalidKey` when the settings would be invalid. Resolves once the engines have it. */
+    setEngine(id: string, entry: JsonObject | null, invalidKey: string): Promise<void>;
 }
+
+/** The `ai` settings the engine model uses. */
+export type EngineAiSettings = Pick<AiSettings, 'voice' | 'engines' | 'defaultModel'> & { stopOnExit?: boolean | undefined; thinkingBudgets?: ThinkingBudgets };
 
 /**
  * What a chat request may add: the tools the model may call, and whether it may call them now (`none`: words only); and
@@ -159,13 +160,14 @@ export interface ChatOptions {
 
 /** What the engine model receives. */
 export interface EngineContext {
-    /** The `ai` section of the configuration, as the server started with it. Without thinking budgets (tests): the defaults. */
-    config: Omit<Config['ai'], 'gateway' | 'thinkingBudgets'> & { thinkingBudgets?: ThinkingBudgets };
-    /** The config file, which the engines are read from again on Reload and when the config editor saves it; null when the configuration was built in code. */
-    file: string | null;
+    /**
+     * The engines' folders, and the `ai` settings to start with (the settings model gives them again with `applySettings`
+     * once they are read, and on each change). Without thinking budgets (tests): the defaults.
+     */
+    config: Config['ai'] & EngineAiSettings;
     db: Database;
     logger: Logger;
-    /** Where `${NAME}` in the config file is read from. */
+    /** The environment the engines' processes start with. */
     env?: NodeJS.ProcessEnv;
     /** How long stopping waits after SIGTERM before SIGKILL. Tests shorten it. */
     stopGraceMs?: number;
@@ -175,8 +177,8 @@ export interface EngineContext {
     debug?: DebugTap;
     /** The engines' API keys in the Vault. Absent (tests): an engine naming one has none. */
     keys?: EngineKeys;
-    /** The config file, for AI → Engines to add, change and delete engines. Absent: those answer `api.config.noFile`. */
-    settingsFile?: EngineSettingsFile;
+    /** The settings, for AI → Engines to add, change and delete engines. Absent (tests): those answer `api.settings.none`. */
+    settings?: EngineSettingsStore;
 }
 
 /** What Jarvis knows about one engine while it runs. */
@@ -229,8 +231,8 @@ function newRuntime(): Runtime {
  * later Jarvis (after a restart or a crash) takes it back. Stopping Jarvis stops them only when `stopOnExit` is on.
  */
 export class EngineModel {
-    private readonly config: EngineContext['config'];
-    private readonly configFile: string | null;
+    private readonly config: Config['ai'];
+    private stopOnExit: boolean;
     private readonly db: Database;
     private readonly logger: Logger;
     private readonly env: NodeJS.ProcessEnv;
@@ -238,12 +240,14 @@ export class EngineModel {
     private readonly chatIdleMs: number;
     private readonly debug: DebugTap | null;
     private readonly keys: EngineKeys | null;
-    private readonly settingsFile: EngineSettingsFile | null;
-    /** One reload at a time: the screen's save and the config editor's both read the file again. */
+    private readonly settings: EngineSettingsStore | null;
+    /** Whether `start()` ran: settings given before it are only kept. */
+    private started = false;
+    /** One reload at a time: a change to the settings and Reload both apply them. */
     private reloading: Promise<unknown> = Promise.resolve();
     /** What llama.cpp says about each model (`/props`), by reference: its context size and its effort levels, and when it was asked. */
     private readonly modelProps = new Map<string, { size: number | null; levels: string[]; at: number }>();
-    /** The engines, the default model, the voice models and the thinking budgets: as the config file says, read again by `reload()`. */
+    /** The engines, the default model, the voice models and the thinking budgets: as the settings say now. */
     private ai: Pick<AiSettings, 'defaultModel' | 'voice' | 'engines' | 'thinkingBudgets'>;
     private issues: EngineFileIssue[];
     private readonly runtimes = new Map<string, Runtime>();
@@ -257,8 +261,8 @@ export class EngineModel {
     public gateway: GatewayView | null = null;
 
     constructor(ctx: EngineContext) {
-        this.config = ctx.config;
-        this.configFile = ctx.file;
+        this.config = { logDir: ctx.config.logDir, presetDir: ctx.config.presetDir };
+        this.stopOnExit = ctx.config.stopOnExit ?? false;
         this.ai = {
             defaultModel: ctx.config.defaultModel,
             voice: { ...ctx.config.voice },
@@ -273,11 +277,12 @@ export class EngineModel {
         this.chatIdleMs = ctx.chatIdleMs ?? CHAT_IDLE_MS;
         this.debug = ctx.debug ?? null;
         this.keys = ctx.keys ?? null;
-        this.settingsFile = ctx.settingsFile ?? null;
+        this.settings = ctx.settings ?? null;
     }
 
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */
     public async start(): Promise<void> {
+        this.started = true;
         for (const issue of this.issues) this.logger.warn({ ...issue }, 'Engine settings warning.');
         await this.loadPresets();
         await this.claimRuns();
@@ -294,7 +299,7 @@ export class EngineModel {
     public async stop(): Promise<void> {
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
-        if (!this.config.stopOnExit) return;
+        if (!this.stopOnExit) return;
         const running = [...this.runtimes.entries()].filter(([, runtime]) => runtime.pid !== null && (runtime.status === 'starting' || runtime.status === 'running'));
         await Promise.all(running.map(([id]) => this.stopEngine(id).catch((error: unknown) => this.logger.warn({ engine: id, err: error }, 'An engine did not stop.'))));
     }
@@ -308,7 +313,6 @@ export class EngineModel {
             })
         );
         return {
-            file: this.configFile ?? '',
             issues: this.issues.map((issue) => ({ ...issue })),
             defaultModel: this.ai.defaultModel ?? null,
             voice: this.voice(),
@@ -318,8 +322,21 @@ export class EngineModel {
     }
 
     /**
-     * Reads the `ai` section of the config file again (Reload, and the config editor's save). Invalid: the issues are returned
-     * and the previous engines stay. An engine removed from the config is stopped.
+     * The `ai` settings changed (docs/settings.md), or were read at start: the engines, the default model, the voice and
+     * the thinking budgets as they say now. Once started, an engine removed or turned off is stopped. Returns the warnings.
+     */
+    public applySettings(ai: EngineAiSettings): Promise<EngineFileIssue[]> {
+        if (ai.stopOnExit !== undefined) this.stopOnExit = ai.stopOnExit;
+        this.ai = { defaultModel: ai.defaultModel, voice: { ...ai.voice }, engines: [...ai.engines], thinkingBudgets: { ...(ai.thinkingBudgets ?? ThinkingBudgetsSchema.parse({})) } };
+        this.issues = checkAi(this.ai);
+        if (!this.started) return Promise.resolve(this.issues.map((issue) => ({ ...issue })));
+        for (const issue of this.issues) this.logger.warn({ ...issue }, 'Engine settings warning.');
+        return this.reload();
+    }
+
+    /**
+     * Applies the engines as the settings say (Reload on AI → Engines, and each change): an engine no longer there, or
+     * turned off, is stopped; the presets are read again, and runs of engines now known are taken back.
      */
     public reload(): Promise<EngineFileIssue[]> {
         const next = this.reloading.then(
@@ -331,19 +348,17 @@ export class EngineModel {
     }
 
     private async reloadNow(): Promise<EngineFileIssue[]> {
-        const before = new Set(this.ai.engines.map((engine) => engine.id));
-        if (!this.read()) return this.issues.map((issue) => ({ ...issue }));
         const now = new Set(this.ai.engines.map((engine) => engine.id));
-        for (const id of before) {
+        for (const id of [...this.runtimes.keys()]) {
             if (now.has(id)) continue;
             const runtime = this.runtimes.get(id);
             if (runtime?.pid != null && (runtime.status === 'starting' || runtime.status === 'running')) {
-                this.logger.info({ engine: id }, 'The engine was removed from the file; stopping it.');
+                this.logger.info({ engine: id }, 'The engine was removed from the settings; stopping it.');
                 await this.stopRuntime(id, runtime);
             }
             this.runtimes.delete(id);
         }
-        // An engine turned off while it runs is stopped, as one removed from the file is (docs/engines.md, Turning an engine off).
+        // An engine turned off while it runs is stopped, as one removed is (docs/engines.md, Turning an engine off).
         for (const engine of this.ai.engines) {
             if (engine.enabled) continue;
             const runtime = this.runtimes.get(engine.id);
@@ -862,20 +877,6 @@ export class EngineModel {
     }
 
     /** Reads the `ai` section of the config file. False when it is invalid (the previous engines stay). */
-    private read(): boolean {
-        // Built in code (tests): there is no file to read again.
-        if (!this.configFile) return true;
-        const read = readAiSettings(this.configFile, this.env);
-        this.issues = read.issues;
-        if (read.data === null) {
-            this.logger.warn({ file: this.configFile, issues: read.issues }, 'The ai settings are not valid; the previous engines stay.');
-            return false;
-        }
-        this.ai = { defaultModel: read.data.defaultModel, voice: read.data.voice, engines: read.data.engines, thinkingBudgets: read.data.thinkingBudgets };
-        for (const issue of read.issues) this.logger.warn({ file: this.configFile, ...issue }, 'Engine settings warning.');
-        return true;
-    }
-
     /**
      * Takes back the engines a previous Jarvis started (recorded in the database) that aren't known yet. A run whose
      * process is gone is forgotten. A live one whose engine isn't in the settings (or has no command) is **left running**
@@ -1193,88 +1194,68 @@ export class EngineModel {
         return [];
     }
 
-    // Adding and editing engines on AI → Engines (docs/engines.md, Adding and editing engines on the screen). The file is
-    // written through the Configuration page's save: checked by the server's rules, a copy kept first; only the engine's
-    // block changes, field by field, so the rest of the file and its comments stay.
+    // Adding and editing engines on AI → Engines (docs/engines.md, Adding and editing engines on the screen). Each engine is
+    // a settings record (docs/settings.md): checked with the rest of `ai` first, kept with its history, applied at once.
 
-    /** An engine's block as the config file says (no `${NAME}` resolved, no key), and how its key is kept. */
+    /** An engine's settings as written (no `${NAME}` resolved, no key), and how its key is kept. */
     public async engineSettings(id: string): Promise<EngineSettingsView> {
-        const { text } = this.requireSettingsFile().read();
-        const blocks = this.blocksOf(text);
-        const index = engineIndex(blocks, id);
-        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        const block = blocks[index]!;
-        return { index, settings: formSettings(block), key: await this.blockKey(block) };
+        const block = this.block(id);
+        if (!block) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        return { settings: formSettings(block), key: await this.blockKey(block) };
     }
 
-    /** Adds an engine at the end of `ai.engines`; a key typed with it goes in the Vault. The engines are read again. */
+    /** Adds an engine at the end of the list; a key typed with it goes in the Vault. */
     public async addEngine(input: EngineAdd): Promise<EngineSaved> {
-        const file = this.requireSettingsFile();
-        const { text, version } = file.read();
+        const store = this.requireSettings();
         const id = input.settings.id;
-        if (engineIndex(this.blocksOf(text), id) >= 0) throw new AppError(StatusCode.Conflict, 'api.engine.duplicateId', { params: { id } });
-        const fields: EngineBlock = { ...input.settings, ...(input.key ? { vaultKey: id } : {}) };
-        const next = setEngineBlock(text, null, fields);
-        checkEngineText(next);
+        if (this.block(id)) throw new AppError(StatusCode.Conflict, 'api.engine.duplicateId', { params: { id } });
         if (input.key) await this.storeKey(input.settings.name, id, input.key);
-        file.save(next, version);
+        await store.setEngine(id, cleanBlock({ ...input.settings, ...(input.key ? { vaultKey: id } : {}) }), 'api.engine.settingsInvalid');
         this.logger.info({ engine: id, kind: input.settings.kind, key: input.key ? 'vault' : 'none' }, 'An engine was added on AI → Engines.');
-        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+        return this.saved();
     }
 
     /**
-     * Changes an engine's block, field by field (its id can't change). `key` replaces its key (kept in the Vault; a
-     * `${NAME}` `apiKey` is then removed from the block); `removeKey` removes it.
+     * Changes an engine, field by field (its id can't change; fields the dialog doesn't edit stay). `key` replaces its key
+     * (kept in the Vault; a `${NAME}` `apiKey` is then removed); `removeKey` removes it.
      */
     public async changeEngine(id: string, input: EngineChange): Promise<EngineSaved> {
         if (input.settings.id !== id) throw new AppError(StatusCode.BadRequest, 'api.engine.idFixed');
-        const file = this.requireSettingsFile();
-        const { text, version } = file.read();
-        const blocks = this.blocksOf(text);
-        const index = engineIndex(blocks, id);
-        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        const before = blocks[index]!;
+        const store = this.requireSettings();
+        const before = this.block(id);
+        if (!before) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
         const keyChanges = input.key !== undefined || input.removeKey === true;
         const fields: EngineBlock = { ...input.settings, ...(input.key ? { vaultKey: id } : {}) };
-        const next = setEngineBlock(text, index, fields, keyChanges ? [...ENGINE_FORM_FIELDS, 'apiKey', 'vaultKey'] : ENGINE_FORM_FIELDS);
-        checkEngineText(next);
+        const next = mergeBlock(before, fields, keyChanges ? [...ENGINE_FORM_FIELDS, 'apiKey', 'vaultKey'] : ENGINE_FORM_FIELDS);
         if (input.key) await this.storeKey(input.settings.name, id, input.key);
-        file.save(next, version);
+        await store.setEngine(id, next, 'api.engine.settingsInvalid');
         if (!input.key && input.removeKey && typeof before.vaultKey === 'string') await this.dropKey(before.vaultKey);
         this.logger.info({ engine: id, key: input.key ? 'replaced' : input.removeKey ? 'removed' : 'kept' }, 'An engine was changed on AI → Engines.');
-        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+        return this.saved();
     }
 
-    /** Deletes an engine from the config file (a running one is stopped by the reload), and its key from the Vault. */
+    /** Deletes an engine (a running one is stopped), and its key from the Vault. */
     public async deleteEngine(id: string): Promise<EngineSaved> {
-        const file = this.requireSettingsFile();
-        const { text, version } = file.read();
-        const blocks = this.blocksOf(text);
-        const index = engineIndex(blocks, id);
-        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        const next = removeEngineBlock(text, index);
-        checkEngineText(next);
-        file.save(next, version);
-        const vaultKey = blocks[index]!.vaultKey;
-        if (typeof vaultKey === 'string') await this.dropKey(vaultKey);
+        const store = this.requireSettings();
+        const before = this.block(id);
+        if (!before) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        await store.setEngine(id, null, 'api.engine.settingsInvalid');
+        if (typeof before.vaultKey === 'string') await this.dropKey(before.vaultKey);
         this.logger.info({ engine: id }, 'An engine was deleted on AI → Engines.');
-        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+        return this.saved();
     }
 
     /**
-     * Turns an engine on or off (the switch on its card): its `enabled` field, written as the dialog writes it (left out
-     * when on). The engines are read again: one turned off is stopped if Jarvis runs it. Turning one on doesn't start it.
+     * Turns an engine on or off (the switch on its card): its `enabled` field (left out when on). One turned off is
+     * stopped if Jarvis runs it. Turning one on doesn't start it.
      */
     public async setEngineEnabled(id: string, enabled: boolean): Promise<EngineSaved> {
-        const file = this.requireSettingsFile();
-        const { text, version } = file.read();
-        const index = engineIndex(this.blocksOf(text), id);
-        if (index < 0) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        const next = setEngineBlock(text, index, { enabled }, ['enabled']);
-        checkEngineText(next);
-        file.save(next, version);
+        const store = this.requireSettings();
+        const before = this.block(id);
+        if (!before) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
+        await store.setEngine(id, mergeBlock(before, { enabled }, ['enabled']), 'api.engine.settingsInvalid');
         this.logger.info({ engine: id, enabled }, enabled ? 'An engine was turned on on AI → Engines.' : 'An engine was turned off on AI → Engines.');
-        return { success: true, issues: (await this.reload()).filter((issue) => issue.level === 'warning') };
+        return this.saved();
     }
 
     /**
@@ -1299,16 +1280,20 @@ export class EngineModel {
         return { ok: false, models: 0, error: asked.error, params: { name, url, status: asked.status ?? 0 } };
     }
 
-    private requireSettingsFile(): EngineSettingsFile {
-        if (!this.settingsFile) throw new AppError(StatusCode.NotFound, 'api.config.noFile');
-        return this.settingsFile;
+    private requireSettings(): EngineSettingsStore {
+        if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
+        return this.settings;
     }
 
-    /** The engine blocks of the config text; `api.engine.settingsInvalid` when the file has no list to change. */
-    private blocksOf(text: string): EngineBlock[] {
-        const blocks = engineBlocks(text);
-        if (blocks === null) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.settingsInvalid', { params: { reason: 'the config file doesn’t parse, or ai.engines isn’t a list' } });
-        return blocks;
+    /** An engine as written, by its id; undefined when there is none. */
+    private block(id: string): EngineBlock | undefined {
+        return this.settings?.engines().find((block) => block.id === id);
+    }
+
+    /** What a save answers: done, with the warnings the settings have now. */
+    private async saved(): Promise<EngineSaved> {
+        await this.reloading;
+        return { success: true, issues: this.issues.filter((issue) => issue.level === 'warning').map((issue) => ({ ...issue })) };
     }
 
     /** How a block's key is kept, for the dialog: the `${NAME}` it names, never a value. */
@@ -1599,11 +1584,6 @@ export class EngineModel {
 }
 
 /** Checks a config text as the Configuration page's save will (the server's rules): its first error, named, as `api.engine.settingsInvalid`. */
-function checkEngineText(text: string): void {
-    const error = checkConfigText(text).find((issue) => issue.level === 'error');
-    if (error) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.settingsInvalid', { params: { reason: error.path ? `${error.path}: ${error.message}` : error.message } });
-}
-
 /** A block's fields the dialog edits, as written; anything of the wrong shape (a hand edit) is left out. */
 function formSettings(block: EngineBlock): EngineSettings {
     const text = (key: string) => (typeof block[key] === 'string' ? (block[key] as string) : undefined);

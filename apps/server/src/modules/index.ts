@@ -86,7 +86,7 @@ export interface ModulesContext {
     events: (name: HostEventName, listener: () => void) => () => void;
     /** The notifications' channels: a running module's are added, and taken away when it stops (docs/notifications.md). */
     channels?: { add(channel: NotificationChannel): void; remove(channel: NotificationChannel): Promise<void> };
-    /** The `modules` section as the config file said at start. */
+    /** The `modules` settings to start with: `setSettings` and `reload` give them again once read, and on each change. */
     settings: ModulesSettings;
     /** Its own modules instead of the registry's (tests). */
     modules?: readonly ModuleDefinition[];
@@ -222,7 +222,12 @@ export class Modules {
         }
     }
 
-    /** The `modules` section changed (the config file was saved): starts those turned on, stops those turned off. */
+    /** The `modules` settings before the modules start (read once the database is open). */
+    public setSettings(settings: ModulesSettings): void {
+        this.settings = settings;
+    }
+
+    /** The `modules` settings changed (docs/settings.md): starts those turned on, stops those turned off. */
     public reload(settings: ModulesSettings): Promise<void> {
         return this.serial(() => this.reloadNow(settings));
     }

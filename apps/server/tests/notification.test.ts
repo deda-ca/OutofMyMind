@@ -73,7 +73,7 @@ describe('The android channel', () => {
         const { t, jwt } = await signedIn({ notification: { channels: { android: { enabled: false } } } });
         const list = (await (await fetch(`${t.url}/assistant/notification`, { headers: { Authorization: `Bearer ${jwt}` } })).json()) as NotificationListView;
         expect(list.channels.map((channel) => channel.id)).toEqual(['screen']);
-        expect(t.server.config.notification.android).toEqual({ enabled: false });
+        expect(t.server.model.settings.current.notification.android).toEqual({ enabled: false });
         // A notification isn't sent to phones at all: only the screens' send is recorded.
         const sent = (await (
             await fetch(`${t.url}/assistant/notification`, { method: 'POST', headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Hi' }) })

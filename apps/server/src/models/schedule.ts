@@ -105,7 +105,7 @@ export class ScheduleModel {
     private readonly scripts: (() => ScriptRunner) | null;
     /** The script schedules' runs going now (they don't hold up the clock). */
     private readonly scriptRuns = new Set<Promise<void>>();
-    private readonly settings: ScheduleContext['settings'];
+    private settings: ScheduleContext['settings'];
     private readonly now: () => Date;
     private readonly onChange: () => void;
     private timer: ReturnType<typeof setTimeout> | null = null;
@@ -127,6 +127,11 @@ export class ScheduleModel {
         this.settings = ctx.settings;
         this.now = ctx.now ?? (() => new Date());
         this.onChange = ctx.onChange ?? (() => undefined);
+    }
+
+    /** The `schedule` settings changed (docs/settings.md): the next ring and snooze use them. */
+    public applySettings(settings: ScheduleContext['settings']): void {
+        this.settings = settings;
     }
 
     /** Starts the clock: anything missed while Jarvis was off goes off now (or is skipped, by the rules above). */

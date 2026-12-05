@@ -1,7 +1,6 @@
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
     checkAi,
@@ -17,84 +16,53 @@ import {
     speechBody,
     sseData,
     presetFiles,
-    readAiSettings,
     resolvePresetPaths,
     specHash,
     splitModelRef,
     withLoadOnStartup
 } from '../../src/utility/engine.ts';
+import { AiSchema } from '../../src/config.ts';
 import { EngineEntrySchema, LlamaPresetUpdateSchema, VoiceWaitSchema, normalizePreset, type LlamaPresetStored } from '../../src/types/index.ts';
 
-// The engine settings in the config file, and the engine kinds (docs/engines.md).
+// The engine settings' rules, and the engine kinds (docs/engines.md). Reading them is the settings model's
+// (tests/models/settings.test.ts).
 
-let dir: string;
-let file: string;
+/** The `ai` settings as checked, with the rules' errors by path, and the warnings. */
+const readAi = (ai: unknown) => {
+    const parsed = AiSchema.safeParse(ai);
+    if (!parsed.success) return { data: null, issues: parsed.error.issues.map((issue) => ({ path: `ai.${issue.path.join('.')}`, level: 'error' })) };
+    return { data: parsed.data, issues: checkAi(parsed.data) };
+};
 
-beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-engines-'));
-    file = path.join(dir, 'config.jsonc');
-});
-
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-const write = (text: string) => fs.writeFileSync(file, text);
-/** A config file with this `ai` section. */
-const writeAi = (ai: unknown) => write(JSON.stringify({ port: 6080, ai }));
-
-describe('readAiSettings', () => {
-    it('reads a config file with no ai section as no engines', () => {
-        write('{ "port": 6080 }');
-        expect(readAiSettings(file)).toMatchObject({ issues: [], data: { engines: [], voice: { ttsOptions: {}, sttOptions: {} } } });
+describe('the ai settings', () => {
+    it('fill the defaults: no engines, and an engine’s own', () => {
+        expect(readAi({})).toMatchObject({ issues: [], data: { engines: [], voice: { ttsOptions: {}, sttOptions: {} } } });
+        const engine = readAi({ engines: [{ id: 'llama', name: 'llama.cpp', kind: 'llamacpp', url: 'http://127.0.0.1:7001/', command: '/opt/llama', args: ['--port', '7001'] }] }).data!.engines[0]!;
+        expect(engine).toMatchObject({ url: 'http://127.0.0.1:7001', enabled: true, autoStart: false, gateway: true, preset: false, env: {}, startTimeout: 300_000 });
     });
 
-    it('reads JSONC, fills the defaults and replaces ${NAME}', () => {
-        write(`{
-            // A comment, and a trailing comma.
-            "ai": {
-                "defaultModel": "llama/qwen3-8b",
-                "engines": [
-                    { "id": "llama", "name": "llama.cpp", "kind": "llamacpp", "url": "http://127.0.0.1:7001/",
-                      "command": "/opt/llama/llama-server", "args": ["--port", "7001"], "apiKey": "\${KEY}" },
-                ],
-            },
-        }`);
-        const read = readAiSettings(file, { KEY: 'secret' });
-        expect(read.issues).toEqual([]);
-        const engine = read.data!.engines[0]!;
-        expect(engine).toMatchObject({ url: 'http://127.0.0.1:7001', apiKey: 'secret', enabled: true, autoStart: false, gateway: true, preset: false, env: {}, startTimeout: 300_000 });
-        expect(read.data!.defaultModel).toBe('llama/qwen3-8b');
+    it('accept a yes/no string for a switch (from a ${NAME})', () => {
+        expect(readAi({ engines: [{ id: 'a', name: 'A', kind: 'openai', url: 'http://x', autoStart: 'yes' }] }).data!.engines[0]!.autoStart).toBe(true);
     });
 
-    it('accepts a yes/no string for a switch (from a ${NAME}), like the rest of the config', () => {
-        writeAi({ engines: [{ id: 'a', name: 'A', kind: 'openai', url: 'http://x', autoStart: '${AUTO}' }] });
-        expect(readAiSettings(file, { AUTO: 'yes' }).data!.engines[0]!.autoStart).toBe(true);
+    it('refuse bad values and duplicate ids', () => {
+        expect(
+            readAi({ engines: [{ id: 'Bad Id', name: 'A', kind: 'vllm', url: 'ftp://x' }] })
+                .issues.map((issue) => issue.path)
+                .sort()
+        ).toEqual(['ai.engines.0.id', 'ai.engines.0.kind', 'ai.engines.0.url']);
+        expect(
+            readAi({
+                engines: [
+                    { id: 'b', name: 'B', kind: 'openai', url: 'http://x' },
+                    { id: 'b', name: 'B2', kind: 'openai', url: 'http://y' }
+                ]
+            }).issues
+        ).toEqual([{ path: 'ai.engines.1.id', level: 'error' }]);
     });
 
-    it('reports invalid JSON, an unset variable, unknown keys, bad values and duplicate ids, by path in the config file', () => {
-        write('{ "ai": { "engines": [ ');
-        expect(readAiSettings(file).issues[0]).toMatchObject({ path: '', level: 'error' });
-
-        writeAi({ engines: [{ id: 'a', name: 'A', kind: 'openai', url: 'http://x', apiKey: '${NOPE}' }] });
-        expect(readAiSettings(file, {}).issues[0]!.message).toContain('NOPE');
-
-        writeAi({ engine: [], engines: [{ id: 'Bad Id', name: 'A', kind: 'vllm', url: 'ftp://x' }] });
-        const read = readAiSettings(file);
-        expect(read.data).toBeNull();
-        expect(read.issues.map((issue) => issue.path).sort()).toEqual(['ai', 'ai.engines[0].id', 'ai.engines[0].kind', 'ai.engines[0].url']);
-        expect(read.issues.find((issue) => issue.path === 'ai')!.message).toBe('Unknown key: engine');
-
-        // Checked once the rest is valid.
-        writeAi({
-            engines: [
-                { id: 'b', name: 'B', kind: 'openai', url: 'http://x' },
-                { id: 'b', name: 'B2', kind: 'openai', url: 'http://y' }
-            ]
-        });
-        expect(readAiSettings(file).issues).toEqual([{ path: 'ai.engines[1].id', message: 'Another engine is "b" already', level: 'error' }]);
-    });
-
-    it('warns about references to missing engines and a port args never mention', () => {
-        writeAi({
+    it('warn about references to missing engines and a port args never mention', () => {
+        const read = readAi({
             defaultModel: 'nope/model',
             voice: { stt: 'audio/Qwen3-ASR', tts: 'gone/tts' },
             engines: [
@@ -102,7 +70,6 @@ describe('readAiSettings', () => {
                 { id: 'basalt', name: 'Basalt', kind: 'basalt', url: 'http://127.0.0.1:5554', command: '/b', args: ['--port', '5554'] }
             ]
         });
-        const read = readAiSettings(file);
         expect(read.data).not.toBeNull();
         expect(read.issues.map((issue) => [issue.path, issue.level])).toEqual([
             ['ai.defaultModel', 'warning'],
@@ -111,13 +78,10 @@ describe('readAiSettings', () => {
         ]);
     });
 
-    it('allows a preset only on a llamacpp engine with a command', () => {
-        const read = (engine: Record<string, unknown>) => {
-            writeAi({ engines: [{ id: 'e', name: 'E', url: 'http://x', ...engine }] });
-            return readAiSettings(file).issues.map((issue) => issue.path);
-        };
-        expect(read({ kind: 'basalt', command: '/b', preset: true })).toEqual(['ai.engines[0].preset']);
-        expect(read({ kind: 'llamacpp', preset: true })).toEqual(['ai.engines[0].preset']);
+    it('allow a preset only on a llamacpp engine with a command', () => {
+        const read = (engine: Record<string, unknown>) => readAi({ engines: [{ id: 'e', name: 'E', url: 'http://x', ...engine }] }).issues.map((issue) => issue.path);
+        expect(read({ kind: 'basalt', command: '/b', preset: true })).toEqual(['ai.engines.0.preset']);
+        expect(read({ kind: 'llamacpp', preset: true })).toEqual(['ai.engines.0.preset']);
         expect(read({ kind: 'llamacpp', command: '/l', preset: true })).toEqual([]);
     });
 });

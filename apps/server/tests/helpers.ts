@@ -6,7 +6,19 @@ import path from 'node:path';
 import { dump, type PlainDump } from '@jarvis/ledger-db';
 
 import { buildConfig } from '../src/config.ts';
+import { SETTING_SECTIONS } from '../src/db/collections.ts';
 import { Server } from '../src/server.ts';
+
+/** The keys of a test's settings that are settings set in the app (docs/settings.md), not the config file's. */
+const APP_SETTINGS: readonly string[] = [...SETTING_SECTIONS, 'modules'];
+
+/** A test's settings, split: the config file's, and the app's (put in the database at start). */
+export function splitSettings(settings: Record<string, unknown>): { file: Record<string, unknown>; app: Record<string, unknown> } {
+    const file: Record<string, unknown> = {};
+    const app: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(settings)) (APP_SETTINGS.includes(key) ? app : file)[key] = value;
+    return { file, app };
+}
 
 /** A server on a temporary data folder, listening on a free port without TLS. */
 export interface TestServer {
@@ -24,11 +36,15 @@ export interface TestServer {
     close(): Promise<void>;
 }
 
-/** Starts a server for a test: its own data folder, the user created from `settings`, and a free port. */
+/**
+ * Starts a server for a test: its own data folder, the user created from `settings`, and a free port. The settings set in
+ * the app (`ai`, `listen`, `modules`…) are put in the database once it is open, the rest in the config file.
+ */
 export async function startTestServer(settings: Record<string, unknown> = {}): Promise<TestServer> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
     const email = 'admin@example.com';
-    const all = { env: 'test', tls: false, log: { output: [] }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...settings };
+    const { file: fileSettings, app } = splitSettings(settings);
+    const all = { env: 'test', tls: false, log: { output: [] }, auth: { user: { email, firstName: 'Ada', lastName: 'Lovelace' } }, ...fileSettings };
     // The settings are written to config.jsonc too, so the config editor has a file to read and save.
     const file = path.join(dir, 'config.jsonc');
     fs.writeFileSync(file, `${JSON.stringify(all, null, 4)}\n`, { mode: 0o600 });
@@ -37,6 +53,8 @@ export async function startTestServer(settings: Record<string, unknown> = {}): P
 
     // What `Server.start()` does, minus the lock and the fixed port.
     await server.db.connect();
+    await server.model.settings.load();
+    if (Object.keys(app).length > 0) await server.model.settings.replace(app);
     server.model.system.start();
     await server.model.auth.start();
     await server.model.agent.start();

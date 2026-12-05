@@ -177,7 +177,7 @@ export class ScriptModel {
     private readonly db: Database;
     private readonly workspaceDir: string;
     private readonly scriptsDir: string;
-    private readonly settings: ScriptSettings;
+    private settings: ScriptSettings;
     private readonly notifier: ScriptContext['notifier'];
     private readonly filter: (text: string) => string;
     private readonly switches: NonNullable<ScriptContext['switches']>;
@@ -208,6 +208,12 @@ export class ScriptModel {
         this.sandbox = ctx.sandbox ?? { check: checkSandbox, start: (spec) => startSandbox(spec, this.check) };
         this.installed = ctx.installed ?? programInstalled;
         this.now = ctx.now ?? (() => new Date());
+    }
+
+    /** The `script` settings changed (docs/settings.md): the next run uses them (its folder stays). */
+    public applySettings(settings: Omit<ScriptSettings, 'dir'>): void {
+        this.settings = { ...settings, dir: this.settings.dir };
+        this.pump();
     }
 
     public async start(): Promise<void> {

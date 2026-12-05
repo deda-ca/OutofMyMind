@@ -147,7 +147,7 @@ The third channel, `android` (`channels/android.ts`), on unless `notification.ch
 
 ## Settings
 
-In `config.jsonc`, section `notification`: Jarvis's own channels under `channels` (the screens, the phones), and the repeat. **A module's channel is set up in its own section**: Telegram's is `modules.telegram` ([Telegram → Settings](telegram.md#settings)).
+In the settings ([Settings](settings.md)), section `notification`, applied on save: Jarvis's own channels under `channels` (the screens, the phones), and the repeat. **A module's channel is set up in its own section**: Telegram's is `modules.telegram` ([Telegram → Settings](telegram.md#settings)).
 
 ```jsonc
 "notification": {
@@ -213,7 +213,7 @@ A built-in provider, **🔔 Notify** (`notify`). This is how notifications are u
 | The Android channel                       | `apps/server/src/channels/android.ts`: `AndroidChannel` (a `NotificationChannel` and the devices' `DeviceAlerts`), `alertId`, `runId`, `parseAlertId`; log module `'Android'`                                                                                                                                |
 | The tools                                 | `apps/server/src/tools/notify.ts`                                                                                                                                                                                                                                                                            |
 | Settings                                  | `apps/server/src/config.ts`: the `notification` section; Telegram's `modules/telegram/src/types.ts`                                                                                                                                                                                                          |
-| Data                                      | `db.assistant.notification.*` in `Database`                                                                                                                                                                                                                                                                    |
+| Data                                      | `db.assistant.notification.*` in `Database`                                                                                                                                                                                                                                                                  |
 | Log modules                               | `'Notification'`, `'Telegram'` in `LOG_MODULES`                                                                                                                                                                                                                                                              |
 | API client, screen                        | `api.notification.*`; `apps/client/src/pages/assistant/NotificationPage.vue`                                                                                                                                                                                                                                 |
 

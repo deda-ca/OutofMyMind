@@ -33,6 +33,7 @@ export const LOG_MODULES = [
     'Maintenance',
     'Monitor',
     'Config',
+    'Settings',
     'Conversation',
     'Engine',
     'Agent',

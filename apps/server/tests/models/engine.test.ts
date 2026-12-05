@@ -10,7 +10,7 @@ import { COLLECTIONS, Presets } from '../../src/db/collections.ts';
 import { EngineModel, type ChatOptions } from '../../src/models/engine.ts';
 import { DebugModel, type DebugEvent } from '../../src/models/debug.ts';
 import { AppError, createLogger, groupAlive, isSameProcess } from '../../src/utility/index.ts';
-import { readAiSettings } from '../../src/utility/engine.ts';
+import { AiSchema } from '../../src/config.ts';
 import { VoiceWaitSchema, type EngineView } from '../../src/types/index.ts';
 
 // The engine model against real processes: the fake engine (tests/fixtures/fake-engine.ts), started by a real Node.
@@ -60,27 +60,33 @@ function fake(id: string, port: number, options: string[] = [], fields: Record<s
     return { id, name: `Fake ${id}`, kind: 'llamacpp', url: `http://127.0.0.1:${port}`, command: process.execPath, args: [FAKE, '--port', String(port), ...options], ...fields };
 }
 
-/** The config file, with these engines (and the rest of the `ai` section) in it. */
+/** The `ai` settings this test has set; null: none. */
+let written: Record<string, unknown> | null = null;
+
+/** Sets the `ai` settings: these engines and the rest of the section. A model takes them with `applySettings(readAi())`. */
 function writeEngines(engines: unknown[], extra: Record<string, unknown> = {}): void {
-    fs.writeFileSync(path.join(dir, 'config.jsonc'), JSON.stringify({ ai: { ...extra, engines } }));
+    written = { ...extra, engines };
 }
 
-/** An engine model on this test's folder, built as the server builds it: from the config file as it is. `stopOnExit` off by default, as in development. */
+/** The `ai` settings as the settings model gives them. */
+const readAi = () => {
+    const { stopOnExit: _stopOnExit, ...ai } = AiSchema.parse(written ?? {});
+    return ai;
+};
+
+/** An engine model on this test's folder, built as the server builds it: from the settings as they are. `stopOnExit` off by default, as in development. */
 function newModel(stopOnExit = false, options: { chatIdleMs?: number; debug?: DebugModel } = {}): EngineModel {
-    const file = path.join(dir, 'config.jsonc');
-    // No file: no engines.
-    const ai = (fs.existsSync(file) ? readAiSettings(file).data : null) ?? { defaultModel: undefined, voice: { ttsOptions: {}, sttOptions: {}, wait: VoiceWaitSchema.parse({}) }, engines: [] };
+    const ai = readAi();
     const model = new EngineModel({
         config: {
             defaultModel: ai.defaultModel,
             voice: ai.voice,
             engines: ai.engines,
-            ...('thinkingBudgets' in ai ? { thinkingBudgets: ai.thinkingBudgets } : {}),
+            thinkingBudgets: ai.thinkingBudgets,
             stopOnExit,
             logDir: path.join(dir, 'logs/engines'),
             presetDir: path.join(dir, 'engines')
         },
-        file,
         db,
         logger: createLogger({ console: false }),
         stopGraceMs: 500,
@@ -118,7 +124,7 @@ describe('EngineModel', () => {
     it('has no engines when the config has none', async () => {
         const model = newModel();
         await model.start();
-        expect(await model.list()).toMatchObject({ file: path.join(dir, 'config.jsonc'), issues: [], defaultModel: null, engines: [] });
+        expect(await model.list()).toMatchObject({ issues: [], defaultModel: null, engines: [] });
     });
 
     it('starts an engine, lists its models, and stops it', async () => {
@@ -247,16 +253,11 @@ describe('EngineModel', () => {
         pids.push(pid!);
 
         writeEngines([fake('llama', port, [], { env: { CHANGED: '1' } })]);
-        expect(await model.reload()).toEqual([]);
+        expect(await model.applySettings(readAi())).toEqual([]);
         expect(await engine(model, 'llama')).toMatchObject({ status: 'running', outdated: true });
 
-        // An invalid file keeps the engines as they were.
-        fs.writeFileSync(path.join(dir, 'config.jsonc'), '{ "ai": { "engines": 3 } }');
-        expect((await model.reload())[0]).toMatchObject({ path: 'ai.engines', level: 'error' });
-        expect((await model.list()).engines.map((item) => item.id)).toEqual(['llama']);
-
         writeEngines([]);
-        expect(await model.reload()).toEqual([]);
+        expect(await model.applySettings(readAi())).toEqual([]);
         expect(groupAlive(pid!)).toBe(false);
         expect((await model.list()).engines).toEqual([]);
     });
@@ -405,14 +406,14 @@ describe('EngineModel', () => {
             pids.push(pid!);
 
             writeEngines([fake('llama', port, [], { autoStart: true, enabled: false })]);
-            expect(await model.reload()).toEqual([]);
+            expect(await model.applySettings(readAi())).toEqual([]);
             expect(groupAlive(pid!)).toBe(false);
             expect(await engine(model, 'llama')).toMatchObject({ enabled: false, status: 'stopped', pid: null });
             expect(await db.ai.engine.findAll()).toEqual([]);
 
             // On again: it waits for Start, autoStart or not (that is for when Jarvis starts).
             writeEngines([fake('llama', port, [], { autoStart: true })]);
-            expect(await model.reload()).toEqual([]);
+            expect(await model.applySettings(readAi())).toEqual([]);
             expect(await engine(model, 'llama')).toMatchObject({ enabled: true, status: 'stopped' });
             await model.startEngine('llama');
             pids.push((await until(model, 'llama', 'running')).pid!);

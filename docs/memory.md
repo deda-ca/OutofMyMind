@@ -91,7 +91,7 @@ The block is built for each reply from the memories as they are then (`MemoryMod
 
 ### Inject or recall: the one switch
 
-Both ways are built; one setting in [`config.jsonc`](config.md) chooses:
+Both ways are built; one setting ([Settings](settings.md)) chooses:
 
 | `memory.facts`         | The prompt has                                         | `memory__recall`                          |
 | ---------------------- | ------------------------------------------------------ | ----------------------------------------- |
@@ -212,7 +212,7 @@ export const MemorySchema = z.object({
 | `DELETE /assistant/memory/:id`       |                                                            | `{ success }`: hidden, kept.                                                       |
 | `POST /assistant/memory/:id/restore` | `{ version? }`                                             | `{ success }`. `404 api.memory.versionNotFound`.                                   |
 
-**Settings** (`memory` in [`config.jsonc`](config.md#settings), applied on save): `facts` (`inject` or `recall`) and `budget`.
+**Settings** (`memory` in the [settings](settings.md), applied on save): `facts` (`inject` or `recall`) and `budget`.
 
 ## Client
 

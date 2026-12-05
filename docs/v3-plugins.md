@@ -138,12 +138,12 @@ An MCP plugin from someone else comes from wherever its author keeps it (a URL, 
 
 **Jarvis cleans up, not the plugin.** Not every plugin would do it well, so none is asked to. Everything a plugin keeps goes through places the host gives it, all named by its id:
 
-| What it keeps                                       | Where                                                                                                    | Removed by                   |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                   | deleting the folder          |
-| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                               | deleting the folder          |
+| What it keeps                                       | Where                                                                                                        | Removed by                   |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Its code (MCP, or a native plugin from the catalog) | `system/plugins/<id>/`                                                                                       | deleting the folder          |
+| Its files                                           | `system/plugins/<id>/data/` (today `system/modules/<id>/`)                                                   | deleting the folder          |
 | Its records                                         | its own collections in [Ledger DB](ledger-db.md), tagged with its id (today `modules.value` in the database) | purging them, in one call    |
-| Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (today `modules.<id>` in `config.jsonc`)       | purging it, with its records |
+| Its settings                                        | its settings record in [Ledger DB](ledger-db.md#settings) (a `settings.module` record, built 2026-12-04)     | purging it, with its records |
 
 So removing a plugin is the host's code, a few lines, and the same for every plugin. A native plugin writes only there (it is Jarvis's own code, and the host gives it no other place); an MCP plugin can write anywhere today, until it is sandboxed to its folder ([Trust](#trust)). This is why **Ledger DB's collections carry their plugin's id** from the start.
 
@@ -197,7 +197,7 @@ A native plugin runs inside Jarvis: it can read `.env`, the database, the files 
 2. **Vault scoping** and **untrusted MCP text** (both built 2026-12-04). Small, and needed before anything is added from outside.
 3. **Telegram** as a plugin, with notification channels on the host. Small; proves a plugin can carry a core feature's way out. **Built 2026-12-04**, before the rename: `modules/telegram/`, config `modules.telegram` (only `enabled`; its token in the Vault, its chat paired on its card); `notify__send` stays external.
 4. **The Plugins screen and Add plugin** for MCP plugins, then their sandbox. Its **Turn off / on** is built already (2026-12-04), on the Tools screen: a module's card switch writes `modules.<id>.enabled` and applies it at once.
-5. **Ledger DB migration** (separate, under review), which gives plugins collections, and then **settings as records** ([Ledger DB → Settings](ledger-db.md#settings)): a plugin's on/off and settings leave `config.jsonc`, so the host can remove them by id like the rest.
+5. **Ledger DB migration** (separate, under review), which gives plugins collections, and then **settings as records** ([Ledger DB → Settings](ledger-db.md#settings)): a plugin's on/off and settings left `config.jsonc` (built 2026-12-04), so the host can remove them by id like the rest.
 6. **Google**, then **Scripts**, then **Android**: each with what it needs from the host.
 7. **Engine backends**, the largest, last.
 8. **Jarvis's catalog** on GitHub, signed, and native plugins installed from it; screens loaded without a build.

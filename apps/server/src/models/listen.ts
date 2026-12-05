@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type WebSocket from 'ws';
 
-import { ListenSettingsSchema, readConfigFile, type ListenSettings } from '../config.ts';
+import type { ListenSettings } from '../config.ts';
 import { AppError, generateId, type Logger } from '../utility/index.ts';
 import { Phrases, type PhraseEvent } from '../utility/phrases.ts';
 import { wavHeader } from '../utility/speech.ts';
@@ -99,9 +99,6 @@ export interface ListenContext {
     engines: DictationEngines;
     voice: DictationVoice;
     settings: ListenSettings;
-    /** The config file `reload()` reads `listen` from; null when the configuration was built in code. */
-    file?: string | null;
-    env?: NodeJS.ProcessEnv;
     /** The voice detection; tests give their own. */
     vad?: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     /** Who is speaking; absent (tests), every voice counts as the owner's. */
@@ -154,8 +151,6 @@ export class ListenModel {
     private readonly dir: string;
     private readonly engines: DictationEngines;
     private readonly voice: DictationVoice;
-    private readonly file: string | null;
-    private readonly env: NodeJS.ProcessEnv;
     private readonly vad: () => Promise<{ score(frame: Int16Array): Promise<number> }>;
     private readonly people: ListenPeople | null;
     private readonly scribe: ListenScribe | null;
@@ -173,8 +168,6 @@ export class ListenModel {
         this.voice = ctx.voice;
         this.settings = ctx.settings;
         this.phrases = new ListenPhrases(ctx.settings.phrases);
-        this.file = ctx.file ?? null;
-        this.env = ctx.env ?? process.env;
         this.vad = ctx.vad ?? (() => Vad.create());
         this.people = ctx.people ?? null;
         this.scribe = ctx.scribe ?? null;
@@ -226,19 +219,11 @@ export class ListenModel {
         for (const session of this.sessions) session.conversation();
     }
 
-    /** Reads the `listen` section of the config file again (the config editor's save). An invalid one leaves the settings as they were. */
-    public reload(): void {
-        if (!this.file) return;
-        try {
-            const parsed = ListenSettingsSchema.safeParse(readConfigFile(this.file, this.env).listen ?? {});
-            if (parsed.success) {
-                this.settings = parsed.data;
-                this.phrases = new ListenPhrases(parsed.data.phrases);
-                for (const session of this.sessions) session.refresh();
-            } else this.logger.warn({ issues: parsed.error.issues.map((issue) => issue.message) }, 'The listen settings are not valid; the previous ones stay.');
-        } catch (error) {
-            this.logger.warn({ error: (error as Error).message }, 'The listen settings could not be read; the previous ones stay.');
-        }
+    /** The `listen` settings changed (docs/settings.md): the sessions going on take them at once. */
+    public applySettings(settings: ListenSettings): void {
+        this.settings = { ...settings };
+        this.phrases = new ListenPhrases(settings.phrases);
+        for (const session of this.sessions) session.refresh();
     }
 
     /** Runs one hands-free session on an open, authenticated socket, until it closes or `stop` is sent: a browser's, or a device's (`client.device`). */

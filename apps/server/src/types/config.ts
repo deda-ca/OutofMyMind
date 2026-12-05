@@ -33,6 +33,21 @@ export interface ConfigView {
     example: string;
 }
 
+/** `POST /system/settings/validate` and `PUT /system/settings`: the settings set in the app, as one JSON document (docs/settings.md). */
+export const SettingsDocumentSchema = z.object({ document: z.record(z.string(), z.unknown()) });
+
+/** What `GET /system/settings` returns: the settings as written, what couldn't be read, and what the form draws from. */
+export interface SettingsView {
+    /** The settings as written: what isn't there is its default. */
+    document: Record<string, unknown>;
+    /** What couldn't be read when they were last read: each used its default. */
+    issues: ConfigIssue[];
+    /** Every setting, from the schema. */
+    settings: Setting[];
+    /** `safeMode` in the config file: every module and MCP server off. */
+    safeMode: boolean;
+}
+
 /** What `PUT /system/config` returns. */
 export interface ConfigSaved {
     /** The new version. */

@@ -7,7 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { ModuleSocket } from '@jarvis/module';
 
 import type { HealthResponse, HealthStatus, LogModule } from '@jarvis/shared';
-import { DEFAULT_RATE_LIMITS, type Config, type RateLimitName } from './config.ts';
+import { DEFAULT_RATE_LIMITS, describeSettings, type Config, type RateLimitName } from './config.ts';
 import { changesBy } from './db/index.ts';
 import { type Logger, AppError, StatusCode, version, build } from './utility/index.ts';
 import { type Model, type ReplyEnd, type ReplyEvents, LOG_STREAMS } from './models/index.ts';
@@ -49,6 +49,7 @@ import {
     ToolCallIdParamSchema,
     ScreenActionOutcomeSchema,
     ConfigSaveSchema,
+    SettingsDocumentSchema,
     ConfigValidateSchema,
     ConversationCreateSchema,
     ConversationMessageCreateSchema,
@@ -216,6 +217,10 @@ export class Routes {
         authed.get('/system/config', this.config.get);
         authed.post('/system/config/validate', this.config.validate);
         authed.put('/system/config', this.config.save);
+        // The settings set in the app (docs/settings.md): seen as one JSON document, checked, and saved or imported whole.
+        authed.get('/system/settings', this.config.settings);
+        authed.post('/system/settings/validate', this.config.validateSettings);
+        authed.put('/system/settings', this.config.saveSettings);
         // The Vault (docs/vault.md): the accounts Mail and Calendar use, their secrets, the lock and Sign in with Google.
         // No answer holds a secret.
         authed.get('/system/vault', this.vault.view);
@@ -1704,6 +1709,24 @@ export class Routes {
         /** PUT /system/config: `{ text, version }`. Saves over the file after a copy; `422` with errors, `409` when it changed since. */
         save: (request: Request, response: Response): void => {
             response.json(this.model.config.save(ConfigSaveSchema.parse(request.body)));
+        },
+
+        /** GET /system/settings: the settings as written, what couldn't be read, every setting, and whether safe mode is on. */
+        settings: (_request: Request, response: Response): void => {
+            const settings = this.model.settings;
+            response.json({ document: settings.document(), issues: settings.issues, settings: describeSettings(settings.settingsSchema), safeMode: settings.safe });
+        },
+
+        /** POST /system/settings/validate: `{ document }` → `{ issues }`, by the settings' rules. No side effects. */
+        validateSettings: (request: Request, response: Response): void => {
+            const { document } = SettingsDocumentSchema.parse(request.body);
+            response.json({ issues: this.model.settings.check(document) });
+        },
+
+        /** PUT /system/settings: `{ document }`. Puts it in place of every setting, in one change, applied at once; `422 api.settings.invalid`. */
+        saveSettings: async (request: Request, response: Response): Promise<void> => {
+            const { document } = SettingsDocumentSchema.parse(request.body);
+            response.json({ issues: await this.model.settings.replace(document) });
         }
     };
 

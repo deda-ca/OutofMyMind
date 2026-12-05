@@ -55,7 +55,7 @@ export interface BuiltInProviderContext {
     screen?: () => ScreenBackend;
     /** Scripts and commands, for the Scripts tools: a getter too; without it there are none (tests). How long a conversation waits for a run. */
     script?: () => ScriptBackend;
-    scriptWait?: number;
+    scriptWait?: number | (() => number);
 }
 
 /**

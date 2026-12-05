@@ -1,5 +1,5 @@
 import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MAX, MEMORY_RULE_KINDS, type MemoryFacts } from '@jarvis/shared';
-import { MemorySettingsSchema, readConfigFile, type MemorySettings } from '../config.ts';
+import type { MemorySettings } from '../config.ts';
 import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { Id, Memory, MemoryBudget, MemoryCreate, MemoryFields, MemoryListView, MemorySource, MemoryUpdate, MemoryVersion } from '../types/index.ts';
@@ -8,11 +8,8 @@ import type { Id, Memory, MemoryBudget, MemoryCreate, MemoryFields, MemoryListVi
 export interface MemoryContext {
     logger: Logger;
     db: Database;
-    /** How the facts reach the model and how much room they have; read again with `reload()`. */
+    /** How the facts reach the model and how much room they have; given again with `applySettings()`. */
     settings: MemorySettings;
-    /** The config file `reload()` reads `memory` from; null when the configuration was built in code. */
-    file?: string | null;
-    env?: NodeJS.ProcessEnv;
     /** Called after a memory is added, changed, deleted or restored (told to the open screens, which reload). */
     onChange?: () => void;
 }
@@ -134,16 +131,12 @@ function sameFields(a: MemoryFields, b: MemoryFields): boolean {
 export class MemoryModel {
     private readonly logger: Logger;
     private readonly db: Database;
-    private readonly file: string | null;
-    private readonly env: NodeJS.ProcessEnv;
     private readonly onChange: () => void;
     private settings: MemorySettings;
 
     constructor(ctx: MemoryContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
-        this.file = ctx.file ?? null;
-        this.env = ctx.env ?? process.env;
         this.onChange = ctx.onChange ?? (() => {});
         this.settings = ctx.settings;
     }
@@ -153,16 +146,9 @@ export class MemoryModel {
         return { ...this.settings };
     }
 
-    /** Reads the `memory` section of the config file again (the config editor's save). An invalid one leaves the settings as they were. */
-    public reload(): void {
-        if (!this.file) return;
-        try {
-            const parsed = MemorySettingsSchema.safeParse(readConfigFile(this.file, this.env).memory ?? {});
-            if (parsed.success) this.settings = parsed.data;
-            else this.logger.warn({ issues: parsed.error.issues.map((issue) => issue.message) }, 'The memory settings are not valid; the previous ones stay.');
-        } catch (error) {
-            this.logger.warn({ error: (error as Error).message }, 'The memory settings could not be read; the previous ones stay.');
-        }
+    /** The `memory` settings changed (docs/settings.md): they apply from the next reply. */
+    public applySettings(settings: MemorySettings): void {
+        this.settings = { ...settings };
     }
 
     /** The memories, the deleted ones, and how full the prompt's block is. */

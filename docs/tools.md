@@ -1,6 +1,6 @@
 # Tools and tool calling
 
-> **Status: built.** Built-in tools (Workspace, Calculator, Clock, Notify, Schedule), plugins (MCP servers, from the plugins folder or the config file), each tool's effect, the global switches, a tool list per agent, and the tool loop in Conversations. [Later](#later) lists what is designed but not built yet.
+> **Status: built.** Built-in tools (Workspace, Calculator, Clock, Notify, Schedule), plugins (MCP servers, from the plugins folder or the settings), each tool's effect, the global switches, a tool list per agent, and the tool loop in Conversations. [Later](#later) lists what is designed but not built yet.
 
 A **tool** is one thing Jarvis can **do** while it replies: read a file, work out a sum, check the weather. The model asks for a tool, Jarvis runs it and gives back the result, and the model goes on with its reply. That loop is **tool calling**.
 
@@ -102,7 +102,7 @@ External is separate from the other three because it says something different: f
 
 - **The effects** at the top: four switches.
 - **A card per provider**: icon, name, Built in, Module or Plugin (and where it came from), its status (a plugin is starting, running or failed, with why), and an **On/Off switch for the whole provider** (off: the card is greyed and none of its tools is offered, whatever their own switches say; they keep them). **All on** / **All off** sit in the card, and set every tool's own switch.
-- **Every module has a card, on or off** (built 2026-12-04): one that is off shows its icon, name and description, Off, and no tools. A module's switch is **the module itself**: it writes `modules.<id>.enabled` into the config file and starts or stops it at once (`PUT /api/v1/module/:id`, [Modules → Settings](modules.md#settings)); it has no separate provider switch.
+- **Every module has a card, on or off** (built 2026-12-04): one that is off shows its icon, name and description, Off, and no tools. A module's switch is **the module itself**: it sets `modules.<id>.enabled` in the settings and starts or stops it at once (`PUT /api/v1/module/:id`, [Modules → Settings](modules.md#settings)); it has no separate provider switch.
 - **A row per tool**: its name and description, its effect (a plugin tool's can be changed, ✎), **who has it**: the agents that list it and the skills that need it, as icons with their names on hover, and **On/Off**. A tool that is on but whose effect is off is shown as blocked.
 - **Reload** finds the plugins again and restarts the ones that changed or failed; **Settings** opens the config editor at `tools.mcp`.
 
@@ -154,7 +154,7 @@ Drop a plugin into **`<dataDir>/system/plugins/<id>/`** and press **Reload** (or
 ```
 
 - **Without `plugin.json`**, the first of `server.ts`, `server.js`, `index.ts`, `index.js` is run with Jarvis's own Node, in the folder.
-- **`plugin.json`** has the fields of a [config entry](#in-the-config-file) except `id` (all optional; `name` defaults to the folder's name). `${NAME}` in its values is replaced from `.env`, as in `config.jsonc`, so a key stays out of the plugin's folder.
+- **`plugin.json`** has the fields of a [settings entry](#in-the-settings) except `id` (all optional; `name` defaults to the folder's name). `${NAME}` in its values is replaced from `.env`, as in the settings, so a key stays out of the plugin's folder.
 
 ```jsonc
 // .data/system/plugins/stocks/plugin.json
@@ -169,9 +169,9 @@ Drop a plugin into **`<dataDir>/system/plugins/<id>/`** and press **Reload** (or
 - A folder whose name isn't a slug, that has nothing to run, or whose `plugin.json` is invalid is listed on the Tools screen as a problem (by its path) and left out. One whose id is taken (a built-in provider's, or a config entry's) too.
 - Folders starting with `.` are skipped, so a plugin can be put aside by renaming it `.stocks`.
 
-### In the config file
+### In the settings
 
-For a server that lives elsewhere, `tools.mcp` in `config.jsonc` (applied on save, like the engines):
+For a server that lives elsewhere, `tools.mcp` in the settings ([Settings](settings.md); System → Configuration, applied on save, like the engines):
 
 ```jsonc
 {
@@ -376,7 +376,7 @@ toolEffects: { read: boolean; write: boolean; destructive: boolean; external: bo
 | `GET /api/v1/assistant/tool`                              |                                                                           | `{ providers: ToolProviderView[], effects, issues }`                                                                                                                |
 | `PUT /api/v1/assistant/tool/effects`                      | any of `{ read, write, destructive, external }`                           | `{ success }`                                                                                                                                                       |
 | `PUT /api/v1/assistant/tool/provider/:id`                 | `{ enabled }`                                                             | `{ success }`: a whole provider on or off. `404 api.tool.providerNotFound`; `400 api.tool.moduleProvider` for a module (its switch is `PUT /module/:id`).           |
-| `PUT /api/v1/module/:id`                                  | `{ enabled }`                                                             | `{ success }`: a module on or off, written into `config.jsonc` and applied at once ([Modules → Settings](modules.md#settings)). `404 api.module.notFound`.          |
+| `PUT /api/v1/module/:id`                                  | `{ enabled }`                                                             | `{ success }`: a module on or off, kept in its settings and applied at once ([Modules → Settings](modules.md#settings)). `404 api.module.notFound`.                 |
 | `PUT /api/v1/assistant/tool/:name`                        | any of `{ enabled, effect, external, ask }`; `null` resets the last three | `{ success }`. `404 api.tool.notFound`; `400 api.tool.builtInEffect` (a built-in tool's effect is fixed).                                                           |
 | `POST /api/v1/assistant/tool/provider/:id/action/:action` |                                                                           | `{ success }`: one of the provider's `actions` (the browser's Open and Close: buttons on its card). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. |
 | `POST /api/v1/assistant/tool/reload`                      |                                                                           | `{ success, issues }`: finds the plugins again, reads `tools.mcp`, and restarts the plugins that changed or failed.                                                 |
@@ -388,7 +388,7 @@ interface ToolProviderView {
     icon: string;
     description: string;
     source: 'builtin' | 'module' | 'plugin';
-    /** A plugin's: the folder it is in (`plugins/stocks`), or `config.jsonc`. */
+    /** A plugin's: the folder it is in (`plugins/stocks`), or `settings`. */
     from: string | null;
     status: 'ready' | 'starting' | 'failed' | 'off'; // built in: always ready; off: a module turned off (no tools)
     error: string | null;
@@ -414,7 +414,7 @@ interface ToolView {
 | v1                                                                                                                                                                                            | v2                                                                                                                                                                                                     |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Every tool was an **MCP plugin**: a separate Node process, even for something as small as the weather. Built-in tools (phone, schedules) were a second, different mechanism (`jarvis__…`).    | **One `ToolProvider` interface, two sources.** Built-in tools are TypeScript in the server, run in-process, typed with zod, tested like any model. Plugins are MCP servers, so v1's plugins still fit. |
-| Plugins were listed in `mcp.json` beside the server.                                                                                                                                          | Dropped into a **plugins folder**, or listed in `config.jsonc` (`tools.mcp`).                                                                                                                          |
+| Plugins were listed in `mcp.json` beside the server.                                                                                                                                          | Dropped into a **plugins folder**, or listed in the settings (`tools.mcp`).                                                                                                                            |
 | An agent could use every tool, or a list. Nothing said what a tool does.                                                                                                                      | Each tool has an **effect**; the effects can be switched off globally; an agent lists **exactly** its tools.                                                                                           |
 | "Skills" were Markdown rules that governed workspace files, with a guard that refused writes until they were read.                                                                            | [Skills](skills.md) are instructions, rules and templates for a task, with the tools they need, loaded by the model when it needs one.                                                                 |
 | The loop wrote OpenAI messages by hand, and the tool calls were kept only as extra history entries.                                                                                           | The engine model streams tool calls; each call is **saved on the reply**, shown in the transcript and sent back as history.                                                                            |

@@ -64,7 +64,7 @@ Everything runs locally, as the rest of Jarvis.
 
 #### Settings for the modes
 
-In `listen` (`config.jsonc`, applied on save):
+In `listen` (the [settings](settings.md), applied on save):
 
 ```jsonc
 "listen": {
@@ -104,7 +104,7 @@ The server keeps the rules: in `button` and `hold`, an idle phrase never wakes i
 
 #### Trying the modes
 
-In `.data/config.jsonc`, then save (the config editor applies it at once) or restart:
+In the settings on System → Configuration, then save (it applies at once):
 
 ```jsonc
 "listen": {
@@ -173,7 +173,7 @@ Matched in code on the text, never by the model, so they are fast and always wor
 
 ### The phrases
 
-Every word the rules act on is a setting, `listen.phrases` (`config.jsonc`, or the config editor), applied on save: so you can add the ones you say, or write them for another language. The defaults are English, and they are in `config.example.jsonc`. A list you set **replaces** its default, so copy the default and add to it.
+Every word the rules act on is a setting, `listen.phrases` (System → Configuration), applied on save: so you can add the ones you say, or write them for another language. The defaults are English, and they are in `config.example.jsonc`. A list you set **replaces** its default, so copy the default and add to it.
 
 | List                         | What it is                                                                                      |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -321,7 +321,7 @@ The write tools are yours only: a reply to a person you let in is read-only (abo
 | Jarvis → browser | `{ "type": "warning" \| "error", "key", "params" }`          | a phrase went wrong (listening goes on), or it failed (the socket closes); an i18n key               |
 
 - **The browser** (`components/hands-free.ts`, one session for the app in `src/hands-free.ts`) keeps the microphone open, opens the socket again when it drops (a restart), and stops for good on an `error`. A page opened with hands-free on waits for a click before it hears (browsers hold the sound until one). While a dictation has the microphone it steps aside (`paused`), and comes back after.
-- Settings (`listen` in [`config.jsonc`](config.md#settings), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`, `mode`, `key`, `autoSleep`.
+- Settings (`listen` in the [settings](settings.md), applied on save): `keep`, `speechThreshold`, `pause`, `pauseMid`, `speakerThreshold`, `followUp`, `mode`, `key`, `autoSleep`.
 
 ## Satellites: small devices around the house
 
@@ -454,13 +454,13 @@ After step 2, "Jarvis, what time is it?" works without a tap; after step 4, only
 | Interrupting needed headphones                                                    | Jarvis's own voice is known, and its sentence is matched: no headphones.                                               |
 | `wake.ts`, `controls.ts`, `bargeIn.ts`, `PhraseSegmenter`, CAM++ and its features | Ported as they are: plain functions with their tests.                                                                  |
 | `Assistant` (one class with the rules, the model calls and speaking)              | The rules only (`ListenRules`); the bubble sends, replies go through `ConversationModel`, speaking through the reader. |
-| SQLite and its own session files                                                  | `Database` and the conversation files, like the rest of v2.                                                              |
+| SQLite and its own session files                                                  | `Database` and the conversation files, like the rest of v2.                                                            |
 | Unknown voices grouped as "Speaker A/B"; phrases split where the voice changes    | Later.                                                                                                                 |
 
 ## Later
 
 - **Your clips kept up to date from conversation** (v1's "adapting"): a phrase clearly yours (well above the threshold, long enough) added as a clip, within a cap, so your voice on a new microphone is learned without training again.
-- **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in `config.jsonc` (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, the fades). The defaults are accepted as they are (2026-12-01).
+- **A settings page for hands-free's knobs**, as v1 had: the voice detection's threshold, the pauses (end of a phrase, mid-sentence), the follow-up time, interrupting (how much speech pauses it, the fades), what is kept, and later the voice match thresholds, each with a slider and what it does, applied at once, so they can be tweaked while talking. Today they are `listen` in the settings (a few), and constants in the code (the rest: `PAUSE_AFTER_MS`, the fades). The defaults are accepted as they are (2026-12-01).
 - **An agent's name as the wake word** ("Chef, …", v1's `setAgentNames`): the request goes to that agent.
 - **"Might be the same person"** (v1 M3): suggesting merges between speakers. Grouping voices not known is built ([speakers](scribe.md#speakers-every-voice-is-a-person)).
 - **Splitting a phrase where the voice changes** (v1 M4 part 1: `changes.ts`), and **people talking at the same time** (audio.cpp's Sortformer or Nemotron diarization models).

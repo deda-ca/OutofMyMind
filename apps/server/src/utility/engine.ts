@@ -4,7 +4,7 @@ import path from 'node:path';
 import z from 'zod';
 import { AUDIO_PATH_KEYS, PRESET_PATH_KEYS, extrasObject, isModelRelative, type AudioPresetData, type PresetData, type PresetModel, type PresetParam } from '@jarvis/shared';
 
-import { AiSchema, formatPath, readConfigFile, type AiSettings, type ThinkingBudgets } from '../config.ts';
+import { type AiSettings, type ThinkingBudgets } from '../config.ts';
 import type { Effort, EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
 import type { ProcessSpec } from './process.ts';
 
@@ -87,43 +87,6 @@ export function cloudTask(id: string): ModelTask | null {
     if (/(^|[-_.])tts([-_.]|$)/.test(name)) return 'tts';
     if (/embedding|moderation|dall-e|image|realtime|audio|search|computer-use/.test(name)) return null;
     return 'chat';
-}
-
-/** What reading the `ai` section of the config file gives. */
-export interface AiSettingsRead {
-    /** The settings; null when the file or the section is invalid (its issues say why). */
-    data: AiSettings | null;
-    issues: EngineFileIssue[];
-}
-
-/**
- * Reads the `ai` section of the config file again, as the engines are when Reload is pressed or the config editor saves:
- * JSONC, `${NAME}` replaced from the environment, and checked by the section's schema. Never throws: a file that can't be
- * read or a section that isn't valid gives `data: null` and its issues, and the caller keeps what it had. A file with no
- * `ai` section is no engines.
- */
-export function readAiSettings(file: string, env: NodeJS.ProcessEnv = process.env): AiSettingsRead {
-    let settings: Record<string, unknown>;
-    try {
-        settings = readConfigFile(file, env);
-    } catch (error) {
-        return { data: null, issues: [{ path: '', message: (error as Error).message, level: 'error' }] };
-    }
-    const parsed = AiSchema.safeParse(settings.ai ?? {});
-    if (!parsed.success) {
-        return { data: null, issues: parsed.error.issues.map((issue) => ({ path: aiPath(issue.path), message: issueMessage(issue), level: 'error' })) };
-    }
-    return { data: parsed.data, issues: checkAi(parsed.data) };
-}
-
-/** A path in the `ai` section, as it is in the config file: `ai.engines[0].url`. */
-function aiPath(path: readonly PropertyKey[]): string {
-    return path.length === 0 ? 'ai' : `ai.${formatPath(path)}`;
-}
-
-/** An issue's message; an unknown key names the keys. */
-function issueMessage(issue: z.core.$ZodIssue): string {
-    return issue.code === 'unrecognized_keys' ? `Unknown ${issue.keys.length === 1 ? 'key' : 'keys'}: ${issue.keys.join(', ')}` : issue.message;
 }
 
 /**

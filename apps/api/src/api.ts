@@ -20,6 +20,7 @@ import {
     type BackupRun,
     type ConfigIssue,
     type ConfigSaved,
+    type SettingsView,
     type ConfigView,
     type Attachment,
     type ContextBreakdown,
@@ -429,6 +430,15 @@ export default class ApiClient {
         validate: (text: string): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/system/config/validate', { text }),
         /** Saves over the file after a copy. `422 api.config.invalid` with errors, `409 api.config.changed` when the file changed since `version`. */
         save: (text: string, version: string): Promise<ConfigSaved> => this.fetch<ConfigSaved>('PUT', '/system/config', { text, version })
+    };
+
+    /** The settings set in the app (docs/settings.md), seen as one JSON document: checked, and saved or imported whole, applied at once. */
+    settings = {
+        get: (): Promise<SettingsView> => this.fetch<SettingsView>('GET', '/system/settings'),
+        /** Checks a document by the settings' rules. No side effects. */
+        validate: (document: Record<string, unknown>): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('POST', '/system/settings/validate', { document }),
+        /** Puts it in place of every setting, in one change (undo can take it back). `422 api.settings.invalid`. Returns the warnings. */
+        save: (document: Record<string, unknown>): Promise<{ issues: ConfigIssue[] }> => this.fetch<{ issues: ConfigIssue[] }>('PUT', '/system/settings', { document })
     };
 
     /** Conversations with Jarvis (docs/conversations.md). */

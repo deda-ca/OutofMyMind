@@ -14,12 +14,25 @@ import { changedCount, issueCounts, parseConfig, removeComments, removeUnused, s
 import { GENERAL, collapseUntilChosen, isCollapsed, openAround, sectionKeys, setAllCollapsed, toggleCollapsed } from './common/config-collapse.ts';
 import { useRestart } from './common/restart.ts';
 
-// Admin → Configuration (docs/config-editor.md): the server's own config file, opened as it is on disk. Change it in the
-// form or the source; the server checks it by its own rules as you type. Save writes it over the file, after the server
-// keeps a copy of the old one in the config backups folder (backup.configDir). The new settings apply when the server restarts. Ported from JustWash v4.
+// System → Configuration (docs/config-editor.md, docs/settings.md). Two documents, one editor:
+// - The settings set in the app (the default): kept in the database, seen here as one JSON document. Save puts it in
+//   place of them all, in one change, applied at once; Export and Import take it to and from a file.
+// - The config file: how Jarvis starts, opened as it is on disk. Save writes it over the file, after the server keeps a
+//   copy of the old one in the config backups folder (backup.configDir); it applies when the server restarts.
+// Change either in the form or the source; the server checks it by its own rules as you type. Ported from JustWash v4.
 
 /** How long after the last edit the text is checked. */
 const CHECK_DELAY_MS = 500;
+
+const route = useRoute();
+
+/** What is open: the settings set in the app, or the config file. `?source=file` opens the file. */
+const source = ref<'settings' | 'file'>(route.query.source === 'file' ? 'file' : 'settings');
+/** `safeMode` in the config file: shown while it is on. */
+const safeMode = ref(false);
+/** The settings that couldn't be read when the server last read them (each used its default). */
+const unread = ref<ConfigIssue[]>([]);
+const importInput = ref<HTMLInputElement | null>(null);
 
 const settings = ref<ConfigSetting[]>([]);
 /** config.example.jsonc, from the server. */
@@ -34,8 +47,8 @@ const tab = ref<'settings' | 'source'>('settings');
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
-/** After a save: the copy of the old file, until the server restarts. */
-const saved = ref<{ backup: string | null } | null>(null);
+/** After a save: the copy of the old file, until the server restarts; or the settings, applied. */
+const saved = ref<{ backup: string | null; applied?: boolean } | null>(null);
 const issues = ref<ConfigIssue[]>([]);
 const checking = ref(false);
 /** The text before the last cleanup, while the text is still what the cleanup left. */
@@ -60,22 +73,33 @@ const parsed = computed(() => parseConfig(text.value));
 const counts = computed(() => issueCounts(issues.value));
 const topLevel = computed(() => settings.value.filter((setting) => setting.kind !== 'section'));
 const sections = computed(() => settings.value.filter((setting) => setting.kind === 'section'));
-const canSave = computed(() => edited.value && !saving.value && !checking.value && counts.value.errors === 0 && version.value !== '');
+const canSave = computed(() => edited.value && !saving.value && !checking.value && counts.value.errors === 0 && (source.value === 'settings' || version.value !== ''));
 
-/** Reads the config file from the server, asking first when there are edits not saved. */
+/** Reads the settings or the config file from the server, asking first when there are edits not saved. */
 async function load(ask = true) {
     if (ask && edited.value && !window.confirm(t('system.config.reloadConfirm'))) return;
     loading.value = true;
     error.value = '';
     try {
-        const view = await api.config.get();
-        settings.value = view.settings;
-        example.value = view.example;
+        if (source.value === 'settings') {
+            const view = await api.settings.get();
+            settings.value = view.settings;
+            file.value = '';
+            version.value = '';
+            safeMode.value = view.safeMode;
+            unread.value = view.issues;
+            text.value = `${JSON.stringify(view.document, null, 4)}\n`;
+        } else {
+            const view = await api.config.get();
+            settings.value = view.settings;
+            example.value = view.example;
+            file.value = view.file;
+            version.value = view.version;
+            unread.value = [];
+            text.value = view.text;
+        }
         // Opened here for the first time: everything collapsed, so the badges show where the changes are.
-        collapseUntilChosen([GENERAL, ...sectionKeys(view.settings)]);
-        file.value = view.file;
-        version.value = view.version;
-        text.value = view.text;
+        collapseUntilChosen([GENERAL, ...sectionKeys(settings.value)]);
         edited.value = false;
         undo.value = null;
     } catch (err) {
@@ -92,11 +116,29 @@ function startFromExample() {
     edited.value = true;
 }
 
+/** Opens the other document: the settings, or the config file. */
+async function switchSource(next: 'settings' | 'file') {
+    if (next === source.value) return;
+    if (edited.value && !window.confirm(t('system.config.reloadConfirm'))) return;
+    source.value = next;
+    saved.value = null;
+    issues.value = [];
+    await load(false);
+}
+
 async function save() {
     if (!canSave.value) return;
     saving.value = true;
     error.value = '';
     try {
+        if (source.value === 'settings') {
+            const result = await api.settings.save(parsed.value as Record<string, unknown>);
+            edited.value = false;
+            saved.value = { backup: null, applied: true };
+            issues.value = result.issues;
+            await load(false);
+            return;
+        }
         const result = await api.config.save(text.value, version.value);
         version.value = result.version;
         edited.value = false;
@@ -107,6 +149,28 @@ async function save() {
     } finally {
         saving.value = false;
     }
+}
+
+/** Saves the settings as they are here to a JSON file: to keep, or to import on another machine. */
+function exportSettings() {
+    const url = URL.createObjectURL(new Blob([text.value], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `jarvis-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+/** Puts a settings file in the editor, checked as you type: nothing is saved until Save. */
+async function importSettings(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const chosen = input.files?.[0];
+    input.value = '';
+    if (!chosen) return;
+    if (edited.value && !window.confirm(t('system.config.importConfirm'))) return;
+    text.value = await chosen.text();
+    edited.value = true;
+    saved.value = null;
 }
 
 /** A cleanup of the Source tab: applied to the text, with Undo. */
@@ -165,12 +229,19 @@ function showValid() {
     validTimer = setTimeout(hideValid, VALID_SHOWN_MS);
 }
 
+/** The settings' check: the text must be a JSON object, then the server checks it by the settings' rules. */
+async function validateSettings(): Promise<{ issues: ConfigIssue[] }> {
+    const value = parsed.value.value;
+    if (parsed.value.errors.length > 0 || value === null || typeof value !== 'object' || Array.isArray(value)) return { issues: [{ path: '', message: t('system.config.notObject'), level: 'error' }] };
+    return api.settings.validate(value as Record<string, unknown>);
+}
+
 async function check() {
     const id = ++checkId;
     checking.value = true;
     hideValid();
     try {
-        const result = await api.config.validate(text.value);
+        const result = source.value === 'file' ? await api.config.validate(text.value) : await validateSettings();
         if (id === checkId) {
             issues.value = result.issues;
             if (result.issues.length === 0) showValid();
@@ -186,7 +257,6 @@ onBeforeRouteLeave(() => !edited.value || window.confirm(t('system.config.leaveC
 
 // A link from elsewhere (an engine's Settings button) opens the page at a setting: `?focus=ai.engines[1]`. Its card and
 // sections are opened, it is scrolled into view, and it is outlined for a moment so the eye finds it.
-const route = useRoute();
 const FLASH_MS = 2200;
 
 async function focusFromRoute() {
@@ -225,24 +295,65 @@ onBeforeUnmount(() => {
             <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.reloadTitle')" @click="load()">
                 <i class="fa-solid fa-rotate me-1" :class="{ 'fa-spin': loading }" aria-hidden="true"></i>{{ t('system.config.reload') }}
             </button>
-            <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exampleTitle')" @click="startFromExample">
+            <template v-if="source === 'settings'">
+                <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exportTitle')" @click="exportSettings">
+                    <i class="fa-solid fa-file-export me-1" aria-hidden="true"></i>{{ t('system.config.export') }}
+                </button>
+                <button type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading || saving" :title="t('system.config.importTitle')" @click="importInput?.click()">
+                    <i class="fa-solid fa-file-import me-1" aria-hidden="true"></i>{{ t('system.config.import') }}
+                </button>
+                <input ref="importInput" type="file" accept=".json,application/json" class="d-none" @change="importSettings" />
+            </template>
+            <button v-else type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="loading" :title="t('system.config.exampleTitle')" @click="startFromExample">
                 <i class="fa-solid fa-file me-1" aria-hidden="true"></i>{{ t('system.config.example') }}
             </button>
             <button type="button" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="!canSave" :title="counts.errors > 0 ? t('system.config.saveBlocked') : undefined" @click="save">
                 <span v-if="saving" class="spinner-border spinner-sm me-1" aria-hidden="true"></span>
                 <i v-else class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('system.config.save') }}
             </button>
-            <button type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
+            <button v-if="source === 'file'" type="button" class="btn-outline theme-danger btn-sm text-nowrap" :disabled="restarting" @click="restart">
                 <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ t('system.restart.button') }}
             </button>
         </PageHeader>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <div class="btn-group" role="group" :aria-label="t('system.config.sourceLabel')">
+                <button
+                    v-for="option in ['settings', 'file'] as const"
+                    :key="option"
+                    type="button"
+                    class="btn-sm"
+                    :class="source === option ? 'btn-solid theme-secondary' : 'btn-outline theme-secondary'"
+                    :aria-pressed="source === option"
+                    :disabled="loading"
+                    @click="switchSource(option)"
+                >
+                    {{ t(option === 'settings' ? 'system.config.sourceSettings' : 'system.config.sourceFile') }}
+                </button>
+            </div>
+            <span class="fg-2 text-sm">{{ t(source === 'settings' ? 'system.config.settingsNote' : 'system.config.fileNote') }}</span>
+            <span v-if="source === 'settings' && edited" class="badge theme-warning">{{ t('system.config.edited') }}</span>
+        </div>
+        <div v-if="source === 'settings' && safeMode" class="alert theme-warning" role="status">{{ t('system.config.safeMode') }}</div>
+        <div v-if="source === 'settings' && unread.length > 0" class="alert theme-warning" role="status">
+            <div class="fw-semibold">{{ t('system.config.unread') }}</div>
+            <ul class="mb-0 text-sm ps-3">
+                <li v-for="(issue, index) in unread" :key="index">
+                    <span class="font-monospace">{{ issue.path }}</span> {{ issue.message }}
+                </li>
+            </ul>
+        </div>
 
         <RestartStatus :status="restartStatus" @dismiss="dismissRestart" />
         <div v-if="error" class="alert theme-danger d-flex align-items-start gap-2" role="alert">
             <span class="flex-grow-1">{{ error }}</span>
             <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="error = ''"></button>
         </div>
-        <div v-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
+        <div v-if="saved?.applied" class="alert theme-success d-flex align-items-center gap-2" role="status">
+            <span class="flex-grow-1">{{ t('system.config.settingsSaved') }}</span>
+            <button type="button" class="btn-close" :aria-label="t('system.config.close')" @click="saved = null"></button>
+        </div>
+        <div v-else-if="saved && restartStatus.kind === 'idle'" class="alert theme-success d-flex flex-wrap align-items-center gap-2" role="status">
             <span class="flex-grow-1">
                 {{ t('system.config.saved') }}
                 <template v-if="saved.backup">{{ t('system.config.savedBackup', { name: saved.backup }) }}</template>
@@ -255,7 +366,7 @@ onBeforeUnmount(() => {
         <div v-if="file" class="d-flex flex-wrap align-items-center gap-2 mb-2 text-sm">
             <span class="font-monospace text-break">{{ file }}</span>
             <span v-if="edited" class="badge theme-warning">{{ t('system.config.edited') }}</span>
-            <span class="fg-2 ms-auto">{{ t('system.config.note') }}</span>
+            <span class="fg-2 ms-auto">{{ t('system.config.backupNote') }}</span>
         </div>
 
         <template v-if="settings.length > 0">

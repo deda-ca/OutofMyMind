@@ -217,7 +217,7 @@ export interface ToolProviderView {
     icon: string;
     description: string;
     source: ProviderSource;
-    /** A plugin's: its folder (`plugins/stocks`), or `config.jsonc`. */
+    /** A plugin's: its folder (`plugins/stocks`), or `settings` (`tools.mcp`). */
     from: string | null;
     /** `off`: a module turned off (it has no tools then). */
     status: ProviderStatus | 'off';

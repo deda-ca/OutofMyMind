@@ -17,7 +17,7 @@ export interface FoundPlugin {
  * The plugins in the plugins folder (docs/tools.md, The plugins folder): a folder each, named by its id, with a
  * `plugin.json` (optional: how to run it and show it; `${NAME}` replaced from `env`) and, without a command there, a
  * server file run with Jarvis's own Node. Folders starting with a dot are skipped. A folder that can't be a plugin is an
- * issue, and left out. Ids in `taken` (the config file's plugins) are refused.
+ * issue, and left out. Ids in `taken` (the settings' plugins, `tools.mcp`) are refused.
  */
 export function findPlugins(dir: string, taken: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): { plugins: FoundPlugin[]; issues: ToolIssue[] } {
     const plugins: FoundPlugin[] = [];
@@ -44,7 +44,7 @@ export function findPlugins(dir: string, taken: ReadonlySet<string>, env: NodeJS
             continue;
         }
         if (taken.has(id)) {
-            fail(`"${id}" is a plugin in the config file already: rename the folder.`);
+            fail(`"${id}" is a plugin in the settings already (tools.mcp): rename the folder.`);
             continue;
         }
 

@@ -1,6 +1,11 @@
 # Config editor
 
-System → **Configuration** (`/system/config`) edits the server's own config file (`config.jsonc`, see [Configuration](config.md)) from the browser: it opens the file as it is on disk, shows every setting with its description and default, checks the text by the server's own rules as you type, and saves it over the file after keeping a timestamped copy of the old one. The new settings apply when the server restarts: the page has the same **Restart server** button as Maintenance (see [Restart](restart.md)).
+System → **Configuration** (`/system/config`) edits two documents with one editor, switched at the top of the page:
+
+- **Settings** (the default): the settings set in the app, kept in the database and shown as one JSON document. Save puts it in place of them all, in one change, applied at once; **Export** and **Import** take it to and from a file. Everything about them is in [Settings → System → Configuration](settings.md#system--configuration).
+- **Config file**: the server's own config file (`config.jsonc`, see [Configuration](config.md)), how Jarvis starts. It opens the file as it is on disk, shows every setting with its description and default, checks the text by the server's own rules as you type, and saves it over the file after keeping a timestamped copy of the old one. The new settings apply when the server restarts: the page has the same **Restart server** button as Maintenance (see [Restart](restart.md)).
+
+The rest of this page is about the config file; the form, the source, the check and the links work the same for the settings.
 
 Ported from JustWash v4's config editor (`docs/config-editor.md` there), with one big difference: JustWash never reads or writes the server's file (you open a file from your computer and download the result), while Jarvis opens the live file and saves on top of it. That fits here because there is one user, who is the admin, and the config file holds no secrets: they stay in `.env` as `${NAME}` references, and `.env` is never read or written by the editor.
 
@@ -39,7 +44,7 @@ Ported from JustWash v4's config editor (`docs/config-editor.md` there), with on
 
 ## Links into the page
 
-A link can open the page at one setting: `/system/config?focus=<path>`, for example `?focus=ai.engines[1]` (the second engine). The card and sections around it are opened, it is scrolled into view, and it is outlined for about two seconds. AI → Engines uses it for each engine's **Settings** button. A list item is labelled with its `name` when it has one (an engine shows as "llama.cpp", not "Item 2").
+A link can open the page at one setting: `/system/config?focus=<path>`, for example `?focus=ai.engines[1]` (the second engine, in the settings; `&source=file` for a setting of the config file). The card and sections around it are opened, it is scrolled into view, and it is outlined for about two seconds. AI → Engines uses it for each engine's **Settings** button. A list item is labelled with its `name` when it has one (an engine shows as "llama.cpp", not "Item 2").
 
 ## Saving
 
@@ -52,7 +57,7 @@ A link can open the page at one setting: `/system/config?focus=<path>`, for exam
 5. **The write**: the new text goes to `<file>.<pid>.tmp` with the file's own mode, which is then renamed over the file, so the file is never half written.
 6. The answer is `{ version, backup, issues }`: the new version (the page keeps editing from it), the copy's name, and the warnings left. The save is logged (module `Config`) with the copy's name, never the text.
 
-Saving changes nothing in the running server except the AI engines: it read its configuration at start-up, but the `ai` section is read again at once ([Engines](engines.md#the-settings-ai-in-configjsonc)). The page then shows "Saved. The AI engines apply at once; the other settings apply when the server restarts." with **Restart now**.
+Saving changes nothing in the running server: it read its configuration at start-up. The page then shows "Saved. The config file applies when the server restarts." with **Restart now**. (The settings set in the app, the engines among them, are not in the file: they apply at once when saved, [Settings](settings.md).)
 
 **To undo a save**, copy a file from the config backup folder over `config.jsonc` (or paste its text into the Source tab and save), then restart. The folder is inside the backups folder, which the scheduled [backup](backup.md) zips leave out, so a zip holds the current `config.jsonc` but not these older copies. The zips of `data-<date>.zip` and the pruning don't touch the `config` folder: only `data-*.zip` files are zips.
 

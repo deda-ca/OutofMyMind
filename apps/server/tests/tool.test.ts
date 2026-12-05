@@ -102,7 +102,7 @@ describe('/assistant/tool', () => {
             ['calendar', 'module', null, 'off'],
             ['contacts', 'module', null, 'off'],
             ['telegram', 'module', null, 'off'],
-            ['fake', 'plugin', 'config.jsonc', 'ready']
+            ['fake', 'plugin', 'settings', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
         const fake = view.providers.find((provider) => provider.id === 'fake')!;
@@ -159,34 +159,24 @@ describe('/assistant/tool', () => {
         expect(await status('web')).toBe(404);
     });
 
-    it('lists a module that is off as a card with no tools, turns it on and off from its switch, and keeps the config file’s comments', async () => {
-        await setup({});
-        // A comment in the file, as the owner may have written: kept by the switch's edit.
-        const commented = fs.readFileSync(t.configFile, 'utf8').replace('{', '{\n    // Mine: keep me.');
-        fs.writeFileSync(t.configFile, commented);
-
+    it('lists a module that is off as a card with no tools, and turns it on and off from its switch, kept in its settings', async () => {
+        await setup({ modules: { weather: { home: 'Paris' } } });
         const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
         expect(await weather()).toMatchObject({ source: 'module', status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
 
-        // Off: written into the file, stopped at once; its card stays, Off, with no tools.
+        // Off: kept in its settings (the others stay), stopped at once; its card stays, Off, with no tools.
         expect((await api('/module/weather', 'PUT', { enabled: false })).status).toBe(200);
         expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
         expect(await weather()).toMatchObject({ name: 'Weather', icon: expect.any(String), description: expect.any(String), status: 'off', enabled: false, error: null, tools: [] });
-        let text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).toContain('// Mine: keep me.');
-        expect(text).toMatch(/"modules": \{\s*"weather": \{\s*"enabled": false\s*\}\s*\}/);
-        // A copy of the file as it was is kept, as the config editor's save does.
-        expect(fs.readdirSync(path.join(t.dir, 'system', 'backups', 'config')).length).toBe(1);
+        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: false });
 
         // On again: started, its tools back.
         expect((await api('/module/weather', 'PUT', { enabled: true })).status).toBe(200);
         expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
         expect(await weather()).toMatchObject({ status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
-        text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).toContain('// Mine: keep me.');
-        expect(text).toContain('"enabled": true');
+        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: true });
     });
 
     it('refuses a module it doesn’t know, a body that isn’t a switch, and the provider switch for a module', async () => {
@@ -217,7 +207,7 @@ describe('/assistant/tool', () => {
         expect((await api('/assistant/tool/provider/calculator/action/Bad!', 'POST')).status).toBe(400);
     });
 
-    it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the config file', async () => {
+    it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the settings', async () => {
         await setup({});
         const plugins = path.join(t.dir, 'system', 'plugins');
         // A plugin.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
@@ -258,17 +248,16 @@ describe('/assistant/tool', () => {
         ]);
         expect(view.providers.find((provider) => provider.id === 'echoes')!.tools.map((tool) => tool.name)).toEqual(['echoes__crash', 'echoes__echo', 'echoes__fail', 'echoes__slow']);
 
-        // The config file: a built-in id is refused, and a plugin that fails to start says why.
-        const config = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;
-        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('workspace')] } }));
-        const refused = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(refused.issues).toContainEqual({ path: 'tools.mcp[0].id', message: '"workspace" is a built-in provider', level: 'error' });
-        fs.writeFileSync(t.configFile, JSON.stringify({ ...config, tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } }));
+        // The settings: a built-in id is refused, and a plugin that fails to start says why.
+        const refused = await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('workspace')] } } });
+        expect(refused.status).toBe(422);
+        expect(await refused.json()).toMatchObject({ key: 'api.settings.invalid', params: { reason: 'tools.mcp[0].id: "workspace" is a built-in provider' } });
+        expect((await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } } })).status).toBe(200);
         const clash = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the config file already: rename the folder.', level: 'error' });
+        expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the settings already (tools.mcp): rename the folder.', level: 'error' });
         const after = (await list()).providers;
         expect(after.find((provider) => provider.id === 'broken')).toMatchObject({ status: 'failed', error: expect.stringContaining('told to exit'), tools: [] });
-        expect(after.find((provider) => provider.id === 'echoes')).toMatchObject({ from: 'config.jsonc' });
+        expect(after.find((provider) => provider.id === 'echoes')).toMatchObject({ from: 'settings' });
     });
 });
 

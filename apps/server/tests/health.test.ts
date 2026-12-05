@@ -38,7 +38,7 @@ describe('config', () => {
             people: c.peopleDir,
             voices: c.voiceDir,
             modules: c.modulesDir,
-            scripts: c.script.dir,
+            scripts: c.scriptDir,
             plugins: c.pluginsDir,
             models: c.modelsDir,
             engines: c.ai.presetDir,

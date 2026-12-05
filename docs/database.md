@@ -57,32 +57,33 @@ A schema whose shape changes later raises its collection's `version`, with a mig
 
 Every change carries meta `{ by, action, conversationId? }`, so its history can read "you marked 'Buy milk' done" and undo can pass over the server's own changes:
 
-| `by`     | When                                                                                                                  |
-| -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `owner`  | Any API request: a middleware at the top of the API router sets it.                                                   |
-| `jarvis` | A tool Jarvis called: `Toolset` sets it around `tool.run`, with the conversation's id as `conversationId`.            |
+| `by`     | When                                                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`  | Any API request: a middleware at the top of the API router sets it.                                                                       |
+| `jarvis` | A tool Jarvis called: `Toolset` sets it around `tool.run`, with the conversation's id as `conversationId`.                                |
 | `system` | Anything else: timers, schedules firing, start-up. The ledger's own changes at open are `{ by: 'system', action: 'ledger.collections' }`. |
 
 `action` is the query that made it: `assistant.todo.replaceMany`. It lives in `db/change-meta.ts`: `changesBy(author, fn)` runs `fn` with that author (an `AsyncLocalStorage`, so everything `fn` starts carries it too), and `changeAuthor()` gives it to `Database.write`. A query never takes who made it as an argument.
 
 ## The collections
 
-| Collection                                                                                                | What                                                                                           | History                              |
-| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `auth.user`, `auth.key`, `auth.session`                                                                   | The owner (with the password hash), the signing keys, the sessions (as hashes).                | none, strict                         |
-| `ai.engineRun`                                                                                            | The engines Jarvis started, so a later Jarvis can take them back.                             | none                                 |
-| `ai.preset`, `ai.audioPreset`                                                                             | An engine's preset, one per engine.                                                            | forever                              |
-| `ai.voiceClip`, `ai.person`                                                                               | Voice clips' details; the people Jarvis knows by voice.                                        | forever                              |
-| `ai.device`                                                                                               | The devices that listen.                                                                       | none                                 |
-| `assistant.agent`, `assistant.skill`, `assistant.memory`, `assistant.schedule`                            | Agents, skills, memories, schedules.                                                           | forever                              |
-| `assistant.todoList`, `assistant.todo`                                                                    | To-do lists and their to-dos; a to-do's parent is its list (`listId`), deleted with it.        | forever                              |
-| `assistant.toolState`                                                                                     | What was changed about a tool (on or off, its effect), by its name.                           | forever                              |
-| `assistant.script`, `assistant.scriptRule`, `assistant.scriptFolder`                                      | Scripts, their rules and folders.                                                              | forever                              |
-| `assistant.notification`, `assistant.scriptRun`                                                           | Notifications; script runs.                                                                    | none                                 |
-| `vault.key`, `vault.account`, `vault.apiKey`                                                              | The [Vault](vault.md)'s key, accounts and API keys. A reset purges them from the file at once. | none, strict                         |
-| `settings`                                                                                                | One record per key, `{ key, value }`: `voiceChoice`, `toolEffects`, `toolProvidersOff`, `sharedPrompt`, `scribe`. A missing record is the default. | forever |
-| `state`                                                                                                   | What the server notes for itself: `{ key: 'lastConversation', value }`.                        | none                                 |
-| `modules.value`                                                                                           | A module's stored values, `{ module, key, value }`, as JSON ([Modules](modules.md)).           | none                                 |
+| Collection                                                                     | What                                                                                                                                               | History      |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `auth.user`, `auth.key`, `auth.session`                                        | The owner (with the password hash), the signing keys, the sessions (as hashes).                                                                    | none, strict |
+| `ai.engineRun`                                                                 | The engines Jarvis started, so a later Jarvis can take them back.                                                                                  | none         |
+| `ai.preset`, `ai.audioPreset`                                                  | An engine's preset, one per engine.                                                                                                                | forever      |
+| `ai.voiceClip`, `ai.person`                                                    | Voice clips' details; the people Jarvis knows by voice.                                                                                            | forever      |
+| `ai.device`                                                                    | The devices that listen.                                                                                                                           | none         |
+| `assistant.agent`, `assistant.skill`, `assistant.memory`, `assistant.schedule` | Agents, skills, memories, schedules.                                                                                                               | forever      |
+| `assistant.todoList`, `assistant.todo`                                         | To-do lists and their to-dos; a to-do's parent is its list (`listId`), deleted with it.                                                            | forever      |
+| `assistant.toolState`                                                          | What was changed about a tool (on or off, its effect), by its name.                                                                                | forever      |
+| `assistant.script`, `assistant.scriptRule`, `assistant.scriptFolder`           | Scripts, their rules and folders.                                                                                                                  | forever      |
+| `assistant.notification`, `assistant.scriptRun`                                | Notifications; script runs.                                                                                                                        | none         |
+| `vault.key`, `vault.account`, `vault.apiKey`                                   | The [Vault](vault.md)'s key, accounts and API keys. A reset purges them from the file at once.                                                     | none, strict |
+| `settings`                                                                     | One record per key, `{ key, value }`: `voiceChoice`, `toolEffects`, `toolProvidersOff`, `sharedPrompt`, `scribe`. A missing record is the default. | forever      |
+| `state`                                                                        | What the server notes for itself: `{ key: 'lastConversation', value }`.                                                                            | none         |
+| `modules.value`                                                                | A module's stored values, `{ module, key, value }`, as JSON ([Modules](modules.md)).                                                               | none         |
+| `settings.section`, `settings.engine`, `settings.module`                       | The settings set in the app, as written: a record per section, per engine, per module ([Settings](settings.md)).                                   | forever      |
 
 ## Conversations: one file each
 
@@ -99,4 +100,4 @@ Conversations grow, so they are not in `db.ledger` yet: each is its own file, `<
 
 ## Next
 
-Conversations, readings and transcripts move into the ledger as step 4, and the settings set on a screen after step 2: [Ledger DB → Order of work](ledger-db.md#order-of-work).
+Conversations, readings and transcripts move into the ledger as step 4: [Ledger DB → Order of work](ledger-db.md#order-of-work). The settings set in the app are in it already ([Settings](settings.md)).

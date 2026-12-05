@@ -82,7 +82,11 @@ import {
     VoiceClips,
     type ModuleValue,
     type SettingKey,
-    type SettingValue
+    type SettingSection,
+    type SettingValue,
+    EngineSettings,
+    ModuleSettings,
+    SettingSections
 } from './collections.ts';
 import { FileCollection } from './file-collection.ts';
 import { JsonFile } from './json-file.ts';
@@ -93,6 +97,29 @@ import { JsonlFile } from './jsonl-file.ts';
  * the ledger, because a line said changes it (its count, its end, who was in it), and only this small file is written
  * for that, a few seconds later.
  */
+/** A JSON object, as a settings record holds one. */
+export type JsonObject = Record<string, unknown>;
+
+/**
+ * The settings set in the app, as written (docs/settings.md): each section's value, the engines in their order, each
+ * module's. What isn't there is its defaults.
+ */
+export interface StoredSettings {
+    sections: Partial<Record<SettingSection, JsonObject>>;
+    engines: JsonObject[];
+    modules: Record<string, JsonObject>;
+}
+
+/** Whether two JSON values are the same. */
+function sameJson(a: unknown, b: unknown): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** A JSON copy, as a settings record keeps it. */
+function asJson<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T;
+}
+
 const TranscriptIndexSchema = z.object({ version: z.literal(1), transcripts: z.array(TranscriptSchema) });
 
 /** How long after a line the transcripts' list is written (several lines, one write). A crash loses no line: the counts are checked against the files at start. */
@@ -242,8 +269,7 @@ export class Database {
             findOne: async (id: Id): Promise<User | null> => (await this.ledger.collection(Users).get(id)) ?? null,
 
             /** By email, case-insensitive. */
-            findOneByEmail: async (email: string): Promise<User | null> =>
-                (await this.ledger.collection(Users).findOne((user) => user.email.toLowerCase() === email.toLowerCase())) ?? null,
+            findOneByEmail: async (email: string): Promise<User | null> => (await this.ledger.collection(Users).findOne((user) => user.email.toLowerCase() === email.toLowerCase())) ?? null,
 
             /** Throws when there is a user already. */
             insertOne: async (user: User): Promise<Id> =>
@@ -560,7 +586,12 @@ export class Database {
         toolEffects: {
             get: async (): Promise<ToolEffects> => this.getSetting('toolEffects', { ...DEFAULT_TOOL_EFFECTS }),
             set: async (effects: ToolEffects): Promise<void> =>
-                this.setSetting('assistant.toolEffects.set', 'toolEffects', { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external }, { ...DEFAULT_TOOL_EFFECTS })
+                this.setSetting(
+                    'assistant.toolEffects.set',
+                    'toolEffects',
+                    { read: effects.read, write: effects.write, destructive: effects.destructive, external: effects.external },
+                    { ...DEFAULT_TOOL_EFFECTS }
+                )
         },
 
         /** The providers turned off as a whole (docs/tools.md, Data): the ids; a provider not in it is on. */
@@ -849,6 +880,73 @@ export class Database {
         }
     };
 
+    /**
+     * The settings set in the app (docs/settings.md), as written: a record per section, per engine and per module, each
+     * change kept with who made it. They are checked by the settings model, not here: this only keeps them.
+     */
+    readonly settings = {
+        /** Every setting as written. */
+        findAll: async (): Promise<StoredSettings> => {
+            const sections: StoredSettings['sections'] = {};
+            for (const record of await this.ledger.collection(SettingSections).find()) sections[record.key] = record.value;
+            const engines = (await this.ledger.collection(EngineSettings).find({}, { sort: { _id: 1 } })).map((record) => ({ ...record.entry, id: record.id }));
+            const modules: StoredSettings['modules'] = {};
+            for (const record of await this.ledger.collection(ModuleSettings).find()) modules[record.module] = record.value;
+            return { sections, engines, modules };
+        },
+
+        /** Sets a section; `null` removes it (its defaults then). Writes nothing when it is the same. */
+        setSection: async (key: SettingSection, value: JsonObject | null): Promise<void> => {
+            await this.write('settings.setSection', async (tx) => this.putSection(tx, key, value));
+        },
+
+        /** Sets an engine by its id (a new one goes last, a changed one keeps its place); `null` removes it. */
+        setEngine: async (id: string, entry: JsonObject | null): Promise<void> => {
+            await this.write('settings.setEngine', async (tx) => {
+                const engines = tx.collection(EngineSettings);
+                const stored = await engines.findOne({ id });
+                const value = entry === null ? null : asJson({ ...entry, id });
+                if (value === null) {
+                    if (stored) await engines.deleteOne(idOf(stored));
+                } else if (!stored) await engines.insertOne({ id, entry: value } as never);
+                else if (!sameJson(stored.entry, value)) await engines.replaceOne(idOf(stored), { id, entry: value } as never);
+            });
+        },
+
+        /** Sets a module's settings; `null` removes them. */
+        setModule: async (module: string, value: JsonObject | null): Promise<void> => {
+            await this.write('settings.setModule', async (tx) => this.putModule(tx, module, value));
+        },
+
+        /**
+         * Puts these settings in place of every one, in one change (an import): what is the same isn't written, what is
+         * missing is removed. Engines whose order changed are written again in the new order.
+         */
+        replaceAll: async (settings: StoredSettings): Promise<void> => {
+            await this.write('settings.replaceAll', async (tx) => {
+                const sections = tx.collection(SettingSections);
+                for (const record of await sections.find()) if (!(record.key in settings.sections)) await sections.deleteOne(idOf(record));
+                for (const [key, value] of Object.entries(settings.sections)) await this.putSection(tx, key as SettingSection, value ?? null);
+
+                const engines = tx.collection(EngineSettings);
+                const stored = await engines.find({}, { sort: { _id: 1 } });
+                const wanted = settings.engines.map((entry) => asJson(entry));
+                const ids = (list: { id?: unknown }[]) => list.map((item) => item.id).join('\n');
+                if (ids(stored) !== ids(wanted)) {
+                    for (const record of stored) await engines.deleteOne(idOf(record));
+                    for (const entry of wanted) await engines.insertOne({ id: entry.id, entry } as never);
+                } else {
+                    for (const [index, record] of stored.entries())
+                        if (!sameJson(record.entry, wanted[index])) await engines.replaceOne(idOf(record), { id: record.id, entry: wanted[index] } as never);
+                }
+
+                const modules = tx.collection(ModuleSettings);
+                for (const record of await modules.find()) if (!(record.module in settings.modules)) await modules.deleteOne(idOf(record));
+                for (const [module, value] of Object.entries(settings.modules)) await this.putModule(tx, module, value);
+            });
+        }
+    };
+
     /** The Vault (docs/vault.md): its key, wrapped, and its accounts, their secrets as stored (encrypted). */
     readonly vault = {
         key: {
@@ -1016,6 +1114,24 @@ export class Database {
             if (JSON.stringify(stored ? stored.value : fallback) === JSON.stringify(value)) return;
             await this.upsertBy(settings, { key }, { key, value } as never);
         });
+    }
+
+    private async putSection(tx: ChangeScope, key: SettingSection, value: JsonObject | null): Promise<void> {
+        const sections = tx.collection(SettingSections);
+        const stored = await sections.findOne({ key });
+        if (value === null) {
+            if (stored) await sections.deleteOne(idOf(stored));
+        } else if (!stored) await sections.insertOne({ key, value: asJson(value) } as never);
+        else if (!sameJson(stored.value, value)) await sections.replaceOne(idOf(stored), { key, value: asJson(value) } as never);
+    }
+
+    private async putModule(tx: ChangeScope, module: string, value: JsonObject | null): Promise<void> {
+        const modules = tx.collection(ModuleSettings);
+        const stored = await modules.findOne({ module });
+        if (value === null) {
+            if (stored) await modules.deleteOne(idOf(stored));
+        } else if (!stored) await modules.insertOne({ module, value: asJson(value) } as never);
+        else if (!sameJson(stored.value, value)) await modules.replaceOne(idOf(stored), { module, value: asJson(value) } as never);
     }
 
     /** Writes the transcripts' list now (a write waiting is done with it). */

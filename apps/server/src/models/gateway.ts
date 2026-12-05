@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 
-import type { Config } from '../config.ts';
+import type { Settings } from '../config.ts';
 import { LOOPBACK_HOSTS } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import { authHeaders } from '../utility/engine.ts';
@@ -28,7 +28,7 @@ type Failure = keyof typeof FAILURES;
 
 /** What the gateway model receives. */
 export interface GatewayContext {
-    config: Config['ai']['gateway'];
+    config: Settings['ai']['gateway'];
     engines: EngineModel;
     logger: Logger;
 }
@@ -40,11 +40,11 @@ export interface GatewayContext {
  * client that goes away cancels the engine's request.
  */
 export class GatewayModel {
-    private readonly config: Config['ai']['gateway'];
+    private config: Settings['ai']['gateway'];
     private readonly engines: EngineModel;
     private readonly logger: Logger;
     /** The keys' hashes, so a key is compared in constant time whatever its length. */
-    private readonly keyHashes: Buffer[];
+    private keyHashes: Buffer[];
     private server: http.Server | null = null;
 
     constructor(ctx: GatewayContext) {
@@ -52,6 +52,12 @@ export class GatewayModel {
         this.engines = ctx.engines;
         this.logger = ctx.logger;
         this.keyHashes = ctx.config.keys.map(hash);
+    }
+
+    /** The `ai.gateway` settings, read once the database is open: they apply when it starts (the next start, once it listens). */
+    public applySettings(config: Settings['ai']['gateway']): void {
+        this.config = config;
+        this.keyHashes = config.keys.map(hash);
     }
 
     /** The port it listens on (the one given, or the one the system chose for port 0); null when it isn't listening. */

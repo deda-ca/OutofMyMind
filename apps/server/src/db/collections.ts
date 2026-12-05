@@ -6,6 +6,7 @@ import {
     AudioPresetSchema,
     CryptoKeySchema,
     DeviceSchema,
+    EngineIdSchema,
     EngineRunSchema,
     IdSchema,
     LlamaPresetStoredSchema,
@@ -56,6 +57,25 @@ export type Setting = z.output<typeof SettingSchema>;
 export type SettingKey = Setting['key'];
 export type SettingValue<K extends SettingKey> = Extract<Setting, { key: K }>['value'];
 
+/**
+ * The settings set in the app (docs/settings.md): a section's value as written, in the shape the section's schema takes in
+ * (`"5min"`, not milliseconds). The section's own schema checks it in the settings model, on write and on read, so a
+ * section that can't be read falls back to its defaults instead of stopping a start.
+ */
+export const SETTING_SECTIONS = ['ai', 'notification', 'schedule', 'script', 'memory', 'listen', 'tools', 'vault', 'accounts'] as const;
+export type SettingSection = (typeof SETTING_SECTIONS)[number];
+
+export const SettingSectionSchema = z.object({ _id: IdSchema, key: z.enum(SETTING_SECTIONS), value: z.record(z.string(), z.json()) });
+export type SettingSectionRecord = z.output<typeof SettingSectionSchema>;
+
+/** An engine (docs/engines.md), by its id, as written; the list's order is the records' (`_id`). */
+export const EngineSettingSchema = z.object({ _id: IdSchema, id: EngineIdSchema, entry: z.record(z.string(), z.json()) });
+export type EngineSettingRecord = z.output<typeof EngineSettingSchema>;
+
+/** A module's settings (docs/modules.md), by its id, as written: `enabled` and its own. */
+export const ModuleSettingSchema = z.object({ _id: IdSchema, module: z.string().min(1), value: z.record(z.string(), z.json()) });
+export type ModuleSettingRecord = z.output<typeof ModuleSettingSchema>;
+
 /** What the server notes for itself and changes all the time: no history. */
 export const StateSchema = z.discriminatedUnion('key', [z.object({ key: z.literal('lastConversation'), value: IdSchema.nullable() })]);
 export type State = z.output<typeof StateSchema>;
@@ -95,6 +115,9 @@ export const VaultApiKeys = defineCollection({ name: 'vault.apiKey', schema: Vau
 export const Settings = defineCollection({ name: 'settings', schema: SettingSchema });
 export const States = defineCollection({ name: 'state', schema: StateSchema, history: 'none' });
 export const ModuleValues = defineCollection({ name: 'modules.value', schema: ModuleValueSchema, history: 'none' });
+export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema });
+export const EngineSettings = defineCollection({ name: 'settings.engine', schema: EngineSettingSchema });
+export const ModuleSettings = defineCollection({ name: 'settings.module', schema: ModuleSettingSchema });
 
 /** Every collection, as `LedgerDB.open` takes them. */
 export const COLLECTIONS = [
@@ -124,5 +147,8 @@ export const COLLECTIONS = [
     VaultApiKeys,
     Settings,
     States,
-    ModuleValues
+    ModuleValues,
+    SettingSections,
+    EngineSettings,
+    ModuleSettings
 ];

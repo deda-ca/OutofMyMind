@@ -29,7 +29,7 @@ With a passphrase on the Vault, a locked Vault means **no Telegram**, as Mail st
 
 ## Settings
 
-`modules.telegram.enabled` in `config.jsonc` (default `false`: it needs a bot first) is its only setting, set by the switch on its card on Assistant → Tools. The token is in the Vault and the chat in the module's store, both set up on its card.
+`modules.telegram.enabled` in the settings (default `false`: it needs a bot first) is its only setting, set by the switch on its card on Assistant → Tools. The token is in the Vault and the chat in the module's store, both set up on its card.
 
 ## The module
 

@@ -67,7 +67,6 @@ describe('/ai/engine', () => {
         const port = await freePort();
         await setup(port);
         const list = (await (await call('')).json()) as { file: string; issues: unknown[]; engines: { id: string; status: string; urls: { openai: string } }[] };
-        expect(list.file).toBe(t.configFile);
         expect(list.issues).toEqual([]);
         expect(list.engines[0]).toMatchObject({ id: 'fake', status: 'stopped', urls: { openai: `http://127.0.0.1:${port}/v1` } });
 
@@ -93,37 +92,37 @@ describe('/ai/engine', () => {
         expect(((await (await call('')).json()) as { engines: { status: string }[] }).engines[0]!.status).toBe('stopped');
     });
 
-    it('answers 404 for an unknown engine, and reads the config again on reload', async () => {
+    it('answers 404 for an unknown engine, and applies the settings again on reload', async () => {
         await setup(await freePort());
         const missing = await call('/nope/start', { method: 'POST' });
         expect(missing.status).toBe(404);
         expect(((await missing.json()) as { key: string }).key).toBe('api.engine.notFound');
         expect((await call('/Not%20A%20Slug/log')).status).toBe(400);
 
-        const settings = JSON.parse(fs.readFileSync(t.configFile, 'utf8')) as Record<string, unknown>;
-        fs.writeFileSync(t.configFile, JSON.stringify({ ...settings, ai: { engines: [], defaultModel: 'nope/x' } }));
+        const replaced = await send(`${t.url}/system/settings`, { method: 'PUT', body: { document: { ai: { engines: [], defaultModel: 'nope/x' } } } });
+        expect(replaced.status).toBe(200);
         const reload = (await (await call('/reload', { method: 'POST' })).json()) as { success: boolean; issues: { path: string; level: string }[] };
         expect(reload).toEqual({ success: true, issues: [{ path: 'ai.defaultModel', message: 'No engine "nope" in ai.engines', level: 'warning' }] });
         expect(((await (await call('')).json()) as { engines: unknown[] }).engines).toEqual([]);
     });
 
-    it('reads the engines again at once when the config is saved in the config editor', async () => {
+    it('applies the engines at once when the settings are saved on System → Configuration', async () => {
         const port = await freePort();
         await setup(port);
-        const view = (await (await send(`${t.url}/system/config`)).json()) as { text: string; version: string };
-        const settings = JSON.parse(view.text) as { ai: { engines: unknown[] } };
-        settings.ai.engines.push({ id: 'added', name: 'Added', kind: 'openai', url: 'http://127.0.0.1:2' });
-        const saved = await send(`${t.url}/system/config`, { method: 'PUT', body: { text: JSON.stringify(settings, null, 4), version: view.version } });
+        const view = (await (await send(`${t.url}/system/settings`)).json()) as { document: { ai: { engines: unknown[] } } };
+        const document = view.document;
+        document.ai.engines.push({ id: 'added', name: 'Added', kind: 'openai', url: 'http://127.0.0.1:2' });
+        const saved = await send(`${t.url}/system/settings`, { method: 'PUT', body: { document } });
         expect(saved.status).toBe(200);
-
-        // The save answers first; the engines follow within moments.
-        const deadline = Date.now() + 5000;
-        let ids: string[] = [];
-        while (!ids.includes('added') && Date.now() < deadline) {
-            ids = ((await (await call('')).json()) as { engines: { id: string }[] }).engines.map((engine) => engine.id);
-            await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        expect(await saved.json()).toEqual({ issues: [] });
+        const ids = ((await (await call('')).json()) as { engines: { id: string }[] }).engines.map((engine) => engine.id);
         expect(ids).toEqual(['fake', 'llama', 'added']);
+
+        // An invalid document changes nothing.
+        const refused = await send(`${t.url}/system/settings`, { method: 'PUT', body: { document: { ai: { engines: [{ id: 'Bad' }] } } } });
+        expect(refused.status).toBe(422);
+        expect(((await refused.json()) as { key: string }).key).toBe('api.settings.invalid');
+        expect(((await (await call('')).json()) as { engines: unknown[] }).engines).toHaveLength(3);
     });
 
     it("reads and saves a llama.cpp engine's preset: name and alias apart, a header kept in place", async () => {

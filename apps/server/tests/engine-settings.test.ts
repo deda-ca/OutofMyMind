@@ -80,11 +80,9 @@ async function startFake(): Promise<string> {
     return `http://127.0.0.1:${(fake.address() as { port: number }).port}`;
 }
 
-/** A server with one engine in its config file, written as a person would, with a comment. */
+/** A server with one engine in its settings. */
 async function setup(): Promise<void> {
     t = await startTestServer({ ai: { engines: [{ id: 'lab', name: 'Lab box', kind: 'openai', url: 'http://127.0.0.1:1' }] } });
-    const text = fs.readFileSync(t.configFile, 'utf8').replace('"ai": {', '"ai": {\n        // My engines.');
-    fs.writeFileSync(t.configFile, text);
     const signIn = await fetch(`${t.url}/auth/sign-in`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: t.email, password: t.password }) });
     const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0]!;
     jwt = ((await (await fetch(`${t.url}/auth/refresh`, { headers: { Cookie: cookie } })).json()) as { jwt: string }).jwt;
@@ -96,6 +94,9 @@ const call = (route: string, init: { method?: string; body?: unknown; token?: bo
         headers: { ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(init.token === false ? {} : { authorization: `Bearer ${jwt}` }) },
         body: init.body === undefined ? undefined : JSON.stringify(init.body)
     });
+
+/** An engine's settings as kept (docs/settings.md). */
+const stored = (id: string) => t.server.model.settings.engines().find((engine) => engine.id === id);
 
 /** Every file in the data folder, as text: where a key must never be. */
 function dataText(): string {
@@ -133,12 +134,9 @@ describe('engines on the screen', () => {
         expect(added.status).toBe(200);
         expect(await added.json()).toEqual({ success: true, issues: [] });
 
-        // The file: the new block names the Vault's key, the comment and the other engine stay, and a copy was kept.
-        const text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).toContain('// My engines.');
-        expect(text).toContain('"vaultKey": "claude"');
-        expect(text).not.toContain(KEY);
-        expect(fs.readdirSync(path.join(t.dir, 'system', 'backups', 'config')).length).toBe(1);
+        // The settings: the new engine names the Vault's key, after the other one.
+        expect(t.server.model.settings.engines().map((engine) => engine.id)).toEqual(['lab', 'claude']);
+        expect(stored('claude')).toEqual({ id: 'claude', name: 'Claude', kind: 'anthropic', url, vaultKey: 'claude' });
 
         // The list and the settings say a key is set, never what it is.
         const listed = await call('');
@@ -147,7 +145,7 @@ describe('engines on the screen', () => {
         expect(list.engines[1]).toMatchObject({ kind: 'anthropic', key: 'vault', cloud: null, status: 'running', models: [{ name: 'Claude Opus 5.5' }] });
         const settings = await call('/claude/settings');
         const view = await settings.json();
-        expect(view).toEqual({ index: 1, settings: { id: 'claude', name: 'Claude', kind: 'anthropic', url }, key: { state: 'vault', ref: null } });
+        expect(view).toEqual({ settings: { id: 'claude', name: 'Claude', kind: 'anthropic', url }, key: { state: 'vault', ref: null } });
         expect(JSON.stringify(view) + JSON.stringify(list)).not.toContain(KEY);
 
         // Only x-api-key and the version go to Anthropic, never a Bearer.
@@ -165,7 +163,7 @@ describe('engines on the screen', () => {
         expect(sent[1]!.body).not.toHaveProperty('temperature');
         expect(sent[1]!.body).toMatchObject({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] });
 
-        // Nowhere in the data folder (db.json holds it encrypted; the log goes nowhere in tests).
+        // Nowhere in the data folder (the database holds it encrypted; the log goes nowhere in tests).
         expect(dataText()).not.toContain(KEY);
     });
 
@@ -201,39 +199,32 @@ describe('engines on the screen', () => {
 
         // A new name; the key is kept.
         expect((await call('/claude', { method: 'PUT', body: { settings: { id: 'claude', name: 'Claude Opus', kind: 'anthropic', url } } })).status).toBe(200);
-        let text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).toContain('"name": "Claude Opus"');
-        expect(text).toContain('"vaultKey": "claude"');
+        expect(stored('claude')).toMatchObject({ name: 'Claude Opus', vaultKey: 'claude' });
 
         // Replaced: the new key is used.
         const replaced = 'sk-ant-replaced-key-000000';
         expect((await call('/claude', { method: 'PUT', body: { settings: { id: 'claude', name: 'Claude Opus', kind: 'anthropic', url }, key: replaced } })).status).toBe(200);
         expect(await t.server.model.vault.vault.apiKey('claude')).toBe(replaced);
 
-        // Removed: the block no longer names it, and the Vault has none.
+        // Removed: the engine no longer names it, and the Vault has none.
         expect((await call('/claude', { method: 'PUT', body: { settings: { id: 'claude', name: 'Claude Opus', kind: 'anthropic', url }, removeKey: true } })).status).toBe(200);
-        text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).not.toContain('vaultKey');
+        expect(stored('claude')).not.toHaveProperty('vaultKey');
         expect(await t.server.model.vault.vault.hasApiKey('claude')).toBe(false);
 
-        // Deleted: gone from the file and the list; the other engine and the comment stay.
+        // Deleted: gone from the settings and the list; the other engine stays.
         expect((await call('/claude', { method: 'DELETE' })).status).toBe(200);
-        text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).not.toContain('"claude"');
-        expect(text).toContain('// My engines.');
+        expect(stored('claude')).toBeUndefined();
         const list = (await (await call('')).json()) as { engines: { id: string }[] };
         expect(list.engines.map((engine) => engine.id)).toEqual(['lab']);
         expect((await call('/claude', { method: 'DELETE' })).status).toBe(404);
     });
 
-    it('turns an engine off and on with its switch: written to the file (left out when on), applied at once', async () => {
+    it('turns an engine off and on with its switch: kept in its settings (left out when on), applied at once', async () => {
         await setup();
         const off = await call('/lab/enabled', { method: 'POST', body: { enabled: false } });
         expect(off.status).toBe(200);
         expect(await off.json()).toMatchObject({ success: true });
-        let text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).toContain('"enabled": false');
-        expect(text).toContain('// My engines.');
+        expect(stored('lab')!.enabled).toBe(false);
         let list = (await (await call('')).json()) as { engines: { id: string; enabled: boolean; status: string }[] };
         expect(list.engines[0]).toMatchObject({ id: 'lab', enabled: false, status: 'stopped' });
         expect(((await (await call('/lab/settings')).json()) as { settings: { enabled?: boolean } }).settings.enabled).toBe(false);
@@ -244,8 +235,7 @@ describe('engines on the screen', () => {
         expect(((await refused.json()) as { key: string }).key).toBe('api.engine.disabled');
 
         expect((await call('/lab/enabled', { method: 'POST', body: { enabled: true } })).status).toBe(200);
-        text = fs.readFileSync(t.configFile, 'utf8');
-        expect(text).not.toContain('"enabled"');
+        expect(stored('lab')).not.toHaveProperty('enabled');
         list = (await (await call('')).json()) as { engines: { id: string; enabled: boolean; status: string }[] };
         expect(list.engines[0]).toMatchObject({ id: 'lab', enabled: true });
 
@@ -265,6 +255,6 @@ describe('engines on the screen', () => {
 
         const sneaky = await call('', { method: 'POST', body: { settings: { id: 'gpt', name: 'GPT', kind: 'openai', url: 'https://api.openai.com', apiKey: 'sk-plain' } } });
         expect(sneaky.status).toBe(400);
-        expect(fs.readFileSync(t.configFile, 'utf8')).not.toContain('sk-plain');
+        expect(dataText()).not.toContain('sk-plain');
     });
 });

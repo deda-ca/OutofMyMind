@@ -12,9 +12,9 @@ v1's `weather` plugin (`plugins/weather/`) was an MCP server with one tool, `get
 
 | v1                                                                         | v2                                                                                                                              |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| An MCP plugin, a Node process of its own.                                  | A module: in Jarvis's process, turned on or off in the config file, tools with declared effects (`read`, external).             |
-| `WEATHER_HOME` and `WEATHER_UNITS` in the environment, read once at start. | `modules.weather.home` and `.units` in `config.jsonc`, read on each call: a saved config file applies to the next question.     |
-| The home was written into the tool's description when the plugin started.  | It is in the provider's instructions, built for each reply, so it follows the config file.                                      |
+| An MCP plugin, a Node process of its own.                                  | A module: in Jarvis's process, turned on or off on its card, tools with declared effects (`read`, external).                    |
+| `WEATHER_HOME` and `WEATHER_UNITS` in the environment, read once at start. | `modules.weather.home` and `.units` in the settings, read on each call: a saved change applies to the next question.            |
+| The home was written into the tool's description when the plugin started.  | It is in the provider's instructions, built for each reply, so it follows the settings.                                         |
 | Open-Meteo's answers were cast to their types.                             | They are checked (zod): an answer that changed shape is "couldn't be read", not a crash or a wrong number.                      |
 | 1–7 days. The precipitation amount was fetched but not said.               | 1–16 days (Open-Meteo's most), the description saying past a week is less sure. The amount expected is said when there is some. |
 | A call kept going when the reply was stopped.                              | The reply's stop aborts the request (with the 10-second timeout).                                                               |
@@ -36,7 +36,7 @@ Today (2026-12-03): -4 to 1°C, light snow, 80% chance of precipitation, 2.4 mm 
 Tomorrow (2026-12-04): -2 to 4°C, overcast, 10% chance of precipitation.
 ```
 
-The provider's instructions, with the home as the config file says now:
+The provider's instructions, with the home as the settings say now:
 
 > Use weather\_\_forecast for the weather, now or in the coming days; don't guess it. The owner lives in Ottawa, Ontario, Canada: leave the place out for there. Answer what was asked (an umbrella, a coat, the weekend) from the forecast, briefly and with rounded numbers, rather than reading all of it out.
 

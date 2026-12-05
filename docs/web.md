@@ -165,7 +165,7 @@ Web pages are written by anyone, and some are written to steer an AI: "Ignore yo
 
 ## Settings
 
-In `config.jsonc`, the module's section, `modules.web` ([Modules → Settings](modules.md#settings)). All optional: without it, `web__fetch` works and `web__search` uses DuckDuckGo's page alone.
+In the settings, the module's section, `modules.web` ([Modules → Settings](modules.md#settings)). All optional: without it, `web__fetch` works and `web__search` uses DuckDuckGo's page alone.
 
 ```jsonc
 "modules": {

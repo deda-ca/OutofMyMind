@@ -579,15 +579,29 @@ export const ConfigFileSchema = z
         client: ClientSchema.prefault({}).meta({ description: 'The web client.' }),
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
+        safeMode: Bool.default(false).meta({
+            description:
+                'Start with every plugin off: the modules, and the MCP servers of tools.mcp and the plugins folder. For when one stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).'
+        })
+    })
+    .strict();
+
+/**
+ * The settings set in the app (docs/settings.md): kept in the database, a record per section, per engine and per module,
+ * each checked by its schema here. A section missing is its defaults. Any string may refer to an environment variable as
+ * `${NAME}`, as in the config file.
+ */
+export const SettingsSchema = z
+    .object({
         ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
         notification: NotificationSettingsSchema.prefault({}).meta({
-            description: 'Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md; Telegram is modules.telegram). Applies at the next start.'
+            description: 'Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md; Telegram is modules.telegram). Applied on save.'
         }),
         schedule: ScheduleSettingsSchema.prefault({}).meta({
-            description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applies at the next start.'
+            description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applied on save.'
         }),
         script: ScriptSettingsSchema.prefault({}).meta({
-            description: 'Scripts and commands: their limits, how long a conversation waits for a run, and the runs and undo kept (docs/scripts.md). Applies at the next start.'
+            description: 'Scripts and commands: their limits, how long a conversation waits for a run, and the runs and undo kept (docs/scripts.md). Applied on save.'
         }),
         memory: MemorySettingsSchema.prefault({}).meta({ description: 'What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.' }),
         listen: ListenSettingsSchema.prefault({}).meta({
@@ -607,6 +621,56 @@ export const ConfigFileSchema = z
         })
     })
     .strict();
+
+/** The settings as written: what is stored, an import, the JSON view. */
+export type SettingsInput = z.input<typeof SettingsSchema>;
+/** The settings as checked, every default applied, durations in milliseconds. */
+export type SettingsData = z.output<typeof SettingsSchema>;
+
+/** The settings as the models use them, from checked ones: the defaults that depend on `env` filled in, and read-only. */
+export function settingsValues(e: SettingsData, env: 'development' | 'production' | 'test') {
+    return Object.freeze({
+        ai: Object.freeze({
+            stopOnExit: e.ai.stopOnExit ?? env !== 'development',
+            defaultModel: e.ai.defaultModel,
+            voice: Object.freeze({ ...e.ai.voice }),
+            thinkingBudgets: Object.freeze({ ...e.ai.thinkingBudgets }),
+            engines: e.ai.engines,
+            /** Applies at the next start. */
+            gateway: Object.freeze({ ...e.ai.gateway, keys: Object.freeze([...e.ai.gateway.keys]) })
+        }),
+        /** Scripts and commands (docs/scripts.md): durations in milliseconds. */
+        script: Object.freeze({ ...e.script, keepRuns: Object.freeze({ ...e.script.keepRuns }) }),
+        /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */
+        schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
+        /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
+        notification: Object.freeze({
+            screen: Object.freeze({ ...e.notification.channels.screen }),
+            android: Object.freeze({ ...e.notification.channels.android }),
+            repeat: Object.freeze({ ...e.notification.repeat })
+        }),
+        /** The plugins in the settings (docs/tools.md). */
+        tools: Object.freeze({ mcp: e.tools.mcp }),
+        /** The modules' sections (docs/modules.md). */
+        modules: e.modules as ModulesSettings,
+        /** Sign in with Google (docs/accounts.md): the OAuth client, or null. */
+        accounts: Object.freeze({ google: e.accounts.google ? Object.freeze({ ...e.accounts.google }) : null }),
+        /** The Vault (docs/vault.md): `lockAfter` in milliseconds, or null. */
+        vault: Object.freeze({ lockAfter: e.vault.lockAfter ?? null }),
+        /** Memory (docs/memory.md). */
+        memory: Object.freeze({ ...e.memory }),
+        /** Hands-free (docs/hands-free.md): durations in milliseconds. */
+        listen: Object.freeze({ ...e.listen })
+    });
+}
+
+/** The settings as the models use them. */
+export type Settings = ReturnType<typeof settingsValues>;
+
+/** The settings with every default: what applies until the database is read, and in tests. */
+export function defaultSettings(env: 'development' | 'production' | 'test' = 'test'): Settings {
+    return settingsValues(SettingsSchema.parse({}), env);
+}
 
 //////////////// Settings description ////////////////
 
@@ -686,9 +750,9 @@ function describeSetting(schema: ZodNode, key: string, path: string[]): Setting 
     return setting;
 }
 
-/** Every setting of the config file, as a tree of sections, from the schema's metadata. */
-export function describeSettings(): Setting[] {
-    return describeSetting(ConfigFileSchema as unknown as ZodNode, '', []).fields!;
+/** Every setting of the config file (or of `schema`: the settings in the app), as a tree of sections, from the schema's metadata. */
+export function describeSettings(schema: z.ZodType = ConfigFileSchema): Setting[] {
+    return describeSetting(schema as unknown as ZodNode, '', []).fields!;
 }
 
 /** Whether a string refers to an environment variable, `${NAME}` (`$$` is a literal `$`). */
@@ -727,28 +791,35 @@ export function readConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
     }
     if (!isPlainObject(parsed)) throw new Error(`Config file ${resolved} must hold a JSON object.`);
 
+    const { value: settings, missing } = resolveReferences(parsed, env);
+    if (missing.length > 0) {
+        throw new Error(`Config file ${resolved} refers to variables that are not set (in the environment or .env):\n  ${missing.join('\n  ')}`);
+    }
+    return settings as Record<string, unknown>;
+}
+
+/**
+ * Replaces each `${NAME}` in the strings of `value` with the environment variable's value (`$$` is a literal `$`). The
+ * ones not set are left as written, and listed by where they are (`ai.gateway.keys[0]: NAME`).
+ */
+export function resolveReferences(value: unknown, env: NodeJS.ProcessEnv = process.env): { value: unknown; missing: string[] } {
     const missing: string[] = [];
     const resolveString = (text: string, where: string): string => {
         return text.replace(/\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match: string, name: string | undefined) => {
             if (name === undefined) return '$';
-            const value = env[name];
-            if (value !== undefined) return value;
+            const found = env[name];
+            if (found !== undefined) return found;
             missing.push(`${where}: ${name}`);
             return match;
         });
     };
-    const resolveValue = (value: unknown, where: string): unknown => {
-        if (typeof value === 'string') return resolveString(value, where);
-        if (Array.isArray(value)) return value.map((item, index) => resolveValue(item, `${where}[${index}]`));
-        if (isPlainObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveValue(item, where === '' ? key : `${where}.${key}`)]));
-        return value;
+    const resolveValue = (item: unknown, where: string): unknown => {
+        if (typeof item === 'string') return resolveString(item, where);
+        if (Array.isArray(item)) return item.map((inner, index) => resolveValue(inner, `${where}[${index}]`));
+        if (isPlainObject(item)) return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, resolveValue(inner, where === '' ? key : `${where}.${key}`)]));
+        return item;
     };
-
-    const settings = resolveValue(parsed, '') as Record<string, unknown>;
-    if (missing.length > 0) {
-        throw new Error(`Config file ${resolved} refers to variables that are not set (in the environment or .env):\n  ${missing.join('\n  ')}`);
-    }
-    return settings;
+    return { value: resolveValue(value, ''), missing };
 }
 
 /**
@@ -800,8 +871,13 @@ export interface SettingsCheck {
  * and listed, and every invalid value is listed.
  */
 export function checkSettings(settings: Record<string, unknown>): SettingsCheck {
+    return checkAgainst(ConfigFileSchema, settings) as SettingsCheck;
+}
+
+/** `checkSettings` with another schema: the settings in the app (docs/settings.md). */
+export function checkAgainst(schema: z.ZodType, settings: Record<string, unknown>): { data?: unknown; unknown: PropertyKey[][]; issues: z.core.$ZodIssue[] } {
     const unknown: PropertyKey[][] = [];
-    const strict = ConfigFileSchema.safeParse(settings);
+    const strict = schema.safeParse(settings);
     if (strict.success) return { data: strict.data, unknown, issues: [] };
 
     // Drop the unknown keys and try again, so one misspelled setting doesn't hide the invalid ones.
@@ -816,7 +892,7 @@ export function checkSettings(settings: Record<string, unknown>): SettingsCheck 
             unknown.push([...issue.path, key]);
         }
     }
-    const retry = ConfigFileSchema.safeParse(cleaned);
+    const retry = schema.safeParse(cleaned);
     return retry.success ? { data: retry.data, unknown, issues: [] } : { unknown, issues: retry.error.issues };
 }
 
@@ -925,38 +1001,12 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude(), ...SCRIPT_BACKUP_EXCLUDE].map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
-        /** Scripts and commands (docs/scripts.md): their folder in the data folder, and the settings (durations in milliseconds). */
-        script: Object.freeze({ ...e.script, keepRuns: Object.freeze({ ...e.script.keepRuns }), dir: path.join(dataDir, DATA_PATHS.scripts) }),
-        /** Timers, alarms, reminders and tasks (docs/schedules.md): durations in milliseconds. */
-        schedule: Object.freeze({ ring: Object.freeze({ ...e.schedule.ring }), snooze: e.schedule.snooze }),
-        /** Notifications (docs/notifications.md): the channels, and the default repeat (`every` in milliseconds). */
-        notification: Object.freeze({
-            screen: Object.freeze({ ...e.notification.channels.screen }),
-            android: Object.freeze({ ...e.notification.channels.android }),
-            repeat: Object.freeze({ ...e.notification.repeat })
-        }),
-        /** The plugins in the config file, as it says at start: read again when the config file is saved (docs/tools.md). */
-        tools: Object.freeze({ mcp: e.tools.mcp }),
-        /** The modules' sections (docs/modules.md), as the file says at start: read again when the config file is saved. */
-        modules: e.modules as ModulesSettings,
-        /** Sign in with Google (docs/accounts.md): the OAuth client, as the file says at start; read again when the config file is saved. */
-        accounts: Object.freeze({ google: e.accounts.google ? Object.freeze({ ...e.accounts.google }) : null }),
-        /** The Vault (docs/vault.md): `lockAfter` in milliseconds, or null; read again when the config file is saved. */
-        vault: Object.freeze({ lockAfter: e.vault.lockAfter ?? null }),
-        /** Memory (docs/memory.md), as the file says at start: read again when the config file is saved. */
-        memory: Object.freeze({ ...e.memory }),
-        /** Hands-free (docs/hands-free.md), as the file says at start: read again when the config file is saved. Durations in milliseconds. */
-        listen: Object.freeze({ ...e.listen }),
+        /** Every plugin off (docs/settings.md): the modules, and the MCP servers. */
+        safeMode: e.safeMode,
+        /** The scripts' folder (docs/scripts.md). */
+        scriptDir: path.join(dataDir, DATA_PATHS.scripts),
+        /** The engines' files: their logs, and what Jarvis writes for them (docs/engines.md). */
         ai: Object.freeze({
-            stopOnExit: e.ai.stopOnExit ?? e.env !== 'development',
-            defaultModel: e.ai.defaultModel,
-            voice: Object.freeze({ ...e.ai.voice }),
-            /** As the file says at start; read again with the engines when the config file is saved. */
-            thinkingBudgets: Object.freeze({ ...e.ai.thinkingBudgets }),
-            /** The engines as the file says now. They are read again when the file is saved in the config editor (Reload on AI → Engines). */
-            engines: e.ai.engines,
-            /** The gateway, as the server started with it: unlike the engines, a change applies at the next start. */
-            gateway: Object.freeze({ ...e.ai.gateway, keys: Object.freeze([...e.ai.gateway.keys]) }),
             logDir: path.join(dataDir, DATA_PATHS.engineLogs),
             presetDir: path.join(dataDir, DATA_PATHS.engineFiles)
         })

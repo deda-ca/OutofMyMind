@@ -39,7 +39,7 @@ export class NotificationModel {
     private readonly handlers: ChannelHandlers;
     /** Started, and not stopped: a channel added now is started at once. */
     private started = false;
-    private readonly defaults: NotificationRepeat;
+    private defaults: NotificationRepeat;
     private readonly now: () => Date;
     private timer: ReturnType<typeof setTimeout> | null = null;
     /** The repeats being sent now, if any. */
@@ -65,6 +65,11 @@ export class NotificationModel {
             forRun: (schedule, due) => this.forRun(schedule, due),
             stoppedAhead: (schedule, due, via) => this.stoppedAhead(schedule, due, via)
         };
+    }
+
+    /** The `notification` settings' repeat changed (docs/settings.md): for the notifications sent from now. */
+    public applyRepeat(repeat: NotificationRepeat): void {
+        this.defaults = { ...repeat };
     }
 
     /** A module's channel (Telegram, docs/modules.md): sent on with the others from now, and started if the notifications are. */

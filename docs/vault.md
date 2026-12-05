@@ -2,7 +2,7 @@
 
 > **Status: accounts built (2026-12-03): steps 1–3 of [Building it](#building-it); logins (steps 4–5) not yet.** Jarvis's password manager, in the host: **accounts** (your email and calendar accounts: their servers and how they sign in) and, still to build, **logins** (sites' usernames, passwords and two-factor secrets), under one encryption, one lock and one screen. It took in [Connected accounts](accounts.md) (its Google sign-in kept as Sign in with Google; its storage, page and routes gone) and holds the accounts of 📧 [Mail](mail.md) and 📅 [Calendar](calendar.md). The 🧭 [Browser](browser.md) will sign in, sign up and type two-factor codes from it. Jarvis keeps it itself; your own (self-hosted) Bitwarden behind it is for the future ([Later](#later)). (Named Vault on 2026-12-03; the database design that had the name is now [Ledger DB](ledger-db.md).) What was built, what differs from this design and what was tried: [As built](#as-built).
 
-"Add my Gmail": you type your address, Jarvis finds the servers, you paste an app password, and Mail and Calendar have it. "Check whether my library books are due": Jarvis signs in to the library's site with the login you saved, **typed by Jarvis's own code, only on the library's site**. In neither case does the model see a password: not in a prompt, a tool result, a log or the Debug screen. And you never edit the config file for an account.
+"Add my Gmail": you type your address, Jarvis finds the servers, you paste an app password, and Mail and Calendar have it. "Check whether my library books are due": Jarvis signs in to the library's site with the login you saved, **typed by Jarvis's own code, only on the library's site**. In neither case does the model see a password: not in a prompt, a tool result, a log or the Debug screen. And you never edit a file for an account.
 
 ## What it holds
 
@@ -62,12 +62,12 @@ For sites, typed by the Browser. Kept in the database (`vault.login`):
 
 For an AI engine in the cloud (OpenAI, Anthropic, …; [Engines → Keys in the Vault](engines.md#keys-in-the-vault)). Kept in the database (`vault.apiKey`):
 
-| Field                                 | What                                                                                                 |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `id`                                  | Its name: the engine's id, which the engine's block names as `"vaultKey": "<id>"` in `config.jsonc`. |
-| `value`                               | The key, **encrypted** (bound to the entry's id, as the other secrets are).                          |
-| `createdAt`, `updatedAt`, `deletedAt` | When. Removing it marks it deleted.                                                                  |
-| `history`                             | The value before each change, encrypted, with when. Never trimmed.                                   |
+| Field                                 | What                                                                                               |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `id`                                  | Its name: the engine's id, which the engine's block names as `"vaultKey": "<id>"` in its settings. |
+| `value`                               | The key, **encrypted** (bound to the entry's id, as the other secrets are).                        |
+| `createdAt`, `updatedAt`, `deletedAt` | When. Removing it marks it deleted.                                                                |
+| `history`                             | The value before each change, encrypted, with when. Never trimmed.                                 |
 
 ## API keys
 
@@ -86,7 +86,7 @@ Built 2026-12-04, for ✈️ [Telegram](telegram.md)'s bot token: the step to **
 - **Declared on its definition**: `secrets: [{ name: 'bot-token', label, hint? }]` ([Modules → A module](modules.md#a-module)): a slug and its i18n label and hint.
 - **Typed on its card on the Tools screen**, as an engine's key is: a password box and **Save**; once set, only "Set, kept in the Vault" with **Replace** and **Remove**. `PUT` and `DELETE /assistant/tool/provider/:id/secret/:name` (`{ value }`); `423 api.tool.secretLocked` while the Vault is locked, `404 api.tool.secretNotFound` for a name the module doesn't declare (or a module that isn't running). Never sent to the client.
 - **Kept as the API key `module-<id>-<name>`** (`module-telegram-bot-token`): encrypted, its history kept, filtered out of tool results and the log, deleted by Reset, as the others.
-- **Read by the module with `host.secrets.get(name)`**, only its own declared names: another is `notAllowed`, and no module can name another's (the id is the module's). A locked Vault throws `locked` (the owner told once, as for accounts); `host.vault.locked()` says so first. `host.secrets.set(name, value)` keeps one: a module moving a secret from the config file in.
+- **Read by the module with `host.secrets.get(name)`**, only its own declared names: another is `notAllowed`, and no module can name another's (the id is the module's). A locked Vault throws `locked` (the owner told once, as for accounts); `host.vault.locked()` says so first. `host.secrets.set(name, value)` keeps one: a module moving a secret from its settings in.
 - **A module that declares secrets hears the Vault's events** (`vault.changed`, `vault.unlocked`, `vault.locked`), as one that declares `vault` does: a secret typed or removed is a `vault.changed`.
 
 What is never in the Vault: the key that opens it (the key file, and the passphrase), as a safe's key isn't kept inside it.

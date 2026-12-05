@@ -91,7 +91,6 @@ async function newGateway(engines: ReturnType<typeof entry>[], settings: Record<
             logDir: path.join(dir, 'logs'),
             presetDir: path.join(dir, 'engines')
         },
-        file: null,
         db,
         logger: createLogger({ console: false })
     });

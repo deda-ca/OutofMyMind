@@ -53,7 +53,7 @@ A calendar Jarvis can only read says so: adding to it fails with "that calendar 
 - **Calendars are named `<account>/<calendar name>`** to the model, so "add it to Family" is clear when two accounts have a Family.
 - **Reminders** come from the calendars you tick, not from every shared one (a colleague's busy calendar would be noise).
 - **`default`**: empty means the first calendar found that can be written.
-- The calendars found are kept in memory for an hour (a failure is tried again after a minute), and looked up again when the config file is saved or the Vault changes. The Tools screen's card shows each account: its calendars (🔔 those that remind, read-only ones marked), or why it fails; a chosen calendar not found and a `default` not found are warnings.
+- The calendars found are kept in memory for an hour (a failure is tried again after a minute), and looked up again when its settings change or the Vault changes. The Tools screen's card shows each account: its calendars (🔔 those that remind, read-only ones marked), or why it fails; a chosen calendar not found and a `default` not found are warnings.
 
 ## The tools
 

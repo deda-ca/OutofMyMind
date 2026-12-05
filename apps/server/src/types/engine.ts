@@ -338,8 +338,6 @@ export interface GatewayView {
 
 /** `GET /ai/engine`: the config file the engines are in, their problems, and every engine. */
 export interface EngineListView {
-    /** The config file (`ai.engines` in it); empty when the configuration was built in code. */
-    file: string;
     issues: EngineFileIssue[];
     defaultModel: string | null;
     /** The speech models (`ai.voice`): null when not set. */
@@ -661,8 +659,6 @@ export interface EngineSettingsKey {
 
 /** `GET /ai/engine/:id/settings`: the engine's block as the file says, and how its key is kept. */
 export interface EngineSettingsView {
-    /** Its place in `ai.engines`. */
-    index: number;
     settings: EngineSettings;
     key: EngineSettingsKey;
 }

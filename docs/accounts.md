@@ -48,7 +48,7 @@ Jarvis can't ship one Google client for everyone: full Gmail access is a **restr
 1. In the Google Cloud console, a project (any name), and in it **enable the CalDAV API** (Google's switch for its CalDAV server). No Gmail API: Mail uses IMAP and SMTP, which need only the `https://mail.google.com/` scope on the consent screen (added by its address).
 2. **OAuth consent screen**: External, your address as a test user, the scopes above.
 3. **Publish it** ("In production"). Left in Testing, Google expires the refresh token after **7 days**. Unverified and in production, Google shows "Google hasn't verified this app" once at sign-in (Advanced → Go to …), and allows up to 100 users: you.
-4. **Credentials → OAuth client ID → Desktop app.** Its ID and secret go in `.env` (`JARVIS_GOOGLE_CLIENT_ID`, `JARVIS_GOOGLE_CLIENT_SECRET`), and the config file refers to them ([Settings](#settings)); restart Jarvis, which reads `.env` when it starts. A change to `accounts` in the config file itself applies on save.
+4. **Credentials → OAuth client ID → Desktop app.** Its ID and secret go in `.env` (`JARVIS_GOOGLE_CLIENT_ID`, `JARVIS_GOOGLE_CLIENT_SECRET`), and the settings refer to them ([Settings](#settings)); restart Jarvis, which reads `.env` when it starts. A change to the `accounts` settings themselves applies on save.
 
 A desktop client's secret isn't really secret (Google says so; PKCE is what protects the flow), but it stays in `.env` with the other secrets.
 

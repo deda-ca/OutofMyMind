@@ -17,8 +17,6 @@ export interface ConfigContext {
     /** Where the copies of it go (`backup.configDir`). */
     dir: string;
     logger: Logger;
-    /** Called after a save, with the file as saved: the engines are read again from it, with no restart (docs/engines.md). */
-    onSaved?: () => void | Promise<void>;
     /** The clock. Tests replace it. */
     now?: () => Date;
 }
@@ -38,22 +36,21 @@ function backupName(dir: string, at: Date): string {
 }
 
 /**
- * Admin → Configuration (docs/config-editor.md): reads the server's own config file, checks a text by the server's rules,
- * and saves it over the file after copying the old one to the config backup folder (`backup.configDir`, by default `backups/config/` in the data folder). Saving changes nothing in the
- * running server except the AI engines, which are read again at once: the other settings apply at the next start (Restart server, docs/restart.md).
+ * System → Configuration (docs/config-editor.md): reads the server's own config file (how Jarvis starts: docs/settings.md),
+ * checks a text by the server's rules, and saves it over the file after copying the old one to the config backup folder
+ * (`backup.configDir`, by default `backups/config/` in the data folder). Saving changes nothing in the running server:
+ * the file applies at the next start (Restart server, docs/restart.md).
  */
 export class ConfigModel {
     private readonly file: string | null;
     private readonly dir: string;
     private readonly logger: Logger;
-    private readonly onSaved?: () => void | Promise<void>;
     private readonly now: () => Date;
 
     constructor(ctx: ConfigContext) {
         this.file = ctx.file;
         this.dir = ctx.dir;
         this.logger = ctx.logger;
-        this.onSaved = ctx.onSaved;
         this.now = ctx.now ?? (() => new Date());
     }
 
@@ -112,11 +109,7 @@ export class ConfigModel {
             throw error;
         }
         const deleted = this.prune(dir);
-        this.logger.info({ file, backup, deleted, warnings: warnings.length }, 'Saved the config file. It applies at the next start (the AI engines at once).');
-        // The AI engines don't wait for a restart. A failure here is theirs to report: the file is saved.
-        void Promise.resolve()
-            .then(() => this.onSaved?.())
-            .catch((error: unknown) => this.logger.warn({ err: error }, 'The saved config could not be applied to the engines.'));
+        this.logger.info({ file, backup, deleted, warnings: warnings.length }, 'Saved the config file. It applies at the next start.');
         return { version: versionOf(input.text), backup, issues: warnings };
     }
 

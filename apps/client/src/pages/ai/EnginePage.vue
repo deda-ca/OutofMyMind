@@ -110,8 +110,6 @@ onUnmounted(() => {
 
     <template v-if="view">
         <p class="fg-2 text-sm mb-3">
-            {{ t('ai.engine.file') }}: <span class="font-monospace text-break">{{ view.file }}</span>
-            <br />
             <template v-if="view.gateway">
                 {{ t('ai.engine.gateway') }}: <span class="font-monospace text-break">{{ view.gateway.url }}</span> ·
                 {{ t(view.gateway.network ? 'ai.engine.gatewayNetwork' : 'ai.engine.gatewayLocal') }}<template v-if="view.gateway.keyRequired"> · {{ t('ai.engine.gatewayKey') }}</template>

@@ -1,7 +1,7 @@
 import { VaultFailure, type ModuleAccountHooks, type ModuleVaultAccess, type SignInWindow, type VaultAccount } from '@jarvis/module';
 
 import { GoogleError, OAuthSignIn } from '../accounts/index.ts';
-import { AccountsSchema, VaultSettingsSchema, readConfigFile } from '../config.ts';
+import type { GoogleClient } from '../accounts/google.ts';
 import type {
     VaultAccountInput,
     VaultAccountPage,
@@ -42,9 +42,6 @@ export interface VaultModelContext {
         accountHooks(): VaultModuleHooks[];
         signInPage(): ((url: string) => Promise<SignInWindow | null>) | null;
     };
-    /** The config file `reload()` reads `vault` and `accounts` from; null when the configuration was built in code. */
-    file?: string | null;
-    env?: NodeJS.ProcessEnv;
     /** A sign-in started or ended: the screens load the Vault again. */
     onChange(): void;
     /** How long a Google sign-in waits (tests). Default: 10 minutes. */
@@ -87,18 +84,9 @@ export class VaultModel {
         this.vault.stop();
     }
 
-    /** The config file was saved: `vault.lockAfter` and `accounts.google` as it says now. Invalid settings leave the previous ones. */
-    public reload(): void {
-        if (!this.ctx.file) return;
-        try {
-            const file = readConfigFile(this.ctx.file, this.ctx.env);
-            const vault = VaultSettingsSchema.safeParse(file.vault ?? {});
-            const accounts = AccountsSchema.safeParse(file.accounts ?? {});
-            if (vault.success && accounts.success) this.vault.setSettings({ lockAfterMs: vault.data.lockAfter ?? null, google: accounts.data.google ?? null });
-            else this.logger.warn('The vault or accounts settings are not valid; the previous ones stay.');
-        } catch (error) {
-            this.logger.warn({ error: (error as Error).message }, 'The vault settings could not be read; the previous ones stay.');
-        }
+    /** The `vault` or `accounts` settings changed (docs/settings.md): `lockAfter` and Sign in with Google as they say now. */
+    public applySettings(settings: { lockAfterMs: number | null; google: GoogleClient | null }): void {
+        this.vault.setSettings(settings);
         this.ctx.onChange();
     }
 

@@ -268,6 +268,17 @@ export interface ConfigSaved {
     issues: ConfigIssue[];
 }
 
+/** `GET /system/settings`: the settings set in the app as one JSON document (docs/settings.md), and the form's settings. */
+export interface SettingsView {
+    /** The settings as written: what isn't there is its default. */
+    document: Record<string, unknown>;
+    /** What couldn't be read when they were last read: each used its default. */
+    issues: ConfigIssue[];
+    settings: ConfigSetting[];
+    /** `safeMode` in the config file: every module and MCP server off. */
+    safeMode: boolean;
+}
+
 /** A log level, lowest first. */
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
@@ -2031,8 +2042,6 @@ export interface EngineFileIssue {
 
 /** `GET /ai/engine`: the config file the engines are in, their problems, and every engine. */
 export interface EngineListView {
-    /** The config file (`ai.engines` in it). */
-    file: string;
     issues: EngineFileIssue[];
     defaultModel: string | null;
     /** The speech models (`ai.voice`); null when not set. */
@@ -2097,8 +2106,6 @@ export interface EngineSettingsKey {
 
 /** `GET /ai/engine/:id/settings`: the engine's block, and how its key is kept. */
 export interface EngineSettingsView {
-    /** Its place in `ai.engines`. */
-    index: number;
     settings: EngineSettings;
     key: EngineSettingsKey;
 }

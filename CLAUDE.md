@@ -8,7 +8,7 @@ The design docs are in [`docs/`](docs/index.md). Before adding a feature, read [
 
 - [Architecture](docs/architecture.md): the apps, the request flow, the naming rules.
 - [Modules](docs/modules.md): a feature you may turn off, or with packages of its own, is a module in `modules/<id>/` that imports only `@jarvis/module`; the 🌐 Web is one.
-- [Authentication](docs/auth.md), [Database](docs/database.md), [Server](docs/server.md), [Configuration](docs/config.md), [Error handling](docs/error-handler.md), [Logger](docs/logger.md)
+- [Authentication](docs/auth.md), [Database](docs/database.md), [Server](docs/server.md), [Configuration](docs/config.md), [Settings](docs/settings.md), [Error handling](docs/error-handler.md), [Logger](docs/logger.md)
 - [API client](docs/api-client.md), [Client](docs/client.md), [Deployment](docs/deployment.md)
 
 ## Commands (from the root)
@@ -28,6 +28,7 @@ The design docs are in [`docs/`](docs/index.md). Before adding a feature, read [
 - The client uses **Bootstrap 6 (alpha)**: its class names differ from v5. Check a class exists in `node_modules/bootstrap/dist/css/bootstrap.css` before using it; see the table in the client doc.
 - Imports include the `.ts` extension. `erasableSyntaxOnly` is on: no enums or parameter properties.
 - **One user, who is the admin.** No roles, permissions, tenants or registration. The user's email and name are in `config.jsonc`; their password hash, the signing key and the sessions (as hashes) are in `db.ledger`. A new route goes on the `authed` router (it requires the access token); only the sign-in routes and `/health` are public. See [Authentication](docs/auth.md).
+- **A setting set in the app is a record, not the config file.** It goes in `SettingsSchema` (`config.ts`) and reaches its model through the settings model's `onChange`; `config.jsonc` keeps only what Jarvis needs before the database opens. See [Settings](docs/settings.md).
 - **Data goes through `Database`'s queries** (`db.auth.user.findOne(id)`; `apps/server/src/db/database.ts`), never the file. It is one [Ledger DB](docs/ledger-db.md) file, `db.ledger`: each write is one change, whole or not at all, with who made it. New data: [Database → Adding data](docs/database.md#adding-data).
 - Never load images or other resources from third-party sites in the client (no Gravatar, CDNs or fonts): this is a private, local assistant.
 - Code style is set by `.prettierrc.json` (4 spaces, single quotes, no trailing commas, 200 columns).

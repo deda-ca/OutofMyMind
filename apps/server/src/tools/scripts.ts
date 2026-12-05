@@ -51,13 +51,13 @@ export class ScriptsProvider extends BuiltInProvider {
     readonly instructions =
         'You can act on files in the sandbox folder (sandbox/ in the workspace) with the machine’s programs. A saved script (scripts__run) for what is done again or on a schedule: scripts__list first, it may exist. A command (scripts__command) for a one-off action: one bash line, paths like sandbox/videos/a.mp4. A one-off (scripts__run with code) for an exact answer: sums, counts, dates. Nothing outside sandbox/ can be reached: if {{user}} points at a file elsewhere, say to move it into sandbox/ (for a text file, offer to copy it, and do it only if they say yes). Never overwrite or delete unless asked; prefer -n and new names. Ask for the network only when the task needs it. The first use of a program asks {{user}}; that is expected. If a run fails, read the error, fix it, try again two or three times at most, then say plainly. Never say something was done without the run’s result.';
     private readonly backend: () => ScriptBackend;
-    private readonly waitMs: number;
+    private readonly waitMs: () => number;
 
     /** `waitMs`: how long a conversation waits for a run by default (`script.wait`). */
-    constructor(backend: () => ScriptBackend, waitMs = 30_000) {
+    constructor(backend: () => ScriptBackend, waitMs: number | (() => number) = 30_000) {
         super();
         this.backend = backend;
-        this.waitMs = waitMs;
+        this.waitMs = typeof waitMs === 'number' ? () => waitMs : waitMs;
     }
 
     /** The sandbox's state, for the Tools screen: bubblewrap missing is the reason. */
@@ -284,7 +284,7 @@ export class ScriptsProvider extends BuiltInProvider {
             how: context.approval ?? null,
             ...(context.conversationId ? { by: { kind: 'conversation' as const, id: context.conversationId } } : {})
         });
-        const waited = await backend.wait(run._id, wait ? wait * 1000 : this.waitMs, context.signal);
+        const waited = await backend.wait(run._id, wait ? wait * 1000 : this.waitMs(), context.signal);
         const text = runReport(waited.run, !waited.ended, plan.timeoutMs);
         return { text, isError: waited.ended && waited.run.status !== 'done', ...(plan.needs.network ? { outside: true } : {}) };
     }

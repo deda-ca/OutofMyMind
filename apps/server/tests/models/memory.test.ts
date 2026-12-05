@@ -243,18 +243,12 @@ describe('the block in the prompt', () => {
         expect(block.recall).toBe(true);
     });
 
-    it("is the model's own settings that decide, and a reload keeps the old ones when the file is bad", async () => {
+    it("is the model's own settings that decide, as the settings model gives them", async () => {
         await model.create({ text: 'We use MongoDB.', kind: 'decision' }, USER);
         expect((await model.block(undefined, NOW)).text).toContain('MongoDB');
-        const file = path.join(dir, 'config.jsonc');
-        fs.writeFileSync(file, '{ "memory": { "facts": "recall", "budget": 500 } }');
-        const reading = new MemoryModel({ logger: createLogger({ console: false }), db, settings: { facts: 'inject', budget: 3000 }, file });
-        reading.reload();
-        expect(reading.current).toEqual({ facts: 'recall', budget: 500 });
-        expect((await reading.block(undefined, NOW)).text).not.toContain('MongoDB');
-        fs.writeFileSync(file, '{ "memory": { "facts": "nonsense" } }');
-        reading.reload();
-        expect(reading.current).toEqual({ facts: 'recall', budget: 500 });
+        model.applySettings({ facts: 'recall', budget: 500 });
+        expect(model.current).toEqual({ facts: 'recall', budget: 500 });
+        expect((await model.block(undefined, NOW)).text).not.toContain('MongoDB');
     });
 });
 
