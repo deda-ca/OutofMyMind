@@ -858,6 +858,22 @@ describe('EngineModel', () => {
             }
         });
 
+        it('says the GPU is out of memory from the log, and names the other engines running', async () => {
+            const [port, other] = [await freePort(), await freePort()];
+            writeEngines([fake('llama', port), fake('basalt', other)]);
+            const model = newModel();
+            await model.start();
+            await model.startEngine('llama');
+            pids.push((await until(model, 'llama', 'running')).pid!);
+            const alone = await collect(model, 'llama/oom').catch((error: unknown) => error as AppError);
+            expect(alone).toMatchObject({ key: 'api.engine.outOfMemory', params: { name: 'Fake llama', model: 'oom', reason: 'model name=oom failed to load' } });
+
+            await model.startEngine('basalt');
+            pids.push((await until(model, 'basalt', 'running')).pid!);
+            const shared = await collect(model, 'llama/oom').catch((error: unknown) => error as AppError);
+            expect(shared).toMatchObject({ key: 'api.engine.outOfMemoryShared', params: { name: 'Fake llama', model: 'oom', others: 'Fake basalt' } });
+        });
+
         it("ends quietly when stopped, and cancels the engine's request", async () => {
             const model = await running(['--reply', 'a b c d e f g h', '--chat-delay', '100']);
             const controller = new AbortController();

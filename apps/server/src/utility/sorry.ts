@@ -14,6 +14,8 @@ export function sorry(error: AppError): string {
         if (error.key === 'api.engine.disabled') return `${name} is turned off.`;
         if (error.key === 'api.engine.kindOff') return `${name} needs a plugin that is turned off.`;
         if (error.key === 'api.engine.unreachable') return `I can’t reach ${name}.`;
+        if (error.key === 'api.engine.outOfMemory' || error.key === 'api.engine.outOfMemoryShared') return `${name} ran out of GPU memory.`;
+        if (error.key === 'api.engine.contextFull') return 'The conversation is too long for the model. Start a new one.';
         if (error.key.startsWith('api.engine.')) return `${name} failed. The warning on the screen says why.`;
     }
     if (error.key.startsWith('api.engine.')) return 'I can’t reach the model.';

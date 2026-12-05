@@ -7,7 +7,8 @@
 //   --ignore-term         SIGTERM is ignored (so a stop has to SIGKILL)
 //   --child               starts a child process in its group and prints `child <pid>`
 //   --exit-after <ms>     exits with code 3 after this long
-// Chat (`POST /v1/chat/completions`, streamed; a model named "missing" gets a 404) and `GET /props` (`n_ctx`):
+// Chat (`POST /v1/chat/completions`, streamed; a model named "missing" gets a 404, and one named "oom" a 500 after llama.cpp's
+// out-of-memory line in the log) and `GET /props` (`n_ctx`):
 //   --reply <text>        what it replies, a word per chunk (default "Hello from the fake engine.")
 //   --chat-delay <ms>     the wait before each chunk
 //   --no-timings          the last chunk has `usage` but not llama.cpp's `timings`
@@ -78,6 +79,11 @@ async function chat(request: http.IncomingMessage, response: http.ServerResponse
     console.log(`chat ${body.model}: ${body.messages.length} messages${body.tools ? `, ${body.tools.length} tools (${body.tool_choice})` : ''}`);
     const tuning = Object.fromEntries(Object.entries(body).filter(([key]) => TUNING_KEYS.includes(key)));
     if (Object.keys(tuning).length > 0) console.log(`tuning ${JSON.stringify(tuning)}`);
+    if (body.model === 'oom') {
+        console.log('ggml_backend_cuda_buffer_type_alloc_buffer: allocating 10745.20 MiB on device 2: cudaMalloc failed: out of memory');
+        response.writeHead(500, { 'Content-Type': 'application/json' });
+        return void response.end(JSON.stringify({ error: { code: 500, message: 'model name=oom failed to load', type: 'server_error' } }));
+    }
     if (body.model === 'missing') {
         response.writeHead(404, { 'Content-Type': 'application/json' });
         return void response.end(JSON.stringify({ error: { code: 404, message: 'model not found', type: 'not_found_error' } }));
