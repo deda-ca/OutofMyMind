@@ -2570,6 +2570,22 @@ export interface WorkspaceVersion {
     text: string | null;
 }
 
+/**
+ * `GET /assistant/workspace/trash`: a file in the trash (docs/workspace.md, Trash), a deleted text file or one moved to
+ * the trash folder, the same to the screen. `id` is its file's record, which Restore takes.
+ */
+export interface WorkspaceTrashItem {
+    id: number;
+    /** Where it was in the workspace. */
+    path: string;
+    bytes: number;
+    /** Its MIME type. */
+    type: string;
+    deletedAt: string;
+    by: ChangeBy;
+    conversationId?: number;
+}
+
 /** `GET /assistant/workspace/media-link`: a URL's token to play one audio or video file, and when it stops working. */
 export interface WorkspaceMediaLink {
     token: string;

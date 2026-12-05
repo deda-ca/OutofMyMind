@@ -142,6 +142,7 @@ import {
     type WorkspaceSave,
     type WorkspaceMediaLink,
     type WorkspaceFileInfo,
+    type WorkspaceTrashItem,
     type WorkspaceVersion,
     type FileSaved,
     type RecordCollectionView,
@@ -1002,7 +1003,16 @@ export default class ApiClient {
         /** A file's record in its history. `404 api.workspace.noHistory` when it has none yet. */
         file: (path: string): Promise<WorkspaceFileInfo> => this.fetch<WorkspaceFileInfo>('GET', '/assistant/workspace/file', undefined, { query: { path } }),
         /** One version of a file, with its text when it is text and kept. `404 api.workspace.versionGone`. */
-        fileVersion: (id: Id, version: number): Promise<WorkspaceVersion> => this.fetch<WorkspaceVersion>('GET', `/assistant/workspace/file/${id}/version/${version}`)
+        fileVersion: (id: Id, version: number): Promise<WorkspaceVersion> => this.fetch<WorkspaceVersion>('GET', `/assistant/workspace/file/${id}/version/${version}`),
+        /** What is in the trash, newest first (docs/workspace.md, Trash). */
+        trash: (): Promise<WorkspaceTrashItem[]> => this.fetch<WorkspaceTrashItem[]>('GET', '/assistant/workspace/trash'),
+        /**
+         * Brings a file back from the trash, at its path or at `as`. `409 api.workspace.pathTaken` when another file holds
+         * it (ask for another name); `404 api.workspace.notInTrash`.
+         */
+        restore: (id: Id, as?: string): Promise<{ success: true; path: string }> => this.fetch('POST', `/assistant/workspace/trash/${id}/restore`, as === undefined ? {} : { as }),
+        /** Empty trash: everything in it deleted for good. */
+        emptyTrash: (): Promise<{ success: true; removed: number }> => this.fetch('DELETE', '/assistant/workspace/trash')
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */
