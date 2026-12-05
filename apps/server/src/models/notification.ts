@@ -18,7 +18,7 @@ const STOPPED_AHEAD_MS = 86_400_000;
 export interface NotificationContext {
     logger: Logger;
     db: Database;
-    /** The server's own channels, set up in the config file (the screens, the phones). The modules' are added with `addChannel`. */
+    /** The server's own channels, set up in the config file (the screens, the phones). The plugins' are added with `addChannel`. */
     channels: NotificationChannel[];
     /** The repeat of a notification that waits for an acknowledgement and doesn't say: `every` in ms. */
     repeat: NotificationRepeat;
@@ -72,7 +72,7 @@ export class NotificationModel {
         this.defaults = { ...repeat };
     }
 
-    /** A module's channel (Telegram, docs/modules.md): sent on with the others from now, and started if the notifications are. */
+    /** A plugin's channel (Telegram, docs/plugins.md): sent on with the others from now, and started if the notifications are. */
     public addChannel(channel: NotificationChannel): void {
         if (this.channels.includes(channel)) return;
         this.channels = [...this.channels, channel];
@@ -80,7 +80,7 @@ export class NotificationModel {
         this.logger.debug({ channel: channel.id }, 'A notification channel was added.');
     }
 
-    /** A module's channel taken away (the module stopped, or was turned off): stopped, and no longer sent on. */
+    /** A plugin's channel taken away (the plugin stopped, or was turned off): stopped, and no longer sent on. */
     public async removeChannel(channel: NotificationChannel): Promise<void> {
         if (!this.channels.includes(channel)) return;
         this.channels = this.channels.filter((item) => item !== channel);
@@ -312,7 +312,7 @@ export class NotificationModel {
 
     /**
      * How many times it has been sent in this round (since the last snooze): the most sends on any one channel, as every
-     * send goes on each channel there is then, and a module's channel may come or go between two.
+     * send goes on each channel there is then, and a plugin's channel may come or go between two.
      */
     private sendCount(notification: Notification): number {
         const counts = new Map<string, number>();

@@ -1,8 +1,8 @@
 # Setting Jarvis up by talking
 
-> **Status: design (2026-12-05), not built; for the owner's review.** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any module's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. The open questions are at the end ([Open questions](#open-questions)). Its password box and one-form setups will be built on [A2UI surfaces](a2ui.md#secrets).
+> **Status: design (2026-12-05), not built; for the owner's review.** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any plugin's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. The open questions are at the end ([Open questions](#open-questions)). Its password box and one-form setups will be built on [A2UI surfaces](a2ui.md#secrets).
 
-Today every setting is set on a screen: a module's switch and secrets on Assistant → Tools, an account on System → Vault, everything else on System → Configuration ([Settings](settings.md)). Nothing needs a file any more, but you still have to know which screen and which field. This design lets you say what you want and have Jarvis find the field.
+Today every setting is set on a screen: a plugin's switch and secrets on Assistant → Tools, an account on System → Vault, everything else on System → Configuration ([Settings](settings.md)). Nothing needs a file any more, but you still have to know which screen and which field. This design lets you say what you want and have Jarvis find the field.
 
 ```
 You:     Set up my email.
@@ -24,28 +24,28 @@ Jarvis:  Added. Inbox: 1,204 emails. Calendars: alex.brox42@gmail.com, Holidays 
 
 | Piece                       | Today                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tools touching settings** | **None.** No built-in tool, module or MCP server reads or writes the settings or the Vault. The model can only open a screen (`screen__open`, a menu screen by name: `system-config`, `system-vault`, `ai-tool`), and only for a message sent from a screen.                                                                                                                                                  |
-| **The settings model**      | `SettingsModel` (`models/settings.ts`): `document()` (as written), `section`, `module`, `engines`; `setSection`, `setModule`, `setEngine`, `replace`, each **checked whole** by `SettingsSchema` with the modules' schemas, one ledger change, given to the models through `onChange`. A tool's write is already `by: 'jarvis'` with its conversation (`changesBy` in `Toolset.run`).                         |
-| **What each setting means** | Every setting has `meta({ description, kind, example })` in `config.ts` (a test fails without one), and `describeSettings(schema)` walks a schema into fields (key, path, kind, description, default, options, min, max). System → Configuration's form is drawn from it. A module's schema carries the same `meta` (Weather's `home`, Mail's `triage`).                                                      |
-| **A module's settings**     | `settings` on `defineModule` (a zod object, every field with a default), `modules.<id>` in the settings, `enabled` added by the host; `ModuleDefinition.description` (English) says what it does. It has no "how to set me up" text: its card's notices say what is missing (Mail's "no account", Telegram's "waiting for the token").                                                                        |
-| **On or off**               | `ToolModel.setModule(id, enabled)` (`PUT /module/:id`): writes `enabled`, starts or stops the module at once.                                                                                                                                                                                                                                                                                                 |
-| **Restart or live**         | Everything in the settings applies **at once**: sections through `onChange`, modules started, stopped or `reload`ed, engines turned off stopped. Two exceptions: `ai.gateway` applies at the next start, and a running engine whose command changed shows **Restart to apply**. Only `config.jsonc` needs a server restart ([Restart](restart.md)), and Jarvis never touches it.                              |
-| **Accounts and secrets**    | **Screens only.** An account: System → Vault → Add account (address, servers found by `vault/discover.ts`, an app password pasted, tried through the modules' `accounts.try`, then saved: `VaultModel.add`). A module's secret (Telegram's bot token): its card on Assistant → Tools (`PUT /assistant/tool/provider/:id/secret/:name`). An engine's API key: AI → Engines. No tool takes or returns a secret. |
+| **Tools touching settings** | **None.** No built-in tool, plugin or MCP server reads or writes the settings or the Vault. The model can only open a screen (`screen__open`, a menu screen by name: `system-config`, `system-vault`, `ai-tool`), and only for a message sent from a screen.                                                                                                                                                  |
+| **The settings model**      | `SettingsModel` (`models/settings.ts`): `document()` (as written), `section`, `plugin`, `engines`; `setSection`, `setPlugin`, `setEngine`, `replace`, each **checked whole** by `SettingsSchema` with the plugins' schemas, one ledger change, given to the models through `onChange`. A tool's write is already `by: 'jarvis'` with its conversation (`changesBy` in `Toolset.run`).                         |
+| **What each setting means** | Every setting has `meta({ description, kind, example })` in `config.ts` (a test fails without one), and `describeSettings(schema)` walks a schema into fields (key, path, kind, description, default, options, min, max). System → Configuration's form is drawn from it. A plugin's schema carries the same `meta` (Weather's `home`, Mail's `triage`).                                                      |
+| **A plugin's settings**     | `settings` on `definePlugin` (a zod object, every field with a default), `plugins.<id>` in the settings, `enabled` added by the host; `PluginDefinition.description` (English) says what it does. It has no "how to set me up" text: its card's notices say what is missing (Mail's "no account", Telegram's "waiting for the token").                                                                        |
+| **On or off**               | `ToolModel.setPlugin(id, enabled)` (`PUT /plugin/:id`): writes `enabled`, starts or stops the plugin at once.                                                                                                                                                                                                                                                                                                 |
+| **Restart or live**         | Everything in the settings applies **at once**: sections through `onChange`, plugins started, stopped or `reload`ed, engines turned off stopped. Two exceptions: `ai.gateway` applies at the next start, and a running engine whose command changed shows **Restart to apply**. Only `config.jsonc` needs a server restart ([Restart](restart.md)), and Jarvis never touches it.                              |
+| **Accounts and secrets**    | **Screens only.** An account: System → Vault → Add account (address, servers found by `vault/discover.ts`, an app password pasted, tried through the plugins' `accounts.try`, then saved: `VaultModel.add`). A plugin's secret (Telegram's bot token): its card on Assistant → Tools (`PUT /assistant/tool/provider/:id/secret/:name`). An engine's API key: AI → Engines. No tool takes or returns a secret. |
 | **Asking before acting**    | `ask` on `defineTool` gives a summary; the call waits for Allow or Deny (5 minutes), on the screens and the phones; `alwaysAsks`, `asksByRule`, Always offers; `readOutside` taints a reply after an MCP server or an external tool.                                                                                                                                                                          |
 
-So the pieces are there: the schemas say what each setting means, the settings model checks and applies a change, the Vault adds an account from an address, the toolset records who changed what. What is missing is the tools between them, a way to hand over a secret in a conversation, and a few words per module on how it is set up.
+So the pieces are there: the schemas say what each setting means, the settings model checks and applies a change, the Vault adds an account from an address, the toolset records who changed what. What is missing is the tools between them, a way to hand over a secret in a conversation, and a few words per plugin on how it is set up.
 
 ## The tools
 
-Two built-in providers, named by their domains ([Architecture](architecture.md)): ⚙️ **Settings** (`settings`, over `SettingsModel` and `ToolModel.setModule`) and 🔐 **Vault** (`vault`, over `VaultModel`).
+Two built-in providers, named by their domains ([Architecture](architecture.md)): ⚙️ **Settings** (`settings`, over `SettingsModel` and `ToolModel.setPlugin`) and 🔐 **Vault** (`vault`, over `VaultModel`).
 
 | Tool                 | Effect          | Arguments                         | Does                                                                                                                                                                                                                                                                                                                         |
 | -------------------- | --------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `settings__list`     | read            |                                   | The parts there are: each core section and each module, with its description, on or off, its status and notices (what is missing), and whether anything in it is the owner's only. Short: one line each.                                                                                                                     |
-| `settings__read`     | read            | `part` (`listen`, `modules.mail`) | One part: its settings as written and the defaults, each field with its description, kind, options, limits, when it applies (now, next start), and the owner-only ones marked; the part's [setup notes](#setup-notes); for a module, its secrets (set or not, never the value) and its Vault accounts (name, address, uses). |
-| `settings__set`      | write           | `changes: [{ path, value }]`      | Sets settings, as written (`"1s"`, not 1000): `listen.pause`, `modules.weather.home`, `modules.mail.enabled`, `ai.engines.llama.enabled`. `null` puts one back to its default. One change for all of them, checked by the same schemas; [asks](#what-asks-and-what-you-read) with the old and new values.                    |
-| `settings__secret`   | write           | `module`, `name`                  | A module's own secret (Telegram's `bot-token`), declared on its definition: [the password box](#secrets-the-password-box) asks for it, and it goes to the Vault. Never takes the value as an argument.                                                                                                                       |
-| `settings__check`    | read, external  | `part`                            | Whether it works: a module's status and notices after it started, each of its Vault accounts tried (the modules' `accounts.try`: "Inbox: 1,204 emails"), an engine's test (its model list). Read, so it changes nothing; external, so it comes last in a reply ([below](#refused-not-asked)).                                |
+| `settings__list`     | read            |                                   | The parts there are: each core section and each plugin, with its description, on or off, its status and notices (what is missing), and whether anything in it is the owner's only. Short: one line each.                                                                                                                     |
+| `settings__read`     | read            | `part` (`listen`, `plugins.mail`) | One part: its settings as written and the defaults, each field with its description, kind, options, limits, when it applies (now, next start), and the owner-only ones marked; the part's [setup notes](#setup-notes); for a plugin, its secrets (set or not, never the value) and its Vault accounts (name, address, uses). |
+| `settings__set`      | write           | `changes: [{ path, value }]`      | Sets settings, as written (`"1s"`, not 1000): `listen.pause`, `plugins.weather.home`, `plugins.mail.enabled`, `ai.engines.llama.enabled`. `null` puts one back to its default. One change for all of them, checked by the same schemas; [asks](#what-asks-and-what-you-read) with the old and new values.                    |
+| `settings__secret`   | write           | `plugin`, `name`                  | A plugin's own secret (Telegram's `bot-token`), declared on its definition: [the password box](#secrets-the-password-box) asks for it, and it goes to the Vault. Never takes the value as an argument.                                                                                                                       |
+| `settings__check`    | read, external  | `part`                            | Whether it works: a plugin's status and notices after it started, each of its Vault accounts tried (the plugins' `accounts.try`: "Inbox: 1,204 emails"), an engine's test (its model list). Read, so it changes nothing; external, so it comes last in a reply ([below](#refused-not-asked)).                                |
 | `vault__add_account` | write, external | `email`, `name?`, `uses`          | Adds a mail, calendar or contacts account: the provider found from the address, [the password box](#secrets-the-password-box) for its app password or password, the servers found, tried, then saved: `VaultModel.add`, as the screen's Add account. `alwaysAsks`.                                                           |
 
 Six tools, so a small model can hold them. They are generic: nothing in them names Mail or Weather.
@@ -53,24 +53,24 @@ Six tools, so a small model can hold them. They are generic: nothing in them nam
 ### Paths
 
 - `<section>.<key>…` for a core section (`listen.followUp`, `notification.repeat.every`).
-- `modules.<id>.<key>…` for a module (`modules.weather.units`), `modules.<id>.enabled` to turn it on or off: written through `ToolModel.setModule`, so its card's switch and the tool are one thing.
+- `plugins.<id>.<key>…` for a plugin (`plugins.weather.units`), `plugins.<id>.enabled` to turn it on or off: written through `ToolModel.setPlugin`, so its card's switch and the tool are one thing.
 - `ai.engines.<id>.<key>` for an engine, by its id, not its place in the list.
 - A path ending in an object sets that object whole; a list is set whole (no `[2]`).
 
-The tool turns the paths into the settings model's writes: a section's value merged and `setSection`, `setModule`, `setEngine`. All the changes of one call are **one ledger change** (a new `SettingsModel.apply(changes)` doing what `replace` does for a few paths), so "set the pause to 1 s and the follow-up to a minute" is undone as one.
+The tool turns the paths into the settings model's writes: a section's value merged and `setSection`, `setPlugin`, `setEngine`. All the changes of one call are **one ledger change** (a new `SettingsModel.apply(changes)` doing what `replace` does for a few paths), so "set the pause to 1 s and the follow-up to a minute" is undone as one.
 
 ### What it answers
 
-What changed, in the same words as the ask, and when it applies: "Changed: Hands-free pause 700ms → 1s; follow-up 30s → 1min. Applied now." A module turned on answers with its status once started, which is how Jarvis learns what is missing next: "Mail is on. It has no account yet." A refused value comes back with the schema's words and the field's description, so the model can try again: "listen.pause: at most 3s (The pause that ends a phrase, 200ms to 3s)."
+What changed, in the same words as the ask, and when it applies: "Changed: Hands-free pause 700ms → 1s; follow-up 30s → 1min. Applied now." A plugin turned on answers with its status once started, which is how Jarvis learns what is missing next: "Mail is on. It has no account yet." A refused value comes back with the schema's words and the field's description, so the model can try again: "listen.pause: at most 3s (The pause that ends a phrase, 200ms to 3s)."
 
 ### What the model knows
 
 How Jarvis learns what a setting means, without a long prompt:
 
 1. **The provider's instructions** (two lines in the system prompt): "To change how Jarvis works, read the part first (settings\_\_read), ask {{user}} what you need, then set it. Never ask for a password in the conversation: the tools ask for it in a box."
-2. **`settings__set`'s description is made each time** (`Tool.describe`, as `screen__open`'s lists the screens): the part names and the modules, on or off. A line, not the settings.
+2. **`settings__set`'s description is made each time** (`Tool.describe`, as `screen__open`'s lists the screens): the part names and the plugins, on or off. A line, not the settings.
 3. **`settings__read` gives the fields** from `describeSettings` (the descriptions System → Configuration shows, kept complete by the existing test), for the one part the model is working on.
-4. **Setup notes**, a module's or a section's own words on how it is set up ([below](#setup-notes)).
+4. **Setup notes**, a plugin's or a section's own words on how it is set up ([below](#setup-notes)).
 
 No skill: skills are the owner's records ([Skills](skills.md)), and these words belong with the code they describe, so they change with it.
 
@@ -78,16 +78,16 @@ No skill: skills are the owner's records ([Skills](skills.md)), and these words 
 
 A few lines, for the model, on what to ask, in what order, and how to see it works. Optional: without them the fields' descriptions are enough for most parts (Memory's budget, Snooze).
 
-- **A module**: `setup` on its definition (`modules/<id>/index.ts`, English like `description`, light like the rest of `index.ts`):
+- **A plugin**: `setup` on its definition (`plugins/<id>/index.ts`, English like `description`, light like the rest of `index.ts`):
 
     ```ts
     setup: 'Needs an account in the Vault with Mail ticked: ask for the address, then vault__add_account. Ask whether to watch for new mail (on by default). It works when settings__check counts the inbox.',
     ```
 
 - **A core section**: `meta({ setup })` on its schema in `config.ts`, beside its description (`listen`: "Hands-free needs a listening model (ai.voice.stt) and your voice trained on AI → People: open it with screen\_\_open; Jarvis can't train it.").
-- **A module's own read tool is often its check**: Weather's notes say "it works when weather\_\_forecast answers for the home", so nothing new is needed to test it.
+- **A plugin's own read tool is often its check**: Weather's notes say "it works when weather\_\_forecast answers for the home", so nothing new is needed to test it.
 
-**What a new module gets for free**: its description, its schema's fields and their descriptions, `enabled`, its declared secrets (the password box), its Vault uses (`vault__add_account`), its status and notices (`settings__check`). `setup` is the one thing to write, and only when the fields don't say enough.
+**What a new plugin gets for free**: its description, its schema's fields and their descriptions, `enabled`, its declared secrets (the password box), its Vault uses (`vault__add_account`), its status and notices (`settings__check`). `setup` is the one thing to write, and only when the fields don't say enough.
 
 ## Safety
 
@@ -101,7 +101,7 @@ A few lines, for the model, on what to ask, in what order, and how to see it wor
     Turn off Telegram (notifications stop reaching your phone)
     ```
 
-    A module turned on says what it reaches, from its description; one turned off says what stops. On the phones the summary is said aloud, as any ask is ([Tools → Asking before acting](tools.md#asking-before-acting)).
+    A plugin turned on says what it reaches, from its description; one turned off says what stops. On the phones the summary is said aloud, as any ask is ([Tools → Asking before acting](tools.md#asking-before-acting)).
 
 - **You can set it to Never** on the Tools screen, as for any tool, once you trust it: the refusals below are code in the tool, not asks, so Never doesn't skip them. _(Open question 1.)_
 - **`settings__secret` and `vault__add_account` always ask** (`alwaysAsks`): the ask is the password box.
@@ -120,11 +120,11 @@ Reading is open (nothing in the settings is secret: secrets are in the Vault, `$
 | `vault` (`lockAfter`), `accounts` (the Google client)                                                                     | The Vault's own lock, and a client secret.                                                               |
 | `listen.speakerThreshold`                                                                                                 | How sure the voiceprint must be that it is you: lower, and someone else gives commands.                  |
 | Any value containing `${`                                                                                                 | A reference reads `.env`: `"home": "${TELEGRAM_TOKEN}"` would send a secret to Open-Meteo.               |
-| Any field a schema marks `meta({ ownerOnly: true })` (a module's API key field, `modules.web.providers[].apiKey`)         | The module's own say.                                                                                    |
+| Any field a schema marks `meta({ ownerOnly: true })` (a plugin's API key field, `plugins.web.providers[].apiKey`)         | The plugin's own say.                                                                                    |
 
 Not in the settings, so out of the tools' reach by construction, and staying so: the tools' switches, effects and **Ask first** (so Jarvis can't set a tool, or itself, to Never, nor touch an `alwaysAsks` one), the agents' tool lists, the scripts' allowed programs and rules ("Always allow ffmpeg"), the plugins folder, people's grants (`people__grant` is yours already), the Vault's passphrase and Reset.
 
-The list is two things: a short hard-coded list in the provider for the dangerous sections (so a schema that forgets its mark can't open them), and `ownerOnly` marks for fields within a part. Everything else, a new module's settings included, can be set, with the ask. _(Open question 4.)_
+The list is two things: a short hard-coded list in the provider for the dangerous sections (so a schema that forgets its mark can't open them), and `ownerOnly` marks for fields within a part. Everything else, a new plugin's settings included, can be set, with the ask. _(Open question 4.)_
 
 ### Refused, not asked
 
@@ -132,7 +132,7 @@ The list is two things: a short hard-coded list in the provider for the dangerou
 - **So a setup checks last**: set, add, then `settings__check`. The setup notes and the instructions say so.
 - **Unattended** (a scheduled task's reply): refused, no one is there to read the ask.
 - **A person you let in by voice** gets read tools only ([Hands-free](hands-free.md#tools-for-the-model)), so none of these.
-- **The password box is only for a declared slot**: a module's declared secret, or an account's password. The model can't make a box appear for anything else, and its label and link come from the code (the module's `secrets[].label`, the Vault's list of providers), so "type your bank password here" can't be asked.
+- **The password box is only for a declared slot**: a plugin's declared secret, or an account's password. The model can't make a box appear for anything else, and its label and link come from the code (the plugin's `secrets[].label`, the Vault's list of providers), so "type your bank password here" can't be asked.
 
 ### Said back, and undone
 
@@ -144,7 +144,7 @@ The list is two things: a short hard-coded list in the provider for the dangerou
 
 **A secret goes from your screen to the Vault, never through the model or the conversation.** The ask already stops a call and shows a box in the transcript and the bubble; this adds a password field to it.
 
-- **The tool's `ask` may answer `{ summary, secret: { label, hint?, link? } }`** (`ToolAskAnswer` in `@jarvis/module`). The waiting call's stream event carries `approval.secret` (the label, the hint, the link), and the screens show a password box with **Save** and **Cancel** in place of Allow and Deny.
+- **The tool's `ask` may answer `{ summary, secret: { label, hint?, link? } }`** (`ToolAskAnswer` in `@jarvis/plugin`). The waiting call's stream event carries `approval.secret` (the label, the hint, the link), and the screens show a password box with **Save** and **Cancel** in place of Allow and Deny.
 - **The answer's route takes it**: `POST /assistant/conversation/:id/tool/:callId/approval { allow, secret }`. The secret is handed to the tool's `run` in `ToolContext.secret`, and to nothing else: not the arguments, not the call's record (`approval` gets `secret: true`, no value), not the result, not the model, not Debug. The route's body is never logged (as the config editor's).
 - **The filter learns it at once**, before `run`, so even a tool's error that quotes it is cleaned ([Vault → Never to the model](vault.md#never-to-the-model)).
 - **It waits 10 minutes**, not 5: making an app password takes a while.
@@ -157,67 +157,67 @@ This is the [no manual setup](#the-owners-rule) rule kept in a conversation: not
 
 No client IDs, no config editing, things added on a screen and found by themselves. So by talking:
 
-- **Found, not asked**: the servers from the address (the Vault's discovery, by code, never typed by the model: a model-given host would be a place to send the password), whether Google needs an app password, the module's status after it starts.
-- **Asked only what can't be found**: the address, which uses (mail, calendar, contacts), the password, a module's choices (Weather's home).
+- **Found, not asked**: the servers from the address (the Vault's discovery, by code, never typed by the model: a model-given host would be a place to send the password), whether Google needs an app password, the plugin's status after it starts.
+- **Asked only what can't be found**: the address, which uses (mail, calendar, contacts), the password, a plugin's choices (Weather's home).
 - **Never a field the owner would have to understand to answer**: the ask says what it does in words; the paths are the model's business.
 
 ## "Set up my email", end to end
 
-1. **"Set up my email."** The model reads `modules.mail` (`settings__read`): off, no account, its setup notes. It asks the address, and whether calendar and contacts too (Gmail, iCloud and Fastmail have both: the notes say so).
-2. **Turn the modules on**: `settings__set` `modules.mail.enabled: true` (and Calendar, Contacts). Asks: "Turn on Mail, Calendar and Contacts". They start; Mail answers "no account yet". First, because an account's uses are tried through their modules, and a module that is off isn't tried.
+1. **"Set up my email."** The model reads `plugins.mail` (`settings__read`): off, no account, its setup notes. It asks the address, and whether calendar and contacts too (Gmail, iCloud and Fastmail have both: the notes say so).
+2. **Turn the plugins on**: `settings__set` `plugins.mail.enabled: true` (and Calendar, Contacts). Asks: "Turn on Mail, Calendar and Contacts". They start; Mail answers "no account yet". First, because an account's uses are tried through their plugins, and a plugin that is off isn't tried.
 3. **Add the account**: `vault__add_account { email, uses: ['mail', 'calendar', 'contacts'] }`. Its `ask`, from the address alone (Jarvis's list of providers, no network):
     - Gmail: "App password for alex.brox42@gmail.com", the link to Google's app-password page, "needs 2-Step Verification on".
     - A domain not in the list: "Password for alex@example.com", and "its servers may be looked up in Thunderbird's list: only example.com is sent to Mozilla" (the consent the screen asks for, given by Save).
-4. **You type it**, on the screen, and press **Save**. `run` finds the servers (the Vault's discovery), tries each through its module (Mail counts the inbox, Calendar lists the calendars), and saves only if it works, as the screen does. What failed comes back in words: "Google refused the password: is it an app password?"; the model says so, and can call it again for a new box.
+4. **You type it**, on the screen, and press **Save**. `run` finds the servers (the Vault's discovery), tries each through its plugin (Mail counts the inbox, Calendar lists the calendars), and saves only if it works, as the screen does. What failed comes back in words: "Google refused the password: is it an app password?"; the model says so, and can call it again for a new box.
 5. **Can't be done here** (Google Workspace refusing app passwords, servers to type): the answer says so, and the model opens System → Vault with the address (`screen__open`; with the bubble) to finish there.
 6. **Choices**: Mail's watch is on by default, Calendar's reminders as its defaults; the model says so. Changing them is the account's page for now ([Later](#later)).
-7. **Check**: `settings__check modules.mail` (last: it reads from outside). "Inbox: 1,204 emails. Mail is watching for new mail."
+7. **Check**: `settings__check plugins.mail` (last: it reads from outside). "Inbox: 1,204 emails. Mail is watching for new mail."
 8. **Said back**: what was turned on, the account added, and how to take it back.
 
-What made it possible, per module: `vault: { uses }` and `accounts.try` (already there), and its `setup` notes (new, a few lines).
+What made it possible, per plugin: `vault: { uses }` and `accounts.try` (already there), and its `setup` notes (new, a few lines).
 
 ### Other setups
 
 | Said                                                             | What Jarvis does                                                                                                                                                                                                           |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "I live in Ottawa." / "Use Fahrenheit."                          | `settings__set modules.weather.home` / `.units`; checks with `weather__forecast` for the home ("Ottawa, Ontario, Canada: 4°C").                                                                                            |
-| "Send notifications to my phone."                                | Telegram: `settings__set modules.telegram.enabled`, `settings__secret telegram bot-token` (the box, with @BotFather's steps from its setup notes), then the pairing link and code are on its card: `screen__open ai-tool`. |
+| "I live in Ottawa." / "Use Fahrenheit."                          | `settings__set plugins.weather.home` / `.units`; checks with `weather__forecast` for the home ("Ottawa, Ontario, Canada: 4°C").                                                                                            |
+| "Send notifications to my phone."                                | Telegram: `settings__set plugins.telegram.enabled`, `settings__secret telegram bot-token` (the box, with @BotFather's steps from its setup notes), then the pairing link and code are on its card: `screen__open ai-tool`. |
 | "Make the pause longer." / "Listen for follow-ups for a minute." | `settings__set listen.pause` / `listen.followUp`, the limits from the descriptions.                                                                                                                                        |
 | "Set up hands-free."                                             | Reads `listen` and `ai.voice`; sets the mode and the key; says the listening model and your voiceprint are on AI → Engines and AI → People, and opens them.                                                                |
 | "Turn off the llama engine." / "Use Qwen for new conversations." | `ai.engines.llama.enabled` / `ai.defaultModel`. Adding an engine: AI → Engines.                                                                                                                                            |
-| "Turn the browser on."                                           | `modules.browser.enabled`; the ask says it reaches the web.                                                                                                                                                                |
+| "Turn the browser on."                                           | `plugins.browser.enabled`; the ask says it reaches the web.                                                                                                                                                                |
 
 ## Code
 
 | Piece                     | Where                                                                                                                                                                                                    |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⚙️ Settings               | `apps/server/src/tools/settings.ts`: `SettingsProvider` over a `SettingsBackend` (the settings model, `ToolModel.setModule`, the modules' status and secrets, the engines' test), in `builtInProviders`. |
+| ⚙️ Settings               | `apps/server/src/tools/settings.ts`: `SettingsProvider` over a `SettingsBackend` (the settings model, `ToolModel.setPlugin`, the plugins' status and secrets, the engines' test), in `builtInProviders`. |
 | 🔐 Vault                  | `apps/server/src/tools/vault.ts`: `VaultProvider` over a `VaultBackend` (`VaultModel.add`, the providers list for the ask).                                                                              |
 | The writes, as one change | `SettingsModel.apply(changes)`; the owner-only list and `meta({ ownerOnly })`; the diff summary (pure, `utility/settings-diff.ts`, tested).                                                              |
-| The password box          | `ToolAskAnswer.secret`, `ToolContext.secret` (`@jarvis/module`); `Toolset`, `runToolLoop`, the approval route; `ToolCallList.vue` and the bubble's box.                                                  |
-| Setup notes               | `ModuleDefinition.setup`; `meta({ setup })` on the core sections that need it.                                                                                                                           |
+| The password box          | `ToolAskAnswer.secret`, `ToolContext.secret` (`@jarvis/plugin`); `Toolset`, `runToolLoop`, the approval route; `ToolCallList.vue` and the bubble's box.                                                  |
+| Setup notes               | `PluginDefinition.setup`; `meta({ setup })` on the core sections that need it.                                                                                                                           |
 | Text                      | The new error keys (`api.settings.ownerOnly`…) and the box's labels in `apps/client/src/i18n/en.ts`.                                                                                                     |
 
 Nothing new is stored: the settings are their records, the accounts and secrets the Vault's.
 
 ## v1 and Later
 
-**v1** is what "set up my email", the weather, Telegram and hands-free's settings need now: the six tools, the paths, the asks with their diff, the refusals and the never-list, the password box for module secrets and account passwords, setup notes for Mail, Calendar, Contacts, Weather and Telegram, and `listen`'s.
+**v1** is what "set up my email", the weather, Telegram and hands-free's settings need now: the six tools, the paths, the asks with their diff, the refusals and the never-list, the password box for plugin secrets and account passwords, setup notes for Mail, Calendar, Contacts, Weather and Telegram, and `listen`'s.
 
 Not in v1, with the seam left for each:
 
 - **Restarting** (an engine, the server): nothing Jarvis may set needs one (`ai.gateway` and an engine's command are the owner's). An engine stuck is `engine__restart`, in the engine's domain, when it's wanted.
 - **Engines by talking** ("add Claude"): from a preset only (kind and URL from the code's list, never the model's), the key in the box. The box and `settings__set` are the seam.
 - **A changed password** ("my email password changed"): `vault__add_account`'s box on a saved account (`VaultModel.change`). Today: System → Vault, opened by Jarvis.
-- **An account's choices by talking** (Mail's watch, Calendar's calendars and reminders): `vault__choose`, over the modules' `choices` and `choose`.
+- **An account's choices by talking** (Mail's watch, Calendar's calendars and reminders): `vault__choose`, over the plugins' `choices` and `choose`.
 - **Sign in with Google by talking**: the flow opens a page anyway; Jarvis opens System → Vault.
 - **Undo's wording** ("Say undo to put it back") once [Undo](undo.md) is built.
 - **A plugin's settings** (v3): the same tools over `plugins.<id>`, a plugin seeing only its own ([v3: Plugins](v3-plugins.md)).
 
 ## Order of work
 
-1. **Reading**: `settings__list`, `settings__read` (the fields from `describeSettings`, references unresolved, owner-only marked, the module's secrets as set or not, its accounts without secrets). Tests.
-2. **Writing**: `SettingsModel.apply`, the paths, the diff summary, the never-list and `ownerOnly`, the refusals (`${`, after reading from outside, unattended), a module on or off through `ToolModel.setModule`. Tests: a change `by: 'jarvis'` with its conversation, one change for several paths, each refusal.
+1. **Reading**: `settings__list`, `settings__read` (the fields from `describeSettings`, references unresolved, owner-only marked, the plugin's secrets as set or not, its accounts without secrets). Tests.
+2. **Writing**: `SettingsModel.apply`, the paths, the diff summary, the never-list and `ownerOnly`, the refusals (`${`, after reading from outside, unattended), a plugin on or off through `ToolModel.setPlugin`. Tests: a change `by: 'jarvis'` with its conversation, one change for several paths, each refusal.
 3. **Checking**: `settings__check`: status and notices, the accounts tried, an engine's test.
 4. **The password box**: the ask's `secret`, the route, `ToolContext.secret`, the filter first, the 10-minute wait, the box in the transcript and the bubble, the phone's words. Tests that the secret is in no record, history, log line or request to the model.
 5. **`settings__secret` and `vault__add_account`**, over the box.
@@ -229,11 +229,11 @@ Not in v1, with the seam left for each:
 1. **Ask before every settings change, or let you set it to Never?** Recommended: ask every time by default, with the diff; Never allowed on the Tools screen, since the refusals (outside input, the never-list) are in code and the change can be undone. The alternative, `asksByRule`, would make every change ask forever.
 2. **The password box in the conversation, or always the Vault screen?** Recommended: the box (v1), for declared secrets and account passwords only; the screen for what a box can't do (Sign in with Google, typed servers). Only opening the screen is smaller to build, but you leave the conversation, fill a form, and come back to tell Jarvis it's done.
 3. **Which agents get the tools?** Recommended: only those that list them (you tick them for Jarvis), not every agent as Memory's are: changing Jarvis is not every agent's business.
-4. **Writable unless marked, or only what is marked writable?** Recommended: writable unless marked, with the hard-coded never-list for the dangerous sections, so a new module is set up by talking with nothing written for it. The other way is safer by default, but every new setting would need a mark to be reachable.
+4. **Writable unless marked, or only what is marked writable?** Recommended: writable unless marked, with the hard-coded never-list for the dangerous sections, so a new plugin is set up by talking with nothing written for it. The other way is safer by default, but every new setting would need a mark to be reachable.
 5. **Adding engines by talking in v1?** Recommended: Later. You add engines rarely, on AI → Engines, and a wrong one runs programs.
 
 ## Later
 
 - The items in [v1 and Later](#v1-and-later).
 - **"What did you change?"** is Undo's `change__list`, filtered to the settings, once built.
-- **A setup check on a schedule**: a module whose account stopped working says so today (its notices, one notification); a guided "fix it" from that notification ("Google refused the password: set it again?") is the same box.
+- **A setup check on a schedule**: a plugin whose account stopped working says so today (its notices, one notification); a guided "fix it" from that notification ("Google refused the password: set it again?") is the same box.

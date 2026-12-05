@@ -173,7 +173,7 @@ describe('the device token', () => {
     it('opens nothing else: no other socket, no route', async () => {
         const { token } = await paired();
         expect((await connect('/assistant/dictation', ['jarvis', `device.${token}`])).status).toBe(401);
-        expect([401, 404]).toContain((await connect('/module/web/socket', ['jarvis', `device.${token}`])).status);
+        expect([401, 404]).toContain((await connect('/plugin/web/socket', ['jarvis', `device.${token}`])).status);
         // A device token with a bearer one too opens only the listen socket.
         expect((await connect('/assistant/dictation', ['jarvis', `device.${token}`, `bearer.${jwt}`])).status).toBe(401);
         expect((await connect('/assistant/listen', ['jarvis', `bearer.${token}`])).status).toBe(401);

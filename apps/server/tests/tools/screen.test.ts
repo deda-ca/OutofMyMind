@@ -13,7 +13,7 @@ const signal = new AbortController().signal;
 
 describe('Screen', () => {
     let dir: string;
-    let modules: string[];
+    let plugins: string[];
     let screen: ScreenProvider;
     const backend: ScreenBackend = {
         lists: async () => [
@@ -21,7 +21,7 @@ describe('Screen', () => {
             { _id: 2, name: 'Work', icon: '' }
         ],
         conversation: async (id) => (id === 7 ? { title: 'Trip plans' } : id === 8 ? { title: '' } : null),
-        modules: () => modules,
+        plugins: () => plugins,
         act: async (conversationId, callId) => {
             acted.push(`${conversationId}:${callId}`);
             return answer;
@@ -36,7 +36,7 @@ describe('Screen', () => {
         fs.mkdirSync(path.join(dir, 'lists'));
         fs.writeFileSync(path.join(dir, 'lists/shopping-list.md'), '- milk\n');
         fs.writeFileSync(path.join(dir, 'notes.txt'), 'hi\n');
-        modules = [];
+        plugins = [];
         acted = [];
         answer = { result: 'Folded Groceries.' };
         screen = new ScreenProvider(dir, () => backend);
@@ -55,13 +55,13 @@ describe('Screen', () => {
         ]);
     });
 
-    it('describes the to-do lists with their ids and the screens, those of modules turned off left out', async () => {
+    it('describes the to-do lists with their ids and the screens, those of plugins turned off left out', async () => {
         const description = await screen.tools()[0]!.describe!();
         expect(description).toContain('To-do lists: Home (1), Work (2).');
         expect(description).toContain('assistant-schedule (timers, alarms, reminders and tasks)');
         expect(description).toContain('system-log');
         expect(description).not.toContain('assistant-browser');
-        modules = ['browser'];
+        plugins = ['browser'];
         expect(await screen.tools()[0]!.describe!()).toContain('assistant-browser');
     });
 
@@ -89,9 +89,9 @@ describe('Screen', () => {
         expect((await open({ place: 'conversation' })).isError).toBe(true);
     });
 
-    it('opens a menu screen by its route name, not one whose module is off, and lists the places for one it doesn’t know', async () => {
+    it('opens a menu screen by its route name, not one whose plugin is off, and lists the places for one it doesn’t know', async () => {
         expect(await open({ place: 'assistant-schedule' })).toEqual({ text: 'Opened: the assistant-schedule screen.', isError: false });
-        expect(await open({ place: 'assistant-browser' })).toEqual({ text: 'assistant-browser can’t be opened: its module is turned off.', isError: true });
+        expect(await open({ place: 'assistant-browser' })).toEqual({ text: 'assistant-browser can’t be opened: its plugin is turned off.', isError: true });
         const unknown = await open({ place: 'schedules' });
         expect(unknown.isError).toBe(true);
         expect(unknown.text).toContain('There is no place "schedules". A place is "todo", "file", "conversation", or a screen: assistant-conversation,');

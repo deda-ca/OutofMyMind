@@ -14,7 +14,7 @@ It is a **technical, raw view**. It is not [System → History](undo.md) (the ow
 - **Of the package, not of Jarvis.** It knows Ledger DB's collections, versions, changes and typed JSON, and nothing of Jarvis's areas, apps, naming, meta or data: no type, schema or import from Jarvis's server, API client or client. It views whatever is in the file it is given. Jarvis gives it what it needs to know (a [mask file](#masking-the-mask-file), the meta's columns, how to link a conversation) when it mounts it.
 - **One folder, whole.** Its server, its API (the routes and the client that calls them) and its screens are one package, `libs/ledger-viewer/`: the two halves only work together, so copying the folder to another project brings all of it.
 - **For large files.** Ledger DB is meant for many GB and millions of versions. The viewer reads the index, and a body only when it is shown: a page at a time, never a whole collection.
-- **Core, not a module.** It reaches nothing outside Jarvis's own data, so by [the v3 rule](v3-plugins.md#the-principle-the-core-is-data-plugins-reach-the-outside) it is core; and a module can't have routes of its own yet ([Modules → Not yet](modules.md#not-yet-v3)). It is an `apps/` package, like `ledger-db`.
+- **Core, not a plugin.** It reaches nothing outside Jarvis's own data, so by [the v3 rule](v3-plugins.md#the-principle-the-core-is-data-plugins-reach-the-outside) it is core; and a plugin can't have routes of its own yet ([Plugins → Not yet](plugins.md#not-yet-v3)). It is an `apps/` package, like `ledger-db`.
 
 ## The isolation boundary
 
@@ -143,7 +143,7 @@ The package declares them (`ROUTES` in `api/`, used by both halves); the host on
 
 The package's text is its own catalog, `i18n/en.ts` (keys to English strings, with `{name}` placeholders), exported as `@jarvis/ledger-viewer/i18n`. **Every component takes a `t(key, params)` prop**; left out, it uses its own catalog, so a project gets English with nothing to set up.
 
-Jarvis does as it does for a module's text ([Modules → Its text](modules.md#its-text)): `apps/client/src/i18n/en.ts` puts the package's catalog under `ledgerViewer`, so its keys are in the one catalog and type-checked, and the page passes a `t` that prefixes them. All visible text still goes through Jarvis's `t()`, in English only, and nothing of the package's is hard-coded in a component. Error codes from the handler become `api.database.<code>` keys on Jarvis's side, so no English crosses the wire ([Mounted in Jarvis](#mounted-in-jarvis)).
+Jarvis does as it does for a plugin's text ([Plugins → Its text](plugins.md#its-text)): `apps/client/src/i18n/en.ts` puts the package's catalog under `ledgerViewer`, so its keys are in the one catalog and type-checked, and the page passes a `t` that prefixes them. All visible text still goes through Jarvis's `t()`, in English only, and nothing of the package's is hard-coded in a component. Error codes from the handler become `api.database.<code>` keys on Jarvis's side, so no English crosses the wire ([Mounted in Jarvis](#mounted-in-jarvis)).
 
 ## Mounted in Jarvis
 

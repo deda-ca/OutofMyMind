@@ -3,7 +3,7 @@ import type { LogModule } from '@jarvis/shared';
 import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import type { Database, JsonObject } from '../db/index.ts';
-import { Modules } from '../modules/index.ts';
+import { Plugins } from '../plugins/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
@@ -37,7 +37,7 @@ import { VaultModel } from './vault.ts';
 import { DeviceModel } from './device.ts';
 import { MessengerModel } from './messenger.ts';
 import { ListenPhrases } from '../utility/wake.ts';
-import { Vault, moduleSecretId } from '../vault/index.ts';
+import { Vault, pluginSecretId } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { AndroidChannel } from '../channels/android.ts';
@@ -84,8 +84,8 @@ export * from './messenger.ts';
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
     system: SystemModel;
-    /** The modules running (docs/modules.md): their sockets, and which are on. */
-    modules: Modules;
+    /** The plugins running (docs/plugins.md): their sockets, and which are on. */
+    plugins: Plugins;
     /** Sign-in, sessions and the signing key (docs/auth.md). */
     auth: AuthModel;
     /** The log viewer: the latest records, older ones from the files, and live streams (docs/logger.md). */
@@ -178,7 +178,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         settings: { engines: () => settings.engines(), setEngine: (id, entry, invalidKey) => settings.setEngine(id, entry, invalidKey) }
     });
-    // The channels set up in the config file, sent on together: the Jarvis screens and the phones (a module adds its own: Telegram).
+    // The channels set up in the config file, sent on together: the Jarvis screens and the phones (a plugin adds its own: Telegram).
     const event = new EventModel({ logger: log('Event') });
     // A change to a skill, by hand or by Jarvis, is told to the open screens, which reload.
     const skill = new SkillModel({ logger: log('Skill'), db, onChange: () => event.publish({ type: 'skill' }) });
@@ -193,7 +193,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     // Both on by default; the `notification` settings take one away when it is turned off (below).
     const channelsOn = new Set<NotificationChannel>([screenChannel, android]);
     const notification = new NotificationModel({ logger: log('Notification'), db, channels: [...channelsOn], repeat: initial.notification.repeat });
-    // The Vault (docs/vault.md): the accounts and their secrets, encrypted with the vault key, lent to the modules only for
+    // The Vault (docs/vault.md): the accounts and their secrets, encrypted with the vault key, lent to the plugins only for
     // their own servers; its secrets kept out of tool results and the log by the filter. Google refusing a token, or
     // something needing it while it is locked, is a notification; any change is told to the open screens.
     const vault: Vault = new Vault({
@@ -210,9 +210,9 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         onChange: () => event.publish({ type: 'vault' })
     });
-    // The messengers (docs/messengers.md): a module's messages from the owner, answered in the last conversation opened as a
+    // The messengers (docs/messengers.md): a plugin's messages from the owner, answered in the last conversation opened as a
     // paired phone's are, shown live on the screens; a question answered yes or no with hands-free's phrases; voice notes
-    // heard with the dictation model, kept as its recordings, and answered in Jarvis's voice. Made before the modules,
+    // heard with the dictation model, kept as its recordings, and answered in Jarvis's voice. Made before the plugins,
     // which add theirs as they start.
     const messenger: MessengerModel = new MessengerModel({
         logger: log('Messenger'),
@@ -225,11 +225,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
             speak: (text, signal) => voice.speak(text, signal)
         }
     });
-    // The modules (docs/modules.md), started with the tools: each with its own log, its data in the database, and the
+    // The plugins (docs/plugins.md), started with the tools: each with its own log, its data in the database, and the
     // model to ask (web__fetch reads a page for a question with the model replying, once and without tools).
-    const modules: Modules = new Modules({
-        logger: (module) => log(module.name as LogModule),
-        store: (id) => ({ get: (key) => db.modules.get(id, key), set: (key, value) => db.modules.set(id, key, value) }),
+    const plugins: Plugins = new Plugins({
+        logger: (plugin) => log(plugin.name as LogModule),
+        store: (id) => ({ get: (key) => db.plugins.get(id, key), set: (key, value) => db.plugins.set(id, key, value) }),
         ask: async (model, system, user, signal) => {
             let text = '';
             for await (const piece of engine.chat(
@@ -246,32 +246,32 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         },
         // Work no reply waits on (Mail's triage) uses the model a scheduled task with no agent does (docs/schedules.md).
         model: async () => (await agent.resolve()).model ?? engine.defaultModel() ?? null,
-        settings: initial.modules,
-        modulesDir: config.modulesDir,
-        // The browser's handoff ("take over to sign in"): to the screens, the phones and the modules' channels.
+        settings: initial.plugins,
+        pluginsDir: config.pluginsDir,
+        // The browser's handoff ("take over to sign in"): to the screens, the phones and the plugins' channels.
         notify: async (text, title) => {
             await notification.send({ text, ...(title ? { title } : {}) }, { kind: 'system' });
         },
         changed: () => event.publish({ type: 'tool' }),
-        publish: (module, name, data) => event.publish({ type: 'module', module, name, data }),
-        vault: (module) => vault.forModule(module),
-        // A module's own secrets (Telegram's bot token), as API keys named by the module: typed on its card on the Tools screen.
+        publish: (plugin, name, data) => event.publish({ type: 'plugin', plugin, name, data }),
+        vault: (plugin) => vault.forPlugin(plugin),
+        // A plugin's own secrets (Telegram's bot token), as API keys named by the plugin: typed on its card on the Tools screen.
         secrets: {
-            lend: (module) => vault.forModuleSecrets(module),
-            has: (module, name) => vault.hasApiKey(moduleSecretId(module.id, name)),
-            set: (module, name, value) => vault.setApiKey(moduleSecretId(module.id, name), value),
-            remove: (module, name) => vault.removeApiKey(moduleSecretId(module.id, name)),
+            lend: (plugin) => vault.forPluginSecrets(plugin),
+            has: (plugin, name) => vault.hasApiKey(pluginSecretId(plugin.id, name)),
+            set: (plugin, name, value) => vault.setApiKey(pluginSecretId(plugin.id, name), value),
+            remove: (plugin, name) => vault.removeApiKey(pluginSecretId(plugin.id, name)),
             locked: () => vault.locked
         },
         events: (name, listener) => vault.on(name, listener),
-        // A module's ways to reach the owner (Telegram): sent on while it runs.
+        // A plugin's ways to reach the owner (Telegram): sent on while it runs.
         channels: { add: (channel) => notification.addChannel(channel), remove: (channel) => notification.removeChannel(channel) },
-        // A module's messengers (Telegram): answered while it runs.
+        // A plugin's messengers (Telegram): answered while it runs.
         messengers: { add: (item) => messenger.add(item), remove: (item) => messenger.remove(item) },
-        // A module's settings set on its card (Telegram's voice replies): its settings record, the rest of it kept.
-        saveSettings: (id, change) => settings.setModule(id, { ...(settings.module(id) ?? {}), ...(change as JsonObject) }, 'api.module.configInvalid')
+        // A plugin's settings set on its card (Telegram's voice replies): its settings record, the rest of it kept.
+        saveSettings: (id, change) => settings.setPlugin(id, { ...(settings.plugin(id) ?? {}), ...(change as JsonObject) }, 'api.plugin.configInvalid')
     });
-    // The tools replies may call: built in, the modules', and the MCP servers (the MCP folder and the config file).
+    // The tools replies may call: built in, the plugins', and the MCP servers (the MCP folder and the config file).
     const tool: ToolModel = new ToolModel({
         logger: log('Tool'),
         db,
@@ -285,10 +285,10 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         mcpDir: config.mcpDir,
         mcp: initial.tools.mcp,
         safeMode: config.safeMode,
-        // The modules (docs/modules.md): the Web, and those to come.
-        modules,
-        // A module turned on or off on the Tools screen is a settings record.
-        settings: { module: (id) => settings.module(id), setModule: (id, value, invalidKey) => settings.setModule(id, value, invalidKey) },
+        // The plugins (docs/plugins.md): the Web, and those to come.
+        plugins,
+        // A plugin turned on or off on the Tools screen is a settings record.
+        settings: { plugin: (id) => settings.plugin(id), setPlugin: (id, value, invalidKey) => settings.setPlugin(id, value, invalidKey) },
         skills: () => skill.all(),
         notify: notification,
         // Made below: the schedules need the conversations, which need the tools.
@@ -331,14 +331,14 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
             setMinutes: (id, text, by) => transcript.setMinutes(id, text, by)
         }),
         // The Screen tool (docs/bubble.md, Steps 3 and 5): the places it opens, checked: the to-do lists, a conversation, the
-        // modules on; and a page's action, waited for from the tab that sent the message (the conversation model, made below).
+        // plugins on; and a page's action, waited for from the tab that sent the message (the conversation model, made below).
         screen: () => ({
             lists: () => db.assistant.todoList.findAll(),
             conversation: async (id) => {
                 const found = await db.assistant.conversation.findOne(id);
                 return found ? { title: found.title } : null;
             },
-            modules: () => modules.ids(),
+            plugins: () => plugins.ids(),
             act: (conversationId, callId, signal) => conversation.awaitAction(conversationId, callId, signal)
         }),
         // The Scripts tools (docs/scripts.md): the script model, made below.
@@ -424,11 +424,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         dbFile: config.dbFile,
         origin: { env: config.env, domain: config.domain, address: hostAddress(), port: config.port },
         logger: log('Backup'),
-        // First the database lets go of what it no longer wants (each night), and the modules write what belongs in the
+        // First the database lets go of what it no longer wants (each night), and the plugins write what belongs in the
         // zip: the browser's sign-ins (docs/browser.md, Backups).
         beforeRun: async () => {
             await db.compactIfWorthIt().catch((error: unknown) => log('Backup').warn({ err: error }, 'The database could not be compacted; backing up as it is.'));
-            await modules.beforeBackup();
+            await plugins.beforeBackup();
         },
         // The database goes in the zip as one moment, written by the database itself in its line of writes.
         snapshot: (target) => db.snapshot(target)
@@ -484,7 +484,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         onChange: () => event.publish({ type: 'script' }),
         onFileChange: (path) => event.publish({ type: 'workspace', path })
     });
-    const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, modules: () => modules, onChange: () => event.publish({ type: 'vault' }) });
+    const vaultModel: VaultModel = new VaultModel({ logger: log('Vault'), vault, plugins: () => plugins, onChange: () => event.publish({ type: 'vault' }) });
     // System → Configuration: the config file, how Jarvis starts. It applies at the next start.
     const configModel: ConfigModel = new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') });
     const gateway = new GatewayModel({ config: initial.ai.gateway, engines: engine, logger: log('Gateway') });
@@ -499,7 +499,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     settings.onChange('schedule', (value) => schedule.applySettings(value));
     settings.onChange('script', (value) => script.applySettings(value));
     settings.onChange('tools', (value) => tool.applyMcp(value.mcp));
-    settings.onChange('modules', (value) => tool.applyModules(value));
+    settings.onChange('plugins', (value) => tool.applyPlugins(value));
     settings.onChange('vault', (value) => vaultModel.applySettings({ lockAfterMs: value.lockAfter, google: settings.current.accounts.google }));
     settings.onChange('accounts', (value) => vaultModel.applySettings({ lockAfterMs: settings.current.vault.lockAfter, google: value.google }));
     settings.onChange('notification', async (value) => {
@@ -521,7 +521,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     return {
         settings,
         system,
-        modules,
+        plugins,
         auth: new AuthModel({ config: config.auth, logger: log('Auth'), db }),
         // It reads the log, it doesn't write to it: any logger of the tree reads the root's buffer and files.
         log: new LogModel({ logger: rootLogger, log: config.log }),

@@ -46,7 +46,7 @@ The data folder's layout ([Configuration → The data folder](config.md#the-data
 system/
 ├── data/        db.ledger
 ├── media/       attachments/, dictations/, people/, voices/
-├── modules/     one folder per module: browser/, calendar/, contacts/, mail/, weather/, web/ (and each one's cache/)
+├── plugins/     one folder per plugin: browser/, calendar/, contacts/, mail/, weather/, web/ (and each one's cache/)
 ├── scripts/     runs/, state/, undo/, versions/
 ├── models/
 ├── engines/     files generated for the engines
@@ -56,14 +56,14 @@ system/
 └── server.lock
 ```
 
-A module's data always goes in `system/modules/<id>/`, and a new feature picks one of these groups rather than adding a folder at the top.
+A plugin's data always goes in `system/plugins/<id>/data/`, and a new feature picks one of these groups rather than adding a folder at the top.
 
-| Part                                                                                   | What                                                                                                                                                                                                                                 | Changed by                                    |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| **Settings**: `config.jsonc`, `.env`, `system/secrets/`                                | How Jarvis starts (the port, TLS, the data folder, the logs, backups), and its secrets. Everything set on a screen is a record ([Settings](#settings)).                                                                              | Hand. Rarely.                                 |
-| **Database**: `system/data/db.ledger`                                                  | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
-| **Workspace**: `workspace/`                                                            | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Workspace.                                                                                                       | You and Jarvis, as files.                     |
-| **Cache**: `system/modules/<id>/cache/` (the module's that fetched it: `…/web/cache/`) | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. Files, not records.                                                                                         | Jarvis. **Safe to delete**, whole or in part. |
+| Part                                                                                        | What                                                                                                                                                                                                                                 | Changed by                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| **Settings**: `config.jsonc`, `.env`, `system/secrets/`                                     | How Jarvis starts (the port, TLS, the data folder, the logs, backups), and its secrets. Everything set on a screen is a record ([Settings](#settings)).                                                                              | Hand. Rarely.                                 |
+| **Database**: `system/data/db.ledger`                                                       | Every record: the user and sessions, agents, skills, memories, to-dos, schedules, notifications, people, voice clips' details, conversations and their messages, texts to read aloud, transcripts, and the collections Jarvis keeps. | The app and Jarvis, all the time. Versioned.  |
+| **Workspace**: `workspace/`                                                                 | Your files: notes, recipes, receipts, anything you or Jarvis write as a document. Folders you browse on Assistant → Workspace.                                                                                                       | You and Jarvis, as files.                     |
+| **Cache**: `system/plugins/<id>/data/cache/` (the plugin's that fetched it: `…/web/cache/`) | What Jarvis fetched or made to refer back to: web pages and PDFs it read, references, downloads, things worked out once. Files, not records.                                                                                         | Jarvis. **Safe to delete**, whole or in part. |
 
 The rule: **a record goes in the database; a document goes in the workspace; what can be fetched or made again goes in the cache.** A contact, a to-do or an oil change is a record (fields you look up, sort and filter). A note or a meal plan is a document (text you read and edit whole). A web page Jarvis read for a question is cache: kept for reference, and nothing breaks without it.
 
@@ -105,7 +105,7 @@ No other JSON file is kept: `conversations/`, `readings/` and `transcripts/` in 
 | Moves into the ledger                                                                                                          | As                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ai.engines`                                                                                                                   | `ai.engine`: one record per engine, by its id, set on AI → Engines.                                                                                                                       |
-| `modules.<id>` (`plugins.<id>` after the rename)                                                                               | One record per plugin, by its id: `enabled` and its settings, checked by its own schema. Removing a plugin and its data purges it ([v3: Plugins](v3-plugins.md#installing-and-removing)). |
+| `plugins.<id>` (`plugins.<id>` after the rename)                                                                               | One record per plugin, by its id: `enabled` and its settings, checked by its own schema. Removing a plugin and its data purges it ([v3: Plugins](v3-plugins.md#installing-and-removing)). |
 | `ai.voice`, `ai.gateway`, `ai.thinkingBudgets`, `listen`, `notification`, `schedule`, `memory`, `script`, `tools.mcp`, `vault` | `settings`: one record per section, each with the section's zod schema as its codec.                                                                                                      |
 
 - **A plugin sees only its own.** The host gives a plugin its own settings record, by its id, and its own collections; no call reaches another plugin's or the core's, as the [Vault](vault.md) gives a plugin only the accounts and secrets it declared. It is the API's boundary, not a sandbox: [v3: Plugins → Trust](v3-plugins.md#trust).
@@ -763,7 +763,7 @@ The review's open items either go with the code they were in (the update's rollb
 9. **Contacts**: its own design, on People.
 10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Workspace.
 
-After step 2, before step 3: **settings into the ledger** (built 2026-12-04, [Settings](settings.md)): the collections `settings.section`, `settings.engine` and `settings.module`, the settings model read before the models start and telling each its part, the screens writing records instead of the file (AI → Engines, the module switch, System → Configuration's JSON view with export and import), `safeMode`, and the owner's settings carried over by a one-off conversion. The engine records are `settings.engine`, not `ai.engine`: the three are kept together.
+After step 2, before step 3: **settings into the ledger** (built 2026-12-04, [Settings](settings.md)): the collections `settings.section`, `settings.engine` and `settings.plugin`, the settings model read before the models start and telling each its part, the screens writing records instead of the file (AI → Engines, the plugin switch, System → Configuration's JSON view with export and import), `safeMode`, and the owner's settings carried over by a one-off conversion. The engine records are `settings.engine`, not `ai.engine`: the three are kept together.
 
 Each step is its own release; after step 2, Jarvis runs on the ledger.
 

@@ -1,0 +1,18 @@
+import { definePlugin } from '@jarvis/plugin';
+
+import { WeatherSettingsSchema } from './src/types.ts';
+
+// 🌤️ Weather (docs/weather.md), a plugin (docs/plugins.md). This file stays light: the rest is imported when it is on.
+
+export default definePlugin({
+    id: 'weather',
+    name: 'Weather',
+    icon: '🌤️',
+    description: 'The weather now and for the coming days, for your home or any place, from Open-Meteo: free, no key; the place’s name and coordinates go to open-meteo.com (docs/weather.md).',
+    enabledByDefault: true,
+    settings: WeatherSettingsSchema,
+    async create(host) {
+        const { WeatherProvider } = await import('./src/provider.ts');
+        return { provider: new WeatherProvider({ logger: host.logger, settings: host.settings }) };
+    }
+});

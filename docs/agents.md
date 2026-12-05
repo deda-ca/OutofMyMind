@@ -149,7 +149,7 @@ All text goes in `en.ts` under `assistant.agent.*`, errors under `api.agent.*`.
 
 ## Order of work
 
-In the order of [Adding a module](adding-a-module.md), each step tested before the next:
+In the order of [Adding a feature](adding-a-feature.md), each step tested before the next:
 
 1. ✅ **Server.** Types, the `db.assistant.agent` and `sharedPrompt` queries and the seeding, `AgentModel`, routes, error keys. Then the conversation side: `agent` on conversations and replies, the system message in `EngineResponder`, the model order. Tests: the seed, the rules (built-in, default, names), placeholders, the system message the fake engine receives, the model order, a deleted agent.
 2. ✅ **API client.** `api.agent.*`, and `agent` in the conversation types.

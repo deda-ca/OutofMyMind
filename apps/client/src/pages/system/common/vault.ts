@@ -14,15 +14,15 @@ export function usesLine(uses: readonly VaultUse[]): string {
     return uses.length ? t('system.vault.usedFor', { uses: uses.map(useName).join(', ') }) : t('system.vault.usedForNothing');
 }
 
-/** A module's text by its i18n key (a choice's label), or the text itself when the catalog hasn't it. */
+/** A plugin's text by its i18n key (a choice's label), or the text itself when the catalog hasn't it. */
 export function keyText(key: string): string {
     return has(key) ? t(key) : key;
 }
 
-/** One check of a try, as a line: the module's own text when it has it in the catalog. */
+/** One check of a try, as a line: the plugin's own text when it has it in the catalog. */
 export function checkLine(check: VaultCheck): string {
     const text = has(check.key) ? t(check.key, check.params) : check.key;
-    return check.module ? `${check.module.icon} ${check.module.name}: ${text}` : text;
+    return check.plugin ? `${check.plugin.icon} ${check.plugin.name}: ${text}` : text;
 }
 
 /** An earlier version, as a line. */

@@ -95,13 +95,13 @@ describe('/assistant/tool', () => {
             ['transcript', 'builtin', null, 'ready'],
             ['screen', 'builtin', null, 'ready'],
             ['scripts', 'builtin', null, 'ready'],
-            ['web', 'module', null, 'ready'],
-            ['browser', 'module', null, 'off'],
-            ['weather', 'module', null, 'ready'],
-            ['mail', 'module', null, 'off'],
-            ['calendar', 'module', null, 'off'],
-            ['contacts', 'module', null, 'off'],
-            ['telegram', 'module', null, 'off'],
+            ['web', 'plugin', null, 'ready'],
+            ['browser', 'plugin', null, 'off'],
+            ['weather', 'plugin', null, 'ready'],
+            ['mail', 'plugin', null, 'off'],
+            ['calendar', 'plugin', null, 'off'],
+            ['contacts', 'plugin', null, 'off'],
+            ['telegram', 'plugin', null, 'off'],
             ['fake', 'mcp', 'settings', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
@@ -141,12 +141,12 @@ describe('/assistant/tool', () => {
         expect((await list()).effects).toEqual({ read: true, write: true, destructive: false, external: false });
     });
 
-    it('lists the modules that are on, and refuses a socket to one that is off or has none', async () => {
+    it('lists the plugins that are on, and refuses a socket to one that is off or has none', async () => {
         await setup({});
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
         const status = (id: string) =>
             new Promise<number>((resolve) => {
-                const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/module/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
+                const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/plugin/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
                 socket.on('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0));
                 socket.on('open', () => {
                     socket.close();
@@ -159,36 +159,36 @@ describe('/assistant/tool', () => {
         expect(await status('web')).toBe(404);
     });
 
-    it('lists a module that is off as a card with no tools, and turns it on and off from its switch, kept in its settings', async () => {
-        await setup({ modules: { weather: { home: 'Paris' } } });
+    it('lists a plugin that is off as a card with no tools, and turns it on and off from its switch, kept in its settings', async () => {
+        await setup({ plugins: { weather: { home: 'Paris' } } });
         const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
-        expect(await weather()).toMatchObject({ source: 'module', status: 'ready', enabled: true });
+        expect(await weather()).toMatchObject({ source: 'plugin', status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
 
         // Off: kept in its settings (the others stay), stopped at once; its card stays, Off, with no tools.
-        expect((await api('/module/weather', 'PUT', { enabled: false })).status).toBe(200);
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
+        expect((await api('/plugin/weather', 'PUT', { enabled: false })).status).toBe(200);
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web'] });
         expect(await weather()).toMatchObject({ name: 'Weather', icon: expect.any(String), description: expect.any(String), status: 'off', enabled: false, error: null, tools: [] });
-        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: false });
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: false });
 
         // On again: started, its tools back.
-        expect((await api('/module/weather', 'PUT', { enabled: true })).status).toBe(200);
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
+        expect((await api('/plugin/weather', 'PUT', { enabled: true })).status).toBe(200);
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
         expect(await weather()).toMatchObject({ status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
-        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: true });
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: true });
     });
 
-    it('refuses a module it doesn’t know, a body that isn’t a switch, and the provider switch for a module', async () => {
+    it('refuses a plugin it doesn’t know, a body that isn’t a switch, and the provider switch for a plugin', async () => {
         await setup({});
-        const missing = await api('/module/nope', 'PUT', { enabled: true });
+        const missing = await api('/plugin/nope', 'PUT', { enabled: true });
         expect(missing.status).toBe(404);
-        expect(((await missing.json()) as { key: string }).key).toBe('api.module.notFound');
-        expect((await api('/module/weather', 'PUT', { enabled: 'yes' })).status).toBe(400);
-        expect((await api('/module/Bad!', 'PUT', { enabled: true })).status).toBe(400);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.plugin.notFound');
+        expect((await api('/plugin/weather', 'PUT', { enabled: 'yes' })).status).toBe(400);
+        expect((await api('/plugin/Bad!', 'PUT', { enabled: true })).status).toBe(400);
         const provider = await api('/assistant/tool/provider/weather', 'PUT', { enabled: false });
         expect(provider.status).toBe(400);
-        expect(((await provider.json()) as { key: string }).key).toBe('api.tool.moduleProvider');
+        expect(((await provider.json()) as { key: string }).key).toBe('api.tool.pluginProvider');
         // The other providers keep theirs.
         expect((await api('/assistant/tool/provider/calculator', 'PUT', { enabled: false })).status).toBe(200);
         expect((await list()).providers.find((provider) => provider.id === 'calculator')!.enabled).toBe(false);
@@ -197,7 +197,7 @@ describe('/assistant/tool', () => {
     it('does a provider’s actions only when it offers them', async () => {
         await setup({});
         const view = await list();
-        // No built-in provider has actions (the browser's Open and Close are a module's: modules/browser/tests).
+        // No built-in provider has actions (the browser's Open and Close are a plugin's: plugins/browser/tests).
         expect(view.providers.every((provider) => Array.isArray(provider.actions) && provider.actions.length === 0)).toBe(true);
         const missing = await api('/assistant/tool/provider/calculator/action/open', 'POST');
         expect(missing.status).toBe(404);

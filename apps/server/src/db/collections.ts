@@ -77,9 +77,9 @@ export type SettingSectionRecord = z.output<typeof SettingSectionSchema>;
 export const EngineSettingSchema = z.object({ _id: IdSchema, id: EngineIdSchema, entry: z.record(z.string(), z.json()) });
 export type EngineSettingRecord = z.output<typeof EngineSettingSchema>;
 
-/** A module's settings (docs/modules.md), by its id, as written: `enabled` and its own. */
-export const ModuleSettingSchema = z.object({ _id: IdSchema, module: z.string().min(1), value: z.record(z.string(), z.json()) });
-export type ModuleSettingRecord = z.output<typeof ModuleSettingSchema>;
+/** A plugin's settings (docs/plugins.md), by its id, as written: `enabled` and its own. */
+export const PluginSettingSchema = z.object({ _id: IdSchema, plugin: z.string().min(1), value: z.record(z.string(), z.json()) });
+export type PluginSettingRecord = z.output<typeof PluginSettingSchema>;
 
 /**
  * A conversation (docs/conversations.md) without its messages: what the list shows, and what a rename, a pin or a model
@@ -115,9 +115,9 @@ export type TranscriptRowRecord = z.output<typeof TranscriptRowRecordSchema>;
 export const StateSchema = z.discriminatedUnion('key', [z.object({ key: z.literal('lastConversation'), value: IdSchema.nullable() })]);
 export type State = z.output<typeof StateSchema>;
 
-/** A module's value (docs/modules.md): by module id and key, as JSON. */
-export const ModuleValueSchema = z.object({ module: z.string().min(1), key: z.string().min(1), value: z.json() });
-export type ModuleValue = z.output<typeof ModuleValueSchema>;
+/** A plugin's value (docs/plugins.md): by plugin id and key, as JSON. */
+export const PluginValueSchema = z.object({ plugin: z.string().min(1), key: z.string().min(1), value: z.json() });
+export type PluginValue = z.output<typeof PluginValueSchema>;
 
 export const Users = defineCollection({ name: 'auth.user', schema: UserSchema, history: 'none', strict: true });
 export const Keys = defineCollection({ name: 'auth.key', schema: CryptoKeySchema, history: 'none', strict: true });
@@ -172,10 +172,10 @@ export const VaultApiKeys = defineCollection({ name: 'vault.apiKey', schema: Vau
 
 export const Settings = defineCollection({ name: 'settings', schema: SettingSchema });
 export const States = defineCollection({ name: 'state', schema: StateSchema, history: 'none' });
-export const ModuleValues = defineCollection({ name: 'modules.value', schema: ModuleValueSchema, history: 'none' });
+export const PluginValues = defineCollection({ name: 'plugin.value', schema: PluginValueSchema, history: 'none' });
 export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema });
 export const EngineSettings = defineCollection({ name: 'settings.engine', schema: EngineSettingSchema });
-export const ModuleSettings = defineCollection({ name: 'settings.module', schema: ModuleSettingSchema });
+export const PluginSettings = defineCollection({ name: 'settings.plugin', schema: PluginSettingSchema });
 
 /** Every collection, as `LedgerDB.open` takes them. */
 export const COLLECTIONS = [
@@ -211,8 +211,8 @@ export const COLLECTIONS = [
     VaultApiKeys,
     Settings,
     States,
-    ModuleValues,
+    PluginValues,
     SettingSections,
     EngineSettings,
-    ModuleSettings
+    PluginSettings
 ];

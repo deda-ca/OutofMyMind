@@ -344,7 +344,7 @@ describe('vault', () => {
             ['POST', '/system/vault/account', JSON.stringify(account)],
             ['PUT', '/system/vault/account/gmail', JSON.stringify(account)],
             ['GET', '/system/vault/gmail', undefined],
-            ['PUT', '/system/vault/account/gmail/choices', JSON.stringify({ module: 'mail', values: { watch: false } })],
+            ['PUT', '/system/vault/account/gmail/choices', JSON.stringify({ plugin: 'mail', values: { watch: false } })],
             ['DELETE', '/system/vault/gmail', undefined],
             ['POST', '/system/vault/gmail/restore', JSON.stringify({ version: 0 })],
             ['POST', '/system/vault/account/google', JSON.stringify({ uses: ['mail'] })],

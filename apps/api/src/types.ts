@@ -275,7 +275,7 @@ export interface SettingsView {
     /** What couldn't be read when they were last read: each used its default. */
     issues: ConfigIssue[];
     settings: ConfigSetting[];
-    /** `safeMode` in the config file: every module and MCP server off. */
+    /** `safeMode` in the config file: every plugin and MCP server off. */
     safeMode: boolean;
 }
 
@@ -417,12 +417,12 @@ export interface ScreenEventHandlers {
     lastConversation?(conversation: Id | null): void;
     /** A reply written for a device (docs/android.md), as it goes: a screen showing its conversation shows it live. */
     reply?(reply: LiveReply): void;
-    /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
+    /** A tool provider's state changed (a plugin's download, the browser opened or closed): the Tools screen loads again. */
     tool?(): void;
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, a Google sign-in started or ended (docs/vault.md). */
     vault?(): void;
-    /** A module told the screens something (docs/modules.md): the browser's `handoff` opens its panel. */
-    module?(module: string, name: string, data: Record<string, unknown>): void;
+    /** A plugin told the screens something (docs/plugins.md): the browser's `handoff` opens its panel. */
+    plugin?(plugin: string, name: string, data: Record<string, unknown>): void;
     /** Jarvis changed a file in the workspace (wrote, added to or deleted it), by its path there: the Workspace screen shows it again. */
     workspace?(path: string): void;
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
@@ -728,7 +728,7 @@ export interface ToolEffects {
 }
 
 /** Where a provider comes from. */
-export type ProviderSource = 'builtin' | 'module' | 'mcp';
+export type ProviderSource = 'builtin' | 'plugin' | 'mcp';
 
 /** Whether a provider can be used now. A built-in one is always ready. */
 export type ProviderStatus = 'ready' | 'starting' | 'failed';
@@ -765,22 +765,22 @@ export interface ToolProviderView {
     source: ProviderSource;
     /** An MCP server's: its folder (`mcp/weather`), or `config.jsonc`. */
     from: string | null;
-    /** `off`: a module turned off (it has no tools then). */
+    /** `off`: a plugin turned off (it has no tools then). */
     status: ProviderStatus | 'off';
-    /** Why it failed, in the MCP server's (or the module's) words. */
+    /** Why it failed, in the MCP server's (or the plugin's) words. */
     error: string | null;
-    /** On as a whole: off, none of its tools is offered, whatever their own switches say. A module's is the module itself on or off (`api.module.update`). */
+    /** On as a whole: off, none of its tools is offered, whatever their own switches say. A plugin's is the plugin itself on or off (`api.plugin.update`). */
     enabled: boolean;
     /** What it says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
-    /** A module's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
+    /** A plugin's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
     secrets: ProviderSecretView[];
     tools: ToolView[];
 }
 
-/** One of a module's secrets on its card. */
+/** One of a plugin's secrets on its card. */
 export interface ProviderSecretView {
     name: string;
     /** An i18n key. */
@@ -811,8 +811,8 @@ export interface VaultServers {
     carddav: string | null;
 }
 
-/** A module, as the Vault's screen names it. */
-export interface VaultModuleView {
+/** A plugin, as the Vault's screen names it. */
+export interface VaultPluginView {
     id: string;
     name: string;
     icon: string;
@@ -873,19 +873,19 @@ export interface VaultView {
     signIn: VaultSignInView | null;
 }
 
-/** A choice a module keeps for an account: Mail's watch, Calendar's calendars. */
+/** A choice a plugin keeps for an account: Mail's watch, Calendar's calendars. */
 export type AccountChoice = { key: string; label: string; kind: 'bool'; value: boolean } | { key: string; label: string; kind: 'set'; value: string[]; options: string[]; noneMeans: string };
 
-/** A module's choices for an account. */
-export interface VaultModuleChoices {
-    module: VaultModuleView;
+/** A plugin's choices for an account. */
+export interface VaultPluginChoices {
+    plugin: VaultPluginView;
     choices: AccountChoice[];
 }
 
 /** `GET /system/vault/:id`. */
 export interface VaultAccountPage {
     account: VaultAccountView;
-    choices: VaultModuleChoices[];
+    choices: VaultPluginChoices[];
 }
 
 /** `POST /system/vault/discover`'s answer. */
@@ -922,7 +922,7 @@ export type VaultTry = Omit<VaultAccountInput, 'force'> & { id?: string };
 
 /** One check of a try. `key` is an i18n key with `params`. */
 export interface VaultCheck {
-    module: VaultModuleView | null;
+    plugin: VaultPluginView | null;
     server: string;
     ok: boolean;
     key: string;
@@ -953,20 +953,20 @@ export interface VaultSignInStarted {
     opened: boolean;
 }
 
-/** GET /module: the modules running (docs/modules.md). */
-export interface ModuleList {
-    modules: string[];
+/** GET /plugin: the plugins running (docs/plugins.md). */
+export interface PluginList {
+    plugins: string[];
 }
 
-/** PUT /module/:id: a module on or off (`modules.<id>.enabled` in the config file). */
-export interface ModuleUpdate {
+/** PUT /plugin/:id: a plugin on or off (`plugins.<id>.enabled` in the config file). */
+export interface PluginUpdate {
     enabled: boolean;
 }
 
 /** Something the owner can do to a provider from the Tools screen: a button. */
 export interface ProviderAction {
     id: string;
-    /** An i18n key for its label: `module.browser.open`. */
+    /** An i18n key for its label: `plugin.browser.open`. */
     key: string;
     /** An i18n key for its tooltip. */
     hint?: string;

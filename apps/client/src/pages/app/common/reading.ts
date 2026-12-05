@@ -73,7 +73,7 @@ export function readingStats(spoken: SpokenWords | undefined, sentence: number, 
 
 /**
  * Keeps where reading is in each text: a little later (`SENTENCE_SAVE_MS`), or at once with `now`, one save at a time
- * and in order. One for the app (the page makes it in its module), because a reading goes on after the page is left and
+ * and in order. One for the app (the page makes it in its plugin), because a reading goes on after the page is left and
  * its store with it, and the page that comes back must not race it.
  */
 export function createSentenceSaver(api: Pick<ReadingApi, 'update'>, hooks: { failed?(error: unknown): void } = {}) {

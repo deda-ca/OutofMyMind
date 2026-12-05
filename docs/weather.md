@@ -1,6 +1,6 @@
 # Weather
 
-> **Status: built (2026-12-03).** 🌤️ Weather, a [module](modules.md) (`modules/weather/`): one tool, tried live against Open-Meteo. Not yet tried in a conversation with the local model.
+> **Status: built (2026-12-03).** 🌤️ Weather, a [plugin](plugins.md) (`plugins/weather/`): one tool, tried live against Open-Meteo. Not yet tried in a conversation with the local model.
 
 "What's the weather like?", "do I need an umbrella tomorrow?", "how cold will it be in Montreal on Saturday?": Jarvis looks it up and answers from the forecast.
 
@@ -12,8 +12,8 @@ v1's `weather` plugin (`plugins/weather/`) was an MCP server with one tool, `get
 
 | v1                                                                         | v2                                                                                                                              |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| An MCP plugin, a Node process of its own.                                  | A module: in Jarvis's process, turned on or off on its card, tools with declared effects (`read`, external).                    |
-| `WEATHER_HOME` and `WEATHER_UNITS` in the environment, read once at start. | `modules.weather.home` and `.units` in the settings, read on each call: a saved change applies to the next question.            |
+| An MCP plugin, a Node process of its own.                                  | A plugin: in Jarvis's process, turned on or off on its card, tools with declared effects (`read`, external).                    |
+| `WEATHER_HOME` and `WEATHER_UNITS` in the environment, read once at start. | `plugins.weather.home` and `.units` in the settings, read on each call: a saved change applies to the next question.            |
 | The home was written into the tool's description when the plugin started.  | It is in the provider's instructions, built for each reply, so it follows the settings.                                         |
 | Open-Meteo's answers were cast to their types.                             | They are checked (zod): an answer that changed shape is "couldn't be read", not a crash or a wrong number.                      |
 | 1–7 days. The precipitation amount was fetched but not said.               | 1–16 days (Open-Meteo's most), the description saying past a week is less sure. The amount expected is said when there is some. |
@@ -27,7 +27,7 @@ Provider `weather`, 🌤️ Weather. **`read` and external**: turning off Extern
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `weather__forecast` | `location?` (a city; "Kingston, Ontario, Canada" works), `region?`, `country?` (name or two-letter code), `days?` (1–16, default 2), `units?` (`celsius`, `fahrenheit`) | The place and its local time; now (temperature, feels like, conditions, humidity, wind); then a line a day. |
 
-Without a `location`, it is the home (`modules.weather.home`); without either, the tool fails with "Which place?" and the model asks.
+Without a `location`, it is the home (`plugins.weather.home`); without either, the tool fails with "Which place?" and the model asks.
 
 ```
 Kingston, Ontario, Canada (local time 2026-12-03 14:00, America/Toronto)
@@ -56,7 +56,7 @@ Each is a failed result in words the model can pass on: no place given and no ho
 ## Settings
 
 ```jsonc
-"modules": {
+"plugins": {
     "weather": {
         "home": "Ottawa, Ontario, Canada", // used when no place is named; empty: Jarvis asks where
         "units": "celsius",                // or "fahrenheit" (°F, mph, inches)
@@ -68,7 +68,7 @@ Each is a failed result in words the model can pass on: no place given and no ho
 ## Pieces
 
 ```
-modules/weather/
+plugins/weather/
   index.ts              its definition and settings schema
   src/types.ts          the settings, Place, and Open-Meteo's answers (zod)
   src/open-meteo.ts     OpenMeteo: locate (geocoding, narrowing, the cache) and forecast

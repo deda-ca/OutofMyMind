@@ -1,4 +1,4 @@
-import { MCP_LABEL, breakTags, wrapMcp } from '@jarvis/module';
+import { MCP_LABEL, breakTags, wrapMcp } from '@jarvis/plugin';
 
 import type { Logger } from '../utility/index.ts';
 import { McpClient, McpError, type McpServerInfo, type McpToolHints } from '../utility/mcp.ts';

@@ -59,20 +59,20 @@ function list(): void {
 
 /**
  * Jarvis's own packages, not on npm: their source ships next to the server, at these folders of the stage, and is
- * installed from there. A module (docs/modules.md) is one of them.
+ * installed from there. A plugin (docs/plugins.md) is one of them.
  */
 const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
     '@jarvis/shared': { from: 'apps/shared', to: 'shared' },
-    '@jarvis/module': { from: 'apps/module', to: 'module' },
+    '@jarvis/plugin': { from: 'apps/plugin', to: 'plugin' },
     '@jarvis/ledger-db': { from: 'libs/ledger-db', to: 'ledger-db' },
     '@jarvis/ledger-viewer': { from: 'libs/ledger-viewer', to: 'ledger-viewer' },
-    '@jarvis/module-web': { from: 'modules/web', to: 'modules/web' },
-    '@jarvis/module-browser': { from: 'modules/browser', to: 'modules/browser' },
-    '@jarvis/module-weather': { from: 'modules/weather', to: 'modules/weather' },
-    '@jarvis/module-mail': { from: 'modules/mail', to: 'modules/mail' },
-    '@jarvis/module-calendar': { from: 'modules/calendar', to: 'modules/calendar' },
-    '@jarvis/module-contacts': { from: 'modules/contacts', to: 'modules/contacts' },
-    '@jarvis/module-telegram': { from: 'modules/telegram', to: 'modules/telegram' }
+    '@jarvis/plugin-web': { from: 'plugins/web', to: 'plugins/web' },
+    '@jarvis/plugin-browser': { from: 'plugins/browser', to: 'plugins/browser' },
+    '@jarvis/plugin-weather': { from: 'plugins/weather', to: 'plugins/weather' },
+    '@jarvis/plugin-mail': { from: 'plugins/mail', to: 'plugins/mail' },
+    '@jarvis/plugin-calendar': { from: 'plugins/calendar', to: 'plugins/calendar' },
+    '@jarvis/plugin-contacts': { from: 'plugins/contacts', to: 'plugins/contacts' },
+    '@jarvis/plugin-telegram': { from: 'plugins/telegram', to: 'plugins/telegram' }
 };
 
 /**
@@ -173,7 +173,7 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
     const copy = (from: string, to: string) => fs.cpSync(path.join(repo, from), path.join(stage, to), { recursive: true });
     for (const item of ['app.js', 'package.json', 'src', 'models']) copy(`apps/server/${item}`, item);
     copy('apps/client/dist', 'client');
-    // Jarvis's own packages: their package.json, entry and source (a module's text too), not their tests. The ledger
+    // Jarvis's own packages: their package.json, entry and source (a plugin's text too), not their tests. The ledger
     // viewer's server part is `server/` and `api/`, with its default mask; its client is built into the client.
     for (const { from, to } of Object.values(LOCAL_PACKAGES)) {
         for (const item of ['package.json', 'index.ts', 'src', 'i18n', 'server', 'api', 'mask.default.json']) if (fs.existsSync(path.join(repo, from, item))) copy(`${from}/${item}`, `${to}/${item}`);

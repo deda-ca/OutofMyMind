@@ -6,7 +6,7 @@ import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
 import { APPROVAL_WAIT_MS, CONTEXT_PART_KEYS, REPLY_MAX, SCREEN_ACTION_WAIT_MS, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine, type ScreenActionOutcome } from '../types/index.ts';
 import type { ScreenAction } from '@jarvis/shared';
-import { wrapUntrusted } from '@jarvis/module';
+import { wrapUntrusted } from '@jarvis/plugin';
 import type {
     Agent,
     Attachment,

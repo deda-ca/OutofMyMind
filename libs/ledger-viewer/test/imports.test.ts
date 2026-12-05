@@ -45,7 +45,7 @@ describe('the package’s imports', () => {
 
     it('names nothing of Jarvis', () => {
         for (const part of ['server', 'api', 'client', 'i18n']) {
-            for (const [file, from] of importsOf(part)) expect(from, `${file}: ${from}`).not.toMatch(/@jarvis\/(shared|api|client|server|module)/);
+            for (const [file, from] of importsOf(part)) expect(from, `${file}: ${from}`).not.toMatch(/@jarvis\/(shared|api|client|server|plugin)/);
         }
     });
 });

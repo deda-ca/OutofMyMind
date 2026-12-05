@@ -16,12 +16,12 @@ The web client creates one instance (`apps/client/src/api/index.ts`) with `baseU
 
 ## Files
 
-| File             | Role                                                                                   |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `src/api.ts`     | The `ApiClient` class: one method per route, grouped by domain, over a shared `fetch`. |
-| `src/types.ts`   | The wire types (plain interfaces), `ApiError`, `ApiMethod`, `FetchOptions`.            |
-| `index.ts`       | The public exports. A type the client needs must be exported here.                     |
-| `tests/`         | Tests that stub `fetch`.                                                               |
+| File           | Role                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `src/api.ts`   | The `ApiClient` class: one method per route, grouped by domain, over a shared `fetch`. |
+| `src/types.ts` | The wire types (plain interfaces), `ApiError`, `ApiMethod`, `FetchOptions`.            |
+| `index.ts`     | The public exports. A type the client needs must be exported here.                     |
+| `tests/`       | Tests that stub `fetch`.                                                               |
 
 ## Rules
 
@@ -38,7 +38,7 @@ The web client creates one instance (`apps/client/src/api/index.ts`) with `baseU
 3. Export new types from `index.ts`.
 4. Add a test in `tests/api.test.ts`: the URL, method and body it sends.
 
-The full walk-through is [Adding a module](adding-a-module.md#6-api-client).
+The full walk-through is [Adding a feature](adding-a-feature.md#6-api-client).
 
 ## Sessions and tokens
 

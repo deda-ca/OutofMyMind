@@ -1,6 +1,6 @@
 import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import type { ModuleState, Modules, ModulesSettings } from '../modules/index.ts';
+import type { PluginState, Plugins, PluginsSettings } from '../plugins/index.ts';
 import {
     McpProvider,
     ScreenProvider,
@@ -41,13 +41,13 @@ import {
 } from '../types/index.ts';
 import { SCREEN_ACT_TOOL, type ScreenAction } from '@jarvis/shared';
 
-/** The config file as a module's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
-/** The modules' settings as a module's switch writes them: settings records (docs/settings.md). */
+/** The config file as a plugin's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
+/** The plugins' settings as a plugin's switch writes them: settings records (docs/settings.md). */
 export interface ToolSettingsStore {
-    /** A module's settings as written; undefined when none. */
-    module(id: string): JsonObject | undefined;
-    /** Sets them; `422 invalidKey` when they would be invalid. Resolves once the modules have them. */
-    setModule(id: string, value: JsonObject, invalidKey: string): Promise<void>;
+    /** A plugin's settings as written; undefined when none. */
+    plugin(id: string): JsonObject | undefined;
+    /** Sets them; `422 invalidKey` when they would be invalid. Resolves once the plugins have them. */
+    setPlugin(id: string, value: JsonObject, invalidKey: string): Promise<void>;
 }
 
 /** What the tool model receives. */
@@ -86,14 +86,14 @@ export interface ToolContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
     transcript?: () => TranscriptBackend;
-    /** The to-do lists, the conversations and the modules on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
+    /** The to-do lists, the conversations and the plugins on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
     screen?: () => ScreenBackend;
     /** Scripts and commands, for the Scripts tools (docs/scripts.md): a getter too; and how long a conversation waits for a run. */
     script?: () => ScriptBackend;
     scriptWait?: number | (() => number);
-    /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
-    modules?: Modules;
-    /** The settings, for a module's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
+    /** The plugins (docs/plugins.md): started and stopped with the tools, given their sections again when the config file is saved. */
+    plugins?: Plugins;
+    /** The settings, for a plugin's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
     settings?: ToolSettingsStore;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
@@ -123,7 +123,7 @@ export class ToolModel {
     private readonly builtIn: ToolProvider[];
     /** The settings' MCP servers as they say now. */
     private mcpEntries: readonly McpEntry[];
-    private readonly modules: Modules | null;
+    private readonly plugins: Plugins | null;
     private readonly settings: ToolSettingsStore | null;
     private started = false;
     private servers: McpProvider[] = [];
@@ -140,7 +140,7 @@ export class ToolModel {
         this.filter = ctx.filter;
         this.mcpDir = ctx.mcpDir;
         this.skills = ctx.skills;
-        this.modules = ctx.modules ?? null;
+        this.plugins = ctx.plugins ?? null;
         this.settings = ctx.settings ?? null;
         this.builtIn =
             ctx.builtIn ??
@@ -166,7 +166,7 @@ export class ToolModel {
     public start(): void {
         this.started = true;
         this.launching = (async () => {
-            await Promise.all([this.modules?.start(), this.apply(this.mcpEntries)]);
+            await Promise.all([this.plugins?.start(), this.apply(this.mcpEntries)]);
         })();
         this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');
     }
@@ -177,23 +177,23 @@ export class ToolModel {
     }
 
     public async stop(): Promise<void> {
-        await Promise.all([...this.servers.map((server) => server.stop()), this.modules?.stop()]);
+        await Promise.all([...this.servers.map((server) => server.stop()), this.plugins?.stop()]);
     }
 
     /**
-     * Every provider with its tools, as they are now: the built-in ones, every module (on or off: one that is off has no
+     * Every provider with its tools, as they are now: the built-in ones, every plugin (on or off: one that is off has no
      * tools), and the MCP servers; the effects' switches; and the problems with the MCP servers.
      */
     public async list(): Promise<ToolListView> {
         const states = await this.states();
         const off = new Set(await this.db.assistant.toolProvider.findOff());
-        const running = new Map((this.modules?.providers() ?? []).map((provider) => [provider.id, provider]));
+        const running = new Map((this.plugins?.providers() ?? []).map((provider) => [provider.id, provider]));
         const views = [
             ...this.builtIn.map((provider) => this.view(provider, states, !off.has(provider.id))),
-            // A module's switch is the module on or off: a running one is on.
-            ...(this.modules?.list() ?? []).map((module) => {
-                const provider = running.get(module.definition.id);
-                return provider ? this.view(provider, states, true) : Promise.resolve(moduleView(module));
+            // A plugin's switch is the plugin on or off: a running one is on.
+            ...(this.plugins?.list() ?? []).map((plugin) => {
+                const provider = running.get(plugin.definition.id);
+                return provider ? this.view(provider, states, true) : Promise.resolve(pluginView(plugin));
             }),
             ...this.servers.map((provider) => this.view(provider, states, !off.has(provider.id)))
         ];
@@ -228,25 +228,25 @@ export class ToolModel {
 
     /**
      * Turns a whole provider on or off; its tools keep their own switches. Throws `api.tool.providerNotFound`, and
-     * `api.tool.moduleProvider` for a module: its switch turns the module on or off (`setModule`).
+     * `api.tool.pluginProvider` for a plugin: its switch turns the plugin on or off (`setPlugin`).
      */
     public async setProvider(id: string, enabled: boolean): Promise<void> {
-        if (this.modules?.has(id)) throw new AppError(StatusCode.BadRequest, 'api.tool.moduleProvider', { params: { id } });
+        if (this.plugins?.has(id)) throw new AppError(StatusCode.BadRequest, 'api.tool.pluginProvider', { params: { id } });
         if (!this.all().some((provider) => provider.id === id)) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
         await this.db.assistant.toolProvider.setOff(id, !enabled);
         this.logger.info({ provider: id, enabled }, 'Tool provider changed.');
     }
 
     /**
-     * Turns a module on or off (its switch on the Tools screen): its settings record's `enabled` (docs/settings.md), applied
-     * at once: a module turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just
-     * starts, and its card says what is missing. Throws `api.module.notFound`, `api.settings.none`, `api.module.configInvalid`.
+     * Turns a plugin on or off (its switch on the Tools screen): its settings record's `enabled` (docs/settings.md), applied
+     * at once: a plugin turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just
+     * starts, and its card says what is missing. Throws `api.plugin.notFound`, `api.settings.none`, `api.plugin.configInvalid`.
      */
-    public async setModule(id: string, enabled: boolean): Promise<void> {
-        if (!this.modules?.has(id)) throw new AppError(StatusCode.NotFound, 'api.module.notFound', { params: { id } });
+    public async setPlugin(id: string, enabled: boolean): Promise<void> {
+        if (!this.plugins?.has(id)) throw new AppError(StatusCode.NotFound, 'api.plugin.notFound', { params: { id } });
         if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
-        await this.settings.setModule(id, { ...this.settings.module(id), enabled }, 'api.module.configInvalid');
-        this.logger.info({ module: id, enabled }, enabled ? 'A module was turned on on the Tools screen.' : 'A module was turned off on the Tools screen.');
+        await this.settings.setPlugin(id, { ...this.settings.plugin(id), enabled }, 'api.plugin.configInvalid');
+        this.logger.info({ plugin: id, enabled }, enabled ? 'A plugin was turned on on the Tools screen.' : 'A plugin was turned off on the Tools screen.');
     }
 
     /**
@@ -262,15 +262,15 @@ export class ToolModel {
     }
 
     /**
-     * Keeps a module's secret typed on its card (Telegram's bot token) in the Vault, or removes it (`null`). Throws
+     * Keeps a plugin's secret typed on its card (Telegram's bot token) in the Vault, or removes it (`null`). Throws
      * `api.tool.providerNotFound`, `api.tool.secretNotFound`, `api.tool.secretLocked`.
      */
     public async setSecret(id: string, name: string, value: string | null): Promise<void> {
-        if (!this.all().some((provider) => provider.id === id) || !this.modules) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
-        const result = await this.modules.setSecret(id, name, value);
+        if (!this.all().some((provider) => provider.id === id) || !this.plugins) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
+        const result = await this.plugins.setSecret(id, name, value);
         if (!result.done && result.why === 'notFound') throw new AppError(StatusCode.NotFound, 'api.tool.secretNotFound', { params: { name } });
-        if (!result.done) throw new AppError(StatusCode.Locked, 'api.tool.secretLocked', { params: { name: result.module } });
-        this.logger.info({ provider: id, secret: name, removed: value === null }, 'A module’s secret was changed.');
+        if (!result.done) throw new AppError(StatusCode.Locked, 'api.tool.secretLocked', { params: { name: result.plugin } });
+        this.logger.info({ provider: id, secret: name, removed: value === null }, 'A plugin’s secret was changed.');
     }
 
     /** Turns effects on or off for every agent. */
@@ -284,7 +284,7 @@ export class ToolModel {
      * Finds the MCP servers again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
      * MCP folder. An MCP server removed or changed is stopped, a new or changed one started, and one that failed is
      * started again. A config file that isn't valid: its issues are returned and its MCP servers stay as they were. Waits for
-     * the MCP servers it starts, and for the start or reload going on before it (one at a time: a module's switch and the
+     * the MCP servers it starts, and for the start or reload going on before it (one at a time: a plugin's switch and the
      * save it makes both reload).
      */
     public reload(): Promise<ToolIssue[]> {
@@ -308,16 +308,16 @@ export class ToolModel {
         if (this.started) await this.reload();
     }
 
-    /** The `modules` settings changed, or were read at start: those turned on are started, those turned off stopped. */
-    public async applyModules(settings: ModulesSettings): Promise<void> {
-        if (!this.modules) return;
-        if (this.started) await this.modules.reload(settings);
-        else this.modules.setSettings(settings);
+    /** The `plugins` settings changed, or were read at start: those turned on are started, those turned off stopped. */
+    public async applyPlugins(settings: PluginsSettings): Promise<void> {
+        if (!this.plugins) return;
+        if (this.started) await this.plugins.reload(settings);
+        else this.plugins.setSettings(settings);
     }
 
-    /** Every built-in tool's full name, the modules' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
+    /** Every built-in tool's full name, the plugins' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
     public builtInToolNames(): string[] {
-        return [...this.builtIn, ...(this.modules?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
+        return [...this.builtIn, ...(this.plugins?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
     }
 
     /**
@@ -340,8 +340,8 @@ export class ToolModel {
         const off = new Set(await this.db.assistant.toolProvider.findOff());
         const providers = this.all();
         const offered = providers
-            // A module's tools are offered while it is on: its switch is the module itself.
-            .filter((provider) => provider.source === 'module' || !off.has(provider.id))
+            // A plugin's tools are offered while it is on: its switch is the plugin itself.
+            .filter((provider) => provider.source === 'plugin' || !off.has(provider.id))
             .flatMap((provider) =>
                 provider
                     .tools()
@@ -392,7 +392,7 @@ export class ToolModel {
     }
 
     private all(): ToolProvider[] {
-        return [...this.builtIn, ...(this.modules?.providers() ?? []), ...this.servers];
+        return [...this.builtIn, ...(this.plugins?.providers() ?? []), ...this.servers];
     }
 
     private issues(): ToolIssue[] {
@@ -464,7 +464,7 @@ export class ToolModel {
             enabled,
             notices: (await provider.notices?.()) ?? [],
             actions: provider.actions?.() ?? [],
-            secrets: provider.source === 'module' ? ((await this.modules?.secrets(provider.id)) ?? []) : [],
+            secrets: provider.source === 'plugin' ? ((await this.plugins?.secrets(provider.id)) ?? []) : [],
             // By name, so a provider's tools are easy to find on the Tools screen and in the pickers.
             tools: [...provider.tools()]
                 .sort((a, b) => a.name.localeCompare(b.name))
@@ -488,19 +488,19 @@ export class ToolModel {
     }
 }
 
-/** A module that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
-function moduleView(module: ModuleState): ToolProviderView {
-    const { definition } = module;
+/** A plugin that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
+function pluginView(plugin: PluginState): ToolProviderView {
+    const { definition } = plugin;
     return {
         id: definition.id,
         name: definition.name,
         icon: definition.icon,
         description: definition.description,
-        source: 'module',
+        source: 'plugin',
         from: null,
-        status: module.on ? 'failed' : 'off',
-        error: module.on ? module.error : null,
-        enabled: module.on,
+        status: plugin.on ? 'failed' : 'off',
+        error: plugin.on ? plugin.error : null,
+        enabled: plugin.on,
         notices: [],
         actions: [],
         secrets: [],

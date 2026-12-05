@@ -104,7 +104,7 @@ describe('the file', () => {
         const plain = (await dump(file)) as PlainDump;
         expect(plain.format).toBe('ledger-db');
         expect(plain.collections.map((collection) => collection.name)).toEqual(
-            expect.arrayContaining(['auth.user', 'auth.session', 'assistant.todo', 'assistant.todoList', 'vault.account', 'settings', 'state', 'modules.value'])
+            expect.arrayContaining(['auth.user', 'auth.session', 'assistant.todo', 'assistant.todoList', 'vault.account', 'settings', 'state', 'plugin.value'])
         );
         expect(plain.collections.every((collection) => collection.documents.length === 0)).toBe(true);
         expect(plain.collections.find((collection) => collection.name === 'assistant.todo')).toMatchObject({ history: 'forever', parent: { field: 'listId', collection: 'assistant.todoList' } });
@@ -292,25 +292,25 @@ describe('assistant.lastConversation', () => {
     });
 });
 
-describe('modules', () => {
-    it('keeps each module’s values by key, hands out copies, and survives a reopen', async () => {
-        expect(await db.modules.get('web', 'usage')).toBeUndefined();
-        await db.modules.set('web', 'usage', [{ provider: 'tavily', searches: 2 }]);
-        await db.modules.set('browser', 'usage', 'other');
-        const found = (await db.modules.get('web', 'usage')) as { searches: number }[];
+describe('plugins', () => {
+    it('keeps each plugin’s values by key, hands out copies, and survives a reopen', async () => {
+        expect(await db.plugins.get('web', 'usage')).toBeUndefined();
+        await db.plugins.set('web', 'usage', [{ provider: 'tavily', searches: 2 }]);
+        await db.plugins.set('browser', 'usage', 'other');
+        const found = (await db.plugins.get('web', 'usage')) as { searches: number }[];
         found[0]!.searches = 99;
         await db.disconnect();
         db = await open();
-        expect(await db.modules.get('web', 'usage')).toEqual([{ provider: 'tavily', searches: 2 }]);
-        expect(await db.modules.get('browser', 'usage')).toBe('other');
-        await db.modules.set('web', 'usage', undefined);
-        expect(await db.modules.get('web', 'usage')).toBeUndefined();
+        expect(await db.plugins.get('web', 'usage')).toEqual([{ provider: 'tavily', searches: 2 }]);
+        expect(await db.plugins.get('browser', 'usage')).toBe('other');
+        await db.plugins.set('web', 'usage', undefined);
+        expect(await db.plugins.get('web', 'usage')).toBeUndefined();
     });
 
     it('is not written when a value doesn’t change', async () => {
-        await db.modules.set('web', 'usage', [1, 2]);
+        await db.plugins.set('web', 'usage', [1, 2]);
         const written = text();
-        await db.modules.set('web', 'usage', [1, 2]);
+        await db.plugins.set('web', 'usage', [1, 2]);
         expect(text()).toBe(written);
     });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import BrowserPanel from '@jarvis/module-browser/client';
+import BrowserPanel from '@jarvis/plugin-browser/client';
 
 // The Browser panel (docs/browser.md, Seeing it from the browser you are in), with a fake socket: frames shown, clicks
 // placed on the page at its own size, keys and text sent, and Open when the browser is closed.
@@ -88,11 +88,11 @@ describe('the Browser panel', () => {
     it('offers Open while the browser is closed, and says when it is open for signing in', async () => {
         const { socket, root, tell } = await mount();
         await tell({ type: 'state', phase: 'closed', url: null, title: null, viewport: null, tabs: 0 });
-        expect(root.textContent).toContain('module.browser.panelClosed');
-        const open = [...root.querySelectorAll('button')].find((button) => button.textContent?.includes('module.browser.open'))!;
+        expect(root.textContent).toContain('plugin.browser.panelClosed');
+        const open = [...root.querySelectorAll('button')].find((button) => button.textContent?.includes('plugin.browser.open'))!;
         open.click();
         expect(socket.sent.at(-1)).toEqual({ type: 'open' });
         await tell({ type: 'state', phase: 'signingIn', url: null, title: null, viewport: null, tabs: 0 });
-        expect(root.textContent).toContain('module.browser.signingIn');
+        expect(root.textContent).toContain('plugin.browser.signingIn');
     });
 });

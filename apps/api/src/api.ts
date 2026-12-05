@@ -4,8 +4,8 @@ import {
     type AgentCreate,
     type AgentListView,
     type AgentUpdate,
-    type ModuleList,
-    type ModuleUpdate,
+    type PluginList,
+    type PluginUpdate,
     type VaultAccountInput,
     type VaultAccountPage,
     type VaultDiscovery,
@@ -360,7 +360,7 @@ export default class ApiClient {
                 else if (name === 'reply') handlers.reply?.(json as unknown as LiveReply);
                 else if (name === 'tool') handlers.tool?.();
                 else if (name === 'vault') handlers.vault?.();
-                else if (name === 'module') handlers.module?.(json.module as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
+                else if (name === 'plugin') handlers.plugin?.(json.plugin as string, json.name as string, (json.data as Record<string, unknown>) ?? {});
                 else if (name === 'workspace') handlers.workspace?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
@@ -389,11 +389,11 @@ export default class ApiClient {
         add: (input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('POST', '/system/vault/account', input),
         /** Changes an account, tried first unless `force`. */
         change: (id: string, input: VaultAccountInput): Promise<VaultSaved> => this.fetch<VaultSaved>('PUT', `/system/vault/account/${encodeURIComponent(id)}`, input),
-        /** An account for its page, with the modules' choices. */
+        /** An account for its page, with the plugins' choices. */
         account: (id: string): Promise<VaultAccountPage> => this.fetch<VaultAccountPage>('GET', `/system/vault/${encodeURIComponent(id)}`),
-        /** A module's choices for an account. */
-        choose: (id: string, module: string, values: Record<string, boolean | string[]>): Promise<SuccessResponse> =>
-            this.fetch<SuccessResponse>('PUT', `/system/vault/account/${encodeURIComponent(id)}/choices`, { module, values }),
+        /** A plugin's choices for an account. */
+        choose: (id: string, plugin: string, values: Record<string, boolean | string[]>): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('PUT', `/system/vault/account/${encodeURIComponent(id)}/choices`, { plugin, values }),
         /** Marks an account deleted. */
         delete: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/system/vault/${encodeURIComponent(id)}`),
         /** Back from deleted, or `version` for an earlier one. */
@@ -520,10 +520,10 @@ export default class ApiClient {
         setProvider: (id: string, enabled: boolean): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}`, { enabled }),
         /** One of a provider's actions (the browser's Open). `404 api.tool.providerNotFound`, `404 api.tool.actionNotFound`. */
         act: (id: string, action: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/tool/provider/${encodeURIComponent(id)}/action/${encodeURIComponent(action)}`),
-        /** Keeps a module's own secret (Telegram's bot token) in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        /** Keeps a plugin's own secret (Telegram's bot token) in the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
         setSecret: (id: string, name: string, value: string): Promise<SuccessResponse> =>
             this.fetch<SuccessResponse>('PUT', `/assistant/tool/provider/${encodeURIComponent(id)}/secret/${encodeURIComponent(name)}`, { value }),
-        /** Removes a module's own secret from the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
+        /** Removes a plugin's own secret from the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
         removeSecret: (id: string, name: string): Promise<SuccessResponse> =>
             this.fetch<SuccessResponse>('DELETE', `/assistant/tool/provider/${encodeURIComponent(id)}/secret/${encodeURIComponent(name)}`),
         /** Finds the MCP servers again (the MCP folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
@@ -741,22 +741,22 @@ export default class ApiClient {
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/attachment/${id}`)
     };
 
-    /** The modules (docs/modules.md): which are on, turning one on or off, and a module's socket. */
-    module = {
-        /** The ids of the modules running: the client shows their screens. */
-        list: (): Promise<ModuleList> => this.fetch<ModuleList>('GET', '/module'),
+    /** The plugins (docs/plugins.md): which are on, turning one on or off, and a plugin's socket. */
+    plugin = {
+        /** The ids of the plugins running: the client shows their screens. */
+        list: (): Promise<PluginList> => this.fetch<PluginList>('GET', '/plugin'),
         /**
-         * Turns a module on or off (its switch on the Tools screen): written into the config file, and started or stopped at
-         * once. `404 api.module.notFound`, `422 api.module.configInvalid`, `409 api.config.changed`.
+         * Turns a plugin on or off (its switch on the Tools screen): written into the config file, and started or stopped at
+         * once. `404 api.plugin.notFound`, `422 api.plugin.configInvalid`, `409 api.config.changed`.
          */
-        update: (id: string, input: ModuleUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/module/${encodeURIComponent(id)}`, input),
+        update: (id: string, input: PluginUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/plugin/${encodeURIComponent(id)}`, input),
         /**
-         * Opens a module's socket (the browser's panel). Text messages are JSON the module defines; binary ones its own.
-         * The access token goes in the protocol list, as dictation's. A module that is off, or has none, refuses it.
+         * Opens a plugin's socket (the browser's panel). Text messages are JSON the plugin defines; binary ones its own.
+         * The access token goes in the protocol list, as dictation's. A plugin that is off, or has none, refuses it.
          */
         open: async (id: string): Promise<WebSocket> => {
             const token = await this.getAccessToken();
-            const url = new URL(`${this.options.baseUrl}/module/${encodeURIComponent(id)}/socket`, globalThis.location?.href);
+            const url = new URL(`${this.options.baseUrl}/plugin/${encodeURIComponent(id)}/socket`, globalThis.location?.href);
             url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
             const socket = new WebSocket(url, ['jarvis', `bearer.${token}`]);
             socket.binaryType = 'arraybuffer';

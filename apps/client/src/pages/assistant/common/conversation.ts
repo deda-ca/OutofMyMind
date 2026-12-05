@@ -171,7 +171,7 @@ export interface ConversationHooks {
 export type ConversationStore = ReturnType<typeof createConversationStore>;
 
 /**
- * The screen's state and actions. The page makes one for the app (in its module), so a reply goes on being written and
+ * The screen's state and actions. The page makes one for the app (in its plugin), so a reply goes on being written and
  * said while another page is open, and coming back finds it; a test makes its own.
  */
 export function createConversationStore(api: ConversationApi, engines?: ModelApi, agentApi?: AgentApi, hooks: ConversationHooks = {}, voice?: Speaker) {

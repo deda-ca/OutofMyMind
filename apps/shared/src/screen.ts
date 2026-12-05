@@ -7,8 +7,8 @@
 export interface MenuScreen {
     area: string;
     domain: string;
-    /** A module's screen (docs/modules.md): there only while that module is on. */
-    module?: string;
+    /** A plugin's screen (docs/plugins.md): there only while that plugin is on. */
+    plugin?: string;
     /** For the model, in a few words: what the screen is for (`screen__open`'s description). Never shown. */
     about: string;
 }
@@ -27,7 +27,7 @@ export const MENU_SCREENS = [
     { area: 'assistant', domain: 'script', about: 'scripts and commands: runs, undo, what is allowed' },
     { area: 'assistant', domain: 'notification', about: 'notifications sent to the phone' },
     { area: 'assistant', domain: 'transcript', about: 'what was heard, day by day' },
-    { area: 'assistant', domain: 'browser', module: 'browser', about: 'Jarvis’s browser, live' },
+    { area: 'assistant', domain: 'browser', plugin: 'browser', about: 'Jarvis’s browser, live' },
     { area: 'ai', domain: 'memory', about: 'what Jarvis remembers' },
     { area: 'ai', domain: 'person', about: 'the voices Jarvis knows' },
     { area: 'ai', domain: 'device', about: 'paired phones: add one, rename, remove' },
@@ -54,9 +54,9 @@ export function menuScreenName(screen: { area: string; domain: string }): MenuSc
     return `${screen.area}-${screen.domain}` as MenuScreenName;
 }
 
-/** The menu's screens as they are now: a module's only while it is on. */
+/** The menu's screens as they are now: a plugin's only while it is on. */
 export function menuScreensOn(on: ReadonlySet<string>): MenuScreen[] {
-    return MENU_SCREENS.filter((screen: MenuScreen) => !screen.module || on.has(screen.module));
+    return MENU_SCREENS.filter((screen: MenuScreen) => !screen.plugin || on.has(screen.plugin));
 }
 
 /** The tool that opens a place: `screen__open` (its provider's id and its name). */

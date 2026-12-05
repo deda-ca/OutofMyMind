@@ -1,13 +1,13 @@
 import z from 'zod';
 import { parseDuration } from '../utility/duration.ts';
 import { IsoDate } from './common.ts';
-import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/plugin';
 import { SCREEN_PROVIDER_ID } from '@jarvis/shared';
 
-import { MODULE_IDS } from '../modules/registry.ts';
+import { PLUGIN_IDS } from '../plugins/registry.ts';
 
 // Tools and tool calling (docs/tools.md): what Jarvis can do while it replies. Built-in tools are classes in
-// `src/tools/`; modules bring theirs (docs/modules.md); MCP servers come from the MCP folder or the config file (`tools.mcp`). What you changed about
+// `src/tools/`; plugins bring theirs (docs/plugins.md); MCP servers come from the MCP folder or the config file (`tools.mcp`). What you changed about
 // each tool (on or off, an MCP tool's effect) and the effects' switches are kept in the database.
 
 /** A provider's id: a slug. It starts its tools' names (`workspace__write`), so no `_` and no `/`. */
@@ -16,7 +16,7 @@ export const ProviderIdSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,29})$/
 /** `POST /assistant/tool/provider/:id/action/:action`. */
 export const ProviderActionParamsSchema = z.object({ id: ProviderIdSchema, action: z.string().regex(/^[a-z][a-z-]{0,29}$/) });
 
-/** `/assistant/tool/provider/:id/secret/:name`: a module's own secret (docs/vault.md, A module's secrets). */
+/** `/assistant/tool/provider/:id/secret/:name`: a plugin's own secret (docs/vault.md, A plugin's secrets). */
 export const ProviderSecretParamsSchema = z.object({ id: ProviderIdSchema, name: z.string().regex(/^[a-z][a-z0-9-]{0,29}$/) });
 
 /** `PUT /assistant/tool/provider/:id/secret/:name`: the secret, typed once. */
@@ -34,8 +34,8 @@ export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 export { SCREEN_PROVIDER_ID };
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no MCP server can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
-/** Ids an MCP server can't take: the built-in providers', the modules' (docs/modules.md), and `skill`. */
-export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, ...MODULE_IDS, SKILL_PROVIDER_ID];
+/** Ids an MCP server can't take: the built-in providers', the plugins' (docs/plugins.md), and `skill`. */
+export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS, ...PLUGIN_IDS, SKILL_PROVIDER_ID];
 
 /** The longest summary of what a call will do, in characters. */
 export const APPROVAL_SUMMARY_MAX = 300;
@@ -150,8 +150,8 @@ export const ToolsSchema = z
 
 export type ToolsSettings = z.infer<typeof ToolsSchema>;
 
-/** Where a provider comes from, whether it is ready, and what it reports: from @jarvis/module (docs/modules.md). */
-export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/module';
+/** Where a provider comes from, whether it is ready, and what it reports: from @jarvis/plugin (docs/plugins.md). */
+export type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/plugin';
 
 /**
  * What was changed about a tool, as the database keeps it. A tool with no record has its defaults: on when built in, off when
@@ -215,25 +215,25 @@ export interface ToolProviderView {
     source: ProviderSource;
     /** An MCP server's: its folder (`mcp/stocks`), or `settings` (`tools.mcp`). */
     from: string | null;
-    /** `off`: a module turned off (it has no tools then). */
+    /** `off`: a plugin turned off (it has no tools then). */
     status: ProviderStatus | 'off';
-    /** Why it failed (an MCP server that exited or didn't start, a module that didn't start), in its own words. */
+    /** Why it failed (an MCP server that exited or didn't start, a plugin that didn't start), in its own words. */
     error: string | null;
     /**
      * Whether the provider is on as a whole: off, none of its tools is offered, whatever their own switches say. A
-     * module's is the module itself on or off (`modules.<id>.enabled`, `PUT /module/:id`).
+     * plugin's is the plugin itself on or off (`plugins.<id>.enabled`, `PUT /plugin/:id`).
      */
     enabled: boolean;
     /** What a provider says about itself on its card: what isn't working (a search API refusing), and how it is going. */
     notices: ToolNotice[];
     /** What the owner can do to it now, as buttons (the browser's Open and Close). */
     actions: ProviderAction[];
-    /** A module's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
+    /** A plugin's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
     secrets: ProviderSecretView[];
     tools: ToolView[];
 }
 
-/** One of a module's secrets on its card. */
+/** One of a plugin's secrets on its card. */
 export interface ProviderSecretView {
     name: string;
     /** An i18n key. */
@@ -271,8 +271,8 @@ export type ToolUpdate = z.infer<typeof ToolUpdateSchema>;
 /** `PUT /assistant/tool/provider/:id`. */
 export const ToolProviderUpdateSchema = z.object({ enabled: z.boolean() });
 
-/** `PUT /module/:id`: a module on or off (`modules.<id>.enabled` in the config file), from its card on the Tools screen. */
-export const ModuleUpdateSchema = z.object({ enabled: z.boolean() }).strict();
+/** `PUT /plugin/:id`: a plugin on or off (`plugins.<id>.enabled` in the config file), from its card on the Tools screen. */
+export const PluginUpdateSchema = z.object({ enabled: z.boolean() }).strict();
 
 /** `PUT /assistant/tool/effects`. */
 export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();

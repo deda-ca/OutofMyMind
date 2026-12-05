@@ -21,14 +21,14 @@ import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 /** The most files with a name like the one asked for that an error names. */
 const SIMILAR_MAX = 5;
 
-/** What the Screen tool needs: the to-do lists, a conversation, and the modules that are on. */
+/** What the Screen tool needs: the to-do lists, a conversation, and the plugins that are on. */
 export interface ScreenBackend {
     /** The to-do lists, in order. */
     lists(): Promise<{ _id: Id; name: string; icon: string }[]>;
     /** A conversation's title ('' for none yet), or null when there is no such conversation. */
     conversation(id: Id): Promise<{ title: string } | null>;
-    /** The ids of the modules that are on: their screens can be opened. */
-    modules(): string[];
+    /** The ids of the plugins that are on: their screens can be opened. */
+    plugins(): string[];
     /**
      * Waits for the tab that sent the message to run a call of `screen__act` (docs/bubble.md, Step 5): what it did, or why
      * it didn't (it timed out, the reply was stopped).
@@ -127,9 +127,9 @@ export class ScreenProvider extends BuiltInProvider {
         return [`${OPEN_DESCRIPTION} ${PLACES_HELP}`, `To-do lists: ${listLine}.`, `Screens: ${screens.join(', ')}.`].join('\n');
     }
 
-    /** The menu's screens that can be opened now: a module's only while it is on. */
+    /** The menu's screens that can be opened now: a plugin's only while it is on. */
     private screens(): MenuScreen[] {
-        return menuScreensOn(new Set(this.backend().modules()));
+        return menuScreensOn(new Set(this.backend().plugins()));
     }
 
     /** Checks the place exists; what was opened, in words. Throws `ToolFailure` with what the model can do instead. */
@@ -155,7 +155,7 @@ export class ScreenProvider extends BuiltInProvider {
         const screen = MENU_SCREENS.find((item) => menuScreenName(item) === args.place);
         const open = this.screens();
         if (screen && open.includes(screen)) return `the ${args.place} screen`;
-        if (screen) throw new ToolFailure(`${args.place} can’t be opened: its module is turned off.`);
+        if (screen) throw new ToolFailure(`${args.place} can’t be opened: its plugin is turned off.`);
         throw new ToolFailure(`There is no place "${args.place}". A place is ${PLACE_KINDS.map((kind) => `"${kind}"`).join(', ')}, or a screen: ${open.map(menuScreenName).join(', ')}.`);
     }
 

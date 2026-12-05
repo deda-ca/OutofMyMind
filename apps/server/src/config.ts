@@ -13,7 +13,7 @@ import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
 import { LISTEN_MODES } from './types/listen.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
 import { ToolsSchema } from './types/tool.ts';
-import { ModulesSchema, modulesBackupExclude, type ModulesSettings } from './modules/index.ts';
+import { PluginsSchema, pluginsBackupExclude, type PluginsSettings } from './plugins/index.ts';
 import { DATA_PATHS } from './utility/data-layout.ts';
 import { MEMORY_DEFAULT_BUDGET, MEMORY_FACTS } from '@jarvis/shared';
 
@@ -304,7 +304,7 @@ const NotificationSettingsSchema = z
             })
             .strict()
             .prefault({})
-            .meta({ description: 'Jarvis’s own channels notifications go out on, together: the screens and the Android phones (on by default). A module adds its own: Telegram is modules.telegram.' }),
+            .meta({ description: 'Jarvis’s own channels notifications go out on, together: the screens and the Android phones (on by default). A plugin adds its own: Telegram is plugins.telegram.' }),
         repeat: z
             .object({
                 every: duration('5min').meta({ description: 'How often a notification waiting for ✓ Got it is sent again, when it doesn’t say (1min to 1d).' }),
@@ -580,13 +580,13 @@ export const ConfigFileSchema = z
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
         safeMode: Bool.default(false).meta({
-            description: 'Start with every module and MCP server off (tools.mcp and the MCP folder). For when one stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).'
+            description: 'Start with every plugin and MCP server off (tools.mcp and the MCP folder). For when one stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).'
         })
     })
     .strict();
 
 /**
- * The settings set in the app (docs/settings.md): kept in the database, a record per section, per engine and per module,
+ * The settings set in the app (docs/settings.md): kept in the database, a record per section, per engine and per plugin,
  * each checked by its schema here. A section missing is its defaults. Any string may refer to an environment variable as
  * `${NAME}`, as in the config file.
  */
@@ -594,7 +594,7 @@ export const SettingsSchema = z
     .object({
         ai: AiSchema.prefault({}).meta({ description: 'AI engines and models (docs/engines.md).' }),
         notification: NotificationSettingsSchema.prefault({}).meta({
-            description: 'Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md; Telegram is modules.telegram). Applied on save.'
+            description: 'Notifications to you: the screens and the phones, and how they repeat until acknowledged (docs/notifications.md; Telegram is plugins.telegram). Applied on save.'
         }),
         schedule: ScheduleSettingsSchema.prefault({}).meta({
             description: 'Timers, alarms, reminders and tasks: how timers and alarms ring, and Snooze (docs/schedules.md). Applied on save.'
@@ -609,8 +609,8 @@ export const SettingsSchema = z
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: MCP servers kept elsewhere than the MCP folder, <dataDir>/system/mcp (docs/tools.md). Applied on save.'
         }),
-        modules: ModulesSchema.prefault({}).meta({
-            description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
+        plugins: PluginsSchema.prefault({}).meta({
+            description: 'The plugins: features you turn on or off, each with its own settings (docs/plugins.md). Applied on save.'
         }),
         vault: VaultSettingsSchema.prefault({}).meta({
             description: 'The Vault: your mail and calendar accounts and their passwords, kept encrypted and added on System → Vault (docs/vault.md). Applied on save.'
@@ -650,8 +650,8 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
         }),
         /** The MCP servers in the settings (docs/tools.md). */
         tools: Object.freeze({ mcp: e.tools.mcp }),
-        /** The modules' sections (docs/modules.md). */
-        modules: e.modules as ModulesSettings,
+        /** The plugins' sections (docs/plugins.md). */
+        plugins: e.plugins as PluginsSettings,
         /** Sign in with Google (docs/accounts.md): the OAuth client, or null. */
         accounts: Object.freeze({ google: e.accounts.google ? Object.freeze({ ...e.accounts.google }) : null }),
         /** The Vault (docs/vault.md): `lockAfter` in milliseconds, or null. */
@@ -946,8 +946,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         workspaceDir: path.join(dataDir, DATA_PATHS.workspace),
         /** The MCP folder (docs/tools.md, The MCP folder). */
         mcpDir: path.join(dataDir, DATA_PATHS.mcp),
-        /** The modules' folders: each module's own is `<modulesDir>/<id>/` (docs/modules.md). */
-        modulesDir: path.join(dataDir, DATA_PATHS.modules),
+        /** The plugins' folders: each plugin's own is `<pluginsDir>/<id>/` (docs/plugins.md). */
+        pluginsDir: path.join(dataDir, DATA_PATHS.plugins),
         /** The Android app the phones download, and its version (docs/devices.md, The APK): `jarvis.apk` and `jarvis.json`. */
         androidDir: path.join(dataDir, DATA_PATHS.android),
         /** Keeps a second server off the data folder (`InstanceLock`). */
@@ -982,7 +982,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             fileLimit: e.log.fileLimit,
             bufferSize: e.log.bufferSize
         } satisfies LoggerOptions),
-        // Paths absolute; the interval in milliseconds. The excluded paths are from the data folder, with what the modules
+        // Paths absolute; the interval in milliseconds. The excluded paths are from the data folder, with what the plugins
         // leave out (the browser's profile and Chromium: docs/browser.md, Backups).
         backup: Object.freeze({
             enabled: e.backup.enabled,
@@ -991,10 +991,10 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             dir: backupDir,
             configDir: e.backup.configDir ? fromBase(e.backup.configDir) : path.join(backupDir, 'config'),
             keep: Object.freeze({ ...e.backup.keep }),
-            exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude(), ...SCRIPT_BACKUP_EXCLUDE].map((item) => path.resolve(dataDir, item)))
+            exclude: Object.freeze([...e.backup.exclude, ...pluginsBackupExclude(), ...SCRIPT_BACKUP_EXCLUDE].map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
-        /** Every module and MCP server off (docs/settings.md). */
+        /** Every plugin and MCP server off (docs/settings.md). */
         safeMode: e.safeMode,
         /** The scripts' folder (docs/scripts.md). */
         scriptDir: path.join(dataDir, DATA_PATHS.scripts),

@@ -1,5 +1,5 @@
 import z from 'zod';
-import type { NotificationChannelView } from '@jarvis/module';
+import type { NotificationChannelView } from '@jarvis/plugin';
 
 import { parseDuration } from '../utility/duration.ts';
 import { IdSchema, IsoDate } from './common.ts';
@@ -108,8 +108,8 @@ export type NotificationSend = z.infer<typeof NotificationSendSchema>;
 /** POST /assistant/notification/:id/snooze. */
 export const NotificationSnoozeSchema = z.object({ minutes: z.int().min(1).max(1440).optional() });
 
-/** A channel as the screen shows it: in @jarvis/module, beside the channel interface. */
-export type { NotificationChannelView } from '@jarvis/module';
+/** A channel as the screen shows it: in @jarvis/plugin, beside the channel interface. */
+export type { NotificationChannelView } from '@jarvis/plugin';
 
 /** GET /assistant/notification. */
 export interface NotificationListView {

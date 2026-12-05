@@ -74,7 +74,7 @@ A page whose header and toolbar should stay put while only its body scrolls (Con
 
 ## Adding a screen
 
-See [Adding a module](adding-a-module.md#7-client-screen). In short: an item in `sections.ts`, its text in `en.ts`, its page in `PAGES` in `router.ts`.
+See [Adding a feature](adding-a-feature.md#7-client-screen). In short: an item in `sections.ts`, its text in `en.ts`, its page in `PAGES` in `router.ts`.
 
 ## i18n
 
