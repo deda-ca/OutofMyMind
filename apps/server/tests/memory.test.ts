@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startTestServer, type TestServer } from './helpers.ts';
-import type { AgentListView, MemoryListView, ToolCallView } from '../src/types/index.ts';
+import type { AgentListView, MemoryHistoryView, MemoryListView, ToolCallView } from '../src/types/index.ts';
 
 // Memory through the API and in a reply (docs/memory.md): saving, changing, deleting and restoring, the history, the budget, what
 // a reply is told, and a memory the model saves with its tool.
@@ -103,7 +103,8 @@ describe('/assistant/memory', () => {
         view = (await (await api('/assistant/memory')).json()) as MemoryListView;
         expect(view.memories.map((memory) => memory._id)).toEqual([rule]);
         expect(view.deleted).toHaveLength(1);
-        expect(view.deleted[0]!.history.map((entry) => [entry.action, entry.text])).toEqual([
+        const history = (await (await api(`/assistant/memory/${wife}/history`)).json()) as MemoryHistoryView;
+        expect(history.versions.map((entry) => [entry.action, entry.text])).toEqual([
             ['created', 'My wife is Lisa.'],
             ['changed', 'My wife is Liza.'],
             ['deleted', 'My wife is Liza.']
@@ -113,9 +114,11 @@ describe('/assistant/memory', () => {
         expect((await api(`/assistant/memory/${wife}/restore`, 'POST', {})).status).toBe(200);
         view = (await (await api('/assistant/memory')).json()) as MemoryListView;
         expect(view.memories.find((memory) => memory._id === wife)).toMatchObject({ text: 'My wife is Liza.', until: '2026-12-31', topic: 'family' });
-        expect((await api(`/assistant/memory/${wife}/restore`, 'POST', { version: 0 })).status).toBe(200);
+        expect((await api(`/assistant/memory/${wife}/restore`, 'POST', { version: 1 })).status).toBe(200);
         expect(((await (await api('/assistant/memory')).json()) as MemoryListView).memories.find((memory) => memory._id === wife)).toMatchObject({ text: 'My wife is Lisa.', until: null });
         expect((await api(`/assistant/memory/${wife}/restore`, 'POST', { version: 99 })).status).toBe(404);
+        expect((await api(`/assistant/memory/${wife}/restore`, 'POST', { version: 0 })).status).toBe(400);
+        expect((await api('/assistant/memory/999/history')).status).toBe(404);
     });
 
     it('is for the signed-in user only', async () => {

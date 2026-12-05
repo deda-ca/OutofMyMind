@@ -1,6 +1,6 @@
 # Memory
 
-> **Status: built (2026-12-01).** Memories of six kinds with their history, the system prompt's block and its budget, **inject** and **recall** both built and switched by one setting, the 🧠 Memory tools (every agent has them), the **AI → Memory** screen, and the bubble can save memories. [Decided](#decided) records the choices made in review; [Later](#later) what is left out on purpose.
+> **Status: built (2026-12-01).** Memories of six kinds with their history, the system prompt's block and its budget, **inject** and **recall** both built and switched by one setting, the 🧠 Memory tools (every agent has them), the **AI → Memory** screen, and the bubble can save memories. Since 2026-12-05 ([Ledger DB](ledger-db.md) step 6) the history is the database's versions of each memory, not an array in it ([Undo and history](#undo-and-history)). [Decided](#decided) records the choices made in review; [Later](#later) what is left out on purpose.
 
 **Memory** is what Jarvis knows because you told it, and keeps between conversations: "always capitalize the first letter of every word", "my wife is Lisa", "we chose MongoDB for JustWash". It lives under **AI → Memory**, first in the AI menu (Memory, Agents, Tools, Skills, Engines, Voices), because every reply of every agent reads it.
 
@@ -17,7 +17,7 @@ Memory is **not a skill** and **not part of an agent's prompt**. A skill is how 
 
 ## The design, in one paragraph
 
-A memory is **one short, structured sentence** (`text`, a `kind`, an optional `topic`). Memories that change **how Jarvis behaves** (instructions, preferences) are **always** in the system prompt, in one block with a size limit. Memories that are **facts to look up** (facts, projects, decisions, context) are, **by default, injected**: all of them in the prompt while they fit the limit. **Recall is built too**, switched by one setting (`memory.facts`): when it is on, or when the facts don't fit, the model finds them with a `memory__recall` tool, the way it loads a skill. **The model saves a memory itself** with `memory__remember` when you ask, in the same reply; there is no separate "memory manager" model call. **Nothing is ever deleted**: a delete hides the memory, and every change is kept in its history.
+A memory is **one short, structured sentence** (`text`, a `kind`, an optional `topic`). Memories that change **how Jarvis behaves** (instructions, preferences) are **always** in the system prompt, in one block with a size limit. Memories that are **facts to look up** (facts, projects, decisions, context) are, **by default, injected**: all of them in the prompt while they fit the limit. **Recall is built too**, switched by one setting (`memory.facts`): when it is on, or when the facts don't fit, the model finds them with a `memory__recall` tool, the way it loads a skill. **The model saves a memory itself** with `memory__remember` when you ask, in the same reply; there is no separate "memory manager" model call. **Nothing is ever deleted**: a delete hides the memory, and every change is a version the database keeps, with who made it.
 
 ## Why it is built this way
 
@@ -41,7 +41,6 @@ A memory is **one short, structured sentence** (`text`, a `kind`, an optional `t
 | `until`                  | Optional last day (`YYYY-MM-DD`). After it the memory is **expired**: kept, shown greyed, and not sent to the model. For context that goes stale ("on holiday until the 14th").                                   |
 | `enabled`                | Off: kept, not sent. For trying a rule without losing it.                                                                                                                                                         |
 | `source`                 | `{ by: 'user' \| 'jarvis', conversationId? }`: who first saved it, and in which conversation.                                                                                                                     |
-| `history`                | Every change, oldest first, each a whole version of the memory with who, when and why ([below](#undo-and-history)). Never trimmed.                                                                                |
 | `deletedAt`              | When it was deleted; `null`: it is there. A deleted memory is hidden and not sent.                                                                                                                                |
 | `createdAt`, `updatedAt` | As in the other modules. `updatedAt` also moves when the same thing is said again.                                                                                                                                |
 
@@ -162,11 +161,16 @@ Memory is, as ever, **private and local**: nothing leaves the machine except in 
 [Undo for every app](bubble.md#later) is planned for every module, and memory is where it matters first: a wrong or misheard memory silently changes every later reply. So memory is built with it from the start, and it is **simpler than a trash with a time limit**:
 
 - **Nothing is ever deleted.** Deleting a memory sets `deletedAt`: it is hidden from the list and the prompt, shown under **Deleted** on the screen, and can be restored.
-- **Every change is an entry in the memory's `history`**, appended, never trimmed: a whole version of the memory (its fields) with **when**, **who** (you, or Jarvis), **which conversation**, and what happened (`created`, `changed`, `deleted`, `restored`). The last entry is how the memory is now. Saying the same thing again, or a change that changes nothing, adds none.
-- **Restore** goes back to any version (`POST …/restore`, `{ version }`), or without one to the version before the latest change (for a deleted memory, the last one before it was deleted). A restore is itself a new entry, so nothing is lost by undoing either. Agents deleted since are dropped from a restored memory, and one left for none stays switched off rather than widening to every agent.
-- The dialog shows the history under the form, newest first, each version with **Restore**; with every memory's history it is also the record of **everything you ever asked Jarvis to remember**.
+- **Every change is a version of the memory** in the database ([Ledger DB → Versions](ledger-db.md#versions)): `assistant.memory` keeps its history for ever, and each write is a change whose meta says **who** (you, or Jarvis), **which conversation**, and the query, which says what happened (`insertOne` created, `replaceOne` changed, `setDeleted` deleted, `restoreOne` restored; a change that undoes another restored). **When** is the change's time. The record holds only how the memory is now.
+- **The history is read from the versions** (`db.assistant.memory.history(id)`, then `MemoryModel.history(id)`), oldest first, each the memory's fields, whether it was deleted, and its `version`. A version that changes none of the fields nor deleted-or-not (the same thing said again, which only moves the memory to the top; a schema migration) is written but not shown, so saying the same thing again, or a change that changes nothing, adds no entry.
+- **Restore** goes back to any version (`POST …/restore`, `{ version }`, the version's number from 1), or without one to the version before the latest change as shown (for a deleted memory, the last one before it was deleted). A restore is itself a new version, so nothing is lost by undoing either. It writes the fields again, not the old record: agents deleted since are dropped from a restored memory, and one left for none stays switched off rather than widening to every agent.
+- **Deleting an agent** is one change: the agent, and a new version of each memory it was on.
+- The dialog reads the history when it opens a memory (`GET …/history`) and shows it under the form, newest first, each version with **Restore**; with every memory's history it is also the record of **everything you ever asked Jarvis to remember**.
+- **Undo** ([Ledger DB step 7](ledger-db.md#order-of-work)) needs nothing of its own here: a memory's changes are ordinary changes of one record each (two or more only for an agent deleted), with who made them.
 
-Cost: the database grows slowly (a few hundred characters a change). The history array becomes the ledger's versions at step 6 of [Ledger DB → Order of work](ledger-db.md#order-of-work); the `db.assistant.memory.*` queries are the seam.
+**Why delete stays `deletedAt`**, not a delete version of the ledger: a record whose latest version is a delete is gone from every query, so **Deleted** would have to be found by reading the changes, and a restore would be the ledger's `revert` of a whole old record (with agents deleted since). Kept as a field, a delete is a version like any change: listed by a plain query, restored by writing the fields again, undone like the rest. Forgetting for real is the ledger's purge, not a delete.
+
+Cost: the database grows slowly (a few hundred bytes a change). Old versions are read only when a history is asked for: `findAll`, the list and the prompt read the current records only.
 
 **Git for the data folder** was considered for this and is a separate thing: it would see only "the database changed" (one file holding sessions, keys and every module), can't restore one memory, and records no who or why. It could be a whole-folder safety net later (local, never pushed, with `.env`, `tls/` and the database's secrets kept out of it); [Backup](backup.md)'s zips do that job now. The history here is the per-record undo, and the pattern the other modules copy when undo is planned for every app.
 
@@ -184,20 +188,20 @@ export const MemorySchema = z.object({
     until: z.iso.date().nullable(),
     enabled: z.boolean(),
     source: z.object({ by: z.enum(MEMORY_BY), conversationId: IdSchema.optional() }),
-    history: z.array(MemoryVersionSchema), // the fields, plus at, action, by, conversationId?, deleted
     deletedAt: IsoDate.nullable(),
     createdAt: IsoDate,
     updatedAt: IsoDate
 });
 ```
 
-- **Stored in the database** (`assistant.memory`), as `db.assistant.memory.*` queries (`findAll`, `findOne`, `insertOne`, `replaceOne`), like skills and agents: small, edited on a screen. There is **no `deleteOne`**: that is the point. A person's memory is hundreds of lines, not thousands.
-- **Deleting an agent** takes it off every memory's `agents`; a memory left with none _because of that_ is switched off, not widened to every agent, and the history says so (`db.assistant.agent.deleteOne`).
+- **Stored in the database** (`assistant.memory`, schema version 2, history `forever`), as `db.assistant.memory.*` queries (`findAll`, `findOne`, `insertOne`, `replaceOne`, `setDeleted`, `restoreOne`, `history`), like skills and agents: small, edited on a screen. There is **no `deleteOne`**: that is the point. A person's memory is hundreds of lines, not thousands.
+- **The history is not in the record** (version 1 had a `history` array; version 2 dropped it). `MemoryVersion` (`types/memory.ts`) is what `history(id)` gives: the fields, `version`, `at`, `action`, `by`, `conversationId?`, `deleted`. The model runs each write as its `source` (`changesBy`), so the change's meta says who made it whether a route, a tool or a test called it.
+- **Deleting an agent** takes it off every memory's `agents`; a memory left with none _because of that_ is switched off, not widened to every agent, and the history says so (`db.assistant.agent.deleteOne`: a new version of each, in the agent's change).
 - A **limit** of 1,000 memories that aren't deleted (`api.memory.tooMany`), well above what the prompt can carry.
 
 ## Server
 
-**Model: `MemoryModel`** (`models/memory.ts`, log module `'Memory'`): `list()`, `get(id)`, `create(input, source)`, `update(id, input, source)`, `delete(id, source)`, `restore(id, version, source)`, `find(…)`, `block(agentId)`, and `reload()` (the `memory` settings, read again when the config editor saves). `buildMemoryBlock()` is the pure function that fills the block and the budget. `EngineResponder` asks `block()` for the text and whether to offer `memory__recall`, and passes the text before the tools' lines; `ToolModel.toolset()` adds the Memory tools for every agent.
+**Model: `MemoryModel`** (`models/memory.ts`, log module `'Memory'`): `list()`, `get(id)`, `history(id)`, `create(input, source)`, `update(id, input, source)`, `delete(id, source)`, `restore(id, version, source)`, `find(…)`, `block(agentId)`, and `reload()` (the `memory` settings, read again when the config editor saves). `buildMemoryBlock()` is the pure function that fills the block and the budget. `EngineResponder` asks `block()` for the text and whether to offer `memory__recall`, and passes the text before the tools' lines; `ToolModel.toolset()` adds the Memory tools for every agent.
 
 - Errors: `api.memory.notFound` (also for a deleted one, except to restore it), `api.memory.versionNotFound`, `api.memory.agentNotFound`, `api.memory.tooMany`; a text over 500 characters or an unknown kind is the usual validation error.
 - A change tells the open screens: `{ type: 'memory' }` on the [event stream](notifications.md#the-jarvis-screen).
@@ -210,6 +214,7 @@ export const MemorySchema = z.object({
 | `POST /assistant/memory`             | `{ text, kind, topic?, mode?, agents?, until?, enabled? }` | `201 { success, _id }`: the new one, or the memory it was merged into.             |
 | `PUT /assistant/memory/:id`          | any of the above                                           | `{ success }`. `404 api.memory.notFound`.                                          |
 | `DELETE /assistant/memory/:id`       |                                                            | `{ success }`: hidden, kept.                                                       |
+| `GET /assistant/memory/:id/history`  |                                                            | `{ versions }`: every version shown, oldest first, a deleted memory's too.         |
 | `POST /assistant/memory/:id/restore` | `{ version? }`                                             | `{ success }`. `404 api.memory.versionNotFound`.                                   |
 
 **Settings** (`memory` in the [settings](settings.md), applied on save): `facts` (`inject` or `recall`) and `budget`.
@@ -218,7 +223,7 @@ export const MemorySchema = z.object({
 
 **AI → Memory** (`MemoryPage.vue`, with the logic in `common/memory.ts`): the budget bar and, in red, the rules that aren't sent; a search and a kind filter; the memories **grouped by topic** (none first), each row with its kind icon and name, "In every reply" for an always-on one, Expired or its `until`, the agents it is for, a switch (on or off) and Edit; and **Deleted (n)** below, with Restore. A click selects a row, a double click or Edit opens it. The page reloads on `{ type: 'memory' }`, so a memory Jarvis saves appears as it is said.
 
-**The dialog** (`MemoryDialog.vue`): add and edit are one dialog: the text (with its character count), the kind (with a hint), the topic (suggesting those there are), how it is sent (the kind's own, always, or when it matters), the agents, until, switched on; Delete (hides it, after asking); and **History** under the form, newest first, each version with **Restore**. While it is open it follows the list: a memory changed meanwhile (by Jarvis, say) is shown as saved, or flagged when the form has changes of its own. The page and dialog tell the [bubble](bubble.md#selecting) what is selected or open, with an unsaved draft in full.
+**The dialog** (`MemoryDialog.vue`): add and edit are one dialog: the text (with its character count), the kind (with a hint), the topic (suggesting those there are), how it is sent (the kind's own, always, or when it matters), the agents, until, switched on; Delete (hides it, after asking); and **History** under the form, newest first, each version with **Restore**, read from the server when the dialog opens a memory and again when the memory changes (`store.history(id)`; the list doesn't carry it). While it is open it follows the list: a memory changed meanwhile (by Jarvis, say) is shown as saved, or flagged when the form has changes of its own. The page and dialog tell the [bubble](bubble.md#selecting) what is selected or open, with an unsaved draft in full.
 
 ## Where memory meets the rest
 
@@ -239,7 +244,7 @@ In review (2026-12-01):
 1. **Inject by default, recall built and switchable.** `memory.facts` is `inject`; `recall` turns on the lookup path, which is built from the start ([above](#inject-or-recall-the-one-switch)).
 2. **The bubble can remember**, like any conversation, with the open screen as context.
 3. **Jarvis may suggest memories**, left to the model, which saves only after you agree ([Saving](#saving-how-remember-works)).
-4. **Nothing is ever deleted**, and the history is never trimmed: an append-only history per memory in the app (not Git, which can't restore one memory out of the database file or say who and why), with Git or the zips as a possible whole-folder safety net later ([Undo and history](#undo-and-history)).
+4. **Nothing is ever deleted**, and the history is never trimmed: an append-only history per memory (since 2026-12-05 the database's versions; not Git, which can't restore one memory out of the database file or say who and why), with Git or the zips as a possible whole-folder safety net later ([Undo and history](#undo-and-history)).
 
 ## Later
 
@@ -249,5 +254,5 @@ In review (2026-12-01):
 - **Summaries of conversations** kept as `context` memories, with `until`.
 - **Import from v1**: v1 had no memory, so nothing to bring over; the Markdown rules in v1's `SYSTEM.md` could become `instruction`s once.
 - **Export and edit as text**, one memory per line, for pasting between machines.
-- **The other modules** copy the history pattern (a version per change, never deleted) when [undo for every app](bubble.md#later) is planned; memory is the first to have it.
+- **The other modules** have the same versions now (every collection the owner's keeps its history for ever); their history screens are [undo's](ledger-db.md#order-of-work) design, step 7.
 - **A history view across every memory** ("what I asked it to remember this week"), from the per-memory histories; the data is already there.

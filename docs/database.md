@@ -98,6 +98,10 @@ Since step 4 (2026-12-05) they are records like the rest ([Ledger DB → Convers
 - **Texts to read aloud** are `app.reading`, read when asked for; their summaries are held in memory. Where reading stopped is the reading model's, in memory.
 - **Messages, rows and texts are read when asked for** (`load: 'demand'`): only their index is in memory, so the start doesn't grow with them.
 
+## Memories
+
+Since step 6 (2026-12-05) a memory's history is its versions, not an array in the record (`assistant.memory` at schema version 2). `db.assistant.memory.history(id)` reads them with each change's meta: who (`owner` shows as you), the conversation, and the query, which names what was done (`setDeleted`, `restoreOne`...). A delete is still `deletedAt` ([Memory → Undo and history](memory.md#undo-and-history)).
+
 ## Next
 
 Step 5 is [Search](search.md): [Ledger DB → Order of work](ledger-db.md#order-of-work).

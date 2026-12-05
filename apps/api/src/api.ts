@@ -82,6 +82,7 @@ import {
     type ScreenEventHandlers,
     type Notification,
     type MemoryCreate,
+    type MemoryHistoryView,
     type MemoryListView,
     type PeopleView,
     type NamePhrases,
@@ -638,7 +639,9 @@ export default class ApiClient {
         update: (id: Id, input: MemoryUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/memory/${id}`, input),
         /** Deletes a memory: hidden and not sent, but kept with its history. */
         delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/memory/${id}`),
-        /** Goes back to a version of its history (its index), or, without one, to the version before the last change (a deleted memory: before it was deleted). */
+        /** A memory's history, a deleted one's too: every version, oldest first. `404 api.memory.notFound`. */
+        history: (id: Id): Promise<MemoryHistoryView> => this.fetch<MemoryHistoryView>('GET', `/assistant/memory/${id}/history`),
+        /** Goes back to a version (its `version`), or, without one, to the version before the last change (a deleted memory: before it was deleted). `404 api.memory.versionNotFound`. */
         restore: (id: Id, version?: number): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/memory/${id}/restore`, version === undefined ? {} : { version })
     };
 

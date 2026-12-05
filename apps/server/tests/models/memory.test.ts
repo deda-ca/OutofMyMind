@@ -47,8 +47,9 @@ describe('saving', () => {
         expect(memory.mode).toBe('always');
         expect(memory.enabled).toBe(true);
         expect(memory.source).toEqual({ by: 'jarvis', conversationId: 7 });
-        expect(memory.history).toHaveLength(1);
-        expect(memory.history[0]).toMatchObject({ action: 'created', by: 'jarvis', conversationId: 7, text: 'Always capitalize every word.', deleted: false });
+        const history = await model.history(_id);
+        expect(history).toHaveLength(1);
+        expect(history[0]).toMatchObject({ version: 1, action: 'created', by: 'jarvis', conversationId: 7, text: 'Always capitalize every word.', deleted: false });
         expect((await model.get((await model.create({ text: 'My wife is Lisa.', kind: 'fact' }, USER))._id)).mode).toBe('recall');
         expect(changes).toBe(2);
     });
@@ -59,7 +60,7 @@ describe('saving', () => {
         expect(again).toEqual({ _id: first._id, merged: true });
         const memory = await model.get(first._id);
         expect(memory.topic).toBe('family');
-        expect(memory.history.map((entry) => entry.action)).toEqual(['created', 'changed']);
+        expect((await model.history(first._id)).map((entry) => entry.action)).toEqual(['created', 'changed']);
         expect((await model.list()).memories).toHaveLength(1);
         // A kind of its own is a memory of its own.
         expect((await model.create({ text: 'My wife is Lisa.', kind: 'context' }, USER)).merged).toBe(false);
@@ -80,7 +81,7 @@ describe('changing, deleting and restoring', () => {
         await model.update(_id, { text: 'My wife is Liza.' }, USER);
         const memory = await model.get(_id);
         expect(memory.text).toBe('My wife is Liza.');
-        expect(memory.history.map((entry) => [entry.action, entry.text, entry.by])).toEqual([
+        expect((await model.history(_id)).map((entry) => [entry.action, entry.text, entry.by])).toEqual([
             ['created', 'My wife is Lisa.', 'user'],
             ['changed', 'My wife is Liza.', 'jarvis']
         ]);
@@ -103,25 +104,26 @@ describe('changing, deleting and restoring', () => {
         expect((await model.block(undefined, NOW)).text).toBe('');
         expect(await key(model.delete(_id, USER))).toBe('api.memory.notFound');
         expect(await key(model.update(_id, { text: 'x' }, USER))).toBe('api.memory.notFound');
-        expect((await model.get(_id)).history.map((entry) => [entry.action, entry.deleted])).toEqual([
+        expect((await model.history(_id)).map((entry) => [entry.action, entry.deleted])).toEqual([
             ['created', false],
             ['deleted', true]
         ]);
 
         await model.restore(_id, undefined, USER);
         expect((await model.list()).memories.map((memory) => memory.text)).toEqual(['Never email without asking.']);
-        expect((await model.get(_id)).history.map((entry) => entry.action)).toEqual(['created', 'deleted', 'restored']);
+        expect((await model.history(_id)).map((entry) => entry.action)).toEqual(['created', 'deleted', 'restored']);
     });
 
     it('goes back to a version, or to the one before the last change, and that is a new entry', async () => {
         const { _id } = await model.create({ text: 'Use tabs.', kind: 'preference' }, USER);
         await model.update(_id, { text: 'Use spaces.' }, USER);
         await model.update(_id, { text: 'Use two spaces.', topic: 'code' }, USER);
-        await model.restore(_id, 0, USER);
+        await model.restore(_id, 1, USER);
         let memory = await model.get(_id);
         expect([memory.text, memory.topic]).toEqual(['Use tabs.', '']);
-        expect(memory.history).toHaveLength(4);
-        expect(memory.history.at(-1)?.action).toBe('restored');
+        const history = await model.history(_id);
+        expect(history.map((entry) => entry.version)).toEqual([1, 2, 3, 4]);
+        expect(history.at(-1)?.action).toBe('restored');
         // No version: the one before the latest.
         await model.restore(_id, undefined, USER);
         memory = await model.get(_id);
@@ -132,7 +134,7 @@ describe('changing, deleting and restoring', () => {
     it('is never trimmed', async () => {
         const { _id } = await model.create({ text: 'Count.', kind: 'fact' }, USER);
         for (let n = 1; n <= 30; n++) await model.update(_id, { text: `Count ${n}.` }, USER);
-        expect((await model.get(_id)).history).toHaveLength(31);
+        expect(await model.history(_id)).toHaveLength(31);
     });
 
     it('a deleted agent is taken off its memories, and a memory left for none is switched off, not widened', async () => {
@@ -144,7 +146,7 @@ describe('changing, deleting and restoring', () => {
         const memory = await model.get(_id);
         expect(memory.agents).toEqual([]);
         expect(memory.enabled).toBe(false);
-        expect(memory.history.at(-1)).toMatchObject({ action: 'changed', by: 'user', enabled: false });
+        expect((await model.history(_id)).at(-1)).toMatchObject({ action: 'changed', by: 'user', enabled: false });
     });
 });
 

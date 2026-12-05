@@ -261,8 +261,17 @@ export function createMemoryStore(api: MemoryScreenApi) {
     const toggle = (id: Id, enabled: boolean): Promise<string> => act(() => api.update(id, { enabled }));
     /** Deletes a memory: it is hidden, and kept. */
     const remove = (id: Id): Promise<string> => act(() => api.delete(id));
-    /** Goes back to a version (an index into its history); without one, the version before the last change. */
+    /** Goes back to a version (its `version`); without one, the version before the last change. */
     const restore = (id: Id, version?: number): Promise<string> => act(() => api.restore(id, version));
 
-    return { state, load, save, toggle, remove, restore };
+    /** A memory's history, newest first, read when the dialog shows it (it isn't in the list); the error, or ''. */
+    async function history(id: Id): Promise<{ versions: MemoryVersion[]; error: string }> {
+        try {
+            return { versions: (await api.history(id)).versions.reverse(), error: '' };
+        } catch (error) {
+            return { versions: [], error: errorMessage(error) };
+        }
+    }
+
+    return { state, load, save, toggle, remove, restore, history };
 }

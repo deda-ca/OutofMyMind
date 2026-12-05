@@ -132,7 +132,11 @@ export const Devices = defineCollection({ name: 'ai.device', schema: DeviceSchem
 
 export const Agents = defineCollection({ name: 'assistant.agent', schema: AgentSchema });
 export const Skills = defineCollection({ name: 'assistant.skill', schema: SkillSchema });
-export const Memories = defineCollection({ name: 'assistant.memory', schema: MemorySchema });
+/**
+ * Memories (docs/memory.md): each change a version, kept for ever, its who and why in the change's meta. Version 2 dropped
+ * the `history` array the record carried; the owner's file was carried over by a one-off conversion, not a migration.
+ */
+export const Memories = defineCollection({ name: 'assistant.memory', schema: MemorySchema, version: 2 });
 export const Schedules = defineCollection({ name: 'assistant.schedule', schema: ScheduleSchema });
 export const TodoLists = defineCollection({ name: 'assistant.todoList', schema: TodoListSchema });
 export const Todos = defineCollection({ name: 'assistant.todo', schema: TodoSchema, parent: { field: 'listId', collection: 'assistant.todoList' } });

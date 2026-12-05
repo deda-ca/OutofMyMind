@@ -18,6 +18,7 @@ import {
     MemoryCreateSchema,
     MemoryRestoreSchema,
     MemoryUpdateSchema,
+    type MemoryHistoryView,
     SkillCreateSchema,
     SkillUpdateSchema,
     NotificationSendSchema,
@@ -326,6 +327,7 @@ export class Routes {
         authed.post('/assistant/memory', this.memory.create);
         authed.put('/assistant/memory/:id', this.memory.update);
         authed.delete('/assistant/memory/:id', this.memory.delete);
+        authed.get('/assistant/memory/:id/history', this.memory.history);
         authed.post('/assistant/memory/:id/restore', this.memory.restore);
         authed.get('/assistant/transcript', this.transcript.list);
         authed.get('/assistant/transcript/record', this.transcript.recordState);
@@ -820,6 +822,12 @@ export class Routes {
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.memory.delete(IdParamSchema.parse(request.params.id), { by: 'user' });
             response.json({ success: true });
+        },
+
+        /** GET /assistant/memory/:id/history: `{ versions }`, oldest first, a deleted memory's too. */
+        history: async (request: Request, response: Response): Promise<void> => {
+            const view: MemoryHistoryView = { versions: await this.model.memory.history(IdParamSchema.parse(request.params.id)) };
+            response.json(view);
         },
 
         /** POST /assistant/memory/:id/restore: `{ version? }`: goes back to a version of its history, or to the one before the last change. */

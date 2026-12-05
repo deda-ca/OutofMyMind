@@ -47,6 +47,7 @@ export type {
     MemoryBudget,
     MemoryCreate,
     MemoryFields,
+    MemoryHistoryView,
     MemoryListView,
     MemorySource,
     MemoryUpdate,

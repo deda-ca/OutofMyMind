@@ -1,6 +1,6 @@
 import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MAX, MEMORY_RULE_KINDS, type MemoryFacts } from '@jarvis/shared';
 import type { MemorySettings } from '../config.ts';
-import type { Database } from '../db/index.ts';
+import { changesBy, type Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { Id, Memory, MemoryBudget, MemoryCreate, MemoryFields, MemoryListView, MemorySource, MemoryUpdate, MemoryVersion } from '../types/index.ts';
 
@@ -112,7 +112,7 @@ export function buildMemoryBlock(memories: readonly BlockMemory[], options: { ag
     };
 }
 
-/** What a memory is as a history entry says it was. */
+/** A memory's fields alone, as a version shows them. */
 function fieldsOf(memory: MemoryFields): MemoryFields {
     const { text, kind, topic, mode, agents, until, enabled } = memory;
     return { text, kind, topic, mode, agents: [...agents], until, enabled };
@@ -124,9 +124,25 @@ function sameFields(a: MemoryFields, b: MemoryFields): boolean {
 }
 
 /**
+ * The history as it is shown: every version but one that changed nothing of the previous's fields or whether it was
+ * deleted (a memory said again, which only moves it to the top; a schema migration). Oldest first.
+ */
+export function shownHistory(versions: readonly MemoryVersion[]): MemoryVersion[] {
+    const shown: MemoryVersion[] = [];
+    for (const version of versions) {
+        const last = shown.at(-1);
+        if (last && last.deleted === version.deleted && sameFields(last, version)) continue;
+        shown.push(version);
+    }
+    return shown;
+}
+
+/**
  * Memory (docs/memory.md): what Jarvis is told to remember. Each is one sentence of a kind, with its history: every change
- * is kept, and a delete only hides the memory, so nothing is lost and any version can be restored. `block()` is what a
- * reply reads, `find()` what `memory__recall` looks up.
+ * is a version kept by the database, with who made it, and a delete only hides the memory, so nothing is lost and any
+ * version can be restored. `block()` is what a reply reads, `find()` what `memory__recall` looks up.
+ *
+ * Every write runs as its `source` (`changesBy`), so the change's meta, which the history reads, says who made it.
  */
 export class MemoryModel {
     private readonly logger: Logger;
@@ -164,6 +180,12 @@ export class MemoryModel {
         const memory = await this.db.assistant.memory.findOne(id);
         if (!memory) throw new AppError(StatusCode.NotFound, 'api.memory.notFound');
         return memory;
+    }
+
+    /** Every version of a memory, deleted or not, oldest first, as the dialog shows them: one that changed nothing isn't. */
+    public async history(id: Id): Promise<MemoryVersion[]> {
+        await this.get(id);
+        return shownHistory(await this.db.assistant.memory.history(id));
     }
 
     /** The block of memories a reply as this agent reads, and whether `memory__recall` is needed. */
@@ -205,7 +227,7 @@ export class MemoryModel {
             const { text: _same, ...rest } = input;
             const next = this.merge(same, rest, all);
             if (input.agents) next.agents = await this.checkAgents(input.agents);
-            await this.apply(same, next, 'changed', source);
+            await this.apply(same, next, source);
             return { _id: same._id, merged: true };
         }
         if (all.filter((memory) => memory.deletedAt === null).length >= MEMORY_MAX) throw new AppError(StatusCode.BadRequest, 'api.memory.tooMany', { params: { max: MEMORY_MAX } });
@@ -219,53 +241,43 @@ export class MemoryModel {
             enabled: input.enabled ?? true
         };
         const now = new Date();
-        const memory: Memory = {
-            _id: generateId(),
-            ...fields,
-            source,
-            history: [this.version(fields, 'created', source, now, false)],
-            deletedAt: null,
-            createdAt: now,
-            updatedAt: now
-        };
-        await this.db.assistant.memory.insertOne(memory);
+        const memory: Memory = { _id: generateId(), ...fields, source, deletedAt: null, createdAt: now, updatedAt: now };
+        await this.as(source, () => this.db.assistant.memory.insertOne(memory));
         this.logger.info({ memoryId: memory._id, kind: memory.kind, by: source.by }, 'Memory saved.');
         this.onChange();
         return { _id: memory._id, merged: false };
     }
 
-    /** Changes a memory; what it was stays in its history. A change that changes nothing isn't recorded. */
+    /** Changes a memory; what it was stays in its history. A change that changes nothing isn't shown there. */
     public async update(id: Id, input: MemoryUpdate, source: MemorySource): Promise<void> {
         const memory = await this.live(id);
         const all = await this.db.assistant.memory.findAll();
         const next = this.merge(memory, input, all);
         if (input.agents) next.agents = await this.checkAgents(input.agents);
-        await this.apply(memory, next, 'changed', source);
+        await this.apply(memory, next, source);
     }
 
     /** Deletes a memory: hidden and not sent, but kept with its history, and restorable. */
     public async delete(id: Id, source: MemorySource): Promise<void> {
-        const memory = await this.live(id);
-        const now = new Date();
-        memory.deletedAt = now;
-        memory.updatedAt = now;
-        memory.history.push(this.version(memory, 'deleted', source, now, true));
-        await this.db.assistant.memory.replaceOne(memory);
+        await this.live(id);
+        await this.as(source, () => this.db.assistant.memory.setDeleted(id, new Date()));
         this.logger.info({ memoryId: id, by: source.by }, 'Memory deleted.');
         this.onChange();
     }
 
     /**
-     * Goes back to a version: its fields, and its deleted-or-not. `version` is an index into the history; absent: the last
-     * version before the latest change (for a deleted memory, the last one before it was deleted). The change is a new entry.
+     * Goes back to a version: its fields, and its deleted-or-not. `version` is the record's version (`MemoryVersion.version`);
+     * absent: the version before the latest change as the history shows it (for a deleted memory, the last one before it was
+     * deleted). The restore is a new version.
      */
     public async restore(id: Id, version: number | undefined, source: MemorySource): Promise<void> {
         const memory = await this.get(id);
-        const history = memory.history;
+        const versions = await this.db.assistant.memory.history(id);
+        const shown = shownHistory(versions);
         let target: MemoryVersion | undefined;
-        if (version !== undefined) target = history[version];
-        else if (memory.deletedAt !== null) target = [...history].reverse().find((entry) => !entry.deleted);
-        else target = history.length >= 2 ? history[history.length - 2] : undefined;
+        if (version !== undefined) target = versions.find((entry) => entry.version === version);
+        else if (memory.deletedAt !== null) target = [...shown].reverse().find((entry) => !entry.deleted);
+        else target = shown.length >= 2 ? shown[shown.length - 2] : undefined;
         if (!target) throw new AppError(StatusCode.NotFound, 'api.memory.versionNotFound');
         if (!target.deleted && memory.deletedAt !== null) {
             const live = (await this.db.assistant.memory.findAll()).filter((item) => item.deletedAt === null).length;
@@ -278,8 +290,7 @@ export class MemoryModel {
         fields.agents = fields.agents.filter((agent) => known.has(agent));
         if (target.agents.length > 0 && fields.agents.length === 0) fields.enabled = false;
         Object.assign(memory, fields, { deletedAt: target.deleted ? now : null, updatedAt: now });
-        memory.history.push(this.version(fields, 'restored', source, now, target.deleted));
-        await this.db.assistant.memory.replaceOne(memory);
+        await this.as(source, () => this.db.assistant.memory.restoreOne(memory));
         this.logger.info({ memoryId: id, version: version ?? 'previous', by: source.by }, 'Memory restored.');
         this.onChange();
     }
@@ -310,25 +321,18 @@ export class MemoryModel {
         return next;
     }
 
-    /** Saves `next` over `memory`, with a history entry; nothing when it is the same. */
-    private async apply(memory: Memory, next: MemoryFields, action: 'changed', source: MemorySource): Promise<void> {
-        if (sameFields(memory, next)) {
-            // Said again: the memory is the same, but it is the newest again.
-            memory.updatedAt = new Date();
-            await this.db.assistant.memory.replaceOne(memory);
-            this.onChange();
-            return;
-        }
-        const now = new Date();
-        Object.assign(memory, next, { updatedAt: now });
-        memory.history.push(this.version(next, action, source, now, false));
-        await this.db.assistant.memory.replaceOne(memory);
-        this.logger.info({ memoryId: memory._id, by: source.by }, 'Memory changed.');
+    /** Saves `next` over `memory`: a new version. One that changes no field only makes it the newest, and isn't shown in its history. */
+    private async apply(memory: Memory, next: MemoryFields, source: MemorySource): Promise<void> {
+        const same = sameFields(memory, next);
+        Object.assign(memory, next, { updatedAt: new Date() });
+        await this.as(source, () => this.db.assistant.memory.replaceOne(memory));
+        if (!same) this.logger.info({ memoryId: memory._id, by: source.by }, 'Memory changed.');
         this.onChange();
     }
 
-    private version(fields: MemoryFields, action: MemoryVersion['action'], source: MemorySource, at: Date, deleted: boolean): MemoryVersion {
-        return { ...fieldsOf(fields), at, action, by: source.by, ...(source.conversationId !== undefined ? { conversationId: source.conversationId } : {}), deleted };
+    /** Runs a write as `source`: you (the owner) or Jarvis, in its conversation. The change's meta is what the history reads. */
+    private as<T>(source: MemorySource, write: () => Promise<T>): Promise<T> {
+        return changesBy({ by: source.by === 'jarvis' ? 'jarvis' : 'owner', ...(source.conversationId !== undefined ? { conversationId: source.conversationId } : {}) }, write);
     }
 
     /** A topic spelled as an existing one is spelled that way ("justwash" → "JustWash"). */

@@ -6,7 +6,7 @@ import { dump, type HistoryDump, type PlainDump } from '@jarvis/ledger-db';
 import { Database, changesBy } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
 import { TODO_PRIORITIES, TODO_SORTS } from '@jarvis/shared';
-import type { Agent, Conversation, ConversationMessage, CryptoKey, Session, Todo, TodoList, Transcript, TranscriptRow, User } from '../src/types/index.ts';
+import type { Agent, Conversation, ConversationMessage, CryptoKey, Memory, Session, Todo, TodoList, Transcript, TranscriptRow, User } from '../src/types/index.ts';
 import type { ReadingRecord } from '../src/db/collections.ts';
 
 let dir: string;
@@ -617,6 +617,68 @@ describe('assistant.agent', () => {
         expect((await db.assistant.agent.findOne(1))!.name).toBe('Agent 1');
         await expect(db.assistant.agent.insertOne(agent(2, { name: '' }))).rejects.toThrow();
         expect(await db.assistant.agent.findOne(2)).toBeNull();
+    });
+});
+
+describe('assistant.memory', () => {
+    const at = new Date('2026-12-01T10:00:00Z');
+    const memory = (id: number, extra: Partial<Memory> = {}): Memory => ({
+        _id: id,
+        text: 'My wife is Lisa.',
+        kind: 'fact',
+        topic: '',
+        mode: 'recall',
+        agents: [],
+        until: null,
+        enabled: true,
+        source: { by: 'user' },
+        deletedAt: null,
+        createdAt: at,
+        updatedAt: at,
+        ...extra
+    });
+
+    it('keeps each change as a version, read back as its history with who made it, when and what it did', async () => {
+        await changesBy({ by: 'jarvis', conversationId: 5 }, () => db.assistant.memory.insertOne(memory(1)));
+        await changesBy({ by: 'owner' }, () => db.assistant.memory.replaceOne(memory(1, { text: 'My wife is Liza.' })));
+        const deletedAt = new Date('2026-12-02T10:00:00Z');
+        expect(await changesBy({ by: 'owner' }, () => db.assistant.memory.setDeleted(1, deletedAt))).toBe(true);
+        expect(await db.assistant.memory.findOne(1)).toMatchObject({ deletedAt, updatedAt: deletedAt });
+        await changesBy({ by: 'owner' }, () => db.assistant.memory.restoreOne(memory(1, { text: 'My wife is Liza.' })));
+        expect(await db.assistant.memory.setDeleted(9, deletedAt)).toBe(false);
+
+        const history = await (await reopen()).assistant.memory.history(1);
+        expect(history.map((entry) => [entry.version, entry.action, entry.by, entry.text, entry.deleted])).toEqual([
+            [1, 'created', 'jarvis', 'My wife is Lisa.', false],
+            [2, 'changed', 'user', 'My wife is Liza.', false],
+            [3, 'deleted', 'user', 'My wife is Liza.', true],
+            [4, 'restored', 'user', 'My wife is Liza.', false]
+        ]);
+        expect(history[0]!.conversationId).toBe(5);
+        expect(history[1]!.conversationId).toBeUndefined();
+        expect(history.every((entry) => entry.at instanceof Date)).toBe(true);
+        expect('history' in (await db.assistant.memory.findOne(1))!).toBe(false);
+        expect(await db.assistant.memory.history(9)).toEqual([]);
+        // Ordinary changes, one record each, named by the query: undo will take them back like any other.
+        expect((await actions()).filter((action) => action?.startsWith('assistant.memory.'))).toEqual([
+            'assistant.memory.insertOne',
+            'assistant.memory.replaceOne',
+            'assistant.memory.setDeleted',
+            'assistant.memory.restoreOne'
+        ]);
+    });
+
+    it('a deleted agent is taken off its memories in the same change, a new version of each', async () => {
+        await db.assistant.agent.insertOne({ _id: 3, name: 'A', icon: '', description: '', prompt: '', skills: [], builtIn: false, isDefault: false, createdAt: at, updatedAt: at });
+        await db.assistant.memory.insertOne(memory(1, { agents: [3] }));
+        await changesBy({ by: 'owner' }, () => db.assistant.agent.deleteOne(3));
+        expect(await db.assistant.memory.findOne(1)).toMatchObject({ agents: [], enabled: false });
+        expect((await db.assistant.memory.history(1)).map((entry) => [entry.action, entry.by, entry.enabled])).toEqual([
+            ['created', 'user', true],
+            ['changed', 'user', false]
+        ]);
+        const last = (await changes()).at(-1)!;
+        expect(last.blocks.map((block) => block.collection)).toEqual(['assistant.agent', 'assistant.memory']);
     });
 });
 

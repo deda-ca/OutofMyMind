@@ -1432,14 +1432,21 @@ export interface MemoryFields {
     enabled: boolean;
 }
 
-/** One entry of a memory's history: the memory as that change made it. Never trimmed. */
+/** One entry of a memory's history: a version of the memory, as that change made it, with who made it. Never trimmed. */
 export interface MemoryVersion extends MemoryFields {
+    /** The memory's version, from 1: what Restore names. */
+    version: number;
     at: string;
     action: MemoryAction;
     by: MemoryBy;
     conversationId?: Id;
-    /** Whether the memory was deleted by this change. */
+    /** Whether the memory was deleted in this version. */
     deleted: boolean;
+}
+
+/** `GET /assistant/memory/:id/history`: every version, oldest first. */
+export interface MemoryHistoryView {
+    versions: MemoryVersion[];
 }
 
 /** What Jarvis is told to remember (docs/memory.md). Dates are ISO strings. */
@@ -1447,8 +1454,6 @@ export interface Memory extends MemoryFields {
     _id: Id;
     /** Who first saved it. */
     source: MemorySource;
-    /** Every change, oldest first. */
-    history: MemoryVersion[];
     /** When it was deleted; null: it is there. A deleted memory is kept, and can be restored. */
     deletedAt: string | null;
     createdAt: string;

@@ -1,4 +1,5 @@
 import { LedgerDB, type ChangeScope, type Collection, type CollectionDeclaration } from '@jarvis/ledger-db';
+import type { MemoryAction } from '@jarvis/shared';
 
 import { generateId, initIdGenerator, type Logger } from '../utility/index.ts';
 import {
@@ -19,6 +20,7 @@ import {
     type Id,
     type LlamaPreset,
     type Memory,
+    type MemoryVersion,
     type Notification,
     type Person,
     type ReadingSummary,
@@ -155,6 +157,14 @@ const DEFAULT_VOICE_CHOICE: VoiceChoice = { model: null, voice: null, speed: 1, 
 
 /** The meta Ledger DB gives the changes it makes on its own at open (the collections brought in step, migrations). */
 const SYSTEM_META: ChangeMeta = { by: 'system', action: 'ledger.collections' };
+
+/** What a memory query did to it, for its history; any other change (an agent deleted) changed it. */
+const MEMORY_ACTION_OF: Record<string, MemoryAction> = {
+    'assistant.memory.insertOne': 'created',
+    'assistant.memory.replaceOne': 'changed',
+    'assistant.memory.setDeleted': 'deleted',
+    'assistant.memory.restoreOne': 'restored'
+};
 
 /** Compacted each night when over this share of the file is no longer wanted. */
 const COMPACT_RATIO = 1 / 3;
@@ -462,15 +472,14 @@ export class Database {
             deleteOne: async (id: Id): Promise<boolean> =>
                 this.write('assistant.agent.deleteOne', async (tx) => {
                     if (!(await tx.collection(Agents).deleteOne(id))) return false;
-                    // A memory for this agent only isn't widened to every agent: it is switched off, and says so in its history (docs/memory.md).
+                    // A memory for this agent only isn't widened to every agent: it is switched off. Each is a new version in this
+                    // change, so its history says so (docs/memory.md).
                     const memories = tx.collection(Memories);
                     const now = new Date();
                     for (const memory of await memories.find((item) => item.agents.includes(id))) {
                         memory.agents = memory.agents.filter((item) => item !== id);
                         if (memory.agents.length === 0) memory.enabled = false;
                         memory.updatedAt = now;
-                        const { text, kind, topic, mode, agents, until, enabled } = memory;
-                        memory.history.push({ text, kind, topic, mode, agents: [...agents], until, enabled, at: now, action: 'changed', by: 'user', deleted: memory.deletedAt !== null });
                         await memories.replaceOne(memory._id, memory);
                     }
                     return true;
@@ -500,17 +509,60 @@ export class Database {
                 })
         },
 
-        /** What Jarvis is told to remember (docs/memory.md). Nothing is deleted from here: a memory's `deletedAt` is set instead. */
+        /**
+         * What Jarvis is told to remember (docs/memory.md). Nothing is deleted from here: a memory's `deletedAt` is set
+         * instead. Each write is a version of the memory, and its history is read from them (`history`), with who made each
+         * change from its meta: so the queries are named for what they do to a memory (`MEMORY_ACTION_OF`).
+         */
         memory: {
             /** Every memory, deleted ones too, in no order. */
             findAll: async (): Promise<Memory[]> => this.ledger.collection(Memories).find(),
 
             findOne: async (id: Id): Promise<Memory | null> => (await this.ledger.collection(Memories).get(id)) ?? null,
 
+            /** A new memory: its first version. */
             insertOne: async (memory: Memory): Promise<Id> => this.insertNew('assistant.memory.insertOne', Memories, memory, `There is a memory ${memory._id} already.`),
 
-            /** Replaces a memory as a whole (the model changes it, appending to its history). `false` when there is no such memory. */
-            replaceOne: async (memory: Memory): Promise<boolean> => this.write('assistant.memory.replaceOne', (tx) => tx.collection(Memories).replaceOne(memory._id, memory))
+            /** Replaces a memory as a whole: a change. `false` when there is no such memory. */
+            replaceOne: async (memory: Memory): Promise<boolean> => this.write('assistant.memory.replaceOne', (tx) => tx.collection(Memories).replaceOne(memory._id, memory)),
+
+            /** Deletes a memory: `deletedAt` set, so it is hidden and kept. `false` when there is no such memory. */
+            setDeleted: async (id: Id, deletedAt: Date): Promise<boolean> =>
+                this.write('assistant.memory.setDeleted', (tx) => tx.collection(Memories).updateOne(id, { deletedAt, updatedAt: deletedAt })),
+
+            /** Replaces a memory with a version it had (its fields, deleted or not): a restore. `false` when there is no such memory. */
+            restoreOne: async (memory: Memory): Promise<boolean> => this.write('assistant.memory.restoreOne', (tx) => tx.collection(Memories).replaceOne(memory._id, memory)),
+
+            /**
+             * Every version of a memory, oldest first, with who made each change, when and what it did, from the change
+             * records. Empty when there is no such memory.
+             */
+            history: async (id: Id): Promise<MemoryVersion[]> => {
+                const versions: MemoryVersion[] = [];
+                for (const entry of await this.ledger.collection(Memories).history(id)) {
+                    if (!entry.value) continue; // never deleted from the database: a purge leaves nothing to show
+                    const change = entry.change ? await this.ledger.getChange(entry.change) : undefined;
+                    const meta = change?.meta as Partial<ChangeMeta> | undefined;
+                    const { text, kind, topic, mode, agents, until, enabled, deletedAt } = entry.value;
+                    versions.push({
+                        version: entry.v,
+                        text,
+                        kind,
+                        topic,
+                        mode,
+                        agents,
+                        until,
+                        enabled,
+                        at: entry.at ?? entry.value.updatedAt,
+                        action: change?.undoes !== undefined ? 'restored' : entry.v === 1 ? 'created' : (MEMORY_ACTION_OF[meta?.action ?? ''] ?? 'changed'),
+                        // The server changes no memory of its own: its schema migrations change no field, and aren't shown.
+                        by: meta?.by === 'jarvis' ? 'jarvis' : 'user',
+                        ...(meta?.conversationId !== undefined ? { conversationId: meta.conversationId } : {}),
+                        deleted: deletedAt !== null
+                    });
+                }
+                return versions;
+            }
         },
 
         /**
