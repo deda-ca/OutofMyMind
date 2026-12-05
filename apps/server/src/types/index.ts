@@ -30,3 +30,4 @@ export * from './vault.ts';
 export * from './device.ts';
 export * from './change.ts';
 export * from './record.ts';
+export * from './view.ts';

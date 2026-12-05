@@ -104,7 +104,7 @@ Nothing new is stored: changes, their meta and the versions are the ledger's. Ja
 | `POST /api/v1/system/change/:id/undo` |                                                  | `ChangeSummary` of the undo. `409 api.change.changedSince` with the later change's summary.              |
 | `POST /api/v1/system/change/revert`   | `{ collection, id, version }`                    | `ChangeSummary`                                                                                          |
 
-Redo is `POST …/:undoId/undo`. `ChangeSummary` is `{ id, at, by, conversationId?, line, records: n, app, undoes?, undoneBy?, undoable, purge, version? }`; `line` is what the change did (`{ verb, noun, title, fields, more, undo? }`), made on the server so the tool and the screen say the same thing: the screens put it into words with `t()` (`undo.*` in `en.ts`), the tools in English on the server. Every route that changed a kept record answers with `Jarvis-Change: <ids>`.
+Redo is `POST …/:undoId/undo`. `ChangeSummary` is `{ id, at, by, conversationId?, via?, line, records: n, app, undoes?, undoneBy?, undoable, purge, version? }`; `line` is what the change did (`{ verb, noun, title, fields, more, undo? }`) and `via` the view whose button made it (`{ view, name }`: "(Meals)", [A2UI → Its buttons](a2ui.md#its-buttons-host-functions)), made on the server so the tool and the screen say the same thing: the screens put it into words with `t()` (`undo.*` in `en.ts`), the tools in English on the server. Every route that changed a kept record answers with `Jarvis-Change: <ids>`.
 
 ## Order of work
 

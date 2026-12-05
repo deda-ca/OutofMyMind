@@ -1,4 +1,4 @@
-import type { A2uiAction } from '@jarvis/a2ui';
+import type { A2uiAction, CallAgentFunctionMessage } from '@jarvis/a2ui';
 import {
     ApiError,
     type Agent,
@@ -145,6 +145,11 @@ import {
     type RecordFind,
     type RecordInput,
     type RecordQueryResult,
+    type ViewCallAnswer,
+    type ViewDetail,
+    type ViewListView,
+    type ViewOpen,
+    type ViewUpdate,
     type RecordRow
 } from './types.ts';
 
@@ -694,6 +699,25 @@ export default class ApiClient {
         deleteCollection: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/record/${encodeURIComponent(name)}`),
         /** Gone from the file for good: `confirm` is its whole name, typed. `400 api.record.purgeConfirm`. */
         purgeCollection: (name: string, confirm: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/record/${encodeURIComponent(name)}/purge`, { confirm })
+    };
+
+    /**
+     * Saved views (docs/a2ui.md, Saved views): made and changed by talking; here opened, their buttons called, renamed
+     * and deleted. A write's change comes back in `Jarvis-Change`, for the Undo toast.
+     */
+    view = {
+        /** Every view, by name, each with its problems. */
+        list: (): Promise<ViewListView> => this.fetch<ViewListView>('GET', '/assistant/view'),
+        /** One view as stored, and its problems. `404 api.view.notFound`. */
+        get: (id: Id): Promise<ViewDetail> => this.fetch<ViewDetail>('GET', `/assistant/view/${id}`),
+        /** The view to draw: one `createSurface`, its data from the sources; its problems; each rows source's total. */
+        open: (id: Id): Promise<ViewOpen> => this.fetch<ViewOpen>('GET', `/assistant/view/${id}/open`),
+        /** A button's `callAgentFunction` → the messages for the renderer (a refusal is an `agentFunctionResponse` error, its code an i18n key). */
+        call: (id: Id, message: CallAgentFunctionMessage): Promise<ViewCallAnswer> => this.fetch<ViewCallAnswer>('POST', `/assistant/view/${id}/call`, message),
+        /** Renames it, or changes its icon or description. `409 api.view.nameTaken`. */
+        update: (id: Id, input: ViewUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/view/${id}`, input),
+        /** Deletes it (undone like any change). */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/view/${id}`)
     };
 
     /** What Jarvis is told to remember, with every change kept (docs/memory.md). */

@@ -55,6 +55,19 @@ export default {
             tooMany: 'That is over a limit ({what}: at most {limit}).',
             purgeConfirm: 'Type the collection’s name, {name}, to delete it for good.'
         },
+        view: {
+            notFound: 'That view no longer exists.',
+            nameTaken: 'There is already a view named “{name}”.',
+            invalid: 'That view can’t be saved as it is.',
+            wrongSurface: 'That button isn’t this view’s. Open the view again.',
+            unknownFunction: 'That button calls something a view can’t do.',
+            argsInvalid: 'That button sent something that can’t be used.',
+            collectionNotAllowed: 'This view can’t change that collection.',
+            collectionMissing: 'The collection this button changes is gone.',
+            recordInvalid: 'That doesn’t fit the collection’s fields.',
+            recordNotFound: 'That record is gone.',
+            callFailed: 'That couldn’t be done.'
+        },
         log: {
             streamBusy: 'Too many live log views are open. Close one and try again.',
             streamLevels: 'Unknown module or level: {pair}.'
@@ -376,7 +389,8 @@ export default {
             engine: 'engine',
             plugin: 'plugin',
             record: 'record',
-            collection: 'collection'
+            collection: 'collection',
+            view: 'view'
         },
         nouns: {
             todo: 'to-dos',
@@ -400,10 +414,12 @@ export default {
             engine: 'engines',
             plugin: 'plugins',
             record: 'records',
-            collection: 'collections'
+            collection: 'collections',
+            view: 'views'
         },
         app: {
-            record: 'Records'
+            record: 'Records',
+            view: 'Views'
         },
         verb: {
             added: 'added',
@@ -426,7 +442,8 @@ export default {
             count: '{count} {nouns}',
             purged: 'purged {count} {nouns}',
             undid: 'undid: {line}',
-            redid: 'redid: {line}'
+            redid: 'redid: {line}',
+            via: '{line} ({view})'
         },
         by: { owner: 'You', jarvis: 'Jarvis', system: 'Server' },
         toast: {

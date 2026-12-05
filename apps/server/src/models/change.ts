@@ -85,7 +85,8 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     engine: ['engine', 'engines'],
     plugin: ['plugin', 'plugins'],
     record: ['record', 'records'],
-    collection: ['collection', 'collections']
+    collection: ['collection', 'collections'],
+    view: ['view', 'views']
 };
 
 /** Who made a change, from its meta: the server when it says nothing. */
@@ -373,12 +374,15 @@ export class ChangeModel {
         const kept = change.records.some((record) => isKept(record.collection));
         const line = await this.describe(change);
         const conversationId = change.meta?.conversationId;
+        const viewId = change.meta?.viewId;
+        const via = typeof viewId === 'number' ? { view: viewId, name: await this.viewName(viewId) } : null;
         const primary = primaryFirst(purge ? change.purged! : change.records.filter((record) => namingOf(record.collection)))[0];
         return {
             id: change.id,
             at: change.at,
             by,
             ...(typeof conversationId === 'number' ? { conversationId } : {}),
+            ...(via ? { via } : {}),
             line,
             records: purge ? change.purged!.length : change.records.length,
             app: primary ? (namingOf(primary.collection)?.app ?? null) : null,
@@ -436,7 +440,8 @@ export class ChangeModel {
         const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${nouns(item)[item.count === 1 ? 0 : 1]}`).join(', ')}`;
         const undo = line.undo === 'undid' ? 'undid: ' : line.undo === 'redid' ? 'redid: ' : '';
         const undone = summary.undoneBy ? ` [undone by change ${summary.undoneBy.id}]` : '';
-        return `${who} ${undo}${what}${fields}${more}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
+        const via = summary.via ? ` (${summary.via.name || `view ${summary.via.view}`})` : '';
+        return `${who} ${undo}${what}${fields}${more}${via}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
     }
 
     // Internals.
@@ -467,6 +472,17 @@ export class ChangeModel {
         const after = (await this.db.change.version(record.collection, record.id, record.v)) ?? null;
         const before = record.v > 1 ? ((await this.db.change.version(record.collection, record.id, record.v - 1)) ?? null) : null;
         return { before, after };
+    }
+
+    /** A view's name now, or its last when it was deleted since: what History says a view's button change came from. */
+    private async viewName(id: Id): Promise<string> {
+        const view = await this.db.assistant.view.findOne(id);
+        if (view) return view.name;
+        for (const entry of (await this.db.change.versions('assistant.view', id)).reverse()) {
+            const version = await this.db.change.version('assistant.view', id, entry.v);
+            if (isObject(version) && typeof version.name === 'string') return version.name;
+        }
+        return '';
     }
 
     private titleOf(collection: string, record: unknown): string {

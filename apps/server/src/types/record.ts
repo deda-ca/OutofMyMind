@@ -269,7 +269,7 @@ export interface RecordCollectionView {
     count: number;
     /** When the newest record was added (ISO). */
     last: string | null;
-    /** The views using it: empty until Views are built. */
+    /** The views that may change it or read it in a source (docs/a2ui.md, Saved views). */
     views: { id: number; name: string }[];
     /** The skills naming it: empty until skills have `collections`. */
     skills: { id: number; name: string }[];
