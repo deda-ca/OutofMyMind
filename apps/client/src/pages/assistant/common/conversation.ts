@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { CANCEL_EVENT, type A2uiAction } from '@jarvis/a2ui';
 import type {
     Agent,
     ApiClient,
@@ -20,6 +21,7 @@ import type {
     LiveReply,
     MessageSpeaker,
     MessageVoice,
+    ToolCallRecord,
     ToolCallView
 } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
@@ -159,6 +161,8 @@ export interface SendOptions {
      * is open: the bubble opens the places `screen__open` opened (docs/bubble.md, Step 3) and runs the page's actions (Step 5).
      */
     onTool?(call: ToolCallView, conversationId: Id): void;
+    /** A form answered after its call expired (docs/a2ui.md): the call and its title, and the answer. The text may be empty. */
+    form?: { callId: string; title: string; action: A2uiAction };
 }
 
 /** What the page does with a reply: play its spoken sentences, and follow it once it is saved (it is read aloud by its id). */
@@ -507,7 +511,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         const trimmed = text.trim();
         const attachments = options.attachments ?? [];
         const dictations = options.dictations ?? [];
-        if ((!trimmed && !attachments.length) || state.sending) return { sent: false };
+        if ((!trimmed && !attachments.length && !options.form) || state.sending || (options.form && !state.conversation)) return { sent: false };
         const token = openToken;
         const mine = ++replyToken;
         stopReplay();
@@ -522,7 +526,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
             ...(options.screen ? { screen: options.screen } : {}),
             ...(options.speaker ? { speaker: options.speaker } : {}),
             ...(options.voice ? { voice: options.voice } : {}),
-            ...(options.heard?.length ? { heard: options.heard } : {})
+            ...(options.heard?.length ? { heard: options.heard } : {}),
+            ...(options.form ? { form: options.form } : {})
         };
         state.sending = true;
         state.streaming = '';
@@ -550,6 +555,7 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
                 replyIn = conversationId;
                 if (token !== openToken) return;
                 state.messages = state.messages.map((shown) => (shown === pending || shown._id === pending._id ? message : shown));
+                if (options.form) answeredLate(options.form.callId, options.form.action);
                 if (!state.conversation) {
                     createdId = conversationId;
                     state.conversation = {
@@ -586,7 +592,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
                 ...(options.screen ? { screen: options.screen } : {}),
                 ...(options.speaker ? { speaker: options.speaker } : {}),
                 ...(options.voice ? { voice: options.voice } : {}),
-                ...(options.heard?.length ? { heard: options.heard } : {})
+                ...(options.heard?.length ? { heard: options.heard } : {}),
+                ...(options.form ? { form: { callId: options.form.callId, action: options.form.action } } : {})
             };
             const end = conversation
                 ? await api.send(conversation._id, { text: trimmed, ...files, ...speak }, handlers)
@@ -718,6 +725,45 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         }
     }
 
+    /**
+     * Answers a form waiting under a call (docs/a2ui.md): `form__ask`'s, posted as its answer; or a call that asked with a
+     * form, its Save an Allow and its Cancel a Deny, with what was typed in its password boxes (`secrets`, by slot, sent
+     * once and kept nowhere here). A refused answer shows as the reply's error, and the form can be sent again.
+     */
+    async function answerForm(call: ToolCallView, action: A2uiAction, secrets: Record<string, string> = {}): Promise<void> {
+        const conversation = state.conversation;
+        if (!conversation || call.status !== 'waiting' || state.answered.includes(call.id)) return;
+        state.answered.push(call.id);
+        state.replyError = '';
+        try {
+            if (call.approval) {
+                const allow = action.name !== CANCEL_EVENT;
+                await api.approve(conversation._id, call.id, allow, false, { action, ...(allow && Object.keys(secrets).length ? { secrets } : {}) });
+            } else await api.answerForm(conversation._id, call.id, action);
+        } catch (error) {
+            state.answered = state.answered.filter((id) => id !== call.id);
+            state.replyError = errorMessage(error);
+        }
+    }
+
+    /** A form whose call expired, answered now: sent as the next message, with the answer (docs/a2ui.md, answered later). */
+    function sendForm(call: ToolCallRecord, action: A2uiAction): Promise<SendResult> {
+        const title = call.form?.title ?? '';
+        return send(action.userMessage ?? '', { form: { callId: call.id, title, action } });
+    }
+
+    /** The call whose form was answered late shows as answered, as the server saved it. */
+    function answeredLate(callId: string, action: A2uiAction): void {
+        state.messages = state.messages.map((message) =>
+            message.tools?.some((call) => call.id === callId && call.form)
+                ? {
+                      ...message,
+                      tools: message.tools.map((call) => (call.id === callId && call.form ? { ...call, form: { ...call.form, answer: action, outcome: 'answered' as const, late: true } } : call))
+                  }
+                : message
+        );
+    }
+
     /** Stops the reply being written. It ends with what was written so far, saved. */
     async function stop(): Promise<void> {
         const conversation = state.conversation;
@@ -793,6 +839,8 @@ export function createConversationStore(api: ConversationApi, engines?: ModelApi
         retry,
         stop,
         approve,
+        answerForm,
+        sendForm,
         follow,
         replay,
         stopReplay,

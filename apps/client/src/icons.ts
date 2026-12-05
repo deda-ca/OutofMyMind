@@ -23,6 +23,7 @@ export const ICONS = {
     config: 'fa-solid fa-sliders',
     change: 'fa-solid fa-clock-rotate-left',
     database: 'fa-solid fa-database',
+    a2ui: 'fa-solid fa-shapes',
     maintenance: 'fa-solid fa-screwdriver-wrench',
     vault: 'fa-solid fa-vault',
     server: 'fa-solid fa-server',

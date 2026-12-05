@@ -42,6 +42,7 @@ export const MENU_SCREENS = [
     { area: 'system', domain: 'config', about: 'the settings' },
     { area: 'system', domain: 'change', about: 'the history: every change by the user or Jarvis, to undo or redo' },
     { area: 'system', domain: 'database', about: 'the database, raw: collections, records, versions and changes' },
+    { area: 'system', domain: 'a2ui', about: 'the A2UI parts Jarvis draws for forms and views, on examples' },
     { area: 'system', domain: 'vault', about: 'accounts and passwords' },
     { area: 'system', domain: 'maintenance', about: 'backups and storage' }
 ] as const satisfies readonly (MenuScreen & { area: MenuArea })[];

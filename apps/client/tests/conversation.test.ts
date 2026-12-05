@@ -10,6 +10,7 @@ import {
     type ReplyAudio,
     type ReplyEnd,
     type ReplyHandlers,
+    type ToolCallRecord,
     type ToolCallView
 } from '@jarvis/api';
 import { createConversationStore, disabledEngines, engineOff, messageKey, modelGroups, speedChoices, speedLabel, type ConversationApi } from '../src/pages/assistant/common/conversation.ts';
@@ -68,6 +69,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
         retry: vi.fn(async (id, handlers) => replied(handlers, null, id, ['late reply'], { message: message(71, 'assistant', 'late reply') })),
         stop: vi.fn(async () => ({ success: true as const, stopped: true })),
         approve: vi.fn(async () => ({ success: true as const })),
+        answerForm: vi.fn(async () => ({ success: true as const })),
         actionResult: vi.fn(async () => ({ success: true as const })),
         speak: vi.fn(async () => ({ message: null, error: null })),
         ...overrides
@@ -405,6 +407,73 @@ describe('conversation store', () => {
         finish({ message: message(62, 'assistant', 'Bought.'), error: null });
         await sending;
         expect(store.state.answered).toEqual([]);
+    });
+
+    it('answers a waiting form: form__ask’s by its route, a tool’s ask by its approval, Cancel a Deny, the secrets with Save only', async () => {
+        const surface = { version: '1.0' as const, createSurface: { surfaceId: 'form_c1', components: [{ id: 'root', component: 'Column', children: [] }], dataModel: {} } };
+        const base: ToolCallView = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'form',
+            providerName: 'Form',
+            providerIcon: '📝',
+            tool: 'ask',
+            args: '{}',
+            result: '',
+            isError: false,
+            durationMs: 0,
+            status: 'waiting'
+        };
+        const action = (name: string) => ({ name, surfaceId: 'form_c1', sourceComponentId: `form_${name}`, timestamp: '2026-12-05T10:00:00Z', context: { sets: 3 } });
+        let finish!: (end: ReplyEnd) => void;
+        const api = fakeApi({
+            send: vi.fn((id: number, { text }: { text: string }, handlers?: ReplyHandlers) => {
+                handlers?.saved?.(message(61, 'user', text), id);
+                return new Promise<ReplyEnd>((resolve) => (finish = resolve));
+            })
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        const sending = store.send('Log my workout');
+        await store.answerForm({ ...base, form: { title: 'Log a workout', surface } }, action('submit'));
+        expect(api.answerForm).toHaveBeenCalledWith(9, 'c1', action('submit'));
+        await store.answerForm({ ...base, id: 'c2', approval: { summary: 'Add an account' }, form: { title: 'Add an account', surface } }, action('submit'), { password: 'secret-1' });
+        expect(api.approve).toHaveBeenCalledWith(9, 'c2', true, false, { action: action('submit'), secrets: { password: 'secret-1' } });
+        await store.answerForm({ ...base, id: 'c3', approval: { summary: 'Add an account' }, form: { title: 'Add an account', surface } }, action('cancel'), { password: 'typed' });
+        expect(api.approve).toHaveBeenCalledWith(9, 'c3', false, false, { action: action('cancel') });
+        finish({ message: message(62, 'assistant', 'Done.'), error: null });
+        await sending;
+    });
+
+    it('sends a late form’s answer as the next message, and shows its call as answered', async () => {
+        const surface = { version: '1.0' as const, createSurface: { surfaceId: 'form_c1', components: [{ id: 'root', component: 'Column', children: [] }], dataModel: {} } };
+        const call: ToolCallRecord = {
+            id: 'c1',
+            round: 1,
+            at: 0,
+            provider: 'form',
+            providerName: 'Form',
+            providerIcon: '📝',
+            tool: 'ask',
+            args: '{}',
+            result: 'expired',
+            isError: false,
+            durationMs: 0,
+            form: { title: 'Log a workout', surface, outcome: 'expired' }
+        };
+        const answer = { name: 'submit', surfaceId: 'form_c1', sourceComponentId: 'form_submit', timestamp: '2026-12-05T10:00:00Z', context: { sets: 3 }, userMessage: 'Log it' };
+        const api = fakeApi({
+            get: vi.fn(async (id: number) => conversation(id, [message(1, 'user', 'Log my workout'), { ...message(2, 'assistant', 'Fill it in when you’re ready.'), tools: [call] }])),
+            send: vi.fn(async (id: number, input: { text: string }, handlers?: ReplyHandlers) =>
+                replied(handlers, { ...message(3, 'user', input.text) }, id, ['Logged.'], { message: message(4, 'assistant', 'Logged.') })
+            )
+        });
+        const store = createConversationStore(api);
+        await store.open(9);
+        expect((await store.sendForm(call, answer)).sent).toBe(true);
+        expect(api.send).toHaveBeenCalledWith(9, { text: 'Log it', form: { callId: 'c1', action: answer } }, expect.anything());
+        expect(store.state.messages.find((shown) => shown._id === 2)?.tools?.[0]?.form).toMatchObject({ outcome: 'answered', late: true, answer });
     });
 
     it('tells onTool each call of the reply with the conversation it is in (the bubble runs the page’s actions there)', async () => {
