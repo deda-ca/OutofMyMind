@@ -1,9 +1,11 @@
 import { definePlugin } from '@jarvis/plugin';
 import z from 'zod';
 
+import { BASALT_MODELS } from './src/models.ts';
+
 // 🪨 Basalt (docs/engine-plugins.md), a plugin (docs/plugins.md) that brings an engine kind: `basalt`, a Basalt server
 // started through its run.sh (`basalt serve`, its Python server in front of the native engine). It has no tools. This file
-// stays light: the settings read it before any plugin starts.
+// stays light, as the settings read it before any plugin starts: its models' file is a few plain functions.
 
 export default definePlugin({
     id: 'basalt',
@@ -20,7 +22,9 @@ export default definePlugin({
         task: 'chat',
         // Answers 200 once the HTTP server is up, before the weights load: `{ loaded, loading, percent, swap }`.
         healthPath: '/health',
-        preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] }
+        preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] },
+        // Its models set up on AI → Engines → Models, written as its JSON config (src/models.ts): plain functions, no packages.
+        models: BASALT_MODELS
     },
     async create() {
         const { BasaltProvider } = await import('./src/provider.ts');
