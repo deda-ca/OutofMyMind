@@ -170,6 +170,8 @@ export class Server {
         // Starts the channels (Telegram receives by long polling), and the repeats of notifications still waiting.
         this.model.event.start();
         await this.model.notification.start();
+        // The messengers (docs/messengers.md): Telegram's messages from the owner answered, by the same bot as its notifications.
+        this.model.messenger.start();
         // The clock of timers, alarms, reminders and tasks: what was missed while Jarvis was off goes off now.
         // Scripts before the schedules: a script schedule may run at once (docs/scripts.md).
         await this.model.script.start();
@@ -222,6 +224,7 @@ export class Server {
         await this.model.script.stop();
         this.model.vault.stop();
         this.model.todo.stop();
+        await this.model.messenger.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).

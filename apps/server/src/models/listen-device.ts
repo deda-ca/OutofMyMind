@@ -1,6 +1,7 @@
 import { messageImagePaths } from '@jarvis/shared';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { toMono, type PcmAudio } from '../utility/speech.ts';
+import { sorry } from '../utility/sorry.ts';
 import {
     DEVICE_APP_MAX,
     DEVICE_IMAGE_MAX_BYTES,
@@ -42,21 +43,8 @@ export const DEVICE_WORDS: Record<ListenSay, string> = { yes: 'Yes?', okay: 'Oka
 /** Said after a tool's question: how to answer it. */
 const ASK_SUFFIX = 'Say yes or no.';
 
-/** A reply that failed, said briefly: why, as far as the device's owner can act on it. */
-export function sorry(error: AppError): string {
-    if (error.key === 'api.conversation.noModel') return 'No model is chosen to answer with.';
-    const name = error.params?.name;
-    if (typeof name === 'string' && name) {
-        // Which engine, and what to do: heard with the screen off, it should be enough to fix it.
-        if (error.key === 'api.engine.notRunning') return `${name} isn’t running. Start it on Engines.`;
-        if (error.key === 'api.engine.starting') return `${name} is still starting. Try again in a moment.`;
-        if (error.key === 'api.engine.disabled') return `${name} is turned off.`;
-        if (error.key === 'api.engine.unreachable') return `I can’t reach ${name}.`;
-        if (error.key.startsWith('api.engine.')) return `${name} failed. The warning on the screen says why.`;
-    }
-    if (error.key.startsWith('api.engine.')) return 'I can’t reach the model.';
-    return 'Sorry, the reply failed. The warning on the screen says why.';
-}
+/** A reply that failed, said briefly: shared with the messengers (`utility/sorry.ts`). */
+export { sorry };
 
 /** Speech is sent at most this far ahead of where the device plays, so stop and pause act at once on what is left. */
 export const SPEECH_LEAD_MS = 1000;

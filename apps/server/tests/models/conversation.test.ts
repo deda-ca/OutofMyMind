@@ -251,7 +251,7 @@ describe('EngineResponder', () => {
             { role: 'user', content: 'three' }
         ]);
         // A scheduled task's message has no screen: screen__open isn't offered.
-        expect(asked).toEqual([{ readOnly: true, recall: false, model: expect.any(String), screen: false, unattended: false }]);
+        expect(asked).toEqual([{ readOnly: true, recall: false, model: expect.any(String), screen: false, unattended: false, readOutside: false }]);
     });
 
     it('asks for the Screen tool when the latest message was sent from a screen (docs/bubble.md, Step 3)', async () => {
