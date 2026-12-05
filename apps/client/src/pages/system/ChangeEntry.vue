@@ -93,7 +93,12 @@ const WHO_THEME = { owner: 'theme-primary', jarvis: 'theme-info', system: 'theme
                 <div v-for="item in detail.items" :key="`${item.collection}/${item.id}`" class="change-record">
                     <div class="d-flex flex-wrap align-items-center gap-2 text-sm">
                         <span class="fw-semibold text-break">{{ changeText({ line: { verb: item.verb, noun: item.noun, title: item.title, fields: [], more: [] }, records: 1 }) }}</span>
-                        <RouterLink v-if="item.app" :to="{ name: CHANGE_APP_SCREENS[item.app].route }" class="text-xs">{{ t('system.change.record') }}</RouterLink>
+                        <RouterLink
+                            v-if="item.app"
+                            :to="{ name: CHANGE_APP_SCREENS[item.app].route, query: item.app === 'workspace' && !item.verb.startsWith('delete') ? { path: item.title } : {} }"
+                            class="text-xs"
+                            >{{ t('system.change.record') }}</RouterLink
+                        >
                     </div>
                     <table class="table table-sm text-sm mb-0">
                         <thead>

@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { WORKSPACE_IMAGE_TYPES } from '@jarvis/shared';
@@ -136,6 +138,90 @@ async function nearestExisting(file: string): Promise<string> {
         at = up;
     }
     return at;
+}
+
+/**
+ * The MIME types of the workspace's files by extension, with its dot (docs/ledger-db.md, What isn't kept): the history
+ * keeps a file's content by its type. The images and the audio and video are the screen's own lists.
+ */
+const FILE_TYPES: Record<string, string> = {
+    ...FILE_IMAGE_TYPES,
+    ...FILE_MEDIA_TYPES,
+    '.svg': 'image/svg+xml',
+    '.md': 'text/markdown',
+    '.markdown': 'text/markdown',
+    '.txt': 'text/plain',
+    '.text': 'text/plain',
+    '.log': 'text/plain',
+    '.csv': 'text/csv',
+    '.tsv': 'text/tab-separated-values',
+    '.html': 'text/html',
+    '.htm': 'text/html',
+    '.css': 'text/css',
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.ts': 'text/x-typescript',
+    '.py': 'text/x-python',
+    '.sh': 'text/x-shellscript',
+    '.ics': 'text/calendar',
+    '.vcf': 'text/vcard',
+    '.json': 'application/json',
+    '.jsonl': 'application/jsonl',
+    '.yaml': 'application/yaml',
+    '.yml': 'application/yaml',
+    '.toml': 'application/toml',
+    '.xml': 'application/xml',
+    '.pdf': 'application/pdf',
+    '.zip': 'application/zip',
+    '.gz': 'application/gzip',
+    '.tar': 'application/x-tar',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.avi': 'video/x-msvideo',
+    '.wmv': 'video/x-ms-wmv'
+};
+
+/**
+ * A file's MIME type: by its extension, or for a name without a known one, by its first bytes: `text/plain` when they
+ * read as text, `application/octet-stream` when not.
+ */
+export function fileType(name: string, head: Buffer): string {
+    const known = FILE_TYPES[path.extname(name).toLowerCase()];
+    if (known) return known;
+    // A character cut at the end of the first bytes isn't a sign of anything.
+    return isText(head.subarray(0, 8192).toString('utf8').replace(/�+$/, '')) ? 'text/plain' : 'application/octet-stream';
+}
+
+/** Whether a type is one of these: each a MIME type, or one ending in `/*` (`text/*`). */
+export function typeMatches(type: string, patterns: readonly string[]): boolean {
+    const lower = type.toLowerCase();
+    return patterns.some((pattern) => (pattern.endsWith('/*') ? lower.startsWith(pattern.slice(0, -1)) : lower === pattern));
+}
+
+/** SHA-256 of bytes, in hex. */
+export function sha256(bytes: Buffer): string {
+    return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+/** SHA-256 of a file, read as a stream (a film is never held whole), and its first bytes. */
+export async function hashFile(file: string): Promise<{ hash: string; head: Buffer }> {
+    const hash = crypto.createHash('sha256');
+    let head: Buffer | null = null;
+    for await (const chunk of createReadStream(file)) {
+        const bytes = chunk as Buffer;
+        head ??= Buffer.from(bytes.subarray(0, 8192));
+        hash.update(bytes);
+    }
+    return { hash: hash.digest('hex'), head: head ?? Buffer.alloc(0) };
+}
+
+/**
+ * Whether a path in the workspace is left out of its history (and of a search): a dot name, a write's temporary file, or
+ * a folder of what can be made again (`node_modules`, `__pycache__`).
+ */
+export function isIgnoredInWorkspace(name: string): boolean {
+    return name.split('/').some((part) => part.startsWith('.') || part === 'node_modules' || part === '__pycache__') || name.endsWith('.tmp');
 }
 
 /** Writes to a temporary file renamed over the file, so a crash can't leave half of it. Text is written as UTF-8. */

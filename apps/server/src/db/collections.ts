@@ -31,11 +31,13 @@ import {
     TranscriptRowSchema,
     TranscriptSchema,
     UserSchema,
+    ViewSchema,
     VaultAccountSchema,
     VaultApiKeySchema,
     VaultKeySchema,
     VoiceChoiceSchema,
-    VoiceClipSchema
+    VoiceClipSchema,
+    WorkspaceFileSchema
 } from '../types/index.ts';
 
 /**
@@ -67,7 +69,7 @@ export type SettingValue<K extends SettingKey> = Extract<Setting, { key: K }>['v
  * (`"5min"`, not milliseconds). The section's own schema checks it in the settings model, on write and on read, so a
  * section that can't be read falls back to its defaults instead of stopping a start.
  */
-export const SETTING_SECTIONS = ['ai', 'notification', 'schedule', 'script', 'memory', 'listen', 'tools', 'vault', 'accounts', 'todo'] as const;
+export const SETTING_SECTIONS = ['ai', 'notification', 'schedule', 'script', 'memory', 'listen', 'tools', 'vault', 'accounts', 'workspace', 'todo'] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number];
 
 export const SettingSectionSchema = z.object({ _id: IdSchema, key: z.enum(SETTING_SECTIONS), value: z.record(z.string(), z.json()) });
@@ -171,7 +173,18 @@ export const TranscriptRows = defineCollection({
     load: 'demand',
     parent: { field: 'transcriptId', collection: 'assistant.transcript' }
 });
+/** Saved views (docs/a2ui.md, Saved views): few and small, kept for ever, so each edit is a version undone like any. */
+export const Views = defineCollection({ name: 'assistant.view', schema: ViewSchema });
 export const Readings = defineCollection({ name: 'app.reading', schema: ReadingRecordSchema, load: 'demand' });
+
+/**
+ * The workspace's files (docs/ledger-db.md, The workspace's history): a record per file, its versions kept for the days
+ * set in the settings (`workspace.history.days`, set at run time over these 90), read when asked for. Its content apart,
+ * in `workspace.content`: a bytes body written once, the same bytes stored once, kept while a version of a file points
+ * to it (`keptBy`), and never undone (a file's version points at it again).
+ */
+export const WorkspaceFiles = defineCollection({ name: 'workspace.file', schema: WorkspaceFileSchema, history: { days: 90 }, load: 'demand' });
+export const WorkspaceContents = defineCollection<Uint8Array>({ name: 'workspace.content', history: 'none', load: 'demand', keptBy: { collection: 'workspace.file', field: 'content' } });
 
 export const VaultKeys = defineCollection({ name: 'vault.key', schema: VaultKeySchema, history: 'none', strict: true });
 export const VaultAccounts = defineCollection({ name: 'vault.account', schema: VaultAccountSchema, history: 'none', strict: true });
@@ -180,8 +193,11 @@ export const VaultApiKeys = defineCollection({ name: 'vault.apiKey', schema: Vau
 export const Settings = defineCollection({ name: 'settings', schema: SettingSchema });
 export const States = defineCollection({ name: 'state', schema: StateSchema, history: 'none' });
 export const PluginValues = defineCollection({ name: 'plugin.value', schema: PluginValueSchema, history: 'none' });
-/** Version 2 added the `todo` section (the to-do stages): a key more, so no migration step. */
-export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema, version: 2 });
+/**
+ * Version 2 added the `workspace` section (docs/ledger-db.md, The workspace's history), and version 3 the `todo`
+ * section (the to-do stages, docs/todos.md): each a key more, so no migration step.
+ */
+export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema, version: 3 });
 export const EngineSettings = defineCollection({ name: 'settings.engine', schema: EngineSettingSchema });
 export const PluginSettings = defineCollection({ name: 'settings.plugin', schema: PluginSettingSchema });
 
@@ -213,7 +229,10 @@ export const COLLECTIONS = [
     Transcripts,
     TranscriptTallies,
     TranscriptRows,
+    Views,
     Readings,
+    WorkspaceFiles,
+    WorkspaceContents,
     VaultKeys,
     VaultAccounts,
     VaultApiKeys,

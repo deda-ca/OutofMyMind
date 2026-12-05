@@ -214,7 +214,7 @@ describe('settings__set', () => {
         const tools = toolset(provider);
         expect((await tools.run('settings__set', set({ path: 'ai.engines.llama.enabled', value: false }), signal, 'once')).result).toContain('Changed the engine llama: enabled true → false');
         const described = await provider.tools().find((tool) => tool.name === 'set')!.describe!();
-        expect(described).toContain('Parts: ai, notification, schedule, script, memory, listen, todo;');
+        expect(described).toContain('Parts: ai, notification, schedule, script, memory, listen, workspace, todo;');
         expect(described).toContain('weather (on)');
         expect(described).toContain('telegram (off)');
     });

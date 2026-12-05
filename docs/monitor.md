@@ -20,7 +20,7 @@ When the menu is collapsed to the icon strip, the rings show at its bottom when 
 
 | Figure     | Source                                                                                                                                                                                                            |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CPU, RAM   | `os.cpus()` tick counts (usage is the change between two samples), `os.totalmem()` / `freemem()`                                                                                                                  |
+| CPU, RAM   | `os.cpus()` tick counts (usage is the change between two samples), `os.totalmem()` / `freemem()` (Maintenance's [Memory card](backup.md#memory) uses `MemAvailable`, and shows Jarvis's share)                    |
 | Disk space | `statfs` of the data folder                                                                                                                                                                                       |
 | Disk speed | `/proc/diskstats`, whole disks only (Linux; none elsewhere and on the first sample)                                                                                                                               |
 | NVIDIA     | `nvidia-smi --query-gpu=…` (5 s timeout)                                                                                                                                                                          |

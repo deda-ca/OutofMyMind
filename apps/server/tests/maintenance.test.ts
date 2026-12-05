@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildConfig } from '../src/config.ts';
 import { sizeOf } from '../src/models/maintenance.ts';
-import type { BackupRun, MaintenanceView } from '../src/types/index.ts';
+import { MemoryUsageViewSchema, type BackupRun, type MaintenanceView } from '../src/types/index.ts';
 import { startTestServer, type TestServer } from './helpers.ts';
 
 // The Maintenance page's routes (docs/backup.md, Maintenance page) on a real server.
@@ -56,6 +56,45 @@ describe('GET /system/maintenance', () => {
         const jwt = await setup();
         const view = (await (await fetch(`${t.url}/system/maintenance`, { headers: { authorization: `Bearer ${jwt}` } })).json()) as MaintenanceView;
         expect(view.storage.logs).toBeNull();
+    });
+});
+
+describe('GET /system/maintenance/memory', () => {
+    it('needs the access token', async () => {
+        await setup();
+        expect((await fetch(`${t.url}/system/maintenance/memory`)).status).toBe(401);
+    });
+
+    it('returns the machine, the server, its processes and the database', async () => {
+        const jwt = await setup();
+        // A child of the server's process (the test runs it in this one), as an MCP server or a script would be.
+        const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+        try {
+            await new Promise((resolve) => child.once('spawn', resolve));
+            const response = await fetch(`${t.url}/system/maintenance/memory`, { headers: { authorization: `Bearer ${jwt}` } });
+            expect(response.status).toBe(200);
+            const view = MemoryUsageViewSchema.parse(await response.json());
+            expect(view.machine.totalBytes).toBe(os.totalmem());
+            expect(view.machine.usedBytes).toBe(view.machine.totalBytes - view.machine.availableBytes);
+            expect(view.server.pid).toBe(process.pid);
+            expect(view.server.heapUsedBytes).toBeGreaterThan(0);
+            expect(view.server.heapUsedBytes).toBeLessThanOrEqual(view.server.heapTotalBytes);
+            expect(view.database.fileBytes).toBe(fs.statSync(path.join(t.dir, 'system', 'data', 'db.ledger')).size);
+            // The user is in the database, held in memory.
+            expect(view.database.collections.find((item) => item.name === 'auth.user')).toMatchObject({ load: 'start', held: 1 });
+            expect(view.database.indexBytes).toBeGreaterThan(0);
+            // The server sampled once at start, for the chart.
+            expect(view.history.length).toBeGreaterThanOrEqual(1);
+            expect(view.sampleSeconds).toBe(60);
+            if (process.platform === 'linux') {
+                expect(view.machine.availableExact).toBe(true);
+                expect(view.processes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'other', name: 'sleep', count: 1 })]));
+                const others = view.processes!.reduce((sum, item) => sum + item.rssBytes, 0);
+                expect(view.jarvisBytes).toBe(view.server.rssBytes + others);
+            } else expect(view.processes).toBeNull();
+        } finally {
+            child.kill();
+        }
     });
 });
 

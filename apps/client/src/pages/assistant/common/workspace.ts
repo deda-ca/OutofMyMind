@@ -385,7 +385,9 @@ export function createWorkspaceStore(api: WorkspaceApi) {
         /** It changed on the server since it was opened (Jarvis wrote it): nothing more is saved until Reload or Keep mine. */
         conflict: false,
         /** Changes wait to be saved, or are being saved. */
-        dirty: false
+        dirty: false,
+        /** When a save you meant (Ctrl+S, Save) last made a version: the page says Saved for a moment. */
+        versionedAt: 0
     });
 
     let openToken = 0;
@@ -394,6 +396,11 @@ export function createWorkspaceStore(api: WorkspaceApi) {
     let pending: { path: string; text: string } | null = null;
     /** The saves in line: one at a time, in order. */
     let saving: Promise<void> = Promise.resolve();
+    /**
+     * The files autosaved since their last version (docs/ledger-db.md, When a version is made): autosave makes no version,
+     * so leaving one (another file, another screen, the page closed) makes it.
+     */
+    const unversioned = new Set<string>();
 
     async function loadList(): Promise<void> {
         try {
@@ -409,7 +416,7 @@ export function createWorkspaceStore(api: WorkspaceApi) {
     /** Opens file `path` (null: none). What waits to be saved for the one before is saved first. */
     async function open(path: string | null): Promise<void> {
         if (path !== null && state.file?.path === path && !state.error) return;
-        await flush();
+        await leave();
         const token = ++openToken;
         state.error = '';
         state.conflict = false;
@@ -477,10 +484,47 @@ export function createWorkspaceStore(api: WorkspaceApi) {
         return saving;
     }
 
-    async function save(change: { path: string; text: string }, overwrite: boolean): Promise<void> {
+    /**
+     * A save you mean (Ctrl+S, Save): what waits is saved as a version of the file in its history; with nothing waiting,
+     * what autosave wrote since the last version is made one. Nothing new: no version.
+     */
+    function saveVersion(): Promise<void> {
+        const path = state.file?.path;
+        if (!path || state.image || state.media || state.other || state.conflict) return saving;
+        if (timer) clearTimeout(timer);
+        timer = null;
+        const change = pending;
+        pending = null;
+        saving = saving.then(() => (change ? save(change, false, true) : version(path, true)));
+        return saving;
+    }
+
+    /** The open file is left: what waits is saved, and what autosave wrote since its last version is made one. */
+    async function leave(): Promise<void> {
+        const path = state.file?.path;
+        await flush();
+        if (path && unversioned.has(path) && !state.conflict) await version(path, false);
+    }
+
+    /** A version of what autosave wrote to `path`. `say`: the page says Saved. A failure is said only when asked for. */
+    async function version(path: string, say: boolean): Promise<void> {
+        try {
+            await api.version(path);
+            unversioned.delete(path);
+            if (say) state.versionedAt = Date.now();
+        } catch (error) {
+            if (say && state.file?.path === path) state.error = errorMessage(error);
+        }
+    }
+
+    async function save(change: { path: string; text: string }, overwrite: boolean, makeVersion = false): Promise<void> {
         const file = state.file?.path === change.path ? state.file : null;
         try {
-            const saved = await api.save({ path: change.path, text: change.text, ...(overwrite || !file ? {} : { updatedAt: file.updatedAt }) });
+            const saved = await api.save({ path: change.path, text: change.text, ...(overwrite || !file ? {} : { updatedAt: file.updatedAt }), ...(makeVersion ? { version: true } : {}) });
+            if (makeVersion) {
+                unversioned.delete(change.path);
+                state.versionedAt = Date.now();
+            } else unversioned.add(change.path);
             if (state.file?.path === change.path) state.file = { ...state.file, text: change.text, bytes: saved.bytes, updatedAt: saved.updatedAt };
             state.entries = state.entries.map((entry) => (entry.path === change.path ? { ...entry, bytes: saved.bytes, updatedAt: saved.updatedAt } : entry));
             if (!pending) state.dirty = false;
@@ -555,5 +599,5 @@ export function createWorkspaceStore(api: WorkspaceApi) {
         state.conflict = true;
     }
 
-    return { state, loadList, open, edit, flush, reload, keepMine, changed };
+    return { state, loadList, open, edit, flush, saveVersion, leave, reload, keepMine, changed };
 }

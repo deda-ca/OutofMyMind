@@ -1,4 +1,4 @@
-import type { A2uiAction } from '@jarvis/a2ui';
+import type { A2uiAction, CallAgentFunctionMessage } from '@jarvis/a2ui';
 import {
     ApiError,
     type Agent,
@@ -62,6 +62,7 @@ import {
     type LlamaPresetView,
     type RestartStarted,
     type MaintenanceView,
+    type MemoryUsageView,
     type MonitorView,
     type PasswordChange,
     type ReplyAudio,
@@ -145,11 +146,18 @@ import {
     type WorkspaceEntry,
     type WorkspaceSave,
     type WorkspaceMediaLink,
+    type WorkspaceFileInfo,
+    type WorkspaceVersion,
     type FileSaved,
     type RecordCollectionView,
     type RecordFind,
     type RecordInput,
     type RecordQueryResult,
+    type ViewCallAnswer,
+    type ViewDetail,
+    type ViewListView,
+    type ViewOpen,
+    type ViewUpdate,
     type RecordRow
 } from './types.ts';
 
@@ -469,7 +477,9 @@ export default class ApiClient {
          * server would not start with the config file as it is (nothing happens), `409 api.maintenance.restarting` while
          * one is under way. Wait for `/health` to report a `startedAt` other than the one returned.
          */
-        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart')
+        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart'),
+        /** The memory: the machine's, the server's, its engines' and other processes' (Linux), and the database's estimate. */
+        memory: (): Promise<MemoryUsageView> => this.fetch<MemoryUsageView>('GET', '/system/maintenance/memory')
     };
 
     /** The machine now (docs/monitor.md): CPU, memory, disk and graphics cards. Read it every couple of seconds. */
@@ -711,6 +721,25 @@ export default class ApiClient {
         deleteCollection: (name: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/record/${encodeURIComponent(name)}`),
         /** Gone from the file for good: `confirm` is its whole name, typed. `400 api.record.purgeConfirm`. */
         purgeCollection: (name: string, confirm: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/record/${encodeURIComponent(name)}/purge`, { confirm })
+    };
+
+    /**
+     * Saved views (docs/a2ui.md, Saved views): made and changed by talking; here opened, their buttons called, renamed
+     * and deleted. A write's change comes back in `Jarvis-Change`, for the Undo toast.
+     */
+    view = {
+        /** Every view, by name, each with its problems. */
+        list: (): Promise<ViewListView> => this.fetch<ViewListView>('GET', '/assistant/view'),
+        /** One view as stored, and its problems. `404 api.view.notFound`. */
+        get: (id: Id): Promise<ViewDetail> => this.fetch<ViewDetail>('GET', `/assistant/view/${id}`),
+        /** The view to draw: one `createSurface`, its data from the sources; its problems; each rows source's total. */
+        open: (id: Id): Promise<ViewOpen> => this.fetch<ViewOpen>('GET', `/assistant/view/${id}/open`),
+        /** A button's `callAgentFunction` → the messages for the renderer (a refusal is an `agentFunctionResponse` error, its code an i18n key). */
+        call: (id: Id, message: CallAgentFunctionMessage): Promise<ViewCallAnswer> => this.fetch<ViewCallAnswer>('POST', `/assistant/view/${id}/call`, message),
+        /** Renames it, or changes its icon or description. `409 api.view.nameTaken`. */
+        update: (id: Id, input: ViewUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/view/${id}`, input),
+        /** Deletes it (undone like any change). */
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/view/${id}`)
     };
 
     /** What Jarvis is told to remember, with every change kept (docs/memory.md). */
@@ -980,8 +1009,17 @@ export default class ApiClient {
             const url = new URL(this.options.baseUrl + '/assistant/workspace/media' + queryString({ path, token }), globalThis.location?.href).href;
             return { url, expireAt };
         },
-        /** Saves its text. `409 api.workspace.changed` when it changed since `updatedAt`. */
-        save: (input: WorkspaceSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/workspace/content', input)
+        /** Saves its text; with `version`, a version in its history. `409 api.workspace.changed` when it changed since `updatedAt`. */
+        save: (input: WorkspaceSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/workspace/content', input),
+        /**
+         * Makes a version of what was autosaved since the last one, as you leave the file (another file, another screen,
+         * the page closed: the call goes on). `versioned: false` when there was nothing new.
+         */
+        version: (path: string): Promise<{ success: true; versioned: boolean }> => this.fetch('POST', '/assistant/workspace/version', { path }, { keepalive: true }),
+        /** A file's record in its history. `404 api.workspace.noHistory` when it has none yet. */
+        file: (path: string): Promise<WorkspaceFileInfo> => this.fetch<WorkspaceFileInfo>('GET', '/assistant/workspace/file', undefined, { query: { path } }),
+        /** One version of a file, with its text when it is text and kept. `404 api.workspace.versionGone`. */
+        fileVersion: (id: Id, version: number): Promise<WorkspaceVersion> => this.fetch<WorkspaceVersion>('GET', `/assistant/workspace/file/${id}/version/${version}`)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */
@@ -1129,7 +1167,14 @@ export default class ApiClient {
 
         let response: Response;
         try {
-            response = await fetch(url, { method, credentials: 'include', headers, body: file ?? (body != null ? JSON.stringify(body) : undefined), signal: options.signal });
+            response = await fetch(url, {
+                method,
+                credentials: 'include',
+                headers,
+                body: file ?? (body != null ? JSON.stringify(body) : undefined),
+                signal: options.signal,
+                keepalive: options.keepalive
+            });
         } catch (error) {
             if (options.signal?.aborted) throw error;
             throw new ApiError(0, 'api.error.network');

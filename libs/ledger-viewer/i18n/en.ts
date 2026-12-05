@@ -30,6 +30,7 @@ export default {
         size: 'Size',
         historySize: 'History size',
         forever: 'history kept',
+        days: 'history kept {days} days',
         noHistory: 'no history',
         start: 'read at start',
         demand: 'read on demand',

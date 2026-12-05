@@ -414,3 +414,13 @@ export const ActionSchema = z.strictObject({
     userMessage: z.string().max(500).optional(),
     metadata: z.strictObject({ extensions: z.record(z.string(), z.unknown()).optional() }).optional()
 });
+
+/** A `callAgentFunction` as the renderer sends it (`renderer_to_agent.json`): a view's button, its arguments resolved. */
+export const CallAgentFunctionMessageSchema = z.strictObject({
+    version: z.literal('1.0'),
+    callAgentFunction: z.strictObject({
+        surfaceId: z.string().min(1).max(200),
+        functionCallId: z.string().min(1).max(200),
+        callFunction: z.strictObject({ '@call': z.string().min(1).max(64), catalogId: z.string().max(200).optional(), args: z.record(z.string(), z.unknown()).optional() })
+    })
+});

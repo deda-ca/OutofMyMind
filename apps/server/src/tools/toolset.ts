@@ -94,6 +94,24 @@ export interface RunExtras {
  * reply starts. `run` never throws: an unknown tool, one this agent can't use, arguments that aren't a JSON object, and a
  * tool that fails are results the model is given, so it can explain or try again. Results are cut to `TOOL_RESULT_MAX`.
  */
+/**
+ * A tool's parameters as every engine takes them. zod writes a fixed-length list (`z.tuple`, Records' `sort: [field,
+ * "asc"]`) as `prefixItems` with `items: false`, and llama.cpp refuses a `false` schema ("false schema is not
+ * supported"), refusing the whole request with it. So `items: false` beside `prefixItems` becomes `maxItems`, which
+ * says the same; anything else is left as it is. Pure: the tool's own schema isn't changed.
+ */
+export function engineSchema(schema: unknown): unknown {
+    if (Array.isArray(schema)) return schema.map(engineSchema);
+    if (!schema || typeof schema !== 'object') return schema;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(schema)) out[key] = engineSchema(value);
+    if (out.items === false) {
+        delete out.items;
+        if (Array.isArray(out.prefixItems) && out.maxItems === undefined) out.maxItems = out.prefixItems.length;
+    }
+    return out;
+}
+
 export class Toolset {
     readonly skills: Skill[];
     private readonly byName = new Map<string, OfferedTool>();
@@ -139,7 +157,7 @@ export class Toolset {
     public chatTools(): ChatTool[] {
         const tools: ChatTool[] = [...this.byName.entries()].map(([name, { tool, description }]) => ({
             type: 'function',
-            function: { name, description: description ?? tool.description, parameters: tool.parameters }
+            function: { name, description: description ?? tool.description, parameters: engineSchema(tool.parameters) as Record<string, unknown> }
         }));
         if (this.loadsSkills)
             tools.push({

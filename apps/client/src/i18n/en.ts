@@ -55,6 +55,19 @@ export default {
             tooMany: 'That is over a limit ({what}: at most {limit}).',
             purgeConfirm: 'Type the collection’s name, {name}, to delete it for good.'
         },
+        view: {
+            notFound: 'That view no longer exists.',
+            nameTaken: 'There is already a view named “{name}”.',
+            invalid: 'That view can’t be saved as it is.',
+            wrongSurface: 'That button isn’t this view’s. Open the view again.',
+            unknownFunction: 'That button calls something a view can’t do.',
+            argsInvalid: 'That button sent something that can’t be used.',
+            collectionNotAllowed: 'This view can’t change that collection.',
+            collectionMissing: 'The collection this button changes is gone.',
+            recordInvalid: 'That doesn’t fit the collection’s fields.',
+            recordNotFound: 'That record is gone.',
+            callFailed: 'That couldn’t be done.'
+        },
         log: {
             streamBusy: 'Too many live log views are open. Close one and try again.',
             streamLevels: 'Unknown module or level: {pair}.'
@@ -206,7 +219,11 @@ export default {
             notText: 'That is not a text file, so it can’t be shown.',
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
             notMedia: 'That is not an audio or video file Jarvis can play.',
-            changed: '“{name}” changed since it was opened (Jarvis may have written to it).'
+            changed: '“{name}” changed since it was opened (Jarvis may have written to it).',
+            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), so it can’t be put back.',
+            pathTaken: 'There is another file at “{name}” now: move or rename it first.',
+            noHistory: '“{name}” has no history yet.',
+            versionGone: 'That version of the file is no longer kept.'
         },
         voice: {
             notFound: 'There is no voice “{name}”.',
@@ -382,7 +399,9 @@ export default {
             engine: 'engine',
             plugin: 'plugin',
             record: 'record',
-            collection: 'collection'
+            collection: 'collection',
+            view: 'view',
+            file: 'file'
         },
         nouns: {
             todo: 'to-dos',
@@ -406,10 +425,13 @@ export default {
             engine: 'engines',
             plugin: 'plugins',
             record: 'records',
-            collection: 'collections'
+            collection: 'collections',
+            view: 'views',
+            file: 'files'
         },
         app: {
-            record: 'Records'
+            record: 'Records',
+            view: 'Views'
         },
         verb: {
             added: 'added',
@@ -423,6 +445,7 @@ export default {
             pinned: 'pinned',
             unpinned: 'unpinned',
             purged: 'purged',
+            renamed: 'renamed',
             moved: 'moved',
             reordered: 'reordered'
         },
@@ -435,7 +458,9 @@ export default {
             count: '{count} {nouns}',
             purged: 'purged {count} {nouns}',
             undid: 'undid: {line}',
-            redid: 'redid: {line}'
+            redid: 'redid: {line}',
+            via: '{line} ({view})',
+            outside: '{line}, outside Jarvis'
         },
         by: { owner: 'You', jarvis: 'Jarvis', system: 'Server' },
         toast: {
@@ -840,6 +865,57 @@ export default {
             atLeast: 'at least {size}',
             storageNote: 'The parts are inside the data folder total, unless they are set to live elsewhere.'
         },
+        memoryUsage: {
+            title: 'Memory',
+            machine: 'This machine',
+            ram: 'RAM',
+            swap: 'Swap',
+            machineValue: '{used} in use, {available} available, of {total}',
+            freeOnly: 'Only the free memory is known on this system: memory the system uses as a disk cache counts as in use.',
+            jarvis: 'Jarvis in all',
+            jarvisShort: 'J',
+            jarvisValue: '{bytes}, {percent}% of the RAM',
+            chart: 'The last {minutes} minutes: the machine in use, and Jarvis',
+            chartLabel: 'Memory over time',
+            chartMachine: 'Machine',
+            chartJarvis: 'Jarvis',
+            chartWaiting: 'A sample is taken each minute; the chart shows once there are two. They are kept in the server for an hour and lost on restart.',
+            breakdown: 'By process',
+            rowServer: 'Jarvis server',
+            rowEngine: 'Engine',
+            rowOther: 'Started by Jarvis',
+            processes: '{count} processes',
+            mapped: '{bytes} of it is files mapped in (a model file read with mmap), which the system can drop and read again.',
+            noProcesses: 'The engines and the other processes are read from /proc, which this system does not have: only the server is shown.',
+            processNote: 'Resident memory (RSS). Memory shared between processes is counted in each. Memory on graphics cards is not counted here: see the monitor in the menu.',
+            serverTitle: 'Inside the server',
+            rss: 'Resident (RSS)',
+            rssHelp: 'All the memory the server process holds in RAM: the parts below, Node itself and its libraries.',
+            heap: 'JavaScript heap',
+            heapValue: '{used} used of {total}',
+            heapHelp: "The objects the server's code works with: the database's index and records, conversations, settings. The total is what Node has reserved for them.",
+            external: 'External',
+            externalHelp: 'Memory outside the heap that JavaScript objects hold on to, such as file and network buffers.',
+            arrayBuffers: 'Array buffers',
+            arrayBuffersHelp: 'The part of External that is binary data: audio, files read, bytes sent and received.',
+            database: 'Ledger DB (estimated)',
+            databaseValue: 'about {low} to {high}',
+            databaseHelp: 'Part of the JavaScript heap above. An estimate: the index, and the records held in memory at 2 to 3 times their size in the file.',
+            file: 'File on disk',
+            index: 'Index',
+            indexValue: '≈ {bytes}',
+            indexHelp: '{versions} versions of {records} records, and {changes} changes. An estimate: about 120 bytes for each.',
+            held: 'Records held in memory',
+            heldValue: '{count} records, {bytes} in the file',
+            heldHelp: 'The small collections are kept decoded; the large ones (messages, transcript lines) are read from the file when asked for.',
+            changeBodies: 'Changes kept after reading',
+            collections: 'By collection',
+            collection: 'Collection',
+            records: 'Records',
+            heldCount: 'In memory',
+            heldBytes: 'Size in the file',
+            onDemand: 'read when asked'
+        },
         monitor: {
             system: 'System',
             cpu: 'CPU',
@@ -965,7 +1041,24 @@ export default {
             mediaFailed: 'This browser can’t play this {type} file. Ask Jarvis to convert it: “make this an MP4”.',
             otherNoType: 'A file',
             otherHint: 'This file isn’t text, so it isn’t shown here. Ask Jarvis to work on it: “extract the audio from this”, “how long is this video”.',
-            linkMissing: 'There is no file “{path}” in the workspace.'
+            linkMissing: 'There is no file “{path}” in the workspace.',
+            save: 'Save',
+            saveTitle: 'Save a version of the file, to go back to (Ctrl+S)',
+            saved: 'Saved',
+            history: 'History',
+            historyTitle: 'The file’s versions: see what changed, and put one back',
+            historyLabel: 'The history of {name}',
+            historyClose: 'Close the history',
+            historyNotKept: 'This file’s content isn’t kept in its history ({type}, {size}): its changes are listed, but can’t be put back.',
+            compare: 'Show',
+            compareTitle: 'Show what this version changed',
+            diffTitle: 'Version {version}: what changed',
+            diffEmpty: 'The text is the same as the version before.',
+            diffNotKept: 'This version’s content isn’t kept, so it can’t be shown.',
+            diffNotText: 'This version isn’t text, so what changed can’t be shown line by line ({size}).',
+            diffDeleted: 'The file was deleted.',
+            diffLoading: 'Loading…',
+            diffFold: '{count} lines the same'
         },
         conversation: {
             listTitle: 'Conversations',
@@ -1760,6 +1853,11 @@ export default {
             builtin: 'Built in',
             plugin: 'Plugin',
             mcp: 'MCP server',
+            groupBuiltin: 'Built in',
+            groupPlugin: 'Plugins',
+            groupMcp: 'MCP servers',
+            search: 'Find a tool…',
+            noMatch: 'No tool matches “{search}”.',
             from: 'From {from}',
             providerSwitch: 'Turn {name} on or off',
             providerOnHint: 'On: its tools are offered, each while its own switch is on. Turn off to switch the whole group off.',

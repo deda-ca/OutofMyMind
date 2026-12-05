@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import {
     TOOL_EFFECTS,
     type Agent,
@@ -10,6 +10,7 @@ import {
     type ToolListView,
     type ProviderSecretView,
     type ProviderSettingView,
+    type ProviderSource,
     type ToolNotice,
     type ToolProviderView,
     type ToolView
@@ -18,7 +19,7 @@ import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
-import { has, t } from '../../i18n/index.ts';
+import { has, t, type TranslationKey } from '../../i18n/index.ts';
 import { whenText } from './common/notification.ts';
 import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common/tools.ts';
 import { onScreenEvent } from '../../alerts.ts';
@@ -76,7 +77,36 @@ function persist(): void {
     }
 }
 
-const isCollapsed = (id: string) => collapsed.value.has(id);
+/** What the search box holds: while it holds something, the matching cards are open and show only what matches. */
+const search = ref('');
+const query = computed(() => search.value.trim().toLowerCase());
+
+/** The groups, in this order, each A–Z by name: where a provider comes from says what it is (a plugin can be off, an MCP server is a program of its own). */
+const SOURCES: ProviderSource[] = ['builtin', 'plugin', 'mcp'];
+const GROUP_LABEL: Record<ProviderSource, TranslationKey> = { builtin: 'assistant.tool.groupBuiltin', plugin: 'assistant.tool.groupPlugin', mcp: 'assistant.tool.groupMcp' };
+
+/** Whether a text holds the search. */
+const matches = (...texts: (string | undefined)[]) => texts.some((text) => text?.toLowerCase().includes(query.value));
+
+/** A provider's tools as shown: all of them, or while searching those that match (all, when the provider's own name or description does). */
+function visibleTools(provider: ToolProviderView): ToolView[] {
+    if (!query.value || matches(provider.name, provider.description)) return provider.tools;
+    return provider.tools.filter((tool) => matches(tool.name, tool.description));
+}
+
+/** The providers by group, A–Z by name within each; while searching, only those with something that matches. A group with none isn't shown. */
+const groups = computed(() =>
+    SOURCES.map((source) => ({
+        source,
+        providers: (state.view?.providers ?? [])
+            .filter((provider) => provider.source === source)
+            .filter((provider) => !query.value || matches(provider.name, provider.description) || visibleTools(provider).length > 0)
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    })).filter((group) => group.providers.length > 0)
+);
+
+/** A card is closed when the owner closed it, never while searching. */
+const isCollapsed = (id: string) => !query.value && collapsed.value.has(id);
 
 function toggle(id: string): void {
     if (!collapsed.value.delete(id)) collapsed.value.add(id);
@@ -266,7 +296,15 @@ function skillsNeeding(tool: ToolView): Skill[] {
             </div>
         </section>
 
-        <div class="d-flex gap-2 mb-2">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <input
+                v-model="search"
+                type="search"
+                class="form-control form-control-sm tool-search"
+                :placeholder="t('assistant.tool.search')"
+                :aria-label="t('assistant.tool.search')"
+                @keydown.escape="search = ''"
+            />
             <button type="button" class="btn-outline theme-secondary btn-sm" @click="setAllOpen(true)">
                 <i class="fa-solid fa-angles-down me-1" aria-hidden="true"></i>{{ t('assistant.tool.expandAll') }}
             </button>
@@ -274,8 +312,10 @@ function skillsNeeding(tool: ToolView): Skill[] {
                 <i class="fa-solid fa-angles-up me-1" aria-hidden="true"></i>{{ t('assistant.tool.collapseAll') }}
             </button>
         </div>
-        <div class="d-grid gap-3">
-            <section v-for="provider in state.view.providers" :key="provider.id" class="card" :class="{ 'provider-off': !provider.enabled }" :aria-labelledby="`provider-${provider.id}`">
+        <p v-if="query && groups.length === 0" class="fg-2">{{ t('assistant.tool.noMatch', { search: search.trim() }) }}</p>
+        <div v-for="group in groups" :key="group.source" class="d-grid gap-3 mb-4">
+            <h2 :id="`group-${group.source}`" class="h6 fg-2 text-uppercase mb-0 mt-2">{{ t(GROUP_LABEL[group.source]) }} ({{ group.providers.length }})</h2>
+            <section v-for="provider in group.providers" :key="provider.id" class="card" :class="{ 'provider-off': !provider.enabled }" :aria-labelledby="`provider-${provider.id}`">
                 <div class="card-header flex-row align-items-center gap-2 flex-wrap">
                     <button
                         type="button"
@@ -289,7 +329,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                         <i class="fa-solid fa-fw" :class="isCollapsed(provider.id) ? 'fa-caret-right' : 'fa-caret-down'" aria-hidden="true"></i>
                     </button>
                     <span class="provider-icon" aria-hidden="true">{{ provider.icon || '•' }}</span>
-                    <h2 :id="`provider-${provider.id}`" class="h6 mb-0">{{ provider.name }}</h2>
+                    <h3 :id="`provider-${provider.id}`" class="h6 mb-0">{{ provider.name }}</h3>
                     <span class="badge theme-secondary">{{ t(`assistant.tool.${provider.source}`) }}</span>
                     <span v-if="provider.from" class="text-xs fg-2 font-monospace">{{ t('assistant.tool.from', { from: provider.from }) }}</span>
                     <span v-if="provider.status === 'starting'" class="badge theme-info"
@@ -407,7 +447,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     <p v-if="provider.status === 'off'" class="text-sm fg-2 mb-0">{{ t('assistant.tool.pluginOff') }}</p>
                     <p v-else-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
                     <ul v-else class="list-group list-group-flush">
-                        <li v-for="tool in provider.tools" :key="tool.name" class="list-group-item d-flex align-items-start gap-3 px-0" :class="{ 'tool-off': !tool.enabled }">
+                        <li v-for="tool in visibleTools(provider)" :key="tool.name" class="list-group-item d-flex align-items-start gap-3 px-0" :class="{ 'tool-off': !tool.enabled }">
                             <div class="flex-grow-1 min-w-0 d-grid gap-1">
                                 <div class="d-flex flex-wrap align-items-center gap-2">
                                     <span class="font-monospace fw-semibold">{{ tool.tool }}</span>
@@ -512,6 +552,9 @@ function skillsNeeding(tool: ToolView): Skill[] {
 </template>
 
 <style scoped>
+.tool-search {
+    max-width: 18rem;
+}
 .provider-icon {
     font-size: 1.25rem;
 }

@@ -1,5 +1,5 @@
 import z from 'zod';
-import { IsoDate } from './common.ts';
+import { IdSchema, IsoDate } from './common.ts';
 import { FILE_MAX_BYTES } from '../utility/workspace-folder.ts';
 
 // Assistant → Workspace (docs/workspace.md): the text files in the data folder's `workspace/`, the ones Jarvis keeps with its Files
@@ -20,11 +20,16 @@ export interface WorkspaceMediaLink {
     expireAt: Date;
 }
 
-/** Saving a file's text. `updatedAt`: when it was last changed as the editor knows it; absent: saved over whatever is there. */
+/**
+ * Saving a file's text. `updatedAt`: when it was last changed as the editor knows it; absent: saved over whatever is there.
+ * `version`: a save you mean (Ctrl+S, the Save button), made a version in the ledger; without it, an autosave, which
+ * makes none (docs/ledger-db.md, When a version is made).
+ */
 export const WorkspaceSaveSchema = z.object({
     path: WorkspacePathSchema,
     text: z.string().max(FILE_MAX_BYTES),
-    updatedAt: IsoDate.optional()
+    updatedAt: IsoDate.optional(),
+    version: z.boolean().optional()
 });
 
 export type WorkspaceSave = z.infer<typeof WorkspaceSaveSchema>;
@@ -45,3 +50,52 @@ export interface WorkspaceContent {
     bytes: number;
     updatedAt: Date;
 }
+
+/** `POST /assistant/workspace/version`: the file left (another opened, the page closed): what autosave wrote since its last version, made one. */
+export const WorkspaceVersionSchema = z.object({ path: WorkspacePathSchema }).strict();
+
+/**
+ * A file's record in the ledger (docs/ledger-db.md, The workspace's history), `workspace.file`: one per file, by path,
+ * each save you mean, each change by Jarvis and each change outside Jarvis a version of it. `content` is its bytes'
+ * record in `workspace.content`, the same bytes stored once; `null` when they aren't kept (a type the history doesn't
+ * keep, or larger than its size).
+ */
+export const WorkspaceFileSchema = z.object({
+    _id: IdSchema,
+    /** Its path in the workspace: `recipes/soup.md`. A rename is a new version with the new path. */
+    path: z.string().min(1).max(1000),
+    bytes: z.int().nonnegative(),
+    /** Its MIME type, from its name (or its bytes, for a name without a known extension). */
+    type: z.string().min(1).max(200),
+    /** SHA-256 of its bytes, in hex. */
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    content: IdSchema.nullable()
+});
+export type WorkspaceFile = z.output<typeof WorkspaceFileSchema>;
+
+/** A file's record, as the screen asks for it: its id for its History, and whether its versions keep its content. */
+export interface WorkspaceFileInfo {
+    id: number;
+    path: string;
+    bytes: number;
+    type: string;
+    /** Its content is kept: it can be restored, and a delete undone. */
+    kept: boolean;
+}
+
+/** One version of a file, opened from its History: its text when it is text and kept. */
+export interface WorkspaceVersion {
+    id: number;
+    version: number;
+    path: string;
+    bytes: number;
+    type: string;
+    /** The version is a delete. */
+    deleted: boolean;
+    /** Its text: `null` when its content isn't kept, or isn't text. */
+    text: string | null;
+}
+
+/** `GET /assistant/workspace/file?path=`, and `GET /assistant/workspace/file/:id/version/:version`. */
+export const WorkspaceFileQuerySchema = z.object({ path: WorkspacePathSchema });
+export const WorkspaceVersionParamsSchema = z.object({ id: z.coerce.number().pipe(IdSchema), version: z.coerce.number().pipe(z.int().positive()) });

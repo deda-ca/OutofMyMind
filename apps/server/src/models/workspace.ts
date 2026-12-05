@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FILE_MEDIA_TYPES, FolderPathError, isText, resolveInFolder, walkFolder, writeAtomic } from '../utility/workspace-folder.ts';
-import type { WorkspaceContent, WorkspaceEntry, WorkspaceSave } from '../types/index.ts';
+import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FILE_MEDIA_TYPES, FolderPathError, isText, relativeInFolder, resolveInFolder, walkFolder } from '../utility/workspace-folder.ts';
+import type { Database } from '../db/index.ts';
+import type { Id, WorkspaceContent, WorkspaceEntry, WorkspaceFileInfo, WorkspaceSave, WorkspaceVersion } from '../types/index.ts';
+import { WORKSPACE_ACTIONS, WorkspaceHistory, type WorkspaceHistorySettings } from './workspace-history.ts';
 
 /** The largest image, in bytes: a photo straight from a phone. */
 export const FILE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
@@ -10,8 +12,15 @@ export const FILE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 /** What the file model receives. */
 export interface WorkspaceContext {
     logger: Logger;
+    db: Database;
     /** The workspace: `<data>/workspace/`, the Workspace tool's (docs/tools.md, Built-in tools). */
     dir: string;
+    /** What the files' history keeps (the settings' `workspace.history`); applied again on each change. */
+    settings?: WorkspaceHistorySettings;
+    /** A file changed other than by the screen that saved it (an undo, a change outside Jarvis): the screens read it again. */
+    onFileChange?: (path: string) => void;
+    /** Watch the folder for changes outside Jarvis (true). */
+    watch?: boolean;
 }
 
 /**
@@ -23,17 +32,40 @@ export interface WorkspaceContext {
 export class WorkspaceModel {
     private readonly logger: Logger;
     private readonly dir: string;
+    /**
+     * The files' history in the ledger (docs/ledger-db.md, The workspace's history): the Workspace tools write through
+     * it, and so does a save from the screen.
+     */
+    readonly history: WorkspaceHistory;
 
     constructor(ctx: WorkspaceContext) {
         this.logger = ctx.logger;
         this.dir = path.resolve(ctx.dir);
+        this.history = new WorkspaceHistory({
+            logger: ctx.logger,
+            db: ctx.db,
+            dir: this.dir,
+            ...(ctx.settings ? { settings: ctx.settings } : {}),
+            ...(ctx.onFileChange ? { onChange: ctx.onFileChange } : {}),
+            ...(ctx.watch !== undefined ? { watch: ctx.watch } : {})
+        });
     }
 
-    public start(): void {
+    /** Compares the files with their records (the first start records them), and watches the folder. */
+    public async start(): Promise<void> {
+        await this.history.start();
         this.logger.debug('File model started.');
     }
 
-    public stop(): void {}
+    /** Stops watching; what waits to be made a version is made one. */
+    public async stop(): Promise<void> {
+        await this.history.stop();
+    }
+
+    /** What the history keeps, from the settings. */
+    public applySettings(settings: WorkspaceHistorySettings): void {
+        this.history.applySettings(settings);
+    }
 
     /** Every file and folder, by path (a folder before what is in it). */
     public async list(): Promise<WorkspaceEntry[]> {
@@ -92,7 +124,8 @@ export class WorkspaceModel {
 
     /**
      * Saves a file's text, over a file that is there. With `updatedAt`, only if the file hasn't changed since then
-     * (`409 api.workspace.changed`); without it, over whatever is there. Answers when it changed now.
+     * (`409 api.workspace.changed`); without it, over whatever is there. With `version` (Ctrl+S, the Save button), a
+     * version in the ledger; without it, an autosave, which makes none. Answers when it changed now.
      */
     public async save(input: WorkspaceSave): Promise<{ bytes: number; updatedAt: Date }> {
         const file = await this.resolve(input.path);
@@ -100,9 +133,54 @@ export class WorkspaceModel {
         if (input.updatedAt && stat.mtime.getTime() !== input.updatedAt.getTime()) throw new AppError(StatusCode.Conflict, 'api.workspace.changed', { params: { name: input.path } });
         const bytes = Buffer.byteLength(input.text);
         if (bytes > FILE_MAX_BYTES) throw new AppError(StatusCode.UnprocessableEntity, 'api.workspace.tooLarge', { params: { size: FILE_MAX_BYTES / 1024 } });
-        await writeAtomic(file, input.text);
-        this.logger.info({ path: input.path, bytes }, 'A file was saved from the Workspace screen.');
+        const name = this.nameOf(file);
+        if (input.version) await this.history.write(name, input.text, WORKSPACE_ACTIONS.save);
+        else await this.history.autosave(name, input.text);
+        this.logger.info({ path: name, bytes, version: !!input.version }, 'A file was saved from the Workspace screen.');
         return { bytes, updatedAt: (await fs.stat(file)).mtime };
+    }
+
+    /**
+     * The file left on the screen (another opened, the page closed): what autosave wrote since its last version, made
+     * one. `true` when one was made.
+     */
+    public async version(name: string): Promise<boolean> {
+        const file = await this.resolve(name);
+        return (await this.history.version(this.nameOf(file))) !== null;
+    }
+
+    /** A file's record, for its History. `404 api.workspace.noHistory` when it has none (yet). */
+    public async fileInfo(name: string): Promise<WorkspaceFileInfo> {
+        const file = await this.resolve(name);
+        const info = this.history.info(this.nameOf(file));
+        if (!info) throw new AppError(StatusCode.NotFound, 'api.workspace.noHistory', { params: { name } });
+        return info;
+    }
+
+    /**
+     * One version of a file, opened from its History: its text when it is kept and is text. `404 api.workspace.versionGone`
+     * when there is no such version.
+     */
+    public async fileVersion(id: Id, version: number): Promise<WorkspaceVersion> {
+        const found = await this.history.versionOf(id, version);
+        if (!found) throw new AppError(StatusCode.NotFound, 'api.workspace.versionGone');
+        const { record, data } = found;
+        const decoded = data && data.length <= FILE_MAX_BYTES * 4 ? data.toString('utf8') : null;
+        const text = decoded !== null && isText(decoded) ? decoded : null;
+        return {
+            id,
+            version,
+            path: found.path,
+            bytes: record?.bytes ?? 0,
+            type: record?.type ?? '',
+            deleted: record === null,
+            text: text !== null && isText(text) ? text : null
+        };
+    }
+
+    /** A file's path in the workspace, as its record names it. */
+    private nameOf(file: string): string {
+        return relativeInFolder(this.dir, file);
     }
 
     /** A path in the workspace; `400 api.workspace.badPath` for one outside it. */

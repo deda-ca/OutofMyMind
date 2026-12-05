@@ -32,6 +32,7 @@ import { ScriptModel } from './script.ts';
 import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
 import { RecordModel } from './record.ts';
+import { ViewModel } from './view.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
@@ -82,6 +83,7 @@ export * from './script.ts';
 export * from './event.ts';
 export * from './todo.ts';
 export * from './record.ts';
+export * from './view.ts';
 export * from './transcript.ts';
 export * from './vault.ts';
 export * from './device.ts';
@@ -147,6 +149,8 @@ export interface Model {
     todo: TodoModel;
     /** Records: the collections the owner keeps by talking, user.* in the ledger (docs/records.md). */
     record: RecordModel;
+    /** Saved views over the records: built once by talking, opened at once, their buttons acting with no model (docs/a2ui.md). */
+    view: ViewModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
     /** The messaging apps the owner talks to Jarvis through (Telegram): their messages answered there (docs/messengers.md). */
@@ -317,6 +321,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         attachments: () => attachment,
         // Jarvis changed a file: the Workspace screen showing it shows it again (docs/workspace.md, A change made meanwhile).
         onFileChange: (path) => event.publish({ type: 'workspace', path }),
+        // Each write and delete a version in the ledger, by Jarvis (docs/ledger-db.md, The workspace's history): made below.
+        workspaceFiles: () => workspace.history,
         mcpDir: config.mcpDir,
         mcp: initial.tools.mcp,
         safeMode: config.safeMode,
@@ -468,7 +474,14 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
     // The files Jarvis keeps with its Workspace tool, for the Workspace screen: the same folder.
-    const workspace = new WorkspaceModel({ logger: log('Workspace'), dir: config.workspaceDir });
+    // Its files' history is in the ledger (docs/ledger-db.md, The workspace's history): an undo or a change outside Jarvis is told to the screens.
+    const workspace = new WorkspaceModel({
+        logger: log('Workspace'),
+        db,
+        dir: config.workspaceDir,
+        settings: initial.workspace.history,
+        onFileChange: (path) => event.publish({ type: 'workspace', path })
+    });
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
     // Who is speaking: the owner's clips (trained from dictations), and Jarvis's own voice, learned from its speech model.
@@ -576,7 +589,10 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         saveSettings: (section, todos) => settings.setSection('todo', section, 'api.todo.stagesInvalid', (value) => db.assistant.todo.setStages(value, todos))
     });
     // Records keeps no state: the change events name its collections, and the screens reload (docs/records.md).
-    const record = new RecordModel({ logger: log('Record'), db });
+    // The views a collection is used by, told by the view model (made just after: it runs its sources through this one).
+    const record: RecordModel = new RecordModel({ logger: log('Record'), db, views: (collection) => view.usedBy(collection) });
+    // Saved views keep no state either: a view's change, or its collections', is a change event the open view follows.
+    const view = new ViewModel({ logger: log('View'), db, record });
     const schedule = new ScheduleModel({
         logger: log('Schedule'),
         db,
@@ -642,6 +658,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     });
     settings.onChange('memory', (value) => memory.applySettings(value));
     settings.onChange('todo', (value) => todo.applySettings(value));
+    // The files' history (docs/ledger-db.md, The workspace's history): what is versioned, and the days its collection keeps.
+    settings.onChange('workspace', async (value) => {
+        workspace.applySettings(value.history);
+        await db.workspace.setDays(value.history.days);
+    });
     settings.onChange('listen', (value) => listen.applySettings(value));
     settings.onChange('schedule', (value) => schedule.applySettings(value));
     settings.onChange('script', (value) => script.applySettings(value));
@@ -674,7 +695,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         log: new LogModel({ logger: rootLogger, log: config.log }),
         debug,
         backup,
-        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
+        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system, engines: () => engine.processes(), database: db }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: configModel,
         conversation,
@@ -697,6 +718,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         event,
         todo,
         record,
+        view,
         transcript,
         vault: vaultModel,
         device,

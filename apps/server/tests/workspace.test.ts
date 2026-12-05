@@ -83,6 +83,29 @@ describe('/assistant/workspace', () => {
         expect(fs.readFileSync(path.join(files, 'recipes/soup.md'), 'utf8')).toBe('Mine.');
     });
 
+    it('saves a version you mean, gives a file’s record and one version, and makes a version when a file is left', async () => {
+        await setup();
+        /** The file's versions, newest first, as its History lists them. */
+        const versions = async (id: number) => {
+            const response = await fetch(`${t.url}/system/change?collection=workspace.file&id=${id}`, { headers: { authorization: `Bearer ${jwt}` } });
+            return ((await response.json()) as { changes: { version: number }[] }).changes.map((change) => change.version);
+        };
+        const saved = await call('/content', { method: 'PUT', body: { path: 'shopping.md', text: 'One.', version: true } });
+        expect(saved.status).toBe(200);
+        const info = (await (await call('/file?path=shopping.md')).json()) as { id: number; path: string; type: string; kept: boolean };
+        expect(info).toMatchObject({ path: 'shopping.md', type: 'text/markdown', kept: true });
+        const latest = (await versions(info.id))[0]!;
+        expect(await (await call(`/file/${info.id}/version/${latest}`)).json()).toMatchObject({ version: latest, path: 'shopping.md', deleted: false, text: 'One.' });
+        // An autosave, then the file left: a version.
+        await call('/content', { method: 'PUT', body: { path: 'shopping.md', text: 'One. Two.' } });
+        expect(await (await call('/version', { method: 'POST', body: { path: 'shopping.md' } })).json()).toEqual({ success: true, versioned: true });
+        expect(await (await call('/version', { method: 'POST', body: { path: 'shopping.md' } })).json()).toEqual({ success: true, versioned: false });
+        expect((await versions(info.id))[0]).toBe(latest + 1);
+        expect(((await (await call(`/file/${info.id}/version/${latest + 1}`)).json()) as { text: string }).text).toBe('One. Two.');
+        expect(await keyOf(await call(`/file/${info.id}/version/99`))).toBe('api.workspace.versionGone');
+        expect(await keyOf(await call('/file?path=nothing.md'))).toBe('api.workspace.noHistory');
+    });
+
     it('takes a file past the default 100 KB body limit', async () => {
         await setup();
         const text = 'A line of the file.\n'.repeat(10_000);

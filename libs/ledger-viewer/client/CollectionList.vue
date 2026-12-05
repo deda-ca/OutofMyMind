@@ -30,6 +30,12 @@ function choose(row: CollectionRow): void {
     else emit('update:modelValue', { view: 'records', collection: row.name });
 }
 
+/** What a collection keeps of its history: all, none, or the days. */
+function historyText(row: CollectionRow): string {
+    if (row.history === 'none') return tr.value('collections.noHistory');
+    return typeof row.history === 'object' ? tr.value('collections.days', { days: row.history.days }) : tr.value('collections.forever');
+}
+
 function active(row: CollectionRow): boolean {
     const location = props.modelValue;
     if (row.n === 1) return location.view === 'changes' && !location.changes?.collection;
@@ -56,7 +62,7 @@ function active(row: CollectionRow): boolean {
                 <span class="fg-3 text-end lv-n">{{ row.n }}</span>
                 <span class="text-truncate">{{ row.name }}</span>
                 <i v-if="row.masked" class="fa-solid fa-lock fg-3" :title="tr('collections.masked')" :aria-label="tr('collections.masked')"></i>
-                <i v-if="row.kind !== 'system' && row.history === 'forever'" class="fa-solid fa-clock-rotate-left fg-3" :title="tr('collections.forever')" :aria-label="tr('collections.forever')"></i>
+                <i v-if="row.kind !== 'system' && row.history !== 'none'" class="fa-solid fa-clock-rotate-left fg-3" :title="historyText(row)" :aria-label="historyText(row)"></i>
                 <span v-if="row.kind !== 'system'" class="fg-3 text-xs" :title="tr(row.load === 'start' ? 'collections.start' : 'collections.demand')">{{ row.load === 'start' ? 'S' : 'D' }}</span>
                 <span class="ms-auto fg-2">{{ formatNumber(row.documents) }}</span>
             </button>
@@ -96,10 +102,7 @@ function active(row: CollectionRow): boolean {
                     </td>
                     <td>{{ row.kind === 'system' ? tr('viewer.system') : row.kind }}</td>
                     <td>
-                        <template v-if="row.kind !== 'system'"
-                            >{{ tr(row.history === 'forever' ? 'collections.forever' : 'collections.noHistory') }},
-                            {{ tr(row.load === 'start' ? 'collections.start' : 'collections.demand') }}</template
-                        >
+                        <template v-if="row.kind !== 'system'">{{ historyText(row) }}, {{ tr(row.load === 'start' ? 'collections.start' : 'collections.demand') }}</template>
                     </td>
                     <td>
                         <button v-if="row.parent" type="button" class="btn-text btn-sm p-0" @click.stop="emit('update:modelValue', { view: 'records', collection: row.parent.collection })">

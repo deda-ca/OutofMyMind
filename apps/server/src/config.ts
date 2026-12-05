@@ -359,6 +359,42 @@ const ScriptSettingsSchema = z
     .refine((settings) => settings.timeout <= settings.timeoutMax, { message: 'timeout must be at most timeoutMax', path: ['timeout'] })
     .refine((settings) => settings.wait >= 1000 && settings.wait <= 120_000, { message: 'wait must be from 1s to 2min', path: ['wait'] });
 
+/** The MIME types whose content the workspace's history keeps by default: text. A pattern may end in `/*`. */
+export const WORKSPACE_HISTORY_TYPES: readonly string[] = ['text/*', 'application/json', 'application/yaml', 'application/toml', 'application/xml'];
+
+/** A MIME type, or a pattern of them ending in `/*`: `text/*`, `application/json`. */
+const MimePattern = z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/([a-z0-9][a-z0-9!#$&^_.+-]*|\*)$/, 'Expected a MIME type, or one ending in /*: "text/*", "application/json"');
+
+/**
+ * The workspace (docs/workspace.md): its files' history, kept in the ledger (docs/ledger-db.md, The workspace's history).
+ * What is versioned, and for how long.
+ */
+const WorkspaceSettingsSchema = z
+    .object({
+        history: z
+            .object({
+                types: z
+                    .array(MimePattern)
+                    .max(100)
+                    .default([...WORKSPACE_HISTORY_TYPES])
+                    .meta({
+                        kind: 'strings',
+                        description:
+                            'The MIME types whose content each version keeps (a pattern may end in /*). Any other file has its versions without content: when it changed, was renamed or deleted, but it can’t be brought back. From the next save on.'
+                    }),
+                maxBytes: size('1m').meta({ description: 'A file larger than this keeps no content in its versions, whatever its type (e.g. "500k", "1m").' }),
+                days: int(1, 3650).default(90).meta({ description: 'How long old versions are kept, in days; each file’s newest is always kept. Let go of at the next compaction.' })
+            })
+            .strict()
+            .prefault({})
+            .meta({ description: 'The files’ history: each save you mean (Ctrl+S), each change by Jarvis or outside Jarvis, a version that can be undone and restored.' })
+    })
+    .strict();
+
 /** The host names that only this machine can reach. */
 export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
 
@@ -622,6 +658,9 @@ export const SettingsSchema = z
         accounts: AccountsSchema.prefault({}).meta({
             description: 'Sign in with Google for the Vault’s accounts: the OAuth client (docs/accounts.md). Applied on save.'
         }),
+        workspace: WorkspaceSettingsSchema.prefault({}).meta({
+            description: 'The workspace’s files: what their history keeps, and for how long (docs/ledger-db.md, The workspace’s history). Applied on save.'
+        }),
         todo: TodoSettingsSchema.prefault({}).meta({
             description: 'The to-do lists: the stages of the Now board (docs/todos.md, Stages and the Now board). Applied on save.',
             setup: 'A stage is { id, name, icon, limit? }; set todo.stages whole, in the board’s order, keeping each stage’s id as it is (a to-do holds it). A new stage gets an id from its name in lower case ("review"). "Add a Review stage after Doing" puts it second. Removing a stage that holds to-dos leaves them off the board: say so first.'
@@ -668,6 +707,10 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md): durations in milliseconds. */
         listen: Object.freeze({ ...e.listen }),
+        /** The workspace's history (docs/ledger-db.md, The workspace's history): `maxBytes` in bytes. */
+        workspace: Object.freeze({
+            history: Object.freeze({ types: Object.freeze([...e.workspace.history.types]), maxBytes: parseSize(e.workspace.history.maxBytes), days: e.workspace.history.days })
+        }),
         /** The to-do lists (docs/todos.md): the stages, in the board's order. */
         todo: Object.freeze({ stages: Object.freeze(e.todo.stages.map((stage) => Object.freeze({ ...stage }))) })
     });

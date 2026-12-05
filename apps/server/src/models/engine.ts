@@ -345,6 +345,15 @@ export class EngineModel {
         };
     }
 
+    /** The engines running or starting under Jarvis, with their process ids (Maintenance → Memory). */
+    public processes(): { id: string; name: string; pid: number }[] {
+        return this.ai.engines.flatMap((engine) => {
+            const runtime = this.runtimes.get(engine.id);
+            const up = runtime?.pid != null && (runtime.status === 'starting' || runtime.status === 'running');
+            return up ? [{ id: engine.id, name: engine.name, pid: runtime.pid! }] : [];
+        });
+    }
+
     /**
      * The `ai` settings changed (docs/settings.md), or were read at start: the engines, the default model, the voice and
      * the thinking budgets as they say now. Once started, an engine removed or turned off is stopped. Returns the warnings.

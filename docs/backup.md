@@ -127,8 +127,32 @@ System → Maintenance (`/system/maintenance`). Read-only, with two actions: **B
 - **Backups:** the state (off, never run, last run OK, last run failed, running), the last run's time, duration and error, the next run, the zips on disk and what each tier keeps, the folder, and **Back up now**.
 - **Server:** version and release version, commit, when it was built and started, uptime, domain, address and port, the Node.js and npm versions, environment, log level, and how a restart brings it back (**Restart** row).
 - **Storage:** the disk (free of total), the data folder, and its parts: the database, the logs and the backups. Sizes are counted when the page is opened, each within 1.5 seconds; one that runs out is shown as "at least". The logs line says "No log file" when `log.output` leaves out `file`.
+- **Memory:** how much RAM the machine has and how much Jarvis uses, by process, and the Ledger DB's share ([below](#memory)).
 
 `GET /api/v1/system/maintenance` reads the page. `POST /api/v1/system/maintenance/backup` runs a backup and waits for it, then returns the zip's name, the bytes, the names deleted and the time taken (no paths). A run already in progress gets `409` (`api.backup.running`); no room gets `507` (`api.backup.noSpace`), recorded as a failed run.
+
+### Memory
+
+The Memory card, beside Storage: read with the page (and its Refresh), from `GET /api/v1/system/maintenance/memory` (`api.maintenance.memory()`, `MemoryUsageView`), on its own so a slow folder count doesn't hold it up and a failure shows only on the card.
+
+| Figure            | Where it comes from                                                                                                                                                                                                                                                                                                                                                                                                                                             | Exact?                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| This machine      | `/proc/meminfo`: `MemTotal`, `MemAvailable` (in use is total less available) and swap. Elsewhere `os.totalmem()` / `os.freemem()`, and the card says the page cache then counts as in use. (The menu's monitor still shows `freemem`.)                                                                                                                                                                                                                          | Exact                                                              |
+| By process        | The server's RSS (`process.memoryUsage().rss`); each running engine's **whole process group** (it is started as the leader of its own, so a wrapper script's children count, and one taken back after a restart is found too), from the engine model's pids; every other process under the server (MCP servers, scripts, a browser) by command name. VmRSS and RssFile from `/proc/<pid>/status`. Linux only; elsewhere only the server is shown.               | Exact RSS; shared pages are counted in each process that maps them |
+| Jarvis in all     | The server's RSS plus the processes'.                                                                                                                                                                                                                                                                                                                                                                                                                           | As exact as RSS                                                    |
+| Inside the server | `process.memoryUsage()`: RSS, the JavaScript heap (used of reserved), external and array buffers, each explained on the card.                                                                                                                                                                                                                                                                                                                                   | Exact                                                              |
+| Ledger DB         | `memoryStats()` from the package ([README](../libs/ledger-db/README.md)): the index's records, versions and changes, and per collection the records held decoded with their bodies' size in the file. The index's bytes are those counts times a per-entry figure measured once on Node 26 (`INDEX_ENTRY_BYTES`: 120 a version, 120 a record, 160 a change); decoded records are taken at 2 to 3 times their size in the file (2.4 measured for small records). | **Estimated**, shown as `≈` and a range; the counts are exact      |
+| Over time         | One sample a minute (machine in use, Jarvis in all), the last 60, held in the maintenance model's memory: never in the database, lost on restart. A small chart of both on the machine's total; before the first tick the page's own reading is the first sample.                                                                                                                                                                                               | Exact samples                                                      |
+
+What it leaves out: memory on graphics cards (the menu's monitor shows it per card), and the parent `node --watch` under `npm run dev`. A model file read with mmap is in its engine's RSS; the card shows that part ("files mapped in"), which the system can drop and read again.
+
+**What to try**
+
+1. Open System → Maintenance: the Memory card shows the machine's RAM (in use, available, total), Jarvis in all, and the rows by process.
+2. Start an engine on AI → Engines and press Refresh: it appears as a row, named as on the Engines screen, with its process count and the part that is a mapped model. Stop it: the row goes.
+3. Compare "This machine" with `free -b` (`used` there leaves out cache; here in use is total less `available`), and an engine's row with `ps -o rss= -g <pid>` summed.
+4. Open **By collection** under Ledger DB: the collections held in memory, and those read when asked for (messages, transcript lines).
+5. Leave the server running a few minutes and refresh: the chart fills, a point a minute, up to an hour.
 
 ## Restore
 
@@ -145,9 +169,11 @@ Manual; there is no restore tool.
 - `tests/utility/zip.test.ts`: the zip read back with `unzip` (from JustWash, unchanged).
 - `tests/utility/backup.test.ts`: the tiers, pruning, the due time, the status file, the files in the zip (exclusions, prefixes, symlinks, the backup folder anywhere), and whole runs (contents, manifest, modes, no room, no database, a failed zip leaving nothing behind, a snapshot of a real database taken while it is written to and opened back from the zip, a failed snapshot).
 - `tests/models/backup.test.ts`: "Back up now" (409, 507, its snapshot), the view, and the schedule under fake timers (the time of day, a missed run, the hourly retry, off).
-- `tests/maintenance.test.ts`: the two routes on a real server (401, the page's data, a backup, 409), the `backup` config section, and folder sizes.
+- `tests/maintenance.test.ts`: the routes on a real server (401, the page's data, a backup, 409, the memory with a child process of the server's found by name), the `backup` config section, and folder sizes.
+- `tests/utility/memory-stats.test.ts`: `/proc/meminfo`, `/proc/<pid>/stat` and `status` from fixture text, and the grouping of processes (an engine's group, one taken back after a restart, the other children by name).
+- `libs/ledger-db/test/memory-stats.test.ts`: the package's `memoryStats()`.
 - `tests/cli-backup.test.ts`: the command line as a process.
-- `apps/client/tests/maintenance.test.ts`: the page's formatting and state logic.
+- `apps/client/tests/maintenance.test.ts`: the page's formatting and state logic; `apps/client/tests/memory-usage.test.ts`: the Memory card's rows, the database's estimate and the chart's lines.
 
 ## Not done
 

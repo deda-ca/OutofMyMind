@@ -1,4 +1,4 @@
-import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
+import type { A2uiAction, A2uiComponent, AgentMessage, SurfaceMessage } from '@jarvis/a2ui';
 import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort, TodoStage } from '@jarvis/shared';
 
 export const ApiMethod = {
@@ -179,6 +179,81 @@ export interface MaintenanceView {
         logs: Size | null;
         backups: Size;
     };
+}
+
+/** One of Jarvis's processes, or a group of them, by resident memory (Linux). */
+export interface MemoryUsageProcess {
+    /** An engine (its whole process group), or Jarvis's other children by command name (MCP servers, scripts, a browser). */
+    kind: 'engine' | 'other';
+    /** The engine's id; null for the others. */
+    id: string | null;
+    name: string;
+    /** How many processes it is. */
+    count: number;
+    /** VmRSS, summed: pages shared between them are counted in each. */
+    rssBytes: number;
+    /** The part of it that is files mapped in (RssFile): a model loaded with mmap. */
+    fileBytes: number;
+}
+
+/** One collection's share of the database in memory. */
+export interface MemoryUsageCollection {
+    name: string;
+    load: 'start' | 'demand';
+    records: number;
+    /** Held decoded in memory (a collection loaded at start); 0 for one read when asked for. */
+    held: number;
+    /** Those held records' size in the file, exactly; decoded they take about 2–3 times that. */
+    heldBodyBytes: number;
+}
+
+/** A sample of the memory over time, held in the server's memory only. */
+export interface MemoryUsageSample {
+    at: string;
+    /** The machine's memory in use (total less available). */
+    machineUsedBytes: number;
+    /** Jarvis's server and its processes (resident). */
+    jarvisBytes: number;
+}
+
+/** `GET /system/maintenance/memory`: the machine's memory, Jarvis's share, and the database's estimate. */
+export interface MemoryUsageView {
+    machine: {
+        totalBytes: number;
+        availableBytes: number;
+        /** Total less available. */
+        usedBytes: number;
+        /** True: the kernel's `MemAvailable` (Linux); false: only the free memory, which counts the page cache as used. */
+        availableExact: boolean;
+        swap: { totalBytes: number; usedBytes: number } | null;
+    };
+    /** The server's own process (`process.memoryUsage()`). */
+    server: {
+        pid: number;
+        rssBytes: number;
+        heapUsedBytes: number;
+        heapTotalBytes: number;
+        externalBytes: number;
+        arrayBuffersBytes: number;
+    };
+    /** The engines and the other processes Jarvis started; null where the host has no `/proc` (not Linux). */
+    processes: MemoryUsageProcess[] | null;
+    /** The server and its processes, resident: the sum of their RSS. */
+    jarvisBytes: number;
+    /** The Ledger DB's share of the server's heap. */
+    database: {
+        fileBytes: number;
+        records: number;
+        versions: number;
+        changes: number;
+        changeBodies: number;
+        /** An estimate: the index's entries times a per-entry figure measured once. */
+        indexBytes: number;
+        collections: MemoryUsageCollection[];
+    };
+    /** Samples, oldest first, one every `sampleSeconds`, for as long as the server has run (up to an hour). */
+    history: MemoryUsageSample[];
+    sampleSeconds: number;
 }
 
 // --- Monitor (docs/monitor.md) -----------------------------------------------
@@ -460,6 +535,8 @@ export interface FetchOptions {
     binary?: boolean;
     /** Aborting it cancels the call, which then throws the abort's reason. */
     signal?: AbortSignal;
+    /** The call goes on when the page is closed (`fetch`'s `keepalive`): a file's version made as you leave it. */
+    keepalive?: boolean;
 }
 
 /**
@@ -2515,11 +2592,40 @@ export interface WorkspaceContent {
     updatedAt: string;
 }
 
-/** Body of `PUT /assistant/workspace/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over whatever is there. */
+/**
+ * Body of `PUT /assistant/workspace/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over
+ * whatever is there. `version`: a save you mean (Ctrl+S, Save), which makes a version in the file's history; an
+ * autosave makes none (docs/ledger-db.md, When a version is made).
+ */
 export interface WorkspaceSave {
     path: string;
     text: string;
     updatedAt?: string;
+    version?: boolean;
+}
+
+/** `GET /assistant/workspace/file?path=`: a file's record in its history, for its History (docs/ledger-db.md, The workspace's history). */
+export interface WorkspaceFileInfo {
+    /** Its record in `workspace.file`: the History lists its changes (`change.list({ collection: 'workspace.file', id })`). */
+    id: number;
+    path: string;
+    bytes: number;
+    /** Its MIME type. */
+    type: string;
+    /** Its content is kept: it can be restored, and a delete undone. */
+    kept: boolean;
+}
+
+/** `GET /assistant/workspace/file/:id/version/:version`: one version of a file, its text when it is text and kept. */
+export interface WorkspaceVersion {
+    id: number;
+    version: number;
+    path: string;
+    bytes: number;
+    type: string;
+    /** The version is a delete. */
+    deleted: boolean;
+    text: string | null;
 }
 
 /** `GET /assistant/workspace/media-link`: a URL's token to play one audio or video file, and when it stops working. */
@@ -2710,7 +2816,7 @@ export interface RecordCollectionView {
     count: number;
     /** When the newest record was added (ISO). */
     last: string | null;
-    /** Empty until Views are built. */
+    /** The views that may change it or read it. */
     views: { id: number; name: string }[];
     /** Empty until skills have `collections`. */
     skills: { id: number; name: string }[];
@@ -2755,14 +2861,110 @@ export type RecordQueryResult = { kind: 'rows'; rows: RecordRow[]; total: number
 /** A record as given: `null` or `""` is none; a one-item list is a choice. */
 export type RecordInput = Record<string, RecordValue | null | string[]>;
 
+// Saved views (docs/a2ui.md, Saved views). The server's zod schemas are in apps/server/src/types/view.ts.
+
+/** A view's query: a Records query with its collection. */
+export interface RecordQuery extends RecordFind {
+    collection: string;
+}
+
+/** A saved view, as stored. Dates are ISO strings. */
+export interface View {
+    _id: Id;
+    name: string;
+    /** An emoji; '' for none. */
+    icon: string;
+    /** For the model: what it shows. */
+    description: string;
+    /** The `user.*` collections its buttons may change. */
+    collections: string[];
+    /** Each fills `/<name>` of its data model when it opens. */
+    sources: Record<string, RecordQuery>;
+    /** The rest of its starting data (a draft's empty fields). */
+    dataModel: Record<string, unknown>;
+    /** The flat list, `root` among them. */
+    components: A2uiComponent[];
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** What no longer fits in a view: a collection gone or renamed, a field gone, a source or the surface that no longer passes. */
+export interface ViewProblem {
+    kind: 'collectionMissing' | 'fieldMissing' | 'sourceInvalid' | 'surfaceInvalid';
+    collection: string | null;
+    field: string | null;
+    /** Where in the view: `sources/meals`, `components/7 (Table 'meal_table')`. */
+    at: string;
+    /** In words, for the model (English). */
+    message: string;
+}
+
+/** A view as the list gives it. */
+export interface ViewSummary {
+    _id: Id;
+    name: string;
+    icon: string;
+    description: string;
+    collections: string[];
+    updatedAt: string;
+    problems: ViewProblem[];
+}
+
+/** `GET /assistant/view`. */
+export interface ViewListView {
+    views: ViewSummary[];
+}
+
+/** `GET /assistant/view/:id`. */
+export interface ViewDetail extends View {
+    problems: ViewProblem[];
+}
+
+/** `GET /assistant/view/:id/open`: one `createSurface` (`view_<id>`), what no longer fits, and how many records each rows source matched. */
+export interface ViewOpen {
+    messages: [SurfaceMessage];
+    problems: ViewProblem[];
+    totals: Record<string, number>;
+}
+
+/** `POST /assistant/view/:id/call`: `agentFunctionResponse`, then an `updateDataModel` per source that changed. */
+export interface ViewCallAnswer {
+    messages: AgentMessage[];
+}
+
+/** `PUT /assistant/view/:id`. */
+export interface ViewUpdate {
+    name?: string;
+    icon?: string;
+    description?: string;
+}
+
 // Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
 
 /** The apps History filters by: each collection belongs to one. */
-export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record';
-export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'];
+export type ChangeApp =
+    'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record' | 'view' | 'workspace';
+export const CHANGE_APPS: readonly ChangeApp[] = [
+    'todo',
+    'schedule',
+    'memory',
+    'agent',
+    'skill',
+    'person',
+    'engine',
+    'tool',
+    'script',
+    'conversation',
+    'transcript',
+    'reading',
+    'settings',
+    'record',
+    'view',
+    'workspace'
+];
 
 /** What happened to a record. */
-export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged' | 'moved' | 'reordered';
+export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged' | 'renamed' | 'moved' | 'reordered';
 
 /** A record's noun: `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many) in the client's catalog. */
 export type ChangeNoun =
@@ -2787,7 +2989,9 @@ export type ChangeNoun =
     | 'engine'
     | 'plugin'
     | 'record'
-    | 'collection';
+    | 'collection'
+    | 'view'
+    | 'file';
 
 /** Who made a change: you, Jarvis, or the server on its own (hidden by default, never undone). */
 export type ChangeBy = 'owner' | 'jarvis' | 'system';
@@ -2813,6 +3017,8 @@ export interface ChangeSummary {
     at: string;
     by: ChangeBy;
     conversationId?: Id;
+    /** Made by a view's button: the view, by its name now (or its last), which History adds: "(Meals)". */
+    via?: { view: Id; name: string };
     line: ChangeLine;
     records: number;
     app: ChangeApp | null;
@@ -2825,6 +3031,8 @@ export interface ChangeSummary {
     purge: boolean;
     /** Listed for one record (`collection` and `id`): the version of it this change wrote, which Restore goes back to. */
     version?: number;
+    /** A change to the workspace's files seen outside Jarvis (your editor, a script, a copy). */
+    outside?: true;
 }
 
 /** One record of a change, before and after (secret fields masked). `null`: there was none, or it was deleted. */

@@ -64,6 +64,7 @@ const VERB_TEXT: Record<ChangeVerb, string> = {
     pinned: 'pinned',
     unpinned: 'unpinned',
     purged: 'purged',
+    renamed: 'renamed',
     moved: 'moved',
     reordered: 'reordered'
 };
@@ -89,8 +90,13 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     engine: ['engine', 'engines'],
     plugin: ['plugin', 'plugins'],
     record: ['record', 'records'],
-    collection: ['collection', 'collections']
+    collection: ['collection', 'collections'],
+    view: ['view', 'views'],
+    file: ['file', 'files']
 };
+
+/** A change to the workspace's files seen outside Jarvis (docs/ledger-db.md, When a version is made): its action. */
+const OUTSIDE_ACTION = 'workspace.outside';
 
 /** Who made a change, from its meta: the server when it says nothing. */
 function byOf(change: ChangeInfo): ChangeByName {
@@ -113,11 +119,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 }
 
-/** The fields of a record that changed, quiet ones (`updatedAt`) left out. */
-function changedFields(before: unknown, after: unknown): string[] {
+/** The fields of a record that changed, quiet ones (`updatedAt`, and the collection's own) left out. */
+function changedFields(collection: string, before: unknown, after: unknown): string[] {
     if (!isObject(before) || !isObject(after)) return [];
+    const quiet = namingOf(collection)?.quiet ?? [];
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    return [...keys].filter((key) => !QUIET_FIELDS.has(key) && !same(before[key], after[key])).sort();
+    return [...keys].filter((key) => !QUIET_FIELDS.has(key) && !quiet.includes(key) && !same(before[key], after[key])).sort();
 }
 
 /** What happened to one record, from the version before and the one written. */
@@ -129,7 +136,11 @@ export function verbOf(collection: string, version: number, before: unknown, aft
         const fields = [...(before.name !== after.name ? ['name'] : []), ...(!same(before.schema, after.schema) ? ['fields'] : []), ...(!same(before.info, after.info) ? ['words'] : [])];
         return { verb: 'changed', fields };
     }
-    const fields = changedFields(before, after);
+    const fields = changedFields(collection, before, after);
+    // A field whose change alone is a rename (a file's path, its content the same).
+    const renamed = namingOf(collection)?.renamed;
+    if (renamed && fields.length === 1 && fields[0] === renamed && isObject(before) && isObject(after) && same({ ...before, [renamed]: null }, { ...after, [renamed]: null }))
+        return { verb: 'renamed', fields };
     if (isObject(before) && isObject(after) && fields.includes(DELETED_FIELD)) {
         if (before[DELETED_FIELD] === null && after[DELETED_FIELD] !== null) return { verb: 'deleted', fields };
         if (before[DELETED_FIELD] !== null && after[DELETED_FIELD] === null) return { verb: 'restored', fields };
@@ -377,19 +388,23 @@ export class ChangeModel {
         const kept = change.records.some((record) => isKept(record.collection));
         const line = await this.describe(change);
         const conversationId = change.meta?.conversationId;
+        const viewId = change.meta?.viewId;
+        const via = typeof viewId === 'number' ? { view: viewId, name: await this.viewName(viewId) } : null;
         const primary = primaryFirst(purge ? change.purged! : change.records.filter((record) => namingOf(record.collection)))[0];
         return {
             id: change.id,
             at: change.at,
             by,
             ...(typeof conversationId === 'number' ? { conversationId } : {}),
+            ...(via ? { via } : {}),
             line,
             records: purge ? change.purged!.length : change.records.length,
             app: primary ? (namingOf(primary.collection)?.app ?? null) : null,
             ...(change.undoes !== undefined ? { undoes: change.undoes } : {}),
             ...(undoneBy ? { undoneBy: { id: undoneBy.id, at: undoneBy.at, by: byOf(undoneBy) } } : {}),
             undoable: by !== 'system' && !purge && kept && !undoneBy,
-            purge
+            purge,
+            ...(change.meta?.action === OUTSIDE_ACTION ? { outside: true as const } : {})
         };
     }
 
@@ -444,7 +459,9 @@ export class ChangeModel {
         const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${nouns(item)[item.count === 1 ? 0 : 1]}`).join(', ')}`;
         const undo = line.undo === 'undid' ? 'undid: ' : line.undo === 'redid' ? 'redid: ' : '';
         const undone = summary.undoneBy ? ` [undone by change ${summary.undoneBy.id}]` : '';
-        return `${who} ${undo}${what}${fields}${more}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
+        const via = summary.via ? ` (${summary.via.name || `view ${summary.via.view}`})` : '';
+        const outside = summary.outside ? ', outside Jarvis' : '';
+        return `${who} ${undo}${what}${fields}${more}${via}${outside}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
     }
 
     // Internals.
@@ -497,6 +514,17 @@ export class ChangeModel {
         } catch {
             return null;
         }
+    }
+
+    /** A view's name now, or its last when it was deleted since: what History says a view's button change came from. */
+    private async viewName(id: Id): Promise<string> {
+        const view = await this.db.assistant.view.findOne(id);
+        if (view) return view.name;
+        for (const entry of (await this.db.change.versions('assistant.view', id)).reverse()) {
+            const version = await this.db.change.version('assistant.view', id, entry.v);
+            if (isObject(version) && typeof version.name === 'string') return version.name;
+        }
+        return '';
     }
 
     private titleOf(collection: string, record: unknown): string {

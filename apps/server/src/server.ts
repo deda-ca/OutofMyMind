@@ -176,7 +176,7 @@ export class Server {
         await this.model.engine.start();
         await this.model.voice.start();
         this.model.reading.start();
-        this.model.workspace.start();
+        await this.model.workspace.start();
         await this.model.attachment.start();
         await this.model.dictation.start();
         await this.model.listen.start();
@@ -196,6 +196,7 @@ export class Server {
         await this.model.schedule.start();
         this.model.todo.start();
         this.model.record.start();
+        this.model.view.start();
         this.model.change.start();
 
         // Log the server start.
@@ -245,12 +246,13 @@ export class Server {
         this.model.vault.stop();
         this.model.todo.stop();
         this.model.record.stop();
+        this.model.view.stop();
         await this.model.messenger.stop();
         await this.model.notification.stop();
         // Stop the models. A backup in progress finishes before the database closes.
         // The engines keep running for the next start, unless ai.engines.stopOnExit (docs/engines.md).
         this.model.attachment.stop();
-        this.model.workspace.stop();
+        await this.model.workspace.stop();
         this.model.reading.stop();
         this.model.voice.stop();
         await this.model.engine.stop();
