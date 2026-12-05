@@ -978,6 +978,7 @@ export default {
             diffTitle: 'Version {version}: what changed',
             diffEmpty: 'The text is the same as the version before.',
             diffNotKept: 'This version’s content isn’t kept, so it can’t be shown.',
+            diffNotText: 'This version isn’t text, so what changed can’t be shown line by line ({size}).',
             diffDeleted: 'The file was deleted.',
             diffLoading: 'Loading…',
             diffFold: '{count} lines the same'

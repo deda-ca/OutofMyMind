@@ -165,7 +165,8 @@ export class WorkspaceModel {
         const found = await this.history.versionOf(id, version);
         if (!found) throw new AppError(StatusCode.NotFound, 'api.workspace.versionGone');
         const { record, data } = found;
-        const text = data && data.length <= FILE_MAX_BYTES * 4 ? data.toString('utf8') : null;
+        const decoded = data && data.length <= FILE_MAX_BYTES * 4 ? data.toString('utf8') : null;
+        const text = decoded !== null && isText(decoded) ? decoded : null;
         return {
             id,
             version,

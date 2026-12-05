@@ -56,7 +56,11 @@ async function show(change: ChangeSummary): Promise<void> {
     try {
         const [before, after] = await Promise.all([version > 1 ? api.workspace.fileVersion(id, version - 1) : Promise.resolve(null), api.workspace.fileVersion(id, version)]);
         if (after.deleted) return set({ rows: null, note: t('assistant.workspace.diffDeleted') });
-        if (after.text === null || (before && !before.deleted && before.text === null)) return set({ rows: null, note: t('assistant.workspace.diffNotKept') });
+        if (after.text === null || (before && !before.deleted && before.text === null)) {
+            // Text whose content wasn't kept (too large then), or a kept file that isn't text (a PDF, when its type is kept).
+            const textual = /^text\/|json|yaml|toml|xml/.test(after.type);
+            return set({ rows: null, note: textual ? t('assistant.workspace.diffNotKept') : t('assistant.workspace.diffNotText', { size: formatBytes(after.bytes) }) });
+        }
         const rows = lineDiff(before && !before.deleted ? (before.text ?? '') : '', after.text);
         set({ rows, note: rows.length ? '' : t('assistant.workspace.diffEmpty') });
     } catch (caught) {
