@@ -6,7 +6,7 @@
 import { z } from 'zod';
 
 import { LedgerError, message } from './errors.ts';
-import type { CollectionRecord, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './log.ts';
+import { historyDays, type CollectionRecord, type HistoryRule, type KeptBy, type LoadRule, type MigrationStep, type ParentRule, type SchemaKind } from './log.ts';
 import { fromTyped, isPlain, parseTyped, toTyped, typedBytes } from './typed-json.ts';
 import type { BodyType } from './block.ts';
 import { ID_EPOCH, isCount } from './block.ts';
@@ -29,9 +29,15 @@ export interface CollectionDeclaration<T = Document> {
     version?: number;
     /** `{ 2: (json) => json' }`: the stored JSON of version 1 carried to version 2, and so on. */
     migrations?: Record<number, Migration>;
+    /**
+     * `forever` when left out. A rule by age (`{ days }`) is the one the collection starts with: changed at run time
+     * (`updateCollection(name, { history: { days } })`, a setting), the file's rule stands from then on.
+     */
     history?: HistoryRule;
     load?: LoadRule;
     parent?: ParentRule;
+    /** Its records are kept only while a version of that collection names them by this field: a compaction drops the rest. */
+    keptBy?: KeptBy;
     /** A record that can't be decoded at open stops the open (the user, the keys), rather than being left out. */
     strict?: boolean;
     /** The document's type, for the handle. Never set. */
@@ -69,23 +75,30 @@ export interface Col {
     history: HistoryRule;
     load: LoadRule;
     parent: ParentRule | null;
+    keptBy: KeptBy | null;
     strict: boolean;
     /** The current records, decoded, for a collection loaded at start; `null` for one loaded on demand. */
     current: Map<number, unknown> | null;
 }
 
-/** The record collection 0 keeps for a declaration. */
-export function recordOf(declaration: CollectionDeclaration): CollectionRecord {
+/**
+ * The record collection 0 keeps for a declaration. With the file's record (`stored`): a rule by age declared, and one by
+ * age in the file, the file's stands (it was set at run time).
+ */
+export function recordOf(declaration: CollectionDeclaration, stored?: CollectionRecord): CollectionRecord {
     const schema = declaration.schema;
-    return {
+    const declared = declaration.history ?? 'forever';
+    const record: CollectionRecord = {
         name: declaration.name,
         kind: schema ? 'code' : 'none',
-        history: declaration.history ?? 'forever',
+        history: stored && historyDays(declared) !== null && historyDays(stored.history) !== null ? stored.history : declared,
         load: declaration.load ?? 'start',
         parent: declaration.parent ?? null,
         version: schema ? (declaration.version ?? 1) : 0,
         schema: schema ? jsonSchemaOf(schema, declaration.name) : null
     };
+    if (declaration.keptBy) record.keptBy = { ...declaration.keptBy };
+    return record;
 }
 
 /**
@@ -113,7 +126,7 @@ export function schemaFromJson(json: unknown, name: string): z.ZodType {
 /** A collection at run time, from its record in the file and the code's declaration of it, if any. */
 export function colOf(n: number, stored: CollectionRecord, declaration: CollectionDeclaration | undefined): Col {
     if (declaration) {
-        const wanted = recordOf(declaration);
+        const wanted = recordOf(declaration, stored);
         if (stored.kind === 'code' && wanted.kind === 'code' && stored.version > wanted.version)
             throw new LedgerError(
                 'newer',
@@ -133,6 +146,7 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
             history: wanted.history,
             load: wanted.load,
             parent: wanted.parent,
+            keptBy: wanted.keptBy ?? null,
             strict: declaration.strict ?? false,
             current: wanted.load === 'start' ? new Map() : null
         };
@@ -152,6 +166,7 @@ export function colOf(n: number, stored: CollectionRecord, declaration: Collecti
         history: stored.history,
         load: stored.load,
         parent: stored.parent,
+        keptBy: stored.keptBy ?? null,
         strict: false,
         current: stored.load === 'start' ? new Map() : null
     };

@@ -10,7 +10,31 @@ import { LedgerError, message } from './errors.ts';
 import type { LedgerStorage } from './storage.ts';
 import { isPlain, parseTyped } from './typed-json.ts';
 
-export type HistoryRule = 'forever' | 'none';
+/**
+ * How long a collection keeps old versions: all (`forever`), none, or those replaced within the last `days` (each
+ * record's newest always kept). Let go of by compaction.
+ */
+export type HistoryRule = 'forever' | 'none' | { days: number };
+
+/** The days a rule keeps old versions for, or `null` for a rule that isn't by age. */
+export function historyDays(rule: HistoryRule): number | null {
+    return typeof rule === 'object' ? rule.days : null;
+}
+
+/** Whether a value is a history rule the package knows. */
+export function isHistoryRule(rule: unknown): rule is HistoryRule {
+    if (rule === 'forever' || rule === 'none') return true;
+    return isPlain(rule) && Object.keys(rule).length === 1 && Number.isSafeInteger(rule.days) && (rule.days as number) >= 1;
+}
+
+/**
+ * A collection whose records are kept only while a version of another collection names them, by a field holding the
+ * record's id (a file's content, kept while a version of the file points to it). A compaction drops the rest.
+ */
+export interface KeptBy {
+    collection: string;
+    field: string;
+}
 export type LoadRule = 'start' | 'demand';
 /** Where a collection's schema is: in the code's declaration, in the file (JSON Schema), or nowhere. */
 export type SchemaKind = 'code' | 'file' | 'none';
@@ -39,6 +63,8 @@ export interface CollectionRecord {
     migrations?: Record<string, MigrationStep[]>;
     /** The caller's own words about the collection (a description, a noun, notes per field): kept, never read by the package. */
     info?: Record<string, unknown>;
+    /** Its records are kept only while a version of that collection names them (`KeptBy`). */
+    keptBy?: KeptBy;
 }
 
 /** One version a change wrote. */
@@ -456,17 +482,21 @@ export function versionsOf(records: Map<number, Map<number, Version[]>>, c: numb
 
 export function toCollection(json: unknown): CollectionRecord | string {
     if (!isPlain(json) || typeof json.name !== 'string' || !json.name) return 'not a collection: no name';
-    const { name, kind, history, load, parent, version, schema, migrations, info } = json;
+    const { name, kind, history, load, parent, version, schema, migrations, info, keptBy } = json;
     if (kind !== 'code' && kind !== 'file' && kind !== 'none') return 'not a collection: kind';
-    if (history !== 'forever' && history !== 'none') return `not a collection: history rule ${JSON.stringify(history)} isn't known`;
+    if (!isHistoryRule(history)) return `not a collection: history rule ${JSON.stringify(history)} isn't known`;
     if (load !== 'start' && load !== 'demand') return 'not a collection: load is start or demand';
     if (parent !== null && !(isPlain(parent) && typeof parent.field === 'string' && typeof parent.collection === 'string')) return 'not a collection: parent';
     if (!Number.isSafeInteger(version) || version < 0 || (kind === 'none') !== (version === 0)) return 'not a collection: version';
     if (migrations !== undefined && !isPlain(migrations)) return 'not a collection: migrations';
     if (info !== undefined && !isPlain(info)) return 'not a collection: info is a plain object';
-    const out: CollectionRecord = { name, kind, history, load, parent: parent === null ? null : { field: parent.field, collection: parent.collection }, version, schema: schema ?? null };
+    if (keptBy !== undefined && !(isPlain(keptBy) && typeof keptBy.collection === 'string' && keptBy.collection && typeof keptBy.field === 'string' && keptBy.field))
+        return 'not a collection: keptBy names a collection and a field';
+    const rule: HistoryRule = typeof history === 'object' ? { days: history.days } : history;
+    const out: CollectionRecord = { name, kind, history: rule, load, parent: parent === null ? null : { field: parent.field, collection: parent.collection }, version, schema: schema ?? null };
     if (migrations) out.migrations = migrations as CollectionRecord['migrations'];
     if (info) out.info = info;
+    if (keptBy) out.keptBy = { collection: keptBy.collection as string, field: keptBy.field as string };
     return out;
 }
 
