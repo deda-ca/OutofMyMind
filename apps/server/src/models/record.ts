@@ -25,6 +25,8 @@ export interface RecordContext {
     logger: Logger;
     db: Database;
     now?: () => Date;
+    /** The views that use a collection (docs/a2ui.md): the view model's, made after this one. None: no view uses any. */
+    views?: (collection: string) => Promise<{ id: number; name: string }[]>;
 }
 
 /** Who a query is run for: the tool (20 rows unless asked, 200 at most) or a view and the screen (1,000, 5,000). */
@@ -94,11 +96,13 @@ export class RecordModel {
     private readonly logger: Logger;
     private readonly db: Database;
     private readonly clock: () => Date;
+    private readonly views: NonNullable<RecordContext['views']>;
 
     constructor(ctx: RecordContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
         this.clock = ctx.now ?? (() => new Date());
+        this.views = ctx.views ?? (async () => []);
     }
 
     public start(): void {
@@ -122,11 +126,11 @@ export class RecordModel {
     }
 
     /**
-     * The views and skills that use a collection. The seam A2UI fills (docs/a2ui.md): until views are built and skills have
-     * `collections`, nothing uses one.
+     * The views and skills that use a collection: the views that may change it or read it in a source (docs/a2ui.md); no
+     * skills until skills have `collections` (A2UI's step 9).
      */
-    public usedBy(_name: string): RecordUsers {
-        return { views: [], skills: [] };
+    public async usedBy(name: string): Promise<RecordUsers> {
+        return { views: await this.views(name), skills: [] };
     }
 
     /** Every collection, in the order made. */
@@ -169,7 +173,7 @@ export class RecordModel {
      */
     public async planChange(name: string, change: RecordCollectionChange): Promise<RecordCollectionPlan> {
         const stored = this.stored(name);
-        const usedBy = this.usedBy(stored.name);
+        const usedBy = await this.usedBy(stored.name);
         const current = storedToFields(stored.schema, stored.info);
         const { rename, ...rest } = change;
         if (rename !== undefined) {
@@ -429,7 +433,7 @@ export class RecordModel {
     private async view(stored: StoredRecordCollection): Promise<RecordCollectionView> {
         const fields = storedToFields(stored.schema, stored.info);
         const last = stored.count ? await this.db.records.lastAdded(stored.name) : null;
-        const users = this.usedBy(stored.name);
+        const users = await this.usedBy(stored.name);
         return {
             name: stored.name,
             description: stored.info.description,

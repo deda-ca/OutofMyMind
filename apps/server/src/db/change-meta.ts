@@ -15,9 +15,15 @@ export interface ChangeMeta {
     /** The query that made it: `assistant.todo.replaceMany`. */
     action: string;
     conversationId?: number;
+    /** A view's button made it (docs/a2ui.md, Its buttons): the view, so History says "(Meals)". */
+    viewId?: number;
 }
 
-export type ChangeAuthor = Omit<ChangeMeta, 'action'>;
+/**
+ * Who is making changes, and why: the query names the action unless the author does (a view's button: `view.addRecord`,
+ * whatever query writes it).
+ */
+export type ChangeAuthor = Omit<ChangeMeta, 'action'> & { action?: string };
 
 /** Who is making changes, and the changes made so far in this context that can be undone (a request's, for its `Jarvis-Change` header). */
 interface ChangeContext {

@@ -64,7 +64,7 @@ describe('collections', () => {
         expect(made.fields.map((field) => field.name)).toEqual(['on', 'km', 'cost', 'place']);
         await model.createCollection({ name: 'user.meal', description: 'Meals', fields: MEAL, noun: ['meal', 'meals'], title: 'food' });
         expect((await model.collections()).map((item) => item.name)).toEqual(['user.oilChange', 'user.meal']);
-        expect(model.usedBy('user.meal')).toEqual({ views: [], skills: [] });
+        expect(await model.usedBy('user.meal')).toEqual({ views: [], skills: [] });
     });
 
     it('refuse a bad name, a name taken without case, bad fields, and over the limit', async () => {

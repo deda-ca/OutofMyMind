@@ -1,4 +1,4 @@
-import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
+import type { A2uiAction, A2uiComponent, AgentMessage, SurfaceMessage } from '@jarvis/a2ui';
 import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
 
 export const ApiMethod = {
@@ -2652,7 +2652,7 @@ export interface RecordCollectionView {
     count: number;
     /** When the newest record was added (ISO). */
     last: string | null;
-    /** Empty until Views are built. */
+    /** The views that may change it or read it. */
     views: { id: number; name: string }[];
     /** Empty until skills have `collections`. */
     skills: { id: number; name: string }[];
@@ -2697,11 +2697,105 @@ export type RecordQueryResult = { kind: 'rows'; rows: RecordRow[]; total: number
 /** A record as given: `null` or `""` is none; a one-item list is a choice. */
 export type RecordInput = Record<string, RecordValue | null | string[]>;
 
+// Saved views (docs/a2ui.md, Saved views). The server's zod schemas are in apps/server/src/types/view.ts.
+
+/** A view's query: a Records query with its collection. */
+export interface RecordQuery extends RecordFind {
+    collection: string;
+}
+
+/** A saved view, as stored. Dates are ISO strings. */
+export interface View {
+    _id: Id;
+    name: string;
+    /** An emoji; '' for none. */
+    icon: string;
+    /** For the model: what it shows. */
+    description: string;
+    /** The `user.*` collections its buttons may change. */
+    collections: string[];
+    /** Each fills `/<name>` of its data model when it opens. */
+    sources: Record<string, RecordQuery>;
+    /** The rest of its starting data (a draft's empty fields). */
+    dataModel: Record<string, unknown>;
+    /** The flat list, `root` among them. */
+    components: A2uiComponent[];
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** What no longer fits in a view: a collection gone or renamed, a field gone, a source or the surface that no longer passes. */
+export interface ViewProblem {
+    kind: 'collectionMissing' | 'fieldMissing' | 'sourceInvalid' | 'surfaceInvalid';
+    collection: string | null;
+    field: string | null;
+    /** Where in the view: `sources/meals`, `components/7 (Table 'meal_table')`. */
+    at: string;
+    /** In words, for the model (English). */
+    message: string;
+}
+
+/** A view as the list gives it. */
+export interface ViewSummary {
+    _id: Id;
+    name: string;
+    icon: string;
+    description: string;
+    collections: string[];
+    updatedAt: string;
+    problems: ViewProblem[];
+}
+
+/** `GET /assistant/view`. */
+export interface ViewListView {
+    views: ViewSummary[];
+}
+
+/** `GET /assistant/view/:id`. */
+export interface ViewDetail extends View {
+    problems: ViewProblem[];
+}
+
+/** `GET /assistant/view/:id/open`: one `createSurface` (`view_<id>`), what no longer fits, and how many records each rows source matched. */
+export interface ViewOpen {
+    messages: [SurfaceMessage];
+    problems: ViewProblem[];
+    totals: Record<string, number>;
+}
+
+/** `POST /assistant/view/:id/call`: `agentFunctionResponse`, then an `updateDataModel` per source that changed. */
+export interface ViewCallAnswer {
+    messages: AgentMessage[];
+}
+
+/** `PUT /assistant/view/:id`. */
+export interface ViewUpdate {
+    name?: string;
+    icon?: string;
+    description?: string;
+}
+
 // Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
 
 /** The apps History filters by: each collection belongs to one. */
-export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record';
-export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'];
+export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record' | 'view';
+export const CHANGE_APPS: readonly ChangeApp[] = [
+    'todo',
+    'schedule',
+    'memory',
+    'agent',
+    'skill',
+    'person',
+    'engine',
+    'tool',
+    'script',
+    'conversation',
+    'transcript',
+    'reading',
+    'settings',
+    'record',
+    'view'
+];
 
 /** What happened to a record. */
 export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged';
@@ -2729,7 +2823,8 @@ export type ChangeNoun =
     | 'engine'
     | 'plugin'
     | 'record'
-    | 'collection';
+    | 'collection'
+    | 'view';
 
 /** Who made a change: you, Jarvis, or the server on its own (hidden by default, never undone). */
 export type ChangeBy = 'owner' | 'jarvis' | 'system';
@@ -2753,6 +2848,8 @@ export interface ChangeSummary {
     at: string;
     by: ChangeBy;
     conversationId?: Id;
+    /** Made by a view's button: the view, by its name now (or its last), which History adds: "(Meals)". */
+    via?: { view: Id; name: string };
     line: ChangeLine;
     records: number;
     app: ChangeApp | null;
