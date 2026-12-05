@@ -43,7 +43,7 @@ export interface ReadingSummary {
 }
 
 /** The summary of a text, for the list. */
-export function summarizeReading(reading: Reading): ReadingSummary {
+export function summarizeReading(reading: Omit<Reading, 'sentence'>): ReadingSummary {
     const flat = reading.text
         .slice(0, READING_PREVIEW_MAX * 4)
         .replace(/\s+/g, ' ')

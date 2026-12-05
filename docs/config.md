@@ -119,7 +119,7 @@ Inside `system/`, grouped by what it is:
 
 ```text
 system/
-├── data/        db.ledger, conversations/, readings/, transcripts/
+├── data/        db.ledger
 ├── media/       attachments/, dictations/, people/, voices/
 ├── modules/     one folder per module: browser/, calendar/, contacts/, mail/, weather/, web/
 ├── scripts/     runs/, state/, undo/ (the snapshots), versions/
@@ -142,7 +142,7 @@ The paths are `DATA_PATHS` in `apps/server/src/utility/data-layout.ts`; the conf
 | Path                                                   | What                                                                                                                                                                                                                                  |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workspace/`                                           | Your files, kept with the Workspace tools and shown on [Assistant → Workspace](workspace.md); `workspace/sandbox/` and `workspace/scripts/` are [Scripts and commands](scripts.md)'.                                                  |
-| `system/data/db.ledger`                                | The database: the user's password hash and the signing key, and every record ([Database](database.md)). `conversations/`, `readings/` and `transcripts/` beside it, a file each.                                                      |
+| `system/data/db.ledger`                                | The database: the user's password hash and the signing key, and every record ([Database](database.md)).                                                                                                                               |
 | `system/media/`                                        | The binary files: `attachments/` (files given in conversations), `dictations/` (recordings), `people/` (voice clips and voiceprints), `voices/` (the voice library).                                                                  |
 | `system/secrets/.key-encryption.key`                   | Encrypts the signing key in `db.ledger`, and (through a key derived from it) the [Vault](vault.md)'s key, which encrypts its passwords and tokens. Created on first start. **Back it up**: without it the key can't be read.          |
 | `system/secrets/.admin-password`                       | The generated password, until you delete it.                                                                                                                                                                                          |

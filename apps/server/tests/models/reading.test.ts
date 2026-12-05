@@ -105,3 +105,20 @@ describe('ReadingModel', () => {
         expect(listed).not.toContain(ids[1]);
     }, 30_000);
 });
+
+describe('where reading stopped', () => {
+    // Kept by the model in memory, never written to the database (docs/reading.md, Storage).
+    it('is kept in memory, writes nothing, goes back to the start for a new text, and is the start again after a restart', async () => {
+        const id = await model.create({ text: 'One. Two. Three.' });
+        const before = fs.readFileSync(path.join(dir, 'db.json'));
+        await model.update(id, { sentence: 2 });
+        expect((await model.get(id)).sentence).toBe(2);
+        expect(fs.readFileSync(path.join(dir, 'db.json')).equals(before)).toBe(true);
+        expect(await db.app.reading.findOne(id)).not.toHaveProperty('sentence');
+        await model.update(id, { text: 'And again.', sentence: 1 });
+        expect((await model.get(id)).sentence).toBe(1);
+
+        // A new model, as after a restart: from the start.
+        expect((await new ReadingModel({ logger: createLogger({ console: false }), db }).get(id)).sentence).toBe(0);
+    });
+});

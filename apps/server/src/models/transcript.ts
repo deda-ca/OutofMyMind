@@ -126,16 +126,8 @@ export class TranscriptModel {
         this.now = ctx.now ?? (() => new Date());
     }
 
-    /** Called when the server starts: the latest transcripts' counts checked against their files (a crash between the two). */
+    /** Called when the server starts: a meeting left idle is ended, and looked for while the server runs. */
     public async start(): Promise<void> {
-        const since = this.now().getTime() - 2 * 24 * 3600_000;
-        for (const transcript of await this.db.assistant.transcript.findAll()) {
-            if (transcript.endedAt.getTime() < since) continue;
-            const { rows, bad } = await this.db.assistant.transcript.rows(transcript._id);
-            if (bad) this.logger.warn({ transcript: transcript._id, bad }, 'Some lines of a transcript could not be read: they are left as they are.');
-            const lines = rows.reduce((max, row) => (row.type === 'line' ? Math.max(max, row.line) : max), 0);
-            if (lines !== transcript.lines) await this.db.assistant.transcript.replaceOne({ ...transcript, lines }, { soon: true });
-        }
         await this.endIdleMeeting();
         this.idleTimer = setInterval(() => void this.endIdleMeeting().catch((error: unknown) => this.logger.warn({ err: error }, 'An idle meeting could not be ended.')), MEETING_CHECK_MS);
         this.idleTimer.unref();
@@ -427,8 +419,8 @@ export class TranscriptModel {
         if (to.who === 'person' && (to.person === null || !this.people.whois(to.person))) throw new AppError(StatusCode.NotFound, 'api.person.notFound');
         const speaker: LineSpeaker = { who: to.who, person: to.who === 'person' ? to.person : null, score: null, sure: to.who !== 'other' };
         const from = current.kept;
-        await this.db.assistant.transcript.append(id, { type: 'speaker', at: this.now(), line, from, to: speaker, by });
-        if (speaker.person !== null && !transcript.people.includes(speaker.person)) await this.db.assistant.transcript.replaceOne({ ...transcript, people: [...transcript.people, speaker.person] });
+        const people = speaker.person !== null && !transcript.people.includes(speaker.person) ? [...transcript.people, speaker.person] : null;
+        await this.db.assistant.transcript.append(id, { type: 'speaker', at: this.now(), line, from, to: speaker, by }, people ? { ...transcript, people } : undefined);
         this.onChange(id, null);
         const changed = (await this.lines(id)).find((item) => item.line === line)!;
         return this.shown(changed);
@@ -487,10 +479,9 @@ export class TranscriptModel {
             if (!(await this.record()).on) return;
             const transcript = (await this.target(line.at, true))!;
             const row: TranscriptLineRow = { type: 'line', line: transcript.lines + 1, ...line, text: line.text.slice(0, TRANSCRIPT_TEXT_MAX) };
-            await this.db.assistant.transcript.append(transcript._id, row);
             const people = line.speaker.person !== null && !transcript.people.includes(line.speaker.person) ? [...transcript.people, line.speaker.person] : transcript.people;
-            // The list is written a few seconds later: one write for several lines.
-            await this.db.assistant.transcript.replaceOne({ ...transcript, lines: row.line, endedAt: line.at, people }, { soon: true });
+            // The line and the transcript's counts in one change: they always agree.
+            await this.db.assistant.transcript.append(transcript._id, row, { ...transcript, lines: row.line, endedAt: line.at, people });
             this.onChange(transcript._id, { ...this.shown({ ...row, kept: row.speaker, changed: false }), type: 'line' });
         });
         this.adding = run.catch((error: unknown) => this.logger.warn({ err: error }, 'A line could not be written.'));

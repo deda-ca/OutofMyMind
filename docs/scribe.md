@@ -16,15 +16,15 @@ Scribe doesn't change how Jarvis answers. The wake word works as it does today, 
 
 ## Decided
 
-| Topic                        | Decision                                                                                                                                                                                                                                                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**                     | **Scribe** is the feature (what Jarvis does). What it writes is a **transcript**; a **meeting** is a titled one; the **minutes** are the model's write-up of one. Domain: `transcript`.                                                                                                                                         |
-| **When it runs**             | **Always, while hands-free listens.** It isn't a separate mode to turn on. "Off the record" pauses it until "back on the record" or the next day, so forgetting can't lose more than a day.                                                                                                                                     |
-| **How the stream is split**  | **One transcript a day** (local midnight). A **meeting** is its own transcript, started and ended by voice or on the screen, with a title. **During a meeting Jarvis doesn't answer**, even to its name; after it, Jarvis is back to normal.                                                                                    |
-| **Unknown voices**           | **Every voice becomes a person**, numbered ("Speaker 1", "Speaker 2", never reused), under AI → People, matched on every day. Naming one changes the name everywhere, because transcripts keep the person's id.                                                                                                                 |
-| **Storage**                  | Transcript lines go in **a JSON-lines file per transcript**, appended and never rewritten. The list of transcripts is a small file of its own, `transcripts/index.json`, written a few seconds after a line (decided 2026-12-01: not the database, which was then rewritten whole each time; the ledger takes them at step 4). ([Storage](#storage)) |
-| **Undo**                     | Nothing is deleted. Every change (a line given to another speaker, a merge, a rename, a deleted transcript) is kept with who made it and when, and can be undone.                                                                                                                                                               |
-| **Not in the first version** | Clean-up of old transcripts, export to a file, transcribing again with a better model ([Later](#later)).                                                                                                                                                                                                                        |
+| Topic                        | Decision                                                                                                                                                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**                     | **Scribe** is the feature (what Jarvis does). What it writes is a **transcript**; a **meeting** is a titled one; the **minutes** are the model's write-up of one. Domain: `transcript`.                                                      |
+| **When it runs**             | **Always, while hands-free listens.** It isn't a separate mode to turn on. "Off the record" pauses it until "back on the record" or the next day, so forgetting can't lose more than a day.                                                  |
+| **How the stream is split**  | **One transcript a day** (local midnight). A **meeting** is its own transcript, started and ended by voice or on the screen, with a title. **During a meeting Jarvis doesn't answer**, even to its name; after it, Jarvis is back to normal. |
+| **Unknown voices**           | **Every voice becomes a person**, numbered ("Speaker 1", "Speaker 2", never reused), under AI → People, matched on every day. Naming one changes the name everywhere, because transcripts keep the person's id.                              |
+| **Storage**                  | A transcript is a record in `db.ledger`, and each row (a line, a mark, a speaker changed) a record of its own, written once; a line is one change with the transcript's counts ([Storage](#storage)).                                        |
+| **Undo**                     | Nothing is deleted. Every change (a line given to another speaker, a merge, a rename, a deleted transcript) is kept with who made it and when, and can be undone.                                                                            |
+| **Not in the first version** | Clean-up of old transcripts, export to a file, transcribing again with a better model ([Later](#later)).                                                                                                                                     |
 
 ## Speakers: every voice is a person
 
@@ -102,19 +102,18 @@ A person you let in asks read-only, as today, so they get only the first two. **
 
 ### Storage
 
-The transcripts **aren't in the database yet**: a busy day is thousands of lines, a record each; they move into [Ledger DB](ledger-db.md) at step 4. Nor in `FileCollection` (one JSON file per record, rewritten whole), which is fine for a conversation but not for a file that gets a line every few seconds all day.
+Transcripts are in `db.ledger` since step 4 of [Ledger DB](ledger-db.md#order-of-work) (2026-12-05; before, a JSON-lines file each, and their list a file of its own written 10 s after a line). See [Database → Conversations, transcripts and texts](database.md#conversations-transcripts-and-texts).
 
-- **One JSON-lines file per transcript**: `<data>/system/data/transcripts/<id>.jsonl` (`transcriptDir`), **appended only**, never rewritten. Each row (`TranscriptRowSchema`, `types/transcript.ts`) is one of:
+- **A row per thing said or done**, `assistant.transcriptRow` (`{ transcriptId, row }`, its parent the transcript, history `none`), written once, never changed, read in order (`_id`). Each row (`TranscriptRowSchema`, `types/transcript.ts`) is one of:
     - a **line**: `{ "type": "line", "line": <n>, "at", "speaker": { "who": "owner" | "person" | "jarvis" | "other", "person", "score", "sure" }, "text", "recording", "use": "request" | "command" | "context" | "reply" }`;
     - a **mark**: `{ "type": "mark", "at", "mark": "off" | "on" }`;
     - a **speaker change**: `{ "type": "speaker", "at", "line", "from", "to", "by" }`;
     - in a day's, a **meeting** started there: `{ "type": "meeting", "at", "meeting": <its transcript's id> }`.
-      Reading a transcript replays its rows. So a change is an appended row that knows what it replaced, and undoing it is another row. Nothing is lost.
-- **The list is a file of its own**, `<data>/system/data/transcripts/index.json` (`db.assistant.transcript`, through a `JsonFile`: checked, written to a temporary file and renamed, mode `600`; a damaged one stops the server and is left as it is): id, kind (`day` or `meeting`), date, title, start and end, line count, the people in it (ids), whether a meeting is going on (`open`), its minutes (`minutes`: text, when, by whom), `deletedAt`, and its history (created, renamed, deleted, restored, ended, minutes, with the minutes each replaced). It is held in memory. A new transcript, a title, a deletion are written at once; a line's count, end and people **10 seconds later**, one write for all the lines said meanwhile, and when the server stops. The database isn't written when someone speaks. A crash loses no line (they are in the line files): at start, the transcripts of the last two days have their line count checked against their files. Off the record is in the database (the `scribe` setting, `offUntil`: the next local midnight, or null): it changes rarely.
-- **`JsonlFile`** (`db/jsonl-file.ts`) holds the file rules, as `JsonFile` does: rows checked by the schema before they are written, appends queued, mode `600`. A damaged row (half written by a crash) is skipped when read and left as it is; the next row written starts on a line of its own. The queries go through `Database` (`db.assistant.transcript.append(id, row)`, `.rows(id)`). This is the seam for moving them into [Ledger DB](ledger-db.md).
+      Reading a transcript replays its rows. So a change is a new row that knows what it replaced, and undoing it is another row. Nothing is lost.
+- **The transcript**, `assistant.transcript` (versioned): id, kind (`day` or `meeting`), date, title, start, whether a meeting is going on (`open`), its minutes (text, when, by whom), `deletedAt`, and its history (created, renamed, deleted, restored, ended, minutes, with the minutes each replaced). **Its counts** (line count, end, the people in it) are a record of their own, `assistant.transcriptTally` (history `none`), **written in the same change as each line** (`db.assistant.transcript.append(id, row, after)`), so they always agree and a crash can't leave them apart. Off the record is the `scribe` setting (`offUntil`: the next local midnight, or null).
 - **Speakers are resolved when read**: lines keep the person's id, and the name (or "Speaker N"), `mergedInto` and ignored are looked up from People. A rename or a merge changes no transcript.
 - **The recordings stay where they are** (`<data>/system/media/dictations/`, `listen.keep`). A line links to its recording, and has none when `listen.keep` didn't keep it. The line is kept anyway.
-- **The [backups](backup.md)** take `transcripts/` with the rest of the data folder.
+- **The [backups](backup.md)** take them in the database's snapshot.
 
 ## How it works
 
@@ -127,7 +126,7 @@ flowchart LR
     L --> T[TranscriptModel.add]
     Q --> T
     S[Jarvis says a sentence] --> T
-    T --> F[(transcripts/id.jsonl)]
+    T --> F[(db.ledger: a row)]
     T --> E[event stream: transcript line] --> C[Transcripts screen, live]
 ```
 
@@ -157,7 +156,7 @@ flowchart LR
 Each step goes through all the layers (types → data → model → routes → API → screen) before the next one starts.
 
 1. ✅ **Speakers.** People without names (numbered), the new-speaker rule and the "not sure" band, each phrase's voiceprint kept, naming as renaming, merge, ignore, the People screen in sections.
-2. ✅ **Transcripts.** `JsonlFile`, the day's transcript, lines from every phrase and from Jarvis's sentences, off the record, the Transcripts screen (live), changing a line's speaker, and `transcript__search` / `transcript__read`.
+2. ✅ **Transcripts.** Their storage (a JSON-lines file each; in the ledger since 2026-12-05), the day's transcript, lines from every phrase and from Jarvis's sentences, off the record, the Transcripts screen (live), changing a line's speaker, and `transcript__search` / `transcript__read`.
 3. ✅ **Meetings.** Start and end (by voice, on screen, 30 minutes without speech), the marker in the day, Jarvis quiet during a meeting (`meetingEnd` and the controls in code, a tap still asks), the minutes.
 4. ✅ **Find matches.** Each kept phrase's voiceprint (kept since step 1, made once for older recordings), the lines of the last 30 days scored against the person, grouped, ticked and given to them (speaker changes), and a speaker mostly matching offered as a merge.
 
@@ -170,7 +169,6 @@ Each step goes through all the layers (types → data → model → routes → A
 - **Transcribing a meeting again** with a slower, better model, from its recordings.
 - **Correcting a line's words** (the speech-to-text got it wrong).
 - **Meetings on the phone**: a call's audio as another source of phrases.
-- **A JSON-lines database** for more of Jarvis's data, with `JsonlFile` as its start.
 
 ## Open questions
 

@@ -1,16 +1,10 @@
-import path from 'node:path';
-import z from 'zod';
 import { LedgerDB, type ChangeScope, type Collection, type CollectionDeclaration } from '@jarvis/ledger-db';
 
 import { generateId, initIdGenerator, type Logger } from '../utility/index.ts';
 import {
-    ConversationSchema,
     DEFAULT_TOOL_EFFECTS,
-    ReadingSchema,
     ScriptRecordSchema,
-    TranscriptRowSchema,
-    TranscriptSchema,
-    summarizeConversation,
+    previewOf,
     summarizeReading,
     normalizePreset,
     type Agent,
@@ -27,7 +21,6 @@ import {
     type Memory,
     type Notification,
     type Person,
-    type Reading,
     type ReadingSummary,
     type Schedule,
     type ScribeState,
@@ -86,17 +79,20 @@ import {
     type SettingValue,
     EngineSettings,
     ModuleSettings,
-    SettingSections
+    SettingSections,
+    Conversations,
+    Messages,
+    Readings,
+    TranscriptRows,
+    TranscriptTallies,
+    Transcripts,
+    type ConversationRecord,
+    type MessageRecord,
+    type ReadingRecord,
+    type TranscriptRecord,
+    type TranscriptTally
 } from './collections.ts';
-import { FileCollection } from './file-collection.ts';
-import { JsonFile } from './json-file.ts';
-import { JsonlFile } from './jsonl-file.ts';
 
-/**
- * The transcripts' list (docs/scribe.md), `<transcriptDir>/index.json`: a file of its own until transcripts move into
- * the ledger, because a line said changes it (its count, its end, who was in it), and only this small file is written
- * for that, a few seconds later.
- */
 /** A JSON object, as a settings record holds one. */
 export type JsonObject = Record<string, unknown>;
 
@@ -120,10 +116,39 @@ function asJson<T>(value: T): T {
     return JSON.parse(JSON.stringify(value)) as T;
 }
 
-const TranscriptIndexSchema = z.object({ version: z.literal(1), transcripts: z.array(TranscriptSchema) });
+/**
+ * What the conversations' list needs of a conversation's messages, kept in memory so the list reads none: how many, the
+ * first from the user (its preview), and when the last was added. Read from the index (and two or three messages) at open.
+ */
+interface Thread {
+    count: number;
+    preview: string;
+    /** A message from the user was found: the preview is set for good. */
+    previewFound: boolean;
+    lastAt: Date | null;
+}
 
-/** How long after a line the transcripts' list is written (several lines, one write). A crash loses no line: the counts are checked against the files at start. */
-const TRANSCRIPT_INDEX_DELAY_MS = 10_000;
+/** A message as the conversation gives it: without its conversation and place. */
+function messageOf(record: MessageRecord): ConversationMessage {
+    const { conversationId: _conversation, position: _position, ...message } = record;
+    return message;
+}
+
+/** The later of two times. */
+function later(a: Date, b: Date | null): Date {
+    return b && b.getTime() > a.getTime() ? new Date(b) : new Date(a);
+}
+
+/** A transcript, from its record and its tally. */
+function transcriptOf(record: TranscriptRecord, tally: TranscriptTally | undefined): Transcript {
+    return { ...record, endedAt: tally?.endedAt ?? record.startedAt, lines: tally?.lines ?? 0, people: tally?.people ?? [] };
+}
+
+/** A transcript, cut into its record and its tally. */
+function splitTranscript(transcript: Transcript): { record: TranscriptRecord; tally: TranscriptTally } {
+    const { lines, endedAt, people, ...record } = structuredClone(transcript);
+    return { record, tally: { _id: transcript._id, lines, endedAt, people } };
+}
 
 /** What `db.ledger` holds before anything sets them. */
 const DEFAULT_VOICE_CHOICE: VoiceChoice = { model: null, voice: null, speed: 1, stt: null };
@@ -150,8 +175,8 @@ function idOf(doc: unknown): number {
  * time, every version kept by its collection's history rule. Only what is current is read; a change writes only what
  * changed, with who made it (`change-meta.ts`).
  *
- * Conversations, texts to read aloud and transcripts are still kept apart, one file each in their own folder, until
- * they move into the ledger too (docs/ledger-db.md, Order of work).
+ * A conversation's messages and a transcript's rows are records of their own, read from the file when asked for
+ * (`load: 'demand'`), so a new message or line writes only itself (docs/ledger-db.md, Conversations and transcripts).
  *
  * Queries are grouped by area, then entity, like `db.auth.user.findOne(id)`, and are async. Records go in and come out
  * as the types in `types/`, and as copies: changing what you got changes nothing stored. A query that changes nothing
@@ -160,40 +185,16 @@ function idOf(doc: unknown): number {
 export class Database {
     /** The file. */
     readonly file: string;
-    /** The conversations folder: one file per conversation. */
-    readonly conversationDir: string;
-    /** The texts to read aloud: one file per text. */
-    readonly readingDir: string;
-    /** The transcripts' lines: one JSON-lines file per transcript (docs/scribe.md). */
-    readonly transcriptDir: string;
-    /** Each transcript's file, made when first needed, so its appends share one queue. */
-    private readonly transcriptFiles = new Map<Id, JsonlFile<typeof TranscriptRowSchema>>();
-    /** The transcripts' list, its file, and the write waiting after a line (null: none). */
-    private transcripts: Transcript[] = [];
-    private readonly transcriptIndex: JsonFile<typeof TranscriptIndexSchema>;
-    private transcriptIndexTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Each conversation's messages, as the list needs them (see `Thread`). */
+    private readonly threads = new Map<Id, Thread>();
+    /** Each text's summary: the list reads no text. */
+    private readonly readingSummaries = new Map<Id, ReadingSummary>();
     private readonly logger: Logger;
     private ledgerDb: LedgerDB | null = null;
-    private readonly conversations: FileCollection<typeof ConversationSchema, ConversationSummary>;
-    private readonly readings: FileCollection<typeof ReadingSchema, ReadingSummary>;
 
-    /** `conversationDir`, `readingDir` and `transcriptDir` default to `conversations`, `readings` and `transcripts` beside the file. */
-    constructor(file: string, logger: Logger, options: { conversationDir?: string; readingDir?: string; transcriptDir?: string } = {}) {
+    constructor(file: string, logger: Logger) {
         this.file = file;
-        this.transcriptDir = options.transcriptDir ?? path.join(path.dirname(file), 'transcripts');
-        this.transcriptIndex = new JsonFile(path.join(this.transcriptDir, 'index.json'), TranscriptIndexSchema);
-        this.conversationDir = options.conversationDir ?? path.join(path.dirname(file), 'conversations');
-        this.readingDir = options.readingDir ?? path.join(path.dirname(file), 'readings');
         this.logger = logger;
-        this.conversations = new FileCollection({
-            dir: this.conversationDir,
-            schema: ConversationSchema,
-            summarize: summarizeConversation,
-            maxId: (conversation) => Math.max(conversation._id, ...conversation.messages.map((message) => message._id)),
-            logger,
-            noun: 'conversation'
-        });
-        this.readings = new FileCollection({ dir: this.readingDir, schema: ReadingSchema, summarize: summarizeReading, logger, noun: 'reading' });
     }
 
     /**
@@ -220,21 +221,18 @@ export class Database {
             throw new Error(`The database ${this.file} could not be opened: ${(error as Error).message}. It was left as is.`, { cause: error });
         }
         logger.debug({ file: this.file }, 'Database opened.');
-        // The transcripts' list: a damaged one stops the server and is left as it is.
-        try {
-            this.transcripts = (await this.transcriptIndex.read())?.transcripts ?? [];
-        } catch (error: unknown) {
-            throw new Error(`The transcripts' list ${(error as Error).message}. It was left as is.`, { cause: error });
-        }
         // Ids continue after the largest stored one, so a clock set back can't reissue one.
         const ledgerIds = await Promise.all(COLLECTIONS.map(async (declaration) => Math.max(0, ...(await this.ledger.collection(declaration as CollectionDeclaration).ids()))));
-        initIdGenerator(Math.max(await this.conversations.load(), await this.readings.load(), ...this.transcripts.map((item) => item._id), ...ledgerIds));
+        initIdGenerator(Math.max(...ledgerIds));
+        // What the lists show, kept in memory.
+        this.threads.clear();
+        for (const id of await this.ledger.collection(Conversations).ids()) await this.loadThread(id);
+        this.readingSummaries.clear();
+        for (const reading of await this.ledger.collection(Readings).find()) this.readingSummaries.set(reading._id, summarizeReading(reading));
     }
 
     /** Waits for the writes in line, and closes the file. Call on shutdown. */
     async disconnect(): Promise<void> {
-        if (this.transcriptIndexTimer) await this.saveTranscripts();
-        await Promise.all([this.conversations.settled(), this.readings.settled(), this.transcriptIndex.settled(), ...[...this.transcriptFiles.values()].map((file) => file.settled())]);
         const ledger = this.ledgerDb;
         this.ledgerDb = null;
         await ledger?.close();
@@ -516,50 +514,48 @@ export class Database {
         },
 
         /**
-         * The transcripts (docs/scribe.md): the list in `<transcriptDir>/index.json`, each one's lines in
-         * `<transcriptDir>/<id>.jsonl`, appended and never rewritten. Nothing is deleted: a transcript's `deletedAt` is set
-         * instead.
+         * The transcripts (docs/scribe.md): each a record, its counts a tally with no history, and its rows records of
+         * their own, written once. Nothing is deleted: a transcript's `deletedAt` is set instead.
          */
         transcript: {
             /** Every transcript, deleted ones too, oldest first. */
-            findAll: async (): Promise<Transcript[]> => structuredClone(this.transcripts),
-
-            findOne: async (id: Id): Promise<Transcript | null> => structuredClone(this.transcripts.find((item) => item._id === id) ?? null),
-
-            /** Written at once. */
-            insertOne: async (transcript: Transcript): Promise<Id> => {
-                if (this.transcripts.some((item) => item._id === transcript._id)) throw new Error(`There is a transcript ${transcript._id} already.`);
-                TranscriptSchema.encode(transcript);
-                this.transcripts.push(structuredClone(transcript));
-                await this.saveTranscripts();
-                return transcript._id;
+            findAll: async (): Promise<Transcript[]> => {
+                const tallies = new Map((await this.ledger.collection(TranscriptTallies).find()).map((tally) => [tally._id, tally]));
+                return (await this.ledger.collection(Transcripts).find({}, { sort: { _id: 1 } })).map((record) => transcriptOf(record, tallies.get(record._id)));
             },
+
+            findOne: async (id: Id): Promise<Transcript | null> => {
+                const record = await this.ledger.collection(Transcripts).get(id);
+                return record ? transcriptOf(record, await this.ledger.collection(TranscriptTallies).get(id)) : null;
+            },
+
+            insertOne: async (transcript: Transcript): Promise<Id> =>
+                this.write('assistant.transcript.insertOne', async (tx) => {
+                    if (await tx.collection(Transcripts).get(transcript._id)) throw new Error(`There is a transcript ${transcript._id} already.`);
+                    const { record, tally } = splitTranscript(transcript);
+                    await tx.collection(Transcripts).insertOne(record);
+                    await tx.collection(TranscriptTallies).insertOne(tally);
+                    return transcript._id;
+                }),
+
+            /** Replaces a transcript as a whole (only the parts that changed are written). `false` when there is no such transcript. */
+            replaceOne: async (transcript: Transcript): Promise<boolean> => this.write('assistant.transcript.replaceOne', (tx) => this.putTranscript(tx, transcript)),
 
             /**
-             * Replaces a transcript's record as a whole: written at once, or, `soon` (a line's count, end and people), with
-             * the next write, a few seconds later. `false` when there is no such transcript.
+             * Appends a row to a transcript, and, given, the transcript as it is after it (its count, end and people), in
+             * the same change: the two always agree.
              */
-            replaceOne: async (transcript: Transcript, options: { soon?: boolean } = {}): Promise<boolean> => {
-                const at = this.transcripts.findIndex((item) => item._id === transcript._id);
-                if (at < 0) return false;
-                TranscriptSchema.encode(transcript);
-                this.transcripts[at] = structuredClone(transcript);
-                if (!options.soon) await this.saveTranscripts();
-                else if (!this.transcriptIndexTimer) {
-                    this.transcriptIndexTimer = setTimeout(
-                        () => void this.saveTranscripts().catch((error: unknown) => this.logger.error({ err: error }, 'The transcripts’ list could not be written.')),
-                        TRANSCRIPT_INDEX_DELAY_MS
-                    );
-                    this.transcriptIndexTimer.unref();
-                }
-                return true;
-            },
+            append: async (id: Id, row: TranscriptRow, after?: Transcript): Promise<void> =>
+                this.write('assistant.transcript.append', async (tx) => {
+                    await tx.collection(TranscriptRows).insertOne({ transcriptId: id, row: structuredClone(row) });
+                    if (after) await this.putTranscript(tx, after);
+                }),
 
-            /** Appends a row to a transcript's file (made when there is none). */
-            append: async (id: Id, row: TranscriptRow): Promise<void> => this.transcriptFile(id).append(structuredClone(row)),
-
-            /** A transcript's rows, in order, and how many lines of its file couldn't be read (left as they are). */
-            rows: async (id: Id): Promise<{ rows: TranscriptRow[]; bad: number }> => this.transcriptFile(id).read()
+            /** A transcript's rows, in order. `bad` is always 0: a damaged record is the database's to report (`npm run db -- check`). */
+            rows: async (id: Id): Promise<{ rows: TranscriptRow[]; bad: number }> => {
+                const records = await this.ledger.collection(TranscriptRows).children(id);
+                return { rows: records.sort((a, b) => a._id - b._id).map((record) => record.row), bad: 0 };
+            }
         },
 
         /** Whether Jarvis is writing the transcripts: off the record until a time, or on (docs/scribe.md). */
@@ -804,20 +800,36 @@ export class Database {
 
         conversation: {
             /** Every conversation's summary, in no order. */
-            findAllSummaries: async (): Promise<ConversationSummary[]> => structuredClone(this.conversations.allSummaries()),
+            findAllSummaries: async (): Promise<ConversationSummary[]> => (await this.ledger.collection(Conversations).find()).map((record) => this.summaryOf(record)),
 
-            /** The conversation with its messages, read from its file; `null` when there is no such conversation. */
-            findOne: async (id: Id): Promise<Conversation | null> => this.conversations.read(id),
+            /** The conversation with its messages, in order; `null` when there is no such conversation. */
+            findOne: async (id: Id): Promise<Conversation | null> => {
+                const record = await this.ledger.collection(Conversations).get(id);
+                if (!record) return null;
+                const messages = (await this.ledger.collection(Messages).children(id)).sort((a, b) => a.position - b.position || a._id - b._id);
+                return { ...record, updatedAt: later(record.updatedAt, this.threads.get(id)?.lastAt ?? null), messages: messages.map(messageOf) };
+            },
 
-            /** Throws when the id is taken. */
+            /** The conversation and its messages, in one change. Throws when the id is taken. */
             insertOne: async (conversation: Conversation): Promise<Id> => {
-                await this.conversations.insert(structuredClone(conversation));
+                const { messages, ...record } = structuredClone(conversation);
+                await this.writeThread(conversation._id, 'assistant.conversation.insertOne', async (tx, thread) => {
+                    if (await tx.collection(Conversations).get(record._id)) throw new Error(`There is a conversation ${record._id} already.`);
+                    await tx.collection(Conversations).insertOne(record);
+                    if (messages.length) await tx.collection(Messages).insertMany(messages.map((message, position) => ({ ...message, conversationId: record._id, position })));
+                    Object.assign(thread, { count: 0, preview: '', previewFound: false, lastAt: null });
+                    added(thread, messages);
+                });
                 return conversation._id;
             },
 
             /** Sets the title, the pin, the model, effort or temperature (`null`: none), the agent or `updatedAt`; `false` when there is no such conversation. */
             update: async (id: Id, change: ConversationChange): Promise<boolean> =>
-                this.conversations.change(id, (conversation) => {
+                this.write('assistant.conversation.update', async (tx) => {
+                    const conversations = tx.collection(Conversations);
+                    const stored = await conversations.get(id);
+                    if (!stored) return false;
+                    const conversation: ConversationRecord = { ...stored };
                     if (change.title !== undefined) conversation.title = change.title;
                     if (change.pinned !== undefined) conversation.pinned = change.pinned;
                     if (change.model === null) delete conversation.model;
@@ -828,37 +840,49 @@ export class Database {
                     if (change.temperature === null) delete conversation.temperature;
                     else if (change.temperature !== undefined) conversation.temperature = change.temperature;
                     if (change.updatedAt !== undefined) conversation.updatedAt = new Date(change.updatedAt);
+                    if (!sameJson(conversation, stored)) await conversations.replaceOne(id, conversation);
+                    return true;
                 }),
 
-            /** Adds messages at the end; `updatedAt` becomes the last one's time. `false` when there is no such conversation. */
+            /** Adds messages at the end, each a record of its own: the conversation isn't written. `false` when there is no such conversation. */
             appendMessages: async (id: Id, messages: ConversationMessage[]): Promise<boolean> => {
-                if (messages.length === 0) return this.conversations.has(id);
-                const added = structuredClone(messages);
-                return this.conversations.change(id, (conversation) => {
-                    conversation.messages.push(...added);
-                    conversation.updatedAt = new Date(added[added.length - 1]!.createdAt);
+                if (messages.length === 0) return (await this.ledger.collection(Conversations).get(id)) !== undefined;
+                const copies = structuredClone(messages);
+                return this.writeThread(id, 'assistant.conversation.appendMessages', async (tx, thread) => {
+                    if (!(await tx.collection(Conversations).get(id))) return false;
+                    await tx.collection(Messages).insertMany(copies.map((message, index) => ({ ...message, conversationId: id, position: thread.count + index })));
+                    added(thread, copies);
+                    return true;
                 });
             },
 
             /**
-             * Puts `message` in the place of the message `messageId`; `updatedAt` becomes its time. `false` when there is
+             * Puts `message` in the place of the message `messageId` (a stopped reply written again). `false` when there is
              * no such conversation or message.
              */
             replaceMessage: async (id: Id, messageId: Id, message: ConversationMessage): Promise<boolean> => {
-                const added = structuredClone(message);
-                let found = false;
-                await this.conversations.change(id, (conversation) => {
-                    const at = conversation.messages.findIndex((item) => item._id === messageId);
-                    if (at < 0) return;
-                    found = true;
-                    conversation.messages[at] = added;
-                    conversation.updatedAt = new Date(added.createdAt);
+                const copy = structuredClone(message);
+                return this.writeThread(id, 'assistant.conversation.replaceMessage', async (tx, thread) => {
+                    const messages = tx.collection(Messages);
+                    const old = await messages.get(messageId);
+                    if (!old || old.conversationId !== id) return false;
+                    const record: MessageRecord = { ...copy, conversationId: id, position: old.position };
+                    if (copy._id === messageId) await messages.replaceOne(messageId, record);
+                    else {
+                        await messages.deleteOne(messageId);
+                        await messages.insertOne(record);
+                    }
+                    thread.lastAt = new Date(copy.createdAt);
+                    return true;
                 });
-                return found;
             },
 
-            /** Deletes the conversation and its file; `false` when there is no such conversation. */
-            deleteOne: async (id: Id): Promise<boolean> => this.conversations.delete(id)
+            /** Deletes the conversation and its messages, in one change; `false` when there is no such conversation. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                const deleted = await this.write('assistant.conversation.deleteOne', (tx) => tx.collection(Conversations).deleteOne(id));
+                this.threads.delete(id);
+                return deleted;
+            }
         }
     };
 
@@ -1026,29 +1050,45 @@ export class Database {
         }
     };
 
-    /** Applications: the texts kept to read aloud, one file each (docs/reading.md). */
+    /** Applications: the texts kept to read aloud (docs/reading.md). Where reading stopped is the reading model's, in memory. */
     readonly app = {
         reading: {
             /** Every text's summary, in no order. */
-            findAllSummaries: async (): Promise<ReadingSummary[]> => structuredClone(this.readings.allSummaries()),
+            findAllSummaries: async (): Promise<ReadingSummary[]> => structuredClone([...this.readingSummaries.values()]),
 
-            /** The text, read from its file; `null` when there is no such text. */
-            findOne: async (id: Id): Promise<Reading | null> => this.readings.read(id),
+            /** The text; `null` when there is no such text. */
+            findOne: async (id: Id): Promise<ReadingRecord | null> => (await this.ledger.collection(Readings).get(id)) ?? null,
 
             /** Throws when the id is taken. */
-            insertOne: async (reading: Reading): Promise<Id> => {
-                await this.readings.insert(structuredClone(reading));
-                return reading._id;
-            },
+            insertOne: async (reading: ReadingRecord): Promise<Id> =>
+                this.write('app.reading.insertOne', async (tx) => {
+                    if (await tx.collection(Readings).get(reading._id)) throw new Error(`There is a text ${reading._id} already.`);
+                    await tx.collection(Readings).insertOne(structuredClone(reading));
+                    this.readingSummaries.set(reading._id, summarizeReading(reading));
+                    return reading._id;
+                }),
 
-            /** Sets any of its title, text, sentence and `updatedAt`. `false` when there is no such text. */
-            update: async (id: Id, change: Partial<Omit<Reading, '_id' | 'createdAt'>>): Promise<boolean> => {
-                const changed = Object.fromEntries(Object.entries(structuredClone(change)).filter(([, value]) => value !== undefined));
-                return this.readings.change(id, (reading) => void Object.assign(reading, changed));
-            },
+            /** Sets any of its title, text, pin and `updatedAt`. `false` when there is no such text; a change that changes nothing writes nothing. */
+            update: async (id: Id, change: Partial<Omit<ReadingRecord, '_id' | 'createdAt'>>): Promise<boolean> =>
+                this.write('app.reading.update', async (tx) => {
+                    const readings = tx.collection(Readings);
+                    const stored = await readings.get(id);
+                    if (!stored) return false;
+                    const changed = Object.fromEntries(Object.entries(structuredClone(change)).filter(([, value]) => value !== undefined));
+                    const reading: ReadingRecord = { ...stored, ...changed };
+                    if (!sameJson(reading, stored)) {
+                        await readings.replaceOne(id, reading);
+                        this.readingSummaries.set(id, summarizeReading(reading));
+                    }
+                    return true;
+                }),
 
-            /** Deletes the text and its file; `false` when there is no such text. */
-            deleteOne: async (id: Id): Promise<boolean> => this.readings.delete(id)
+            /** Deletes the text; `false` when there is no such text. */
+            deleteOne: async (id: Id): Promise<boolean> => {
+                const deleted = await this.write('app.reading.deleteOne', (tx) => tx.collection(Readings).deleteOne(id));
+                this.readingSummaries.delete(id);
+                return deleted;
+            }
         }
     };
 
@@ -1134,20 +1174,85 @@ export class Database {
         else if (!sameJson(stored.value, value)) await modules.replaceOne(idOf(stored), { module, value: asJson(value) } as never);
     }
 
-    /** Writes the transcripts' list now (a write waiting is done with it). */
-    private async saveTranscripts(): Promise<void> {
-        if (this.transcriptIndexTimer) clearTimeout(this.transcriptIndexTimer);
-        this.transcriptIndexTimer = null;
-        await this.transcriptIndex.write({ version: 1, transcripts: this.transcripts });
+    /** Writes the parts of a transcript that changed: its record, its tally. `false` when there is no such transcript. */
+    private async putTranscript(tx: ChangeScope, transcript: Transcript): Promise<boolean> {
+        const stored = await tx.collection(Transcripts).get(transcript._id);
+        if (!stored) return false;
+        const { record, tally } = splitTranscript(transcript);
+        if (!sameJson(record, stored)) await tx.collection(Transcripts).replaceOne(record._id, record);
+        const storedTally = await tx.collection(TranscriptTallies).get(transcript._id);
+        if (!storedTally) await tx.collection(TranscriptTallies).insertOne(tally);
+        else if (!sameJson(tally, storedTally)) await tx.collection(TranscriptTallies).replaceOne(tally._id, tally);
+        return true;
     }
 
-    /** A transcript's file, made once, so its appends share one queue. */
-    private transcriptFile(id: Id): JsonlFile<typeof TranscriptRowSchema> {
-        let file = this.transcriptFiles.get(id);
-        if (!file) {
-            file = new JsonlFile(path.join(this.transcriptDir, `${id}.jsonl`), TranscriptRowSchema);
-            this.transcriptFiles.set(id, file);
-        }
-        return file;
+    /** A conversation's summary: its record, and what the list needs of its messages. */
+    private summaryOf(record: ConversationRecord): ConversationSummary {
+        const thread = this.threads.get(record._id);
+        return {
+            _id: record._id,
+            title: record.title,
+            pinned: record.pinned,
+            createdAt: new Date(record.createdAt),
+            updatedAt: later(record.updatedAt, thread?.lastAt ?? null),
+            messageCount: thread?.count ?? 0,
+            preview: thread?.preview ?? ''
+        };
     }
+
+    /**
+     * Reads what the list needs of a conversation's messages: their count from the index, and two or three of them (the
+     * first from the user, the last). None when the conversation is gone.
+     */
+    private async loadThread(id: Id): Promise<void> {
+        if (!(await this.ledger.collection(Conversations).get(id))) {
+            this.threads.delete(id);
+            return;
+        }
+        const messages = this.ledger.collection(Messages);
+        const ids = (await messages.childIds(id)).sort((a, b) => a - b);
+        const thread: Thread = { count: ids.length, preview: '', previewFound: false, lastAt: null };
+        for (const messageId of ids) {
+            const message = await messages.get(messageId);
+            if (message?.role !== 'user') continue;
+            thread.preview = previewOf(message);
+            thread.previewFound = true;
+            break;
+        }
+        const last = ids.length ? await messages.get(ids.at(-1)!) : undefined;
+        if (last) thread.lastAt = new Date(last.createdAt);
+        this.threads.set(id, thread);
+    }
+
+    /**
+     * A change to a conversation's messages: `build` changes its thread, which is kept when the change is written. Writes run
+     * one at a time, so the next one sees it. One that fails reads the thread again from the file.
+     */
+    private async writeThread<R>(id: Id, action: string, build: (tx: ChangeScope, thread: Thread) => Promise<R>): Promise<R> {
+        try {
+            return await this.write(action, async (tx) => {
+                const thread: Thread = { ...(this.threads.get(id) ?? { count: 0, preview: '', previewFound: false, lastAt: null }) };
+                const result = await build(tx, thread);
+                this.threads.set(id, thread);
+                return result;
+            });
+        } catch (error) {
+            if (this.ledgerDb) await this.loadThread(id).catch(() => undefined);
+            throw error;
+        }
+    }
+}
+
+/** Messages added at the end of a conversation: its count, its preview (the first from the user), and its last time. */
+function added(thread: Thread, messages: ConversationMessage[]): void {
+    thread.count += messages.length;
+    if (!thread.previewFound) {
+        const user = messages.find((message) => message.role === 'user');
+        if (user) {
+            thread.preview = previewOf(user);
+            thread.previewFound = true;
+        }
+    }
+    const last = messages.at(-1);
+    if (last) thread.lastAt = new Date(last.createdAt);
 }

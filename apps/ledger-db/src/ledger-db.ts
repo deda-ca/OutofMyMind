@@ -1228,6 +1228,16 @@ export class Collection<T = Document> {
         });
     }
 
+    /** The ids of the documents whose parent is `parentId`, from the index alone: no body is read. In no set order. */
+    childIds(parentId: number): Promise<number[]> {
+        if (this.tx) return this.children(parentId).then((docs) => docs.map((doc) => (doc as { _id: number })._id));
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            return [...(this.engine.family.get(col.n)?.get(parentId) ?? [])];
+        });
+    }
+
     /** The documents whose parent is `parentId` (a conversation's messages), found by the index. */
     children(parentId: number): Promise<T[]> {
         return this.reads(async () => {

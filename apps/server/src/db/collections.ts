@@ -4,6 +4,8 @@ import { defineCollection } from '@jarvis/ledger-db';
 import {
     AgentSchema,
     AudioPresetSchema,
+    ConversationMessageSchema,
+    ConversationSchema,
     CryptoKeySchema,
     DeviceSchema,
     EngineIdSchema,
@@ -13,6 +15,7 @@ import {
     MemorySchema,
     NotificationSchema,
     PersonSchema,
+    ReadingSchema,
     ScheduleSchema,
     ScribeStateSchema,
     ScriptFolderSchema,
@@ -25,6 +28,8 @@ import {
     TodoSchema,
     ToolEffectsSchema,
     ToolStateSchema,
+    TranscriptRowSchema,
+    TranscriptSchema,
     UserSchema,
     VaultAccountSchema,
     VaultApiKeySchema,
@@ -76,6 +81,36 @@ export type EngineSettingRecord = z.output<typeof EngineSettingSchema>;
 export const ModuleSettingSchema = z.object({ _id: IdSchema, module: z.string().min(1), value: z.record(z.string(), z.json()) });
 export type ModuleSettingRecord = z.output<typeof ModuleSettingSchema>;
 
+/**
+ * A conversation (docs/conversations.md) without its messages: what the list shows, and what a rename, a pin or a model
+ * change changes. Its messages are records of their own, so a new message writes only itself.
+ */
+export const ConversationRecordSchema = ConversationSchema.omit({ messages: true });
+export type ConversationRecord = z.output<typeof ConversationRecordSchema>;
+
+/**
+ * A message, with its conversation (the parent, `p` in the header) and its place in it, from 0. The place is kept, not
+ * read from the ids or times: a message said while a reply was being written can be saved after it with an earlier id.
+ */
+export const MessageRecordSchema = ConversationMessageSchema.extend({ conversationId: IdSchema, position: z.int().nonnegative() });
+export type MessageRecord = z.output<typeof MessageRecordSchema>;
+
+/** A text to read aloud (docs/reading.md). Where reading stopped is not kept here: the reading model holds it in memory. */
+export const ReadingRecordSchema = ReadingSchema.omit({ sentence: true });
+export type ReadingRecord = z.output<typeof ReadingRecordSchema>;
+
+/** A transcript (docs/scribe.md) without what each line changes: those are its tally, a record with no history. */
+export const TranscriptRecordSchema = TranscriptSchema.omit({ lines: true, endedAt: true, people: true });
+export type TranscriptRecord = z.output<typeof TranscriptRecordSchema>;
+
+/** A transcript's counts, which a line changes: its `_id` is the transcript's. Written in the same change as the line. */
+export const TranscriptTallySchema = TranscriptSchema.pick({ _id: true, lines: true, endedAt: true, people: true });
+export type TranscriptTally = z.output<typeof TranscriptTallySchema>;
+
+/** A row of a transcript (a line, a mark, a meeting, a speaker changed), with its transcript; in order by `_id`. */
+export const TranscriptRowRecordSchema = z.object({ _id: IdSchema, transcriptId: IdSchema, row: TranscriptRowSchema });
+export type TranscriptRowRecord = z.output<typeof TranscriptRowRecordSchema>;
+
 /** What the server notes for itself and changes all the time: no history. */
 export const StateSchema = z.discriminatedUnion('key', [z.object({ key: z.literal('lastConversation'), value: IdSchema.nullable() })]);
 export type State = z.output<typeof StateSchema>;
@@ -107,6 +142,23 @@ export const Scripts = defineCollection({ name: 'assistant.script', schema: Scri
 export const ScriptRuns = defineCollection({ name: 'assistant.scriptRun', schema: ScriptRunSchema, history: 'none' });
 export const ScriptRules = defineCollection({ name: 'assistant.scriptRule', schema: ScriptRuleSchema });
 export const ScriptFolders = defineCollection({ name: 'assistant.scriptFolder', schema: ScriptFolderSchema });
+export const Conversations = defineCollection({ name: 'assistant.conversation', schema: ConversationRecordSchema });
+export const Messages = defineCollection({
+    name: 'assistant.message',
+    schema: MessageRecordSchema,
+    load: 'demand',
+    parent: { field: 'conversationId', collection: 'assistant.conversation' }
+});
+export const Transcripts = defineCollection({ name: 'assistant.transcript', schema: TranscriptRecordSchema });
+export const TranscriptTallies = defineCollection({ name: 'assistant.transcriptTally', schema: TranscriptTallySchema, history: 'none' });
+export const TranscriptRows = defineCollection({
+    name: 'assistant.transcriptRow',
+    schema: TranscriptRowRecordSchema,
+    history: 'none',
+    load: 'demand',
+    parent: { field: 'transcriptId', collection: 'assistant.transcript' }
+});
+export const Readings = defineCollection({ name: 'app.reading', schema: ReadingRecordSchema, load: 'demand' });
 
 export const VaultKeys = defineCollection({ name: 'vault.key', schema: VaultKeySchema, history: 'none', strict: true });
 export const VaultAccounts = defineCollection({ name: 'vault.account', schema: VaultAccountSchema, history: 'none', strict: true });
@@ -142,6 +194,12 @@ export const COLLECTIONS = [
     ScriptRuns,
     ScriptRules,
     ScriptFolders,
+    Conversations,
+    Messages,
+    Transcripts,
+    TranscriptTallies,
+    TranscriptRows,
+    Readings,
     VaultKeys,
     VaultAccounts,
     VaultApiKeys,

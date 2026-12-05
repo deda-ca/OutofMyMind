@@ -184,12 +184,15 @@ export interface ConversationChange {
     updatedAt?: Date;
 }
 
-/** The summary of a conversation, for the list. */
-export function summarizeConversation(conversation: Conversation): ConversationSummary {
-    const message = conversation.messages.find((item) => item.role === 'user');
-    // Only files: their names.
+/** What the list shows of a conversation's first message from the user: its text on one line, cut to `PREVIEW_MAX`; only files, their names. */
+export function previewOf(message: ConversationMessage | undefined): string {
     const first = message?.text || (message?.attachments ?? []).map((attachment) => attachment.name).join(', ');
     const flat = first.replace(/\s+/g, ' ').trim();
+    return flat.length > PREVIEW_MAX ? `${flat.slice(0, PREVIEW_MAX - 1)}…` : flat;
+}
+
+/** The summary of a conversation, for the list. */
+export function summarizeConversation(conversation: Conversation): ConversationSummary {
     return {
         _id: conversation._id,
         title: conversation.title,
@@ -197,7 +200,7 @@ export function summarizeConversation(conversation: Conversation): ConversationS
         createdAt: new Date(conversation.createdAt),
         updatedAt: new Date(conversation.updatedAt),
         messageCount: conversation.messages.length,
-        preview: flat.length > PREVIEW_MAX ? `${flat.slice(0, PREVIEW_MAX - 1)}…` : flat
+        preview: previewOf(conversation.messages.find((item) => item.role === 'user'))
     };
 }
 

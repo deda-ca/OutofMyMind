@@ -30,9 +30,6 @@ describe('config', () => {
         expect({
             workspace: c.workspaceDir,
             db: c.dbFile,
-            conversations: c.conversationDir,
-            readings: c.readingDir,
-            transcripts: c.transcriptDir,
             attachments: c.attachmentDir,
             dictations: c.dictationDir,
             people: c.peopleDir,
@@ -54,9 +51,6 @@ describe('config', () => {
         }).toEqual({
             workspace: at('workspace'),
             db: at('system/data/db.ledger'),
-            conversations: at('system/data/conversations'),
-            readings: at('system/data/readings'),
-            transcripts: at('system/data/transcripts'),
             attachments: at('system/media/attachments'),
             dictations: at('system/media/dictations'),
             people: at('system/media/people'),

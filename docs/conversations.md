@@ -13,7 +13,7 @@ The first version was **text only**, with an echo for a reply: it set up the str
 - A list of conversations: start a new one, open, rename, pin and delete.
 - One conversation on screen at a time. Its transcript shows every message, formatted as Markdown.
 - A message box at the bottom with a **Send** button. Enter sends and Shift+Enter starts a new line.
-- Conversations are kept on the server, [one JSON file each](#storage-one-json-file-per-conversation), and survive a restart.
+- Conversations are kept on the server, [one JSON file each](#storage-a-record-per-message), and survive a restart.
 - The reply comes from the conversation's model, written into the transcript as it arrives, with a **Stop** button (see [Replies](#replies)).
 - A **model picker** under the message box; under each reply, its model, tokens, speed and time; beside the picker, how full the model's context is ([Reply stats](#reply-stats)).
 
@@ -28,16 +28,16 @@ The first version was **text only**, with an echo for a reply: it set up the str
 
 The domain is **`conversation`**, used in every layer, as the [naming rules](architecture.md#naming-rules) require. v1 called these "sessions", but v2 uses "session" for sign-in sessions (`db.auth.session`), so they are **Conversations** here.
 
-| Layer      | Name                                                                                               |
-| ---------- | -------------------------------------------------------------------------------------------------- |
-| Types      | `apps/server/src/types/conversation.ts`: `ConversationSchema`, `ConversationMessageSchema`         |
-| Data       | `db.assistant.conversation.*` (`Database`), one file each through `JsonFile` (`db/json-file.ts`)     |
-| Model      | `apps/server/src/models/conversation.ts`: `ConversationModel`                                      |
-| Log module | `'Conversation'` in `LOG_MODULES`                                                                  |
-| Routes     | `/api/v1/assistant/conversation…`, handlers in `this.conversation`                                 |
-| Error keys | `api.conversation.*`                                                                               |
-| API client | `api.conversation.*`                                                                               |
-| Client     | `/assistant/conversation`, `pages/assistant/ConversationPage.vue`, `assistant.conversation.*` text |
+| Layer      | Name                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| Types      | `apps/server/src/types/conversation.ts`: `ConversationSchema`, `ConversationMessageSchema`           |
+| Data       | `db.assistant.conversation.*` (`Database`): `assistant.conversation` and `assistant.message` records |
+| Model      | `apps/server/src/models/conversation.ts`: `ConversationModel`                                        |
+| Log module | `'Conversation'` in `LOG_MODULES`                                                                    |
+| Routes     | `/api/v1/assistant/conversation…`, handlers in `this.conversation`                                   |
+| Error keys | `api.conversation.*`                                                                                 |
+| API client | `api.conversation.*`                                                                                 |
+| Client     | `/assistant/conversation`, `pages/assistant/ConversationPage.vue`, `assistant.conversation.*` text   |
 
 ### Paths follow the menu's areas
 
@@ -107,21 +107,16 @@ export const ConversationMessageCreateSchema = z.object({ text: z.string().trim(
 - Ids come from `generateId()`, for both conversations and messages.
 - No `.default()` on these fields (see [Adding a module § Types](adding-a-module.md#1-types)). The model sets the defaults: `title: ''`, `pinned: false`.
 
-### Storage: one JSON file per conversation
+### Storage: a record per message
 
-Each conversation is one JSON file, `<data>/system/data/conversations/<id>.json`: the whole `Conversation` record (its title, pin, times and messages), encoded with `ConversationSchema` (dates as ISO strings). **Every change rewrites that conversation's file in full.** That is simple, and a conversation stays small enough for it. Only that one conversation's file is rewritten, never the others, and never the database.
+A conversation is a record in `db.ledger` (`assistant.conversation`: its title, pin, model, agent, times), and each message a record of its own (`assistant.message`, its parent the conversation, with its `position`): see [Database → Conversations, transcripts and texts](database.md#conversations-transcripts-and-texts). Until step 4 of [Ledger DB](ledger-db.md#order-of-work) (2026-12-05) each conversation was one JSON file, rewritten whole on every message.
 
-- **Deleting** a conversation deletes its file. Deleting or editing a single message later is just a change to the record, written in full like any other change.
-- **Each write is safe**: the record is checked by its schema first (an invalid one throws and changes nothing), written to `<id>.json.tmp`, then renamed over `<id>.json`. A crash mid-write can't leave half a file. Mode `600`.
-- **Writes are queued per conversation**, so two changes to one conversation (two tabs sending at once) run one after the other, each on the latest data, and none is lost.
-- **A damaged or invalid file** is logged and left out of the list, and never overwritten. Unlike a damaged database, it doesn't stop the server: one bad conversation shouldn't stop Jarvis.
-- **What's in memory:** the summaries (the list), built at start-up by reading each file once and kept current by every write. A conversation's messages are read from its file when it is opened or sent to.
-- **No size cap.** A conversation file over 1 MB logs a warning on each write, so we know when full rewrites need revisiting.
-- The backup already zips the whole data folder, so these files are included.
+- **A new message writes only itself**: one small block, not the conversation. Every change is kept, with who made it.
+- **Deleting** a conversation deletes it and its messages in one change.
+- **Two changes to one conversation** (two tabs sending at once) run one after the other, each in its place: the database's writes are one at a time.
+- **What's in memory:** what the list shows (the count, the preview, the last time), read at start from the index and two or three messages. A conversation's messages are read from the file when it is opened or sent to.
 
-**Code.** The safe-write part (check with the schema, write the `.tmp`, rename, queue) is a small class, `JsonFile<T>` (`apps/server/src/db/json-file.ts`): `read()` (decode with the schema, or `null` when there is no file), `write(value)`, `delete()`, and `settled()` (wait for writes in line). The conversation queries use one per conversation file. The queries are `db.assistant.conversation.*` on `Database`: `findAllSummaries()`, `findOne(id)`, `insertOne(conversation)`, `update(id, { title?, pinned? })`, `appendMessages(id, messages)`, `deleteOne(id)`. Models still never touch a file, as the rules require. Each query returns copies, as the other queries do, and `disconnect()` waits for the conversation writes too.
-
-**Later.** If conversations grow too large for full rewrites, the format can change behind these same queries (for example to append-only [JSON Lines](https://jsonlines.org/)) with no change to the model, routes or client.
+The queries are `db.assistant.conversation.*` on `Database`: `findAllSummaries()`, `findOne(id)`, `insertOne(conversation)`, `update(id, change)`, `appendMessages(id, messages)`, `replaceMessage(id, messageId, message)`, `deleteOne(id)`. Models never touch the file. Each query returns copies.
 
 ## Server
 
@@ -388,12 +383,12 @@ All text goes in `en.ts` under `assistant.conversation.*`, and the error keys go
 It was built once, in the order of [Adding a module](adding-a-module.md), with no temporary code:
 
 1. **Groundwork: areas.** The screens and API routes moved to their [areas](#paths-follow-the-menus-areas), and the layout got its right-hand panel.
-2. **Storage.** `JsonFile`, the database moved onto it, and the `db.assistant.conversation.*` queries.
+2. **Storage.** The `db.assistant.conversation.*` queries (first a file per conversation; records in the ledger since 2026-12-05).
 3. **Server.** Types, `ConversationModel` with `EchoResponder`, routes, error keys, `LOG_MODULES`.
 4. **API client.** Types and methods.
 5. **Client.** Markdown, the page, the list and the transcript.
 
-Each step has its tests: `apps/server/tests/json-file.test.ts`, `db.test.ts` (conversations), `models/conversation.test.ts`, `conversation.test.ts` (routes), `apps/api/tests/api.test.ts`, `apps/client/tests/conversation.test.ts`, `markdown.test.ts`, `side-panel.test.ts`.
+Each step has its tests: `db.test.ts` (conversations), `models/conversation.test.ts`, `conversation.test.ts` (routes), `apps/api/tests/api.test.ts`, `apps/client/tests/conversation.test.ts`, `markdown.test.ts`, `side-panel.test.ts`.
 
 ## Later
 

@@ -1,6 +1,6 @@
 # Ledger DB: one file, written a record at a time, every version kept
 
-> **Status: step 2 built (2026-12-04): `db.json`'s data is in the ledger, `system/data/db.ledger` ([The database](database.md)). The settings set in the app followed the same day ([Settings](settings.md)), and step 3, backups from a snapshot ([Backup](backup.md#the-database-a-snapshot)). Conversations, readings and transcripts (step 4) are still to come ([Order of work](#order-of-work)). Step 1 (built 2026-12-04): the database itself, the package `@jarvis/ledger-db` ([The package](#the-package)), with its tests.** **Reworked on 2026-12-04, and built the same day (step 1b): each block a header line and a body after it, so the start reads headers only and a body can be bytes ([Blocks](#blocks)); each change's time in its change record, as seconds since the file's base time; zod in the package, and a collection with no schema takes anything, dates and other values JSON can't hold kept as they were ([Schemas](#schemas), [Values JSON can't hold](#values-json-cant-hold)); the package laid out as `src/` and `test/` ([The package](#the-package)).** It is meant for other projects too, so it is built to hold large data sets, not only Jarvis's few MB. Designed 2026-12-02; the format (JSON lines), collection 0, purge and the undo rule decided by the owner on 2026-12-04. Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on the owner's **Vault DB** project (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db). In Jarvis it is **Ledger DB** (renamed 2026-12-03, so that "Vault" names the [password manager](vault.md)): written in order, never erased, every change a version. Below, "Vault DB" always means that project.
+> **Status: step 2 built (2026-12-04): `db.json`'s data is in the ledger, `system/data/db.ledger` ([The database](database.md)). The settings set in the app followed the same day ([Settings](settings.md)), and step 3, backups from a snapshot ([Backup](backup.md#the-database-a-snapshot)). Step 4 followed on 2026-12-05: conversations, texts to read aloud and transcripts are in it too ([Conversations and transcripts](#conversations-and-transcripts)); `system/data/` holds only `db.ledger`. Step 1 (built 2026-12-04): the database itself, the package `@jarvis/ledger-db` ([The package](#the-package)), with its tests.** **Reworked on 2026-12-04, and built the same day (step 1b): each block a header line and a body after it, so the start reads headers only and a body can be bytes ([Blocks](#blocks)); each change's time in its change record, as seconds since the file's base time; zod in the package, and a collection with no schema takes anything, dates and other values JSON can't hold kept as they were ([Schemas](#schemas), [Values JSON can't hold](#values-json-cant-hold)); the package laid out as `src/` and `test/` ([The package](#the-package)).** It is meant for other projects too, so it is built to hold large data sets, not only Jarvis's few MB. Designed 2026-12-02; the format (JSON lines), collection 0, purge and the undo rule decided by the owner on 2026-12-04. Replaces how [the database](database.md) keeps its data: `db.json` rewritten whole on every change, conversations and texts to read aloud one file each, transcripts in JSON-lines files. Every change becomes a version, and changes can be undone and redone. The queries (`db.auth.user.findOne(id)`) stay as they are, so no model, route or test of a model changes. Based on the owner's **Vault DB** project (`~/Projects/vault-db`, v3), brought into Jarvis and reworked for it, not copied: see [What changes from Vault DB](#what-changes-from-vault-db). In Jarvis it is **Ledger DB** (renamed 2026-12-03, so that "Vault" names the [password manager](vault.md)): written in order, never erased, every change a version. Below, "Vault DB" always means that project.
 
 ## Why
 
@@ -44,7 +44,7 @@ The data folder's layout ([Configuration → The data folder](config.md#the-data
 
 ```text
 system/
-├── data/        db.ledger (and, until step 4, conversations/, readings/, transcripts/)
+├── data/        db.ledger
 ├── media/       attachments/, dictations/, people/, voices/
 ├── modules/     one folder per module: browser/, calendar/, contacts/, mail/, weather/, web/ (and each one's cache/)
 ├── scripts/     runs/, state/, undo/, versions/
@@ -84,7 +84,7 @@ The rest of `system/` holds bytes, not records:
 - **Binary files** the database points to, in `system/media/` and `system/models/`: recordings (`dictations/`), voiceprints (`people/`), voices, attachments, models. Their details (who, when, length) are records; the audio stays a file, named by the record's id.
 - **The server's own**: `system/logs/` (rotated text, read with `tail`), `system/backups/`, `system/engines/` (files the engines read: generated from records, not edited), `system/scripts/`.
 
-No other JSON file is kept: `conversations/`, `readings/` and `transcripts/` in `system/data/` move into `db.ledger` too, at step 4.
+No other JSON file is kept: `conversations/`, `readings/` and `transcripts/` in `system/data/` moved into `db.ledger` too, at step 4 (2026-12-05).
 
 ## Settings
 
@@ -423,7 +423,7 @@ The change record is what makes the change real: it is written last, and it name
 
 Other rules:
 
-- **Writes queue**, one change at a time, in the order they were called (as `JsonFile` does now). A change's callback runs inside the queue, so it reads, changes and writes with nothing in between.
+- **Writes queue**, one change at a time, in the order they were called (as `JsonFile` did). A change's callback runs inside the queue, so it reads, changes and writes with nothing in between.
 - **One sync a change**, before its query resolves. Jarvis makes a few changes a second at most.
 - `write` checks the bytes written (Vault DB's open review item 7).
 - **The file only grows** between [compactions](#compaction): a few hundred bytes a change.
@@ -497,9 +497,13 @@ Why only two: history is small. A to-do changed 50 times a day for a year is ~9 
 
 ## Conversations and transcripts
 
-A conversation is a record in `assistant.conversation` (its title, agent, pin, dates, counts: what the list shows), and each message a record in `assistant.message` with the conversation as its parent. A new message is one small insert, not a 345 KB rewrite; opening a conversation decodes its messages, found by the index; deleting a conversation deletes it and its messages in one change, which undo brings back. `FileCollection` and its summaries go.
+> **Built at step 4 (2026-12-05)**: [Database → Conversations, transcripts and texts](database.md#conversations-transcripts-and-texts).
 
-A transcript is a record, and each line a record in `assistant.transcriptLine` with the transcript as its parent, history `none` (a line is said once). The transcripts' list stops being a file of its own, and its delayed write goes: a count changing is one small version.
+A conversation is a record in `assistant.conversation` (its title, agent, pin, dates), and each message a record in `assistant.message` with the conversation as its parent and its place in it (`position`: the order they were added, which their ids and times don't always give). A new message is one small insert, not a 345 KB rewrite, and the conversation isn't written; opening a conversation decodes its messages, found by the index; deleting a conversation deletes it and its messages in one change, which undo brings back. What the list shows of the messages (count, preview, last time) is held in memory, read at open from the index (`childIds`). `FileCollection` is gone.
+
+A transcript is a record (`assistant.transcript`), and each row (a line, a mark, a speaker changed) a record in `assistant.transcriptRow` with the transcript as its parent, history `none` (a row is written once). Its counts (lines, end, people) are `assistant.transcriptTally`, history `none`, written in the same change as each line. The transcripts' list stopped being a file of its own, and its delayed write went.
+
+Texts to read aloud are `app.reading`, read when asked for. Where reading stopped is not kept: the reading model holds it in memory (decided 2026-12-05: it is no record of anything).
 
 ## Search
 
@@ -691,6 +695,7 @@ Every call is async. **Writes** take the change's meta from where they are calle
 | `find(filter?, { sort?, skip?, limit? })`, `findOne(filter)`              | The documents that match, as copies.                                                                         | the same                          |
 | `count(filter?)`                                                          | How many match.                                                                                              | `countDocuments`                  |
 | `children(parentId)`                                                      | The documents whose parent is this one (a conversation's messages), found by the index.                      | (none)                            |
+| `childIds(parentId)`                                                      | Their ids only, from the index: no body read (a count, or which to read). In a change, read from its view.   | (none)                            |
 | `updateOne(id, patch \| (doc) => doc)`, `updateMany(filter, patch \| fn)` | A patch's fields replace the document's (`undefined` removes one); a function returns the new document.      | `updateOne`, `updateMany`         |
 | `replaceOne(id, doc)`                                                     | The whole document replaced.                                                                                 | `replaceOne`                      |
 | `upsert(doc)`                                                             | Replaced if its `_id` is there, added if not.                                                                | `replaceOne(…, { upsert: true })` |
@@ -744,7 +749,7 @@ The review's open items either go with the code they were in (the update's rollb
     Decided: the collections and their history rules are in [Database → The collections](database.md#the-collections); `ai.engineRun`, not `ai.engine`, since `ai.engine` will be the engine settings; `settings`, not `system.settings`, since `system.` is the package's; `forever` for the owner's records, `none` for secrets and the server's own; Jarvis keeps its own ids, with `checkIdTime: false`. The schema files and their test, and the `npm run db -- dump | check | compact` command, are built.
 
 3. **Backups** take a snapshot (built 2026-12-04, [Backup → The database: a snapshot](backup.md#the-database-a-snapshot)): the server's runs zip `snapshot(path)` as `db.ledger`; the command line, which can't open the file while the server has it, reads it as it is.
-4. **Conversations, readings and transcripts** into the ledger: messages and lines as records, their conversion.
+4. **Conversations, readings and transcripts** into the ledger (built 2026-12-05, [Conversations and transcripts](#conversations-and-transcripts)): messages and rows as records, a transcript's counts written with each line, where reading stopped kept in memory, `childIds` in the package, the file classes (`FileCollection`, `JsonFile`, `JsonlFile`) gone, and the owner's 8 conversations (1,176 messages), 374 texts and 3 transcripts (2,184 rows) carried over by a one-off conversion.
 5. **[Search](search.md)**, its own design: the word index and the vectors, `db.search`, the `search__find` tool, the workspace's files in it; `memory__recall` and `transcript__search` moved onto it.
 6. **Memories on versions**: their history array becomes versions.
 7. **Undo**: its own design (the screens, the bubble, a tool), on the changes.

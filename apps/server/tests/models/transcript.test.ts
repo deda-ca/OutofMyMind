@@ -139,21 +139,27 @@ describe('a day’s transcript', () => {
 });
 
 describe('storage', () => {
-    it('the list is a file of its own: a new transcript written at once, a line’s count later (or when the database closes); db.json untouched', async () => {
+    it('writes each line with its transcript’s count, in the database; a restart keeps both, and the numbers go on', async () => {
         const transcripts = model();
-        const index = path.join(dir, 'transcripts', 'index.json');
-        const dbBefore = fs.readFileSync(path.join(dir, 'db.json'), 'utf8');
         await transcripts.heard({ at: clock, text: 'One.', tag: owner, recording: null, use: 'context' });
         await transcripts.heard({ at: clock, text: 'Two.', tag: owner, recording: null, use: 'context' });
-        const written = () => (JSON.parse(fs.readFileSync(index, 'utf8')) as { transcripts: { lines: number }[] }).transcripts;
-        expect(written()).toMatchObject([{ lines: 0 }]);
-        expect(fs.readFileSync(path.join(dir, 'db.json'), 'utf8')).toBe(dbBefore);
+        const today = (await transcripts.byDay())!;
+        expect(today.lines).toBe(2);
+        expect(fs.readdirSync(dir).filter((name) => !name.startsWith('db.json'))).toEqual([]);
+
+        // A restart: the database opened again.
         await db.disconnect();
-        expect(written()).toMatchObject([{ lines: 2 }]);
-        expect(fs.statSync(index).mode & 0o777).toBe(0o600);
         db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
         await db.connect();
-        expect((await model().byDay())!.lines).toBe(2);
+        const again = model();
+        await again.start();
+        expect((await again.byDay())!.lines).toBe(2);
+        await again.heard({ at: clock, text: 'Three.', tag: owner, recording: null, use: 'context' });
+        expect((await again.get(today._id)).items.map((item) => (item.type === 'line' ? [item.line, item.text] : null))).toEqual([
+            [1, 'One.'],
+            [2, 'Two.'],
+            [3, 'Three.']
+        ]);
     });
 });
 
@@ -181,36 +187,6 @@ describe('search and read', () => {
         expect((await transcripts.list({ q: 'dinner' })).transcripts).toHaveLength(0);
     });
 
-    it('a damaged line of the file is skipped and left as it is; a restart sets the count from the file', async () => {
-        const transcripts = model();
-        await transcripts.heard({ at: clock, text: 'One.', tag: owner, recording: null, use: 'context' });
-        await transcripts.heard({ at: clock, text: 'Two.', tag: owner, recording: null, use: 'context' });
-        const today = (await transcripts.byDay())!;
-        const file = path.join(dir, 'transcripts', `${today._id}.jsonl`);
-        fs.appendFileSync(file, '{"type":"line","line":3,"half');
-        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-        await db.assistant.transcript.replaceOne({ ...(await db.assistant.transcript.findOne(today._id))!, lines: 7 });
-
-        // A restart: the database opened again.
-        await db.disconnect();
-        db = new Database(path.join(dir, 'db.json'), createLogger({ console: false }));
-        await db.connect();
-        const again = model();
-        await again.start();
-        expect((await again.byDay())!.lines).toBe(2);
-        expect((await again.get(today._id)).items).toHaveLength(2);
-        expect(fs.readFileSync(file, 'utf8')).toContain('"half');
-        // The next line starts on its own, after the half one.
-        await again.heard({ at: clock, text: 'Three.', tag: owner, recording: null, use: 'context' });
-        expect((await again.get(today._id)).items.map((item) => (item.type === 'line' ? [item.line, item.text] : null))).toEqual([
-            [1, 'One.'],
-            [2, 'Two.'],
-            [3, 'Three.']
-        ]);
-    });
-});
-
-describe('meetings', () => {
     it('a meeting is a transcript of its own, with a title: lines go to it until it ends; the day marks where it was', async () => {
         const transcripts = model();
         await transcripts.heard({ at: clock, text: 'Before the meeting.', tag: owner, recording: null, use: 'context' });

@@ -6,7 +6,8 @@ import { dump, type HistoryDump, type PlainDump } from '@jarvis/ledger-db';
 import { Database, changesBy } from '../src/db/index.ts';
 import { createLogger } from '../src/utility/index.ts';
 import { TODO_PRIORITIES, TODO_SORTS } from '@jarvis/shared';
-import type { Agent, Conversation, ConversationMessage, CryptoKey, Reading, Session, Todo, TodoList, User } from '../src/types/index.ts';
+import type { Agent, Conversation, ConversationMessage, CryptoKey, Session, Todo, TodoList, Transcript, TranscriptRow, User } from '../src/types/index.ts';
+import type { ReadingRecord } from '../src/db/collections.ts';
 
 let dir: string;
 let file: string;
@@ -71,7 +72,16 @@ const TODO_BASE = {
     doneAt: null,
     createdBy: { kind: 'screen' as const }
 };
-const list = (id: number): TodoList => ({ _id: id, name: `List ${id}`, icon: '', inMaster: true, sort: TODO_SORTS[0], headings: [], createdAt: new Date('2026-01-04T00:00:00Z'), updatedAt: new Date('2026-01-04T00:00:00Z') });
+const list = (id: number): TodoList => ({
+    _id: id,
+    name: `List ${id}`,
+    icon: '',
+    inMaster: true,
+    sort: TODO_SORTS[0],
+    headings: [],
+    createdAt: new Date('2026-01-04T00:00:00Z'),
+    updatedAt: new Date('2026-01-04T00:00:00Z')
+});
 const todo = (id: number, listId: number): Todo => ({ ...TODO_BASE, _id: id, listId, title: `To-do ${id}` });
 /** The current records, by collection, as the file has them (dates as ISO strings). */
 const onDisk = async (): Promise<Record<string, Record<string, unknown>[]>> => {
@@ -79,6 +89,15 @@ const onDisk = async (): Promise<Record<string, Record<string, unknown>[]>> => {
     return Object.fromEntries(plain.collections.map((collection) => [collection.name, collection.documents.map((item) => ({ _id: item.id, ...(item.doc as Record<string, unknown>) }))]));
 };
 const text = () => fs.readFileSync(file, 'utf8');
+/** The changes in the file, each block with its collection's name and its record's id. */
+const changes = async () => {
+    const history = (await dump(file, { history: true })) as HistoryDump;
+    const names = new Map<number, string>();
+    for (const change of history.changes) for (const block of change.blocks) if (block.c === 0 && block.doc) names.set(block.i, (block.doc as { name: string }).name);
+    return history.changes.map((change) => ({ ...change, blocks: change.blocks.map((block) => ({ ...block, collection: names.get(block.c), id: block.i })) }));
+};
+/** The actions of the changes written since the file was opened (the collections' own left out). */
+const actions = async () => (await changes()).map((change) => (change.body as { meta?: { action?: string } }).meta?.action).filter((action) => action !== 'ledger.collections');
 
 describe('the file', () => {
     it('is created, a Ledger DB file with every collection and no records, mode 600', async () => {
@@ -145,7 +164,7 @@ describe('the file', () => {
         await db.assistant.todoList.insertOne(list(1), [todo(11, 1), todo(12, 1)]);
         await changesBy({ by: 'jarvis', conversationId: 77 }, () => db.assistant.todoList.deleteOne(1));
         expect(await db.assistant.todo.findAll()).toEqual([]);
-        const history = (await dump(file, { history: true })) as HistoryDump;
+        const history = { changes: await changes() };
         const metas = history.changes.map((change) => (change.body as { meta?: Record<string, unknown> }).meta).filter((meta) => meta?.action !== 'ledger.collections');
         expect(metas).toEqual([
             { by: 'system', action: 'assistant.todoList.insertOne' },
@@ -334,8 +353,6 @@ describe('vault', () => {
 });
 
 describe('assistant.conversation', () => {
-    const conversationDir = () => path.join(dir, 'conversations');
-    const conversationFile = (id: number) => path.join(conversationDir(), `${id}.json`);
     const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 14, minute));
     const message = (id: number, role: 'user' | 'assistant', text: string, minute: number): ConversationMessage => ({ _id: id, role, text, createdAt: at(minute) });
     const conversation = (id: number, messages: ConversationMessage[] = [message(id + 1, 'user', 'Hello there', 0)]): Conversation => ({
@@ -346,17 +363,16 @@ describe('assistant.conversation', () => {
         updatedAt: messages.at(-1)?.createdAt ?? at(0),
         messages
     });
+    const blocks = async () => (await changes()).at(-1)!.blocks;
 
-    it('keeps each conversation in its own file, dates as ISO strings, and reads it back', async () => {
-        await db.assistant.conversation.insertOne(conversation(100));
-        const stored = JSON.parse(fs.readFileSync(conversationFile(100), 'utf8'));
-        expect(stored.messages[0].createdAt).toBe('2026-11-30T14:00:00.000Z');
-        expect((fs.statSync(conversationFile(100)).mode & 0o777).toString(8)).toBe('600');
-        expect(text()).not.toContain('Hello there');
+    it('keeps a conversation and each message as records, in one change, and reads it back', async () => {
+        await db.assistant.conversation.insertOne(conversation(100, [message(101, 'user', 'Hello there', 0), message(102, 'assistant', 'Hi', 1)]));
+        expect((await blocks()).map((block) => block.collection)).toEqual(['assistant.conversation', 'assistant.message', 'assistant.message']);
+        expect(text()).toContain('"text":"Hello there"');
 
         const found = await db.assistant.conversation.findOne(100);
         expect(found?.messages[0]?.createdAt).toBeInstanceOf(Date);
-        expect(found).toEqual(conversation(100));
+        expect(found).toEqual(conversation(100, [message(101, 'user', 'Hello there', 0), message(102, 'assistant', 'Hi', 1)]));
         expect(await db.assistant.conversation.findOne(999)).toBeNull();
     });
 
@@ -381,29 +397,81 @@ describe('assistant.conversation', () => {
         expect((await db.assistant.conversation.findAllSummaries())[0]).toMatchObject({ title: 'Chat', pinned: true, messageCount: 3, updatedAt: at(6) });
     });
 
-    it('applies two changes made at once to one conversation, losing neither', async () => {
+    it('writes only the new message: not the conversation, nor the others', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await db.assistant.conversation.appendMessages(100, [message(102, 'assistant', 'Sure', 5)]);
+        expect((await blocks()).map((block) => [block.collection, block.id])).toEqual([['assistant.message', 102]]);
+        expect(await actions()).toEqual(['assistant.conversation.insertOne', 'assistant.conversation.appendMessages']);
+        // A rename that changes nothing writes nothing.
+        await db.assistant.conversation.update(100, { title: '' });
+        expect(await actions()).toHaveLength(2);
+    });
+
+    it('keeps the order messages were added in, not their ids or times: a message said during a reply, saved after it', async () => {
+        await db.assistant.conversation.insertOne(conversation(100));
+        await db.assistant.conversation.appendMessages(100, [message(300, 'assistant', 'Reply', 3)]);
+        await db.assistant.conversation.appendMessages(100, [message(200, 'user', 'Said while it wrote', 2)]);
+        const order = async () => (await db.assistant.conversation.findOne(100))?.messages.map((m) => m._id);
+        expect(await order()).toEqual([101, 300, 200]);
+        await reopen();
+        expect(await order()).toEqual([101, 300, 200]);
+        expect((await db.assistant.conversation.findAllSummaries())[0]).toMatchObject({ messageCount: 3, updatedAt: at(3) });
+    });
+
+    it('puts a reply written again in the place of the stopped one, in one change', async () => {
+        await db.assistant.conversation.insertOne(conversation(100, [message(101, 'user', 'Hi', 0), message(102, 'assistant', 'Half', 1), message(103, 'user', 'Later', 2)]));
+        expect(await db.assistant.conversation.replaceMessage(100, 102, message(104, 'assistant', 'Whole', 3))).toBe(true);
+        expect((await blocks()).map((block) => [block.id, block.doc === null])).toEqual([
+            [102, true],
+            [104, false]
+        ]);
+        const found = await db.assistant.conversation.findOne(100);
+        expect(found?.messages.map((m) => [m._id, m.text])).toEqual([
+            [101, 'Hi'],
+            [104, 'Whole'],
+            [103, 'Later']
+        ]);
+        expect(found?.updatedAt).toEqual(at(3));
+        expect((await db.assistant.conversation.findAllSummaries())[0]!.messageCount).toBe(3);
+        // The same id, replaced in place.
+        expect(await db.assistant.conversation.replaceMessage(100, 104, message(104, 'assistant', 'Again', 4))).toBe(true);
+        expect((await db.assistant.conversation.findOne(100))?.messages[1]).toMatchObject({ _id: 104, text: 'Again' });
+        // Another conversation's message, or none.
+        await db.assistant.conversation.insertOne(conversation(200));
+        expect(await db.assistant.conversation.replaceMessage(200, 103, message(105, 'assistant', 'x', 5))).toBe(false);
+        expect(await db.assistant.conversation.replaceMessage(100, 999, message(106, 'assistant', 'x', 5))).toBe(false);
+    });
+
+    it('applies changes made at once to one conversation, losing none, each in its place', async () => {
         await db.assistant.conversation.insertOne(conversation(100));
         await Promise.all(Array.from({ length: 10 }, (_, i) => db.assistant.conversation.appendMessages(100, [message(200 + i, 'user', `m${i}`, i + 1)])));
-        const found = await db.assistant.conversation.findOne(100);
-        expect(found?.messages.map((m) => m._id)).toEqual([101, ...Array.from({ length: 10 }, (_, i) => 200 + i)]);
-        expect(fs.existsSync(`${conversationFile(100)}.tmp`)).toBe(false);
+        expect((await db.assistant.conversation.findOne(100))?.messages.map((m) => m._id)).toEqual([101, ...Array.from({ length: 10 }, (_, i) => 200 + i)]);
+        await reopen();
+        await db.assistant.conversation.appendMessages(100, [message(300, 'user', 'last', 30)]);
+        expect((await db.assistant.conversation.findOne(100))?.messages.at(-1)?._id).toBe(300);
     });
 
     it('answers false for a conversation that does not exist, and writes nothing', async () => {
+        const before = text();
         expect(await db.assistant.conversation.update(5, { title: 'x' })).toBe(false);
         expect(await db.assistant.conversation.appendMessages(5, [message(6, 'user', 'x', 0)])).toBe(false);
+        expect(await db.assistant.conversation.appendMessages(5, [])).toBe(false);
         expect(await db.assistant.conversation.deleteOne(5)).toBe(false);
-        expect(fs.existsSync(conversationDir())).toBe(false);
+        expect(text()).toBe(before);
     });
 
     it('refuses a taken id, and a change that would make it invalid', async () => {
         await db.assistant.conversation.insertOne(conversation(100));
         await expect(db.assistant.conversation.insertOne(conversation(100))).rejects.toThrow(/already/);
         await expect(db.assistant.conversation.insertOne({ ...conversation(300), title: 'x'.repeat(121) })).rejects.toThrow();
-        expect(fs.existsSync(conversationFile(300))).toBe(false);
+        expect(await db.assistant.conversation.findOne(300)).toBeNull();
         // A stored message may be as long as a reply (REPLY_MAX); a typed one is held to MESSAGE_MAX by the route.
         await expect(db.assistant.conversation.appendMessages(100, [message(102, 'assistant', 'x'.repeat(200_001), 1)])).rejects.toThrow();
         expect((await db.assistant.conversation.findOne(100))?.messages).toHaveLength(1);
+        // The count wasn't moved by the refused message.
+        await db.assistant.conversation.appendMessages(100, [message(103, 'assistant', 'ok', 2)]);
+        expect((await db.assistant.conversation.findAllSummaries())[0]!.messageCount).toBe(2);
+        expect((await db.assistant.conversation.findOne(100))?.messages.map((m) => m._id)).toEqual([101, 103]);
     });
 
     it('hands out copies', async () => {
@@ -412,40 +480,91 @@ describe('assistant.conversation', () => {
         original.messages[0]!.text = 'changed outside';
         const found = await db.assistant.conversation.findOne(100);
         found!.title = 'changed too';
+        found!.messages[0]!.text = 'and here';
         (await db.assistant.conversation.findAllSummaries())[0]!.title = 'and this';
         expect(await db.assistant.conversation.findOne(100)).toMatchObject({ title: '', messages: [{ text: 'Hello there' }] });
         expect((await db.assistant.conversation.findAllSummaries())[0]!.title).toBe('');
     });
 
-    it('deletes a conversation with its file', async () => {
+    it('deletes a conversation with its messages, in one change', async () => {
         await db.assistant.conversation.insertOne(conversation(100));
         await db.assistant.conversation.insertOne(conversation(200));
         expect(await db.assistant.conversation.deleteOne(100)).toBe(true);
-        expect(fs.existsSync(conversationFile(100))).toBe(false);
+        expect((await blocks()).map((block) => [block.collection, block.id, block.doc]).sort()).toEqual([
+            ['assistant.conversation', 100, null],
+            ['assistant.message', 101, null]
+        ]);
         expect(await db.assistant.conversation.findOne(100)).toBeNull();
+        expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([200]);
+        await reopen();
         expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([200]);
     });
 
     it('rebuilds the summaries on a reopen', async () => {
-        await db.assistant.conversation.insertOne(conversation(100));
+        await db.assistant.conversation.insertOne(conversation(100, [message(101, 'assistant', 'Hi', 0), message(102, 'user', 'First from you', 1)]));
         await db.assistant.conversation.update(100, { title: 'Kept' });
-        await db.disconnect();
-        db = await open();
-        expect(await db.assistant.conversation.findAllSummaries()).toEqual([expect.objectContaining({ _id: 100, title: 'Kept', messageCount: 1 })]);
+        await reopen();
+        expect(await db.assistant.conversation.findAllSummaries()).toEqual([
+            { _id: 100, title: 'Kept', pinned: false, createdAt: at(0), updatedAt: at(1), messageCount: 2, preview: 'First from you' }
+        ]);
+    });
+});
+
+describe('assistant.transcript', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 9, minute));
+    const transcript = (id: number, extra: Partial<Transcript> = {}): Transcript => ({
+        _id: id,
+        kind: 'day',
+        date: '2026-12-01',
+        title: null,
+        startedAt: at(0),
+        endedAt: at(0),
+        lines: 0,
+        people: [],
+        open: false,
+        minutes: null,
+        deletedAt: null,
+        history: [{ at: at(0), action: 'created', by: 'jarvis' }],
+        ...extra
+    });
+    const line = (n: number, minute: number): TranscriptRow => ({
+        type: 'line',
+        line: n,
+        at: at(minute),
+        speaker: { who: 'owner', person: null, score: null, sure: true },
+        text: `Line ${n}`,
+        recording: null,
+        use: 'context'
+    });
+    const collections = async () => (await changes()).at(-1)!.blocks.map((block) => block.collection);
+
+    it('keeps a transcript, its rows in order, and its counts with each line in one change', async () => {
+        await db.assistant.transcript.insertOne(transcript(10));
+        await db.assistant.transcript.append(10, line(1, 1), transcript(10, { lines: 1, endedAt: at(1) }));
+        await db.assistant.transcript.append(10, { type: 'mark', at: at(2), mark: 'off' });
+        await db.assistant.transcript.append(10, line(2, 3), transcript(10, { lines: 2, endedAt: at(3), people: [7] }));
+        expect(await collections()).toEqual(['assistant.transcriptRow', 'assistant.transcriptTally']);
+        await reopen();
+        expect(await db.assistant.transcript.findOne(10)).toEqual(transcript(10, { lines: 2, endedAt: at(3), people: [7] }));
+        expect(await db.assistant.transcript.rows(10)).toEqual({ rows: [line(1, 1), { type: 'mark', at: at(2), mark: 'off' }, line(2, 3)], bad: 0 });
+        expect(await db.assistant.transcript.rows(99)).toEqual({ rows: [], bad: 0 });
     });
 
-    it('leaves out a damaged or mismatched file, leaves it as it is, and still starts', async () => {
-        await db.assistant.conversation.insertOne(conversation(100));
-        await db.disconnect();
-        fs.writeFileSync(conversationFile(200), '{ not json');
-        fs.writeFileSync(conversationFile(300), JSON.stringify({ _id: 300, title: '' }));
-        fs.writeFileSync(conversationFile(400), fs.readFileSync(conversationFile(100)));
-        fs.writeFileSync(path.join(conversationDir(), 'notes.txt'), 'ignored');
-        fs.writeFileSync(`${conversationFile(500)}.tmp`, 'ignored');
-        db = await open();
-        expect((await db.assistant.conversation.findAllSummaries()).map((s) => s._id)).toEqual([100]);
-        expect(await db.assistant.conversation.update(200, { title: 'x' })).toBe(false);
-        expect(fs.readFileSync(conversationFile(200), 'utf8')).toBe('{ not json');
+    it('lists every transcript oldest first, and writes only the parts a change changes', async () => {
+        await db.assistant.transcript.insertOne(transcript(20));
+        await db.assistant.transcript.insertOne(transcript(10, { kind: 'meeting', title: 'Plans', open: true }));
+        expect((await db.assistant.transcript.findAll()).map((item) => item._id)).toEqual([10, 20]);
+        expect(await db.assistant.transcript.replaceOne(transcript(20, { lines: 4 }))).toBe(true);
+        expect(await collections()).toEqual(['assistant.transcriptTally']);
+        expect(await db.assistant.transcript.replaceOne(transcript(10, { kind: 'meeting', title: 'Renamed', open: true }))).toBe(true);
+        expect(await collections()).toEqual(['assistant.transcript']);
+        expect(await db.assistant.transcript.replaceOne(transcript(99))).toBe(false);
+        await expect(db.assistant.transcript.insertOne(transcript(10))).rejects.toThrow(/already/);
+        expect(await db.assistant.transcript.findOne(10)).toMatchObject({ title: 'Renamed', lines: 0 });
+    });
+
+    it('refuses a row for a transcript that is not there', async () => {
+        await expect(db.assistant.transcript.append(99, line(1, 1))).rejects.toThrow();
     });
 });
 
@@ -519,36 +638,38 @@ describe('ai.engine', () => {
 });
 
 describe('app.reading', () => {
-    const readingFile = (id: number) => path.join(dir, 'readings', `${id}.json`);
     const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 14, minute));
-    const reading = (id: number, text = 'First line.\nSecond line.'): Reading => ({ _id: id, title: '', text, sentence: 0, createdAt: at(0), updatedAt: at(0) });
+    const reading = (id: number, text = 'First line.\nSecond line.'): ReadingRecord => ({ _id: id, title: '', text, createdAt: at(0), updatedAt: at(0) });
 
-    it('keeps each text in its own file, lists summaries, and survives a reopen', async () => {
+    it('keeps each text as a record, lists summaries, and survives a reopen', async () => {
         await db.app.reading.insertOne(reading(100, `Start  of\n\nthe text ${'word '.repeat(60)}`));
-        expect((fs.statSync(readingFile(100)).mode & 0o777).toString(8)).toBe('600');
         const [summary] = await db.app.reading.findAllSummaries();
         expect(summary).toMatchObject({ _id: 100, title: '', updatedAt: at(0) });
         expect(summary!.preview.startsWith('Start of the text word')).toBe(true);
         expect(summary!.preview).toHaveLength(120);
-        await db.disconnect();
-        db = await open();
+        await reopen();
+        expect(await db.app.reading.findAllSummaries()).toEqual([summary]);
         expect(await db.app.reading.findOne(100)).toEqual(reading(100, `Start  of\n\nthe text ${'word '.repeat(60)}`));
     });
 
-    it('changes only the fields given, and answers false for a missing text', async () => {
+    it('changes only the fields given, writes nothing for no change, and answers false for a missing text', async () => {
         await db.app.reading.insertOne(reading(100));
-        expect(await db.app.reading.update(100, { sentence: 3, title: undefined })).toBe(true);
-        expect(await db.app.reading.findOne(100)).toMatchObject({ sentence: 3, title: '', text: 'First line.\nSecond line.' });
-        expect(await db.app.reading.update(5, { sentence: 1 })).toBe(false);
+        const before = text();
+        expect(await db.app.reading.update(100, { title: undefined })).toBe(true);
+        expect(text()).toBe(before);
+        expect(await db.app.reading.update(100, { title: 'Named', pinned: true })).toBe(true);
+        expect(await db.app.reading.findOne(100)).toMatchObject({ title: 'Named', pinned: true, text: 'First line.\nSecond line.' });
+        expect((await db.app.reading.findAllSummaries())[0]).toMatchObject({ title: 'Named', pinned: true });
+        expect(await db.app.reading.update(5, { title: 'x' })).toBe(false);
         expect(await db.app.reading.deleteOne(100)).toBe(true);
-        expect(fs.existsSync(readingFile(100))).toBe(false);
+        expect(await db.app.reading.findAllSummaries()).toEqual([]);
         expect(await db.app.reading.deleteOne(100)).toBe(false);
     });
 
     it('refuses a taken id, and an invalid change', async () => {
         await db.app.reading.insertOne(reading(100));
         await expect(db.app.reading.insertOne(reading(100))).rejects.toThrow(/already/);
-        await expect(db.app.reading.update(100, { sentence: -1 })).rejects.toThrow();
-        expect((await db.app.reading.findOne(100))?.sentence).toBe(0);
+        await expect(db.app.reading.update(100, { title: 'x'.repeat(121) })).rejects.toThrow();
+        expect((await db.app.reading.findOne(100))?.title).toBe('');
     });
 });

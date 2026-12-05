@@ -69,11 +69,7 @@ export class Server {
         this.removeProcessErrorHandlers?.();
         this.removeProcessErrorHandlers = processErrorHandler(this.logger);
         // Create the database; it is read when the server starts.
-        this.db = new Database(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }), {
-            conversationDir: this.config.conversationDir,
-            readingDir: this.config.readingDir,
-            transcriptDir: this.config.transcriptDir
-        });
+        this.db = new Database(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }));
         // Create the models; they start with the server.
         this.model = createModels(this.config, this.logger, this.db, version, this.filter);
         // Create the routes.

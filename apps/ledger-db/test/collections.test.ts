@@ -143,6 +143,20 @@ describe('parents and children', () => {
         expect(storage.data.toString()).toMatch(/\{"c":5,"i":10,"p":2,/); // the parent in the header
     });
 
+    it("gives a parent's children's ids from the index, in a change too, and none once they are gone", async () => {
+        const storage = new MemoryStorage();
+        const db = await sample(storage);
+        await db.as(owner).collection(messages).insertOne({ _id: 10, conversationId: 2, text: 'More' });
+        expect((await (await open(storage)).collection(messages).childIds(2)).sort((a, b) => a - b)).toEqual([3, 10]);
+        await db.change(owner, async (tx) => {
+            await tx.collection(messages).insertOne({ _id: 12, conversationId: 2, text: 'In the change' });
+            await tx.collection(messages).deleteOne(3);
+            expect((await tx.collection(messages).childIds(2)).sort((a, b) => a - b)).toEqual([10, 12]);
+        });
+        expect((await db.collection(messages).childIds(2)).sort((a, b) => a - b)).toEqual([10, 12]);
+        expect(await db.collection(messages).childIds(99)).toEqual([]);
+    });
+
     it('moves a child to another parent', async () => {
         const db = await sample(new MemoryStorage());
         await db.as(owner).collection(conversations).insertOne({ _id: 20, title: 'Other' });

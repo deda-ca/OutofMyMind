@@ -1,0 +1,285 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+        },
+        "transcriptId": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+        },
+        "row": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "line"
+                        },
+                        "line": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                        },
+                        "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "speaker": {
+                            "type": "object",
+                            "properties": {
+                                "who": {
+                                    "type": "string",
+                                    "enum": [
+                                        "owner",
+                                        "person",
+                                        "jarvis",
+                                        "other"
+                                    ]
+                                },
+                                "person": {
+                                    "anyOf": [
+                                        {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        {
+                                            "type": "null"
+                                        }
+                                    ]
+                                },
+                                "score": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "sure": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "required": [
+                                "who",
+                                "person",
+                                "score",
+                                "sure"
+                            ]
+                        },
+                        "text": {
+                            "type": "string",
+                            "maxLength": 4000
+                        },
+                        "recording": {
+                            "anyOf": [
+                                {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "use": {
+                            "type": "string",
+                            "enum": [
+                                "request",
+                                "command",
+                                "context",
+                                "reply"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "line",
+                        "at",
+                        "speaker",
+                        "text",
+                        "recording",
+                        "use"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "mark"
+                        },
+                        "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "mark": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "on"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "at",
+                        "mark"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "meeting"
+                        },
+                        "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "meeting": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "at",
+                        "meeting"
+                    ]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "const": "speaker"
+                        },
+                        "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "line": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                        },
+                        "from": {
+                            "type": "object",
+                            "properties": {
+                                "who": {
+                                    "type": "string",
+                                    "enum": [
+                                        "owner",
+                                        "person",
+                                        "jarvis",
+                                        "other"
+                                    ]
+                                },
+                                "person": {
+                                    "anyOf": [
+                                        {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        {
+                                            "type": "null"
+                                        }
+                                    ]
+                                },
+                                "score": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "sure": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "required": [
+                                "who",
+                                "person",
+                                "score",
+                                "sure"
+                            ]
+                        },
+                        "to": {
+                            "type": "object",
+                            "properties": {
+                                "who": {
+                                    "type": "string",
+                                    "enum": [
+                                        "owner",
+                                        "person",
+                                        "jarvis",
+                                        "other"
+                                    ]
+                                },
+                                "person": {
+                                    "anyOf": [
+                                        {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        {
+                                            "type": "null"
+                                        }
+                                    ]
+                                },
+                                "score": {
+                                    "type": [
+                                        "number",
+                                        "null"
+                                    ]
+                                },
+                                "sure": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "required": [
+                                "who",
+                                "person",
+                                "score",
+                                "sure"
+                            ]
+                        },
+                        "by": {
+                            "type": "string",
+                            "enum": [
+                                "user",
+                                "jarvis"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "at",
+                        "line",
+                        "from",
+                        "to",
+                        "by"
+                    ]
+                }
+            ]
+        }
+    },
+    "required": [
+        "_id",
+        "transcriptId",
+        "row"
+    ]
+}

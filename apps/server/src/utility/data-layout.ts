@@ -8,14 +8,8 @@ export const DATA_PATHS = {
     workspace: 'workspace',
     /** Everything Jarvis needs to run. */
     system: 'system',
-    /** The database: the user's password hash and the signing keys. */
+    /** The database: every record, the conversations, texts to read aloud and transcripts among them (docs/database.md). */
     db: 'system/data/db.ledger',
-    /** The conversations, one JSON file each (docs/conversations.md). */
-    conversations: 'system/data/conversations',
-    /** The texts kept to read aloud, one JSON file each (docs/reading.md). */
-    readings: 'system/data/readings',
-    /** The transcripts' lines, one JSON-lines file each (docs/scribe.md). */
-    transcripts: 'system/data/transcripts',
     /** The files given to Jarvis in conversations: a folder each (docs/attachments.md). */
     attachments: 'system/media/attachments',
     /** What the user said to the microphone: a WAV per dictation (docs/dictation.md). */

@@ -2,8 +2,8 @@ import z from 'zod';
 import { IdSchema, IsoDate } from './common.ts';
 
 // Transcripts (docs/scribe.md): everything hands-free hears, in order, with who said it. One a day; a meeting is one of
-// its own (step 3). The list is in `<transcriptDir>/index.json` (`TranscriptSchema`); each transcript's lines are a JSON-lines file of rows
-// (`TranscriptRowSchema`), appended and never rewritten: a change is a row that knows what it replaced.
+// its own (step 3). Kept in the database (db/collections.ts): each transcript a record, and its rows (`TranscriptRowSchema`)
+// records of their own, written once and never changed: a change is a row that knows what it replaced.
 
 /** The longest title. */
 export const TRANSCRIPT_TITLE_MAX = 120;
@@ -23,7 +23,7 @@ export const TRANSCRIPT_ACTIONS = ['created', 'renamed', 'deleted', 'restored', 
 export const MinutesSchema = z.object({ text: z.string().max(MINUTES_MAX), at: IsoDate, by: z.enum(['user', 'jarvis']) });
 export type Minutes = z.infer<typeof MinutesSchema>;
 
-/** A transcript, as the list holds it (`index.json`). Its lines are in its file; the counts here are kept as lines are added. */
+/** A transcript. Its lines are rows of their own; the counts here are kept as lines are added, in the same change. */
 export const TranscriptSchema = z.object({
     _id: IdSchema,
     kind: z.enum(TRANSCRIPT_KINDS),
@@ -68,7 +68,7 @@ export const LineSpeakerSchema = z.object({
 });
 export type LineSpeaker = z.infer<typeof LineSpeakerSchema>;
 
-/** A row of a transcript's file. */
+/** A row of a transcript. */
 export const TranscriptRowSchema = z.discriminatedUnion('type', [
     /** Something said: a phrase heard (its recording, when kept), or a sentence of Jarvis's reply. */
     z.object({

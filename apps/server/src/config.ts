@@ -935,12 +935,6 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         dataDir,
         /** The database file. */
         dbFile: path.join(dataDir, DATA_PATHS.db),
-        /** The conversations folder: one file per conversation. */
-        conversationDir: path.join(dataDir, DATA_PATHS.conversations),
-        /** The texts kept to read aloud: one file per text. */
-        readingDir: path.join(dataDir, DATA_PATHS.readings),
-        /** The transcripts' lines: one JSON-lines file per transcript (docs/scribe.md). */
-        transcriptDir: path.join(dataDir, DATA_PATHS.transcripts),
         /** The voice library: a folder per voice (docs/voices.md). */
         voiceDir: path.join(dataDir, DATA_PATHS.voices),
         /** The files given in conversations: a folder per file (docs/attachments.md). */
