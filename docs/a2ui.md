@@ -1,6 +1,6 @@
 # A2UI: forms in a conversation, and views over your data
 
-> **Status: design (2026-12-05), not built; for the owner's review.** Jarvis adopts Google's [A2UI](https://a2ui.org) (Agent-to-User Interface) **v1.0**, an open protocol (Apache 2.0) in which an agent describes a screen as JSON data and the app draws it with its own components. Two uses: **forms in a conversation** (the model asks with one form instead of many questions; "set up my email" is one box), and **saved views** (the AI builds a screen over a collection once, from a conversation; it is stored, versioned and undoable, opens at once, and its buttons act without the model). Jarvis writes its own Vue renderer, in Bootstrap 6, in a package of its own, `@jarvis/a2ui`. So a skill becomes a small app without a module. The open questions are at the end ([Open questions](#open-questions)).
+> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** Jarvis adopts Google's [A2UI](https://a2ui.org) (Agent-to-User Interface) **v1.0**, an open protocol (Apache 2.0) in which an agent describes a screen as JSON data and the app draws it with its own components. Two uses: **forms in a conversation** (the model asks with one form instead of many questions; "set up my email" is one box), and **saved views** (the AI builds a screen over a collection once, from a conversation; it is stored, versioned and undoable, opens at once, and its buttons act without the model). Jarvis writes its own Vue renderer, in Bootstrap 6, in a package of its own, `@jarvis/a2ui`. So a skill becomes a small app without a module.
 
 The name of this page is the protocol's and the package's, as [Ledger DB](ledger-db.md) and [Ledger Viewer](ledger-viewer.md) are named for theirs: forms and views are its two uses, each a domain of its own (`form`, `view`), and `views.md` would hide the forms that [Setting up by talking](setup-by-talking.md) builds on.
 
@@ -124,7 +124,7 @@ Every component may also carry `weight` (its flex-grow in a `Row` or `Column`, n
 - **The transports** (AG-UI, A2A, MCP): no. Jarvis's renderer and agent are its own client and server, so the messages travel over its routes and its reply stream; the spec's "request-response transport (HTTP POST)" pattern is what the view routes are.
 - **The prompt-generate-validate loop**: yes ([Local models](#local-models)): validate what the model made, send back the errors in the spec's format, let it try again.
 - **A2UI Express** (a compact syntax, `root = Column([a, b])`, compiled to 1.0 JSON; claimed 55 to 70% fewer output tokens, aimed at Gemma 4 E2B/E4B): a **proposal**, not part of 1.0 (`specification/proposals/express/`, Python tooling behind `A2UI_EXPRESS_ENABLED`). Later, if JSON proves too much for the owner's models ([Local models](#local-models)).
-- **The VegaChart catalog** (`catalogs/vegachart/v1`: a Vega-Lite spec as a property): no. Vega is large, and a Vega-Lite spec can load its data from a URL. Jarvis's `Chart` is small and its own.
+- **The VegaChart catalog** (`catalogs/vegachart/v1`: a Vega-Lite spec as a property): no. Vega is large, and a Vega-Lite spec can load its data from a URL. Jarvis's `Chart` is its own, drawn with the Mermaid the client already has ([Chart: drawn by Mermaid](#chart-drawn-by-mermaid)).
 
 **License.** Apache 2.0. The schemas Jarvis uses are **vendored** into the package (`libs/a2ui/spec/v1_0/`: `agent_to_renderer.json`, `renderer_to_agent.json`, `common_types.json`, `catalog_definition.json`, and `catalogs/basic/v1/catalog.json`), unchanged, with the project's `LICENSE` and a `NOTICE` saying where they came from, the commit, and that Jarvis's catalog copies parts of the basic catalog. They are used **in tests** ([Validation](#validation)); nothing fetches them at run time (the spec forbids fetching a `$ref` anyway).
 
@@ -181,12 +181,12 @@ libs/a2ui/
 
 One catalog, `jarvis:catalog/1`, so a surface names one `catalogId` and no component needs `@catalogId`. It **copies the basic catalog's definitions for what v1 draws** (word for word, credited in `NOTICE`; a catalog may only `$ref` its own entries and `common_types.json`), and adds Jarvis's own:
 
-| Component     | Properties                                                                                                                                                                                                                                                                                                                                                                | For                                                                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Table`       | **`rows`** (a binding to a list of records), **`columns`** `[{ field, label, format?: text \| number \| date \| time \| datetime \| minutes, total?: sum \| avg \| min \| max \| count }]`, `groupBy` `{ field, by?: day \| week \| month \| value, order?: desc \| asc }`, `totals` (a grand total row), `rowActions` `[{ icon, label, action }]`, `selectable`, `empty` | A log: rows grouped by day, each group's totals in its header, a delete per row. A row action's bindings are relative to its row (`{ "@path": "_id" }`), as a template's are. |
-| `Stat`        | **`label`**, **`value`** (`DynamicValue`), `unit`, `format`, `caption`                                                                                                                                                                                                                                                                                                    | One figure: "Today 1,021 kcal".                                                                                                                                               |
-| `Chart`       | **`kind`**: `line` \| `bar`, **`rows`**, **`x`** (a field), **`y`** (a field, or a list for several lines), `groupBy` `{ by: day \| week \| month, value: sum \| avg \| last }`, `label`, `unit`, `height`                                                                                                                                                                | Weight over time, calories by week. Drawn as SVG by the package: no library.                                                                                                  |
-| `SecretField` | **`label`**, **`slot`** (static), `hint`, `link` (`{ label, url }`)                                                                                                                                                                                                                                                                                                       | A password that goes to its destination (the Vault), never to the data model, the conversation or the model ([Secrets](#secrets)). Code-built surfaces only.                  |
+| Component     | Properties                                                                                                                                                                                                                                                                                                                                                                | For                                                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Table`       | **`rows`** (a binding to a list of records), **`columns`** `[{ field, label, format?: text \| number \| date \| time \| datetime \| minutes, total?: sum \| avg \| min \| max \| count }]`, `groupBy` `{ field, by?: day \| week \| month \| value, order?: desc \| asc }`, `totals` (a grand total row), `rowActions` `[{ icon, label, action }]`, `selectable`, `empty` | A log: rows grouped by day, each group's totals in its header, a delete per row. A row action's bindings are relative to its row (`{ "@path": "_id" }`), as a template's are.                        |
+| `Stat`        | **`label`**, **`value`** (`DynamicValue`), `unit`, `format`, `caption`                                                                                                                                                                                                                                                                                                    | One figure: "Today 1,021 kcal".                                                                                                                                                                      |
+| `Chart`       | **`kind`**: `line` \| `bar` \| `pie`, **`rows`**, **`x`** (a field), **`y`** (a field, or a list for several lines), `groupBy` `{ by: day \| week \| month, value: sum \| avg \| last }`, `label`, `unit`, `height`                                                                                                                                                       | Weight over time, calories by week, a day's meals as a pie. The renderer writes it as Mermaid (`xychart-beta`, `pie`) from the bound rows, and the host draws it ([below](#chart-drawn-by-mermaid)). |
+| `SecretField` | **`label`**, **`slot`** (static), `hint`, `link` (`{ label, url }`)                                                                                                                                                                                                                                                                                                       | A password that goes to its destination (the Vault), never to the data model, the conversation or the model ([Secrets](#secrets)). Code-built surfaces only.                                         |
 
 | Function                           | Runs                                                     | Callers, activation                      | Args → returns                                                                                                                                                   |
 | ---------------------------------- | -------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,6 +195,15 @@ One catalog, `jarvis:catalog/1`, so a surface names one `catalogId` and no compo
 | `changeRecord`                     | On the server                                            | the same                                 | `{ collection, id, fields }` → `{ change }`                                                                                                                      |
 | `deleteRecord`                     | On the server                                            | the same                                 | `{ collection, id }` → `{ change }`                                                                                                                              |
 | `openPlace`                        | In the browser: Jarvis's router                          | `rendererOnly`, `requiresUserActivation` | `{ place }`, a [screen place](bubble.md#step-3-opening-places) (`{ place: 'file', path }`, a to-do list, a conversation, another view): never an address outside |
+
+### Chart: drawn by Mermaid
+
+Decided 2026-12-05. The client already draws Mermaid for Markdown (`components/mermaid-diagrams.ts`): loaded only when needed, `securityLevel: 'strict'`, no HTML labels, system fonts, nothing fetched, its SVG cleaned again. A `Chart` uses it rather than a chart library of its own:
+
+- **The model never writes Mermaid in a view.** It writes a `Chart` with its fields; **the renderer** turns the rows bound at that moment into Mermaid source (`xychart-beta` with `x-axis` and one `line` or `bar` per series; `pie` with a slice per row), grouped as `groupBy` says. So a chart follows its data, and the model can't put anything in the drawing but numbers and labels (each label escaped).
+- **The host draws it.** `@jarvis/a2ui` stays standalone (`libs/`: nothing of Jarvis), so it doesn't import Mermaid: the Vue renderer takes a `drawDiagram(source) => Promise<{ svg } | { error }>` from the host, and Jarvis passes its `mermaid-diagrams.ts`. Without one, a `Chart` shows its rows as a small table.
+- **Tables are not Mermaid**: Mermaid has none. `Table` stays the package's own (rows, group totals, row actions), and a static table in a reply is Markdown's, as now.
+- **Diagrams the model writes** (a flowchart in a view, `Diagram` with Mermaid source) are [Later](#later): Markdown in a reply already draws them.
 
 ### Profiles: who may use what
 
@@ -368,7 +377,7 @@ and the answer is the messages for the renderer, the change's id in the `Jarvis-
 3. The record **passes the collection's schema**, through the Records model (a `ChoicePicker`'s one-item list taken as the value of a one-of field; an empty value taking the field's default, `now` for a date); `changeRecord` and `deleteRecord`'s `id` is a record of that collection. The schema's words come back in the error.
 4. Written **`by: 'owner'`** (the owner clicked), with `action: 'view.addRecord'` and the view's id in the meta: in History as "You added 'Apple' (Meals)", undone like anything else. No conversation, no model.
 
-**Only a click calls them** (`requiresUserActivation`): a binding or a check that names one is refused when the view is saved, and the renderer would refuse it anyway. **Deleting doesn't ask**: the toast's Undo is there ([Open question 9](#open-questions)).
+**Only a click calls them** (`requiresUserActivation`): a binding or a check that names one is refused when the view is saved, and the renderer would refuse it anyway. **Deleting doesn't ask**: the toast's Undo is there ([Decided](#decided), 9).
 
 ### Where views are
 
@@ -392,7 +401,7 @@ and the answer is the messages for the renderer, the change's id in the `Jarvis-
 | `view__change` | write       | `{ id, name?, icon?, description?, collections?, sources?, dataModel?, components?, remove? }`: `components` replace or add **by id**, as A2UI's `updateComponents` does; `remove` takes ids out (and whatever only they held). Checked whole after the change; one ledger change. "Add a protein column" is one `Table` component sent again. |
 | `view__delete` | destructive | Deletes it (a version, so undone like any change); asks first. Its skills lose it from their lists.                                                                                                                                                                                                                                            |
 
-- **Saved at once, no ask** for create and change: a view is data, it is opened so the owner sees it, and "undo that" takes it back ([Open question 6](#open-questions)).
+- **Saved at once, no ask** for create and change: a view is data, it is opened so the owner sees it, and "undo that" takes it back ([Decided](#decided), 6).
 - **"Add a protein column"**, on the Meals view, from the bubble: the screen says which view; the model reads it (`view__read`), sees `user.meal` has no `protein` (`records__collections`), adds the field (`records__change_collection`, which asks: it changes the collection), then `view__change` with the `Table`'s new column. The page reopens on the change. "Show it as a weekly table": the `Table`'s `groupBy` becomes `{ "field": "at", "by": "week" }`.
 - **The tools' text says what is wrong in words** the model can fix: "components/7 (Table 'meal_table'): column field 'protien' isn't a field of user.meal (fields: at, meal, food, amount, calories, notes)".
 
@@ -553,7 +562,7 @@ The Records design lists a field kind `date`; these need a time too (a date fiel
 
 ### The one-off conversion
 
-The owner's rule for data that was never released: **no migration code in the app**, a throwaway script run once on the owner's data, then removed (as the memory conversion was). After Records (step 8) and Views are built:
+The owner's rule for data that was never released: **no migration code in the app**, a throwaway script run once on the owner's data, then removed (as the memory conversion was). **Not part of A2UI's work** (decided 2026-12-05): no data of the owner's moves while A2UI is built. It is a change of its own, after Records (step 8) and Views are built:
 
 1. **The dev server stopped first** (it watches `.data/` and restarts on a change: ask the owner).
 2. The script (`scripts/oneoff/logs-to-records.ts`, not committed to stay) opens the ledger through `Database`, makes `user.meal`, `user.sleep` and `user.weight` with the fields above (`by: 'owner'`, one change each), reads the three Markdown files, and adds their rows, one change per file.
@@ -604,11 +613,11 @@ Models are local and Jarvis is model-agnostic: build, then the owner tries model
 
 ## v1 and Later
 
-**v1** is what is used now: the forms setup by talking needs and the owner's three logs as views.
+**v1** is what is used now: the forms setup by talking needs, and views over records. The owner's three logs move to records in a change of their own, after ([The one-off conversion](#the-one-off-conversion)).
 
 - `@jarvis/a2ui`: the core (types, Jarvis's catalog, zod per profile, `validate`, `nest`, the data model, the basic functions but `openUrl`, checks, `describe`), the Vue renderer for `Text`, `Row`, `Column`, `List`, `Card`, `Tabs`, `Divider`, `Icon` (names), `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`, `Table`, `Stat`, `Chart` (line, bar), `SecretField`; the vendored schemas and the conformance tests.
 - Forms: `form__ask`, the wait, the answer's route, the later answer as a message, the transcript and the bubble, the text on phones and messengers; `ToolAskAnswer.form` for code-built surfaces, which setup by talking's password box uses.
-- Views: `assistant.view`, `ViewModel` (sources, open, call, problems), the routes, the API client, Assistant → Views, the place for `screen__open`, the bubble's screen, the `view__` tools, the skill's `collections` and `views`, the conversion of the three logs.
+- Views: `assistant.view`, `ViewModel` (sources, open, call, problems), the routes, the API client, Assistant → Views, the place for `screen__open`, the bubble's screen, the `view__` tools, the skill's `collections` and `views`.
 
 **Later**, each with its seam:
 
@@ -617,7 +626,8 @@ Models are local and Jarvis is model-agnostic: build, then the owner tries model
 - **A chart or a table in a reply** (`view__show`: a saved view, or a one-off surface, drawn under a message): the renderer is there; the reply's parts are not.
 - **A `files` source** (a workspace folder's notes as cards: title, path, first lines, opened with `openPlace`), and **images from the workspace**.
 - **Sources that follow the view's inputs** (a week picker re-running the query): a source's `where` taking `@path` values, re-run on a renderer function `refresh`.
-- **Pinned views in the side menu** ([Open question 7](#open-questions)).
+- **Pinned views in the side menu** ([Decided](#decided), 7).
+- **`Diagram`**: Mermaid source written by the model (a flowchart in a view), drawn by the same host function as `Chart`.
 - **`Modal`**, and **`openUrl`** for addresses the owner allows.
 - **A skill exported with its collections and views**, and imported ([Skills → Later](skills.md#later)).
 - **A compact format** for small models, if measured ([Local models](#local-models)).
@@ -625,7 +635,7 @@ Models are local and Jarvis is model-agnostic: build, then the owner tries model
 
 ## Order of work
 
-Each step tested before the next; server, then API, then client, as always. Forms come first: they are smaller, need no Records, and unblock setup by talking.
+Each step tested before the next; server, then API, then client, as always. Forms come first: they are smaller, need no Records, and unblock setup by talking. **The A2UI work is steps 1 to 4**; steps 5 to 7 and 9 follow Records; step 8 is the owner's data, a change of its own.
 
 1. **`@jarvis/a2ui`'s core**: the vendored schemas and `NOTICE`, `catalog/jarvis.json`, the zod per profile, `validate`, `nest`, the data model and the basic functions, `checkAnswer`, `describe`. Tests: the conformance fixtures against both validators, the catalog against `catalog_definition.json`, the package's imports.
 2. **Forms on the server**: 📝 Form, `form__ask` (flatten, check, wait), `awaitForm` and the answer's route, `ToolCallRecord.form`, the later answer as a message with its `<form>` block, the refusals. Tests through the tool loop with the echo responder: answered, cancelled, expired then sent, stopped, a bad answer refused.
@@ -634,21 +644,24 @@ Each step tested before the next; server, then API, then client, as always. Form
 5. **Records** ([Ledger DB](ledger-db.md#order-of-work) step 8, its own design): the `user.*` collections, the Records tool, the query views share, a date with a time. After [Undo](undo.md) (step 7), whose `change` events views follow.
 6. **Views on the server**: `assistant.view`, `ViewModel` (sources, open, call and its checks, problems), the routes. Tests: a view's call refused for another collection, a record that fails its schema, the `Jarvis-Change` header, undoing a view's edit.
 7. **The API client, Assistant → Views** (the view components: `Table`, `Stat`, `Chart`, `List`, `Tabs`), the place for `screen__open`, the bubble's screen and actions.
-8. **The conversion** of the three logs, with their views written by hand: the renderer tried on the owner's real data before any model makes a view.
+8. **The conversion** of the three logs, with their views written by hand, **a change of its own**, not in A2UI's: the renderer tried on the owner's real data before any model makes a view.
 9. **The `view__` tools** and the skill's `collections` and `views`; the three skills rewritten with Jarvis. **Tried by the owner**: making and changing views by voice with the local models; each undone.
 
-## Open questions
+## Decided
 
-1. **Its own package, `@jarvis/a2ui`, or the renderer in `apps/client` and the checks in `apps/server`?** Recommended: the package (core and Vue), as the Ledger Viewer: the protocol isn't Jarvis's, the server and the client share one validator and one set of wire types, and a test holds the boundary. In the apps is less to set up, but the checks would be written twice or shared through `@jarvis/shared`, which isn't for this.
-2. **How a form's answer returns.** Recommended: the call waits (10 minutes) and the answer is its result; after that the form stays live and an answer is the next message. Always a new message (the call returns "form shown" at once) is simpler and suits messengers, but the model loses the thread mid-reply ("I'll add the account once you've filled it in" can't run the add). Waiting forever ties up the reply.
-3. **What the model writes: the flat list only, or nested too?** Recommended: both, stored flat. The flat list is the standard, but ids joined by hand are where small models fail; flattening is a small, tested function, and the stored and drawn surface stays standard A2UI.
-4. **Validating at run time with zod (and the official schemas in tests), or with the official JSON Schemas at run time (Ajv)?** Recommended: zod at run time, as the repo validates everything, narrowed to what Jarvis draws; the official schemas in tests, so drift fails `npm test`. Ajv at run time checks the full spec, which is wider than what Jarvis draws, so zod's narrowing would be needed anyway.
-5. **Charts: Jarvis's own SVG `Chart`, or A2UI's VegaChart catalog?** Recommended: Jarvis's own (line and bar, a few hundred lines). Vega-Lite is what models know best, but it is large, and a spec can load data from an address.
-6. **Do `view__create` and `view__change` ask first?** Recommended: no: a view is data, it opens so you see it, and "undo that" takes it back; `view__delete` asks. Asking every time would make "add a column" two steps.
-7. **Where views are in the menu.** Recommended: Assistant → Views, the list in the right-hand panel, opened by voice and from their skill's card; **pinning** a view into the side menu Later, once there are views worth it.
-8. **The converted logs: store what the skills work out (sleep's minutes, the BMI), or compute it in the view?** Recommended: store it, as the skills write it today; records stay plain fields, and computed columns are Later if wanted. The daily totals are not stored: the view adds them up.
-9. **Does a view's Delete button confirm?** Recommended: no: the Undo toast follows every change on a screen ([Undo → Decided](undo.md#decided)), and a confirm on every row's delete is a click too many.
-10. **Refuse forms and view changes after the reply has read from outside?** Recommended: yes, as settings and memory do. The cost: "read this email and give me a form to answer it" needs a second message.
+By the owner, 2026-12-05:
+
+1. **Its own package**, `@jarvis/a2ui`, in `libs/a2ui/` (a library that never imports from `apps/` or `plugins/`).
+2. **A form's answer**: the call waits 10 minutes and the answer is its result; after that the form stays live and an answer is the next message.
+3. **The model may write nested components**, stored as the flat list.
+4. **Zod at run time**, narrowed to what Jarvis draws; the official schemas checked in tests.
+5. **Jarvis's own `Chart`, drawn by the client's Mermaid** ([Chart: drawn by Mermaid](#chart-drawn-by-mermaid)); not VegaChart.
+6. **`view__create` and `view__change` don't ask**; `view__delete` does.
+7. **Assistant → Views**, pinning to the side menu Later.
+8. **The converted logs store what the skills work out** (sleep's minutes, the BMI); daily totals are the view's.
+9. **A view's Delete doesn't confirm**: the Undo toast is enough.
+10. **Forms and view changes are refused after the reply has read from outside.**
+11. **No data of the owner's moves in the A2UI work**: the logs' conversion is a change of its own, after Records and Views.
 
 ## Later
 
