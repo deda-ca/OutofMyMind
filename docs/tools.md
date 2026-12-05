@@ -90,15 +90,20 @@ External is separate from the other three because it says something different: f
 ┌───────────────────────────────────────────────────────────────────────┐
 │ 🔧 Tools                                      [Settings] [Reload]     │
 │ Effects:  [✓ Read] [✓ Write] [✓ Destructive] [✓ External]              │
+│ [Find a tool…      ] [Expand all] [Collapse all]                      │
 │───────────────────────────────────────────────────────────────────────│
+│ BUILT IN (17)                                                         │
 │ 📁 Workspace · Built in                                  [All on][All off]│
 │   list     read                   🤖 👨‍🍳  🛒                    [On]  │
 │   write    write                  🤖       🛒                    [On]  │
 │   delete   destructive            🤖                             [On]  │
+│ MCP SERVERS (1)                                                       │
 │ 📈 Stocks · MCP server · mcp/stocks                  [All on][All off]│
 │   quote    read · external ✎      🤖                             [Off] │
 └───────────────────────────────────────────────────────────────────────┘
 ```
+
+**Grouped and sorted** (2026-12-05): the providers in three groups, **Built in**, **Plugins** and **MCP servers** (where a provider comes from says what it is: a plugin can be turned off and has its card's settings, an MCP server is a program of its own), each A–Z by name. A provider's tools keep their own order (read, add, change, delete), which reads better than A–Z. **Find a tool…** filters as you type, on a provider's or a tool's name and description: the cards that match open and show only the tools that match (all of them when the provider itself matches); Esc clears it.
 
 - **The effects** at the top: four switches.
 - **A card per provider**: icon, name, Built in, Plugin or MCP server (and where it came from), its status (an MCP server is starting, running or failed, with why), and an **On/Off switch for the whole provider** (off: the card is greyed and none of its tools is offered, whatever their own switches say; they keep them). **All on** / **All off** sit in the card, and set every tool's own switch.
