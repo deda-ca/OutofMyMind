@@ -9,7 +9,11 @@
         },
         "kind": {
             "type": "string",
-            "enum": ["script", "oneoff", "command"]
+            "enum": [
+                "script",
+                "oneoff",
+                "command"
+            ]
         },
         "script": {
             "type": "string",
@@ -43,7 +47,11 @@
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": ["conversation", "screen", "schedule"]
+                    "enum": [
+                        "conversation",
+                        "screen",
+                        "schedule"
+                    ]
                 },
                 "id": {
                     "type": "integer",
@@ -51,7 +59,9 @@
                     "maximum": 9007199254740991
                 }
             },
-            "required": ["kind"]
+            "required": [
+                "kind"
+            ]
         },
         "needs": {
             "type": "object",
@@ -73,14 +83,25 @@
                     "type": "boolean"
                 }
             },
-            "required": ["programs", "network", "destructive", "classified"]
+            "required": [
+                "programs",
+                "network",
+                "destructive",
+                "classified"
+            ]
         },
         "approval": {
             "type": "object",
             "properties": {
                 "how": {
                     "type": "string",
-                    "enum": ["none", "rules", "once", "always", "screen"]
+                    "enum": [
+                        "none",
+                        "rules",
+                        "once",
+                        "always",
+                        "screen"
+                    ]
                 },
                 "rules": {
                     "type": "array",
@@ -91,14 +112,26 @@
                     }
                 }
             },
-            "required": ["how", "rules"]
+            "required": [
+                "how",
+                "rules"
+            ]
         },
         "readOutside": {
             "type": "boolean"
         },
         "status": {
             "type": "string",
-            "enum": ["queued", "running", "done", "failed", "timeout", "output", "stopped", "refused"]
+            "enum": [
+                "queued",
+                "running",
+                "done",
+                "failed",
+                "timeout",
+                "output",
+                "stopped",
+                "refused"
+            ]
         },
         "exitCode": {
             "anyOf": [
@@ -189,7 +222,12 @@
                     }
                 }
             },
-            "required": ["created", "changed", "deleted", "inPlace"]
+            "required": [
+                "created",
+                "changed",
+                "deleted",
+                "inPlace"
+            ]
         },
         "undo": {
             "type": "object",
@@ -231,7 +269,13 @@
                     ]
                 }
             },
-            "required": ["kept", "undoneAt", "note", "files", "ms"]
+            "required": [
+                "kept",
+                "undoneAt",
+                "note",
+                "files",
+                "ms"
+            ]
         },
         "note": {
             "type": "string",

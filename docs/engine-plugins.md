@@ -17,7 +17,7 @@ It is the step [Plugins](plugins.md) lists last ("Add an engine kind"), started 
 ## What there is now
 
 - A kind is the `EngineKindSchema` enum (`types/engine.ts`: `openai`, `llamacpp`, `basalt`, `audiocpp`, `anthropic`), a row in `ENGINE_KIND_INFO` (`utility/engine.ts`: `apis`, `task`, `healthPath`), a preset on the Add engine form (`engine-form.ts`) and its text, and about 20 `kind ===` branches in `models/engine.ts`, `utility/engine.ts`, `utility/anthropic.ts` and `utility/transcription.ts`.
-- **"Models set up here"** (`preset: true`) exists for llama.cpp and audio.cpp only. Their models are data in the database; Jarvis writes the file the engine reads (`<presetDir>/<id>.ini` or `.json`), passes it on the command line (`--models-preset`, `--config`), and shows **Restart to apply** when the file it would write differs from the one the engine runs (`runHash`). Each has its own dialog (`LlamaModelsDialog.vue`, `AudioModelsDialog.vue`) and routes (`/ai/engine/:id/preset`, `/audio-preset`, `/import-audio`).
+- **"Models set up here"** (`preset: true`) exists for llama.cpp and audio.cpp only. Their models are data in the database; Jarvis writes the file the engine reads (`<presetDir>/<id>.ini` or `.json`), passes it on the command line (`--models-preset`, `--config`), and shows **Restart to apply** when the file it would write differs from the one the engine runs (`runHash`). Each had its own dialog (`LlamaModelsDialog.vue`, now `EngineModelsDialog.vue`, and `AudioModelsDialog.vue`) and routes (`/ai/engine/:id/preset`, `/audio-preset`, `/import-audio`).
 - **Basalt has almost no code of its own:** its row in `ENGINE_KIND_INFO`, its form preset, and its text. Everything else it does is the plain OpenAI path. That makes it the cheapest kind to move first.
 - A plugin can't add anything to the engines today: `PluginDefinition` and `PluginInstance` (`apps/plugin/src/plugin.ts`) have no engine field, and a plugin has no routes of its own.
 
@@ -111,12 +111,14 @@ What the host does with it, the same for every kind, and what it does for llama.
 
 ### The screen: llama.cpp's dialog, for every kind
 
-`LlamaModelsDialog.vue` becomes **`EngineModelsDialog.vue`**: the same dialog, with nothing of llama.cpp left in it. Everything in it works for every kind that sets up models: Shared settings, the model list, **Add model**, **Duplicate**, **Remove**, **On/Off**, name, alias, model file, notes, the settings rows with headers, dragging and their own On/Off, and the **Rows / Text** switch (today's Rows / INI: the same `key = value` lines, for pasting settings in bulk). Its text moves from `ai.llama.*` to `ai.models.*`, and the kind's name fills the title. What stays llama.cpp's:
+`LlamaModelsDialog.vue` becomes **`EngineModelsDialog.vue`**: the same dialog, with nothing of llama.cpp left in it. Everything in it works for every kind that sets up models: Shared settings, the model list, **Add model**, **Duplicate**, **Remove**, **On/Off**, name, alias, model file, notes, the settings rows with headers, dragging and their own On/Off, and the **Rows / Text** switch (today's Rows / INI: the same `key = value` lines, for pasting settings in bulk). Its text is `ai.models.*`, and a kind's own word for one of them is under the same name: llama.cpp's in `ai.llama.*` (its INI, its router), a plugin kind's in its plugin's text (`plugin.basalt.model` is **Model file (.basalt)**), found by `modelsText(kind, plugin)` (`common/models-text.ts`). The settings' rows (`EngineParamRows.vue`) take the same words, and offer llama.cpp's common arguments as one types a name only for llama.cpp. What stays llama.cpp's:
 
 - The **Loads** column on the card (`load-on-startup`): only for llama.cpp, until another kind has it (an optional `startup` on the kind, [Later](#later)).
 - The text view's label: **INI** for llama.cpp, since the lines are its file's; **Text** for the others.
 
-**Import** is a button in the dialog for a kind with `import`: it asks for the file's path (the engine's working folder offered first), reads it on the server, and puts what it found in the dialog, unsaved: Save keeps it.
+**Import** is a button in the dialog for a kind with `import` (from `GET /ai/engine/kinds`): it asks for the file's path, reads it on the server, and adds what it found to the dialog, unsaved: Save keeps it. A model whose name is taken is renamed; a shared setting already here is kept. The import's warnings are listed under it.
+
+On the card, a model is opened and turned On or Off by its `name` (its `id` is the one the engine serves it by). An engine whose plugin is off says so, with **Turn on the Basalt plugin**, a link to AI → Tools.
 
 A kind whose models don't fit these rows (audio.cpp's, today) needs a screen of its own, the plugin's Vue component ([Plugins → Its screen](plugins.md#its-screen)). That is for when audio.cpp moves ([Later](#later)); Basalt doesn't need it.
 
@@ -133,7 +135,7 @@ The routes llama.cpp's dialog uses now serve every kind that sets up models: `GE
 
 ### When the plugin is off
 
-The engine model is told which plugins are on with the plugins' settings (`applyPlugins`, from `settings.onChange('plugins')`): what the owner turned on, not whether the plugin started, so it is known before anything starts and doesn't depend on the plugins' start order. Its view has `plugin: { id, name, on }` (null for a core kind). The engine's settings are kept and it stays on AI → Engines, with **Turn on the Basalt plugin** on its card (a link to its card on Assistant → Tools). It isn't started (a running one is stopped, as a turned-off engine is), its models can't be chosen, and the gateway doesn't offer it; a choice that names it fails with `api.engine.kindOff`. Turning the plugin on brings it back as it was. This is how `enabled: false` behaves already ([Turning an engine off](engines.md#turning-an-engine-off)), so there is one rule to learn.
+The engine model is told which plugins are on with the plugins' settings (`applyPlugins`, from `settings.onChange('plugins')`): what the owner turned on, not whether the plugin started, so it is known before anything starts and doesn't depend on the plugins' start order. Its view has `plugin: { id, name, on }` (null for a core kind). The engine's settings are kept and it stays on AI → Engines, with **Turn on the Basalt plugin** on its card (a link to AI → Tools, where the plugin's card is). It isn't started (a running one is stopped, as a turned-off engine is), its models can't be chosen, and the gateway doesn't offer it; a choice that names it fails with `api.engine.kindOff`. Turning the plugin on brings it back as it was. This is how `enabled: false` behaves already ([Turning an engine off](engines.md#turning-an-engine-off)), so there is one rule to learn.
 
 ## Basalt
 
@@ -176,7 +178,8 @@ Each step tested before the next, server → API → client.
 3. ✅ **Models for any kind, server side.** `EngineModelsDefinition` in `@jarvis/plugin`; the preset code made kind-neutral (the kind's file, arguments, file settings, served id, rules), with llama.cpp's INI as `LLAMA_MODELS`; the import route. llama.cpp's tests pass unchanged; a test kind writes JSON, and the fake engine serves what its `--config` file says. On the card, a model's `id` and `ref` are the id the engine serves it by, and its `name` is its name in the dialog; `loadOnStartup` is llama.cpp's only (null for others).
 4. ✅ **Basalt's models.** Its `file`, `check` and `import` (`plugins/basalt/src/models.ts`), tested against a copy of the real `basalt_config.json` (import, then write, gives the same file), and through the engine model with the real registry (import, save, listed by alias).
 5. ✅ **The API client**: `engine.kinds` (`GET /ai/engine/kinds`: each kind, its plugin and whether it is on, its APIs, its form preset, whether it sets up models and imports) and `importPreset`; `EngineKind` is a `string`.
-6. **The client.** The form's presets and kinds from the server; `EngineModelsDialog.vue` with Import; **Models** and On/Off on every preset engine's card. Then on this machine: import the Basalt config, restart Basalt, and talk to each model.
+6. ✅ **The client.** The form's presets and kinds from the server; `EngineModelsDialog.vue` with Import; **Models** and On/Off on every preset engine's card.
+    - Then on this machine: import the Basalt config, restart Basalt, and talk to each model (not yet: it starts the real engine).
 7. **Docs**: `docs/basalt.md`, Engines, Plugins (the new extension point and "Adding an engine kind"), the index.
 
 ## Later

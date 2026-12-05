@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue';
 import type { LlamaParam } from '@jarvis/api';
 import type { PresetParseIssue } from '@jarvis/shared';
-import { t } from '../../i18n/index.ts';
-import { COMMON_PARAMS, applyParamsIni, blankHeader, blankParam, moveItem, paramsIni } from './common/llama-preset.ts';
+import type { ModelsText } from './common/models-text.ts';
+import { applyParamsIni, blankHeader, blankParam, moveItem, paramsIni } from './common/llama-preset.ts';
 
-// A llama.cpp model's settings (or the shared ones), edited in place, in one of two views of the same list:
+// An engine model's settings (or the shared ones), edited in place, in one of two views of the same list (docs/engine-plugins.md):
 // - Rows: a handle to drag the row (or move it with the arrow keys), the argument and its value, an On/Off button, and a
 //   delete button. A header row separates groups of settings: a handle, its name, and a delete button.
-// - INI: the same settings as the lines llama.cpp reads in the model's section, as text. Applied as it is typed, while it reads.
+// - Text: the same settings as lines (llama.cpp's INI for its models), as text. Applied as it is typed, while it reads.
+// The words are the kind's (`text`), and the names offered as one types a setting's (`suggestions`): llama.cpp's for it.
 
 const props = defineProps<{
     params: LlamaParam[];
@@ -17,11 +18,18 @@ const props = defineProps<{
     /** Missing files, by path in the same form. */
     warnings?: Record<string, string>;
     prefix: string;
+    /** The dialog's words, the kind's own where it has them. */
+    text: ModelsText;
+    /** Settings offered as one types a name, with what each does. */
+    suggestions?: readonly { key: string; hint: string }[];
 }>();
 /** The view, kept by the dialog so it stays as the person goes from model to model. */
 const view = defineModel<'rows' | 'ini'>('view', { default: 'rows' });
 /** Whether the INI text can't be read (and so isn't applied): the dialog won't save or leave it until it is fixed. */
 const emit = defineEmits<{ invalid: [boolean] }>();
+
+/** The suggestions' list, one per rows (a dialog shows the shared ones and a model's). */
+const listId = useId();
 
 const table = useTemplateRef<HTMLTableElement>('table');
 const iniBox = useTemplateRef<HTMLTextAreaElement>('iniBox');
@@ -163,7 +171,7 @@ async function keyMove(event: KeyboardEvent, index: number) {
 
 <template>
     <div class="d-flex justify-content-end mb-2">
-        <div class="btn-group" role="group" :aria-label="t('ai.llama.viewLabel')">
+        <div class="btn-group" role="group" :aria-label="text('viewLabel')">
             <button
                 v-for="option in ['rows', 'ini'] as const"
                 :key="option"
@@ -173,7 +181,7 @@ async function keyMove(event: KeyboardEvent, index: number) {
                 :aria-pressed="view === option"
                 @click="showView(option)"
             >
-                <i class="fa-solid me-1" :class="option === 'rows' ? 'fa-table-list' : 'fa-file-lines'" aria-hidden="true"></i>{{ option === 'rows' ? t('ai.llama.viewRows') : t('ai.llama.viewIni') }}
+                <i class="fa-solid me-1" :class="option === 'rows' ? 'fa-table-list' : 'fa-file-lines'" aria-hidden="true"></i>{{ option === 'rows' ? text('viewRows') : text('viewIni') }}
             </button>
         </div>
     </div>
@@ -187,39 +195,39 @@ async function keyMove(event: KeyboardEvent, index: number) {
             :class="{ 'is-invalid': iniErrors.length > 0 }"
             :rows="Math.min(Math.max(params.length + 2, 8), 30)"
             spellcheck="false"
-            :aria-label="t('ai.llama.viewIni')"
+            :aria-label="text('viewIni')"
             @input="iniEdited"
         ></textarea>
-        <p class="fg-2 text-xs mt-1 mb-0">{{ t('ai.llama.iniHint') }}</p>
-        <p v-if="blocked" class="fg-danger text-sm mt-2 mb-0" role="alert">{{ t('ai.llama.fixIni') }}</p>
+        <p class="fg-2 text-xs mt-1 mb-0">{{ text('iniHint') }}</p>
+        <p v-if="blocked" class="fg-danger text-sm mt-2 mb-0" role="alert">{{ text('fixIni') }}</p>
         <ul v-if="iniErrors.length > 0" class="fg-danger text-sm mt-2 mb-0 ps-3" role="alert">
-            <li v-for="item in iniErrors" :key="`${item.line}-${item.message}`">{{ t('ai.llama.iniLine', { line: item.line }) }}: {{ item.message }}</li>
+            <li v-for="item in iniErrors" :key="`${item.line}-${item.message}`">{{ text('iniLine', { line: item.line }) }}: {{ item.message }}</li>
         </ul>
         <template v-else>
             <ul v-if="iniWarnings.length > 0" class="fg-warning text-sm mt-2 mb-0 ps-3">
-                <li v-for="item in iniWarnings" :key="`${item.line}-${item.message}`">{{ t('ai.llama.iniLine', { line: item.line }) }}: {{ item.message }}</li>
+                <li v-for="item in iniWarnings" :key="`${item.line}-${item.message}`">{{ text('iniLine', { line: item.line }) }}: {{ item.message }}</li>
             </ul>
             <ul v-if="rowNotes.length > 0" class="text-sm mt-2 mb-0 ps-3">
-                <li v-for="item in rowNotes" :key="`${item.line}-${item.message}`" :class="`fg-${item.level}`">{{ t('ai.llama.iniLine', { line: item.line }) }}: {{ item.message }}</li>
+                <li v-for="item in rowNotes" :key="`${item.line}-${item.message}`" :class="`fg-${item.level}`">{{ text('iniLine', { line: item.line }) }}: {{ item.message }}</li>
             </ul>
         </template>
     </div>
 
     <template v-else>
-        <datalist id="llama-param-keys">
-            <option v-for="param in COMMON_PARAMS" :key="param.key" :value="param.key">{{ param.hint }}</option>
+        <datalist v-if="suggestions?.length" :id="listId">
+            <option v-for="param in suggestions" :key="param.key" :value="param.key">{{ param.hint }}</option>
         </datalist>
         <table v-if="params.length > 0" ref="table" class="table table-sm table-borderless align-middle mb-2">
             <thead>
                 <tr>
                     <th scope="col" style="width: 1%">
-                        <span class="visually-hidden">{{ t('ai.llama.move') }}</span>
+                        <span class="visually-hidden">{{ text('move') }}</span>
                     </th>
-                    <th scope="col" class="text-sm fw-normal fg-2">{{ t('ai.llama.key') }}</th>
-                    <th scope="col" class="text-sm fw-normal fg-2">{{ t('ai.llama.value') }}</th>
-                    <th scope="col" class="text-sm fw-normal fg-2 text-center" style="width: 1%">{{ t('ai.llama.on') }}</th>
+                    <th scope="col" class="text-sm fw-normal fg-2">{{ text('key') }}</th>
+                    <th scope="col" class="text-sm fw-normal fg-2">{{ text('value') }}</th>
+                    <th scope="col" class="text-sm fw-normal fg-2 text-center" style="width: 1%">{{ text('on') }}</th>
                     <th scope="col" style="width: 1%">
-                        <span class="visually-hidden">{{ t('ai.llama.removeSetting') }}</span>
+                        <span class="visually-hidden">{{ text('removeSetting') }}</span>
                     </th>
                 </tr>
             </thead>
@@ -244,8 +252,8 @@ async function keyMove(event: KeyboardEvent, index: number) {
                             role="button"
                             tabindex="0"
                             draggable="true"
-                            :aria-label="t('ai.llama.move')"
-                            :title="t('ai.llama.moveHint')"
+                            :aria-label="text('move')"
+                            :title="text('moveHint')"
                             @dragstart="dragStart($event, index)"
                             @dragend="dragEnd"
                             @keydown="keyMove($event, index)"
@@ -262,8 +270,8 @@ async function keyMove(event: KeyboardEvent, index: number) {
                                 type="text"
                                 class="form-control form-control-sm fw-semibold"
                                 :class="{ 'is-invalid': issues[`${prefix}.${index}.value`] }"
-                                :placeholder="t('ai.llama.headerPlaceholder')"
-                                :aria-label="t('ai.llama.headerLabel')"
+                                :placeholder="text('headerPlaceholder')"
+                                :aria-label="text('headerLabel')"
                             />
                             <div v-if="issues[`${prefix}.${index}.value`]" class="fg-danger text-xs">{{ issues[`${prefix}.${index}.value`] }}</div>
                         </td>
@@ -276,11 +284,11 @@ async function keyMove(event: KeyboardEvent, index: number) {
                             <input
                                 v-model="param.key"
                                 type="text"
-                                list="llama-param-keys"
+                                :list="suggestions?.length ? listId : undefined"
                                 class="form-control form-control-sm font-monospace"
                                 :class="{ 'is-invalid': issues[`${prefix}.${index}.key`] }"
-                                :placeholder="t('ai.llama.keyPlaceholder')"
-                                :aria-label="t('ai.llama.key')"
+                                :placeholder="text('keyPlaceholder')"
+                                :aria-label="text('key')"
                                 spellcheck="false"
                             />
                             <div v-if="issues[`${prefix}.${index}.key`]" class="fg-danger text-xs">{{ issues[`${prefix}.${index}.key`] }}</div>
@@ -291,8 +299,8 @@ async function keyMove(event: KeyboardEvent, index: number) {
                                 type="text"
                                 class="form-control form-control-sm font-monospace"
                                 :class="{ 'is-invalid': issues[`${prefix}.${index}.value`] }"
-                                :placeholder="t('ai.llama.valuePlaceholder')"
-                                :aria-label="t('ai.llama.value')"
+                                :placeholder="text('valuePlaceholder')"
+                                :aria-label="text('value')"
                                 spellcheck="false"
                             />
                             <div v-if="issues[`${prefix}.${index}.value`]" class="fg-danger text-xs">{{ issues[`${prefix}.${index}.value`] }}</div>
@@ -304,16 +312,16 @@ async function keyMove(event: KeyboardEvent, index: number) {
                                 class="btn-sm text-nowrap llama-toggle"
                                 :class="param.enabled ? 'btn-solid theme-success' : 'btn-outline theme-secondary'"
                                 :aria-pressed="param.enabled"
-                                :title="param.enabled ? t('ai.llama.toggleOnHint') : t('ai.llama.toggleOffHint')"
+                                :title="param.enabled ? text('toggleOnHint') : text('toggleOffHint')"
                                 @click="param.enabled = !param.enabled"
                             >
-                                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ param.enabled ? t('ai.llama.toggleOn') : t('ai.llama.toggleOff') }}
+                                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ param.enabled ? text('toggleOn') : text('toggleOff') }}
                             </button>
                         </td>
                     </template>
 
                     <td>
-                        <button type="button" class="btn-icon btn-sm" :aria-label="t('ai.llama.removeSetting')" :title="t('ai.llama.removeSetting')" @click="remove(index)">
+                        <button type="button" class="btn-icon btn-sm" :aria-label="text('removeSetting')" :title="text('removeSetting')" @click="remove(index)">
                             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
                     </td>
@@ -321,8 +329,8 @@ async function keyMove(event: KeyboardEvent, index: number) {
             </tbody>
         </table>
         <div class="d-flex gap-2 flex-wrap">
-            <button type="button" class="btn-outline theme-secondary btn-sm" @click="addSetting"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.llama.addSetting') }}</button>
-            <button type="button" class="btn-outline theme-secondary btn-sm" @click="addHeader"><i class="fa-solid fa-heading me-1" aria-hidden="true"></i>{{ t('ai.llama.addHeader') }}</button>
+            <button type="button" class="btn-outline theme-secondary btn-sm" @click="addSetting"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ text('addSetting') }}</button>
+            <button type="button" class="btn-outline theme-secondary btn-sm" @click="addHeader"><i class="fa-solid fa-heading me-1" aria-hidden="true"></i>{{ text('addHeader') }}</button>
         </div>
     </template>
 </template>

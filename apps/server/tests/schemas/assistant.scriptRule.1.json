@@ -9,7 +9,10 @@
         },
         "kind": {
             "type": "string",
-            "enum": ["program", "script"]
+            "enum": [
+                "program",
+                "script"
+            ]
         },
         "name": {
             "type": "string",
@@ -28,7 +31,10 @@
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": ["conversation", "screen"]
+                    "enum": [
+                        "conversation",
+                        "screen"
+                    ]
                 },
                 "id": {
                     "type": "integer",
@@ -36,7 +42,9 @@
                     "maximum": 9007199254740991
                 }
             },
-            "required": ["kind"]
+            "required": [
+                "kind"
+            ]
         },
         "lastUsedAt": {
             "anyOf": [
@@ -56,5 +64,14 @@
             "maximum": 9007199254740991
         }
     },
-    "required": ["_id", "kind", "name", "network", "at", "by", "lastUsedAt", "uses"]
+    "required": [
+        "_id",
+        "kind",
+        "name",
+        "network",
+        "at",
+        "by",
+        "lastUsedAt",
+        "uses"
+    ]
 }

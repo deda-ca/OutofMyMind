@@ -4,7 +4,8 @@
     "description": "🪨 Basalt: the basalt engine kind, a Basalt server Jarvis starts and talks to on AI → Engines (docs/engine-plugins.md)",
     "main": "index.ts",
     "exports": {
-        ".": "./index.ts"
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
     },
     "type": "module",
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",

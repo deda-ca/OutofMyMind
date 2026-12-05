@@ -19,6 +19,7 @@
         "@jarvis/a2ui": "*",
         "@jarvis/api": "*",
         "@jarvis/ledger-viewer": "*",
+        "@jarvis/plugin-basalt": "*",
         "@jarvis/plugin-browser": "*",
         "@jarvis/plugin-calendar": "*",
         "@jarvis/plugin-contacts": "*",

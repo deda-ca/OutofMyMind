@@ -9,7 +9,10 @@
         },
         "role": {
             "type": "string",
-            "enum": ["user", "assistant"]
+            "enum": [
+                "user",
+                "assistant"
+            ]
         },
         "text": {
             "type": "string",
@@ -26,7 +29,13 @@
         },
         "effort": {
             "type": "string",
-            "enum": ["off", "low", "medium", "high", "max"]
+            "enum": [
+                "off",
+                "low",
+                "medium",
+                "high",
+                "max"
+            ]
         },
         "temperature": {
             "type": "number",
@@ -50,7 +59,11 @@
                     "maxLength": 16
                 }
             },
-            "required": ["_id", "name", "icon"]
+            "required": [
+                "_id",
+                "name",
+                "icon"
+            ]
         },
         "stopped": {
             "type": "boolean"
@@ -90,7 +103,9 @@
                     "minimum": 0
                 }
             },
-            "required": ["durationMs"]
+            "required": [
+                "durationMs"
+            ]
         },
         "thinking": {
             "type": "string",
@@ -163,7 +178,13 @@
                             },
                             "decision": {
                                 "type": "string",
-                                "enum": ["allowed", "denied", "expired", "unattended", "stopped"]
+                                "enum": [
+                                    "allowed",
+                                    "denied",
+                                    "expired",
+                                    "unattended",
+                                    "stopped"
+                                ]
                             },
                             "at": {
                                 "type": "string",
@@ -171,10 +192,26 @@
                                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                             }
                         },
-                        "required": ["summary", "decision", "at"]
+                        "required": [
+                            "summary",
+                            "decision",
+                            "at"
+                        ]
                     }
                 },
-                "required": ["id", "round", "at", "provider", "tool", "args", "result", "isError", "durationMs", "providerName", "providerIcon"]
+                "required": [
+                    "id",
+                    "round",
+                    "at",
+                    "provider",
+                    "tool",
+                    "args",
+                    "result",
+                    "isError",
+                    "durationMs",
+                    "providerName",
+                    "providerIcon"
+                ]
             }
         },
         "attachments": {
@@ -204,7 +241,12 @@
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["text", "image", "pdf", "other"]
+                        "enum": [
+                            "text",
+                            "image",
+                            "pdf",
+                            "other"
+                        ]
                     },
                     "createdAt": {
                         "type": "string",
@@ -217,7 +259,14 @@
                         "maximum": 9007199254740991
                     }
                 },
-                "required": ["_id", "name", "type", "size", "kind", "createdAt"]
+                "required": [
+                    "_id",
+                    "name",
+                    "type",
+                    "size",
+                    "kind",
+                    "createdAt"
+                ]
             }
         },
         "dictations": {
@@ -262,7 +311,11 @@
                                 "maxLength": 300
                             }
                         },
-                        "required": ["kind", "_id", "label"]
+                        "required": [
+                            "kind",
+                            "_id",
+                            "label"
+                        ]
                     }
                 },
                 "view": {
@@ -295,7 +348,11 @@
                                     "properties": {
                                         "type": {
                                             "type": "string",
-                                            "enum": ["string", "number", "boolean"]
+                                            "enum": [
+                                                "string",
+                                                "number",
+                                                "boolean"
+                                            ]
                                         },
                                         "about": {
                                             "type": "string",
@@ -305,15 +362,24 @@
                                             "type": "boolean"
                                         }
                                     },
-                                    "required": ["type", "about"]
+                                    "required": [
+                                        "type",
+                                        "about"
+                                    ]
                                 }
                             }
                         },
-                        "required": ["id", "about"]
+                        "required": [
+                            "id",
+                            "about"
+                        ]
                     }
                 }
             },
-            "required": ["app", "title"]
+            "required": [
+                "app",
+                "title"
+            ]
         },
         "speaker": {
             "type": "object",
@@ -327,14 +393,22 @@
                     "const": false
                 }
             },
-            "required": ["name", "owner"]
+            "required": [
+                "name",
+                "owner"
+            ]
         },
         "voice": {
             "type": "object",
             "properties": {
                 "who": {
                     "type": "string",
-                    "enum": ["owner", "person", "other", "unknown"]
+                    "enum": [
+                        "owner",
+                        "person",
+                        "other",
+                        "unknown"
+                    ]
                 },
                 "name": {
                     "anyOf": [
@@ -356,7 +430,12 @@
                     "type": "boolean"
                 }
             },
-            "required": ["who", "name", "score", "short"]
+            "required": [
+                "who",
+                "name",
+                "score",
+                "short"
+            ]
         },
         "heard": {
             "maxItems": 30,
@@ -390,7 +469,11 @@
                         "maximum": 1
                     }
                 },
-                "required": ["name", "text", "at"]
+                "required": [
+                    "name",
+                    "text",
+                    "at"
+                ]
             }
         },
         "device": {
@@ -406,7 +489,10 @@
                     "maxLength": 60
                 }
             },
-            "required": ["id", "name"]
+            "required": [
+                "id",
+                "name"
+            ]
         },
         "conversationId": {
             "type": "integer",
@@ -419,5 +505,12 @@
             "maximum": 9007199254740991
         }
     },
-    "required": ["_id", "role", "text", "createdAt", "conversationId", "position"]
+    "required": [
+        "_id",
+        "role",
+        "text",
+        "createdAt",
+        "conversationId",
+        "position"
+    ]
 }

@@ -39,7 +39,13 @@
         },
         "provider": {
             "type": "string",
-            "enum": ["gmail", "icloud", "fastmail", "outlook", "other"]
+            "enum": [
+                "gmail",
+                "icloud",
+                "fastmail",
+                "outlook",
+                "other"
+            ]
         },
         "servers": {
             "type": "object",
@@ -62,10 +68,18 @@
                                 },
                                 "security": {
                                     "type": "string",
-                                    "enum": ["tls", "starttls", "none"]
+                                    "enum": [
+                                        "tls",
+                                        "starttls",
+                                        "none"
+                                    ]
                                 }
                             },
-                            "required": ["host", "port", "security"],
+                            "required": [
+                                "host",
+                                "port",
+                                "security"
+                            ],
                             "additionalProperties": false
                         },
                         {
@@ -91,10 +105,18 @@
                                 },
                                 "security": {
                                     "type": "string",
-                                    "enum": ["tls", "starttls", "none"]
+                                    "enum": [
+                                        "tls",
+                                        "starttls",
+                                        "none"
+                                    ]
                                 }
                             },
-                            "required": ["host", "port", "security"],
+                            "required": [
+                                "host",
+                                "port",
+                                "security"
+                            ],
                             "additionalProperties": false
                         },
                         {
@@ -128,14 +150,22 @@
                     ]
                 }
             },
-            "required": ["imap", "smtp", "caldav"],
+            "required": [
+                "imap",
+                "smtp",
+                "caldav"
+            ],
             "additionalProperties": false
         },
         "uses": {
             "type": "array",
             "items": {
                 "type": "string",
-                "enum": ["mail", "calendar", "contacts"]
+                "enum": [
+                    "mail",
+                    "calendar",
+                    "contacts"
+                ]
             }
         },
         "signIn": {
@@ -153,7 +183,10 @@
                             "maxLength": 16384
                         }
                     },
-                    "required": ["type", "password"],
+                    "required": [
+                        "type",
+                        "password"
+                    ],
                     "additionalProperties": false
                 },
                 {
@@ -172,14 +205,20 @@
                             "type": "array",
                             "items": {
                                 "type": "string",
-                                "enum": ["mail", "calendar", "contacts"]
+                                "enum": [
+                                    "mail",
+                                    "calendar",
+                                    "contacts"
+                                ]
                             }
                         },
                         "error": {
                             "anyOf": [
                                 {
                                     "type": "string",
-                                    "enum": ["invalidGrant"]
+                                    "enum": [
+                                        "invalidGrant"
+                                    ]
                                 },
                                 {
                                     "type": "null"
@@ -187,7 +226,12 @@
                             ]
                         }
                     },
-                    "required": ["type", "refreshToken", "scopes", "error"],
+                    "required": [
+                        "type",
+                        "refreshToken",
+                        "scopes",
+                        "error"
+                    ],
                     "additionalProperties": false
                 }
             ]
@@ -238,7 +282,12 @@
                     },
                     "why": {
                         "type": "string",
-                        "enum": ["changed", "deleted", "restored", "signedIn"]
+                        "enum": [
+                            "changed",
+                            "deleted",
+                            "restored",
+                            "signedIn"
+                        ]
                     },
                     "sealed": {
                         "type": "string",
@@ -246,11 +295,30 @@
                         "maxLength": 16384
                     }
                 },
-                "required": ["at", "why", "sealed"],
+                "required": [
+                    "at",
+                    "why",
+                    "sealed"
+                ],
                 "additionalProperties": false
             }
         }
     },
-    "required": ["id", "name", "email", "fromName", "user", "provider", "servers", "uses", "signIn", "createdAt", "updatedAt", "usedAt", "deletedAt", "history"],
+    "required": [
+        "id",
+        "name",
+        "email",
+        "fromName",
+        "user",
+        "provider",
+        "servers",
+        "uses",
+        "signIn",
+        "createdAt",
+        "updatedAt",
+        "usedAt",
+        "deletedAt",
+        "history"
+    ],
     "additionalProperties": false
 }

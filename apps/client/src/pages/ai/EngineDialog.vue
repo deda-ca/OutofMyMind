@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue';
-import type { EngineSettingsKey, EngineView } from '@jarvis/api';
+import type { EngineKindView, EngineSettingsKey, EngineView } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
 import {
     COMPATIBLE_URLS,
-    ENGINE_KINDS,
     ENGINE_PRESETS,
     emptyForm,
+    enginePresets,
     engineErrorText,
     formFromSettings,
     formProblems,
     freeId,
+    hasModelRows,
     hasPresetField,
+    kindOptions,
     presetForm,
+    presetLabel,
     settingsFromForm,
     slugify,
     type EngineApiName,
@@ -50,6 +53,10 @@ const saving = ref(false);
 const testing = ref(false);
 const testResult = ref<{ ok: boolean; text: string } | null>(null);
 const error = ref('');
+/** The engine kinds, the core's and the plugins' (docs/engine-plugins.md): read each time the dialog opens. */
+const kinds = ref<EngineKindView[]>([]);
+const presets = computed(() => enginePresets(kinds.value));
+const kindChoices = computed(() => kindOptions(kinds.value, form.value.kind));
 
 const problems = computed(() => formProblems(form.value));
 const canSave = computed(
@@ -70,6 +77,11 @@ watch(
 
 /** Opens the dialog: for an engine to change, or (none) to add one. */
 async function open(engine: EngineView | null, ids: string[]): Promise<void> {
+    // The kinds first: the presets and the Kind list are made from them. Without them (an older server), the core's.
+    kinds.value = await api.engine
+        .kinds()
+        .then((answer) => answer.kinds)
+        .catch(() => []);
     editing.value = engine ? { id: engine.id, name: engine.name } : null;
     taken.value = ids.filter((id) => id !== engine?.id);
     error.value = '';
@@ -105,7 +117,7 @@ function close(): void {
 }
 
 function pickPreset(id: EnginePresetId): void {
-    const preset = ENGINE_PRESETS.find((item) => item.id === id)!;
+    const preset = presets.value.find((item) => item.id === id) ?? ENGINE_PRESETS[0]!;
     presetId.value = id;
     cloud.value = preset.cloud;
     form.value = presetForm(preset);
@@ -157,7 +169,7 @@ async function save(): Promise<void> {
     saving.value = true;
     error.value = '';
     try {
-        const settings = settingsFromForm(form.value);
+        const settings = settingsFromForm(form.value, kinds.value);
         if (editing.value === null) await api.engine.add(settings, typedKey());
         else await api.engine.change(editing.value.id, settings, { key: typedKey(), removeKey: keyMode.value === 'remove' ? true : undefined });
         emit('saved', t('ai.engine.saved', { name: settings.name }));
@@ -188,7 +200,7 @@ defineExpose({ open });
                     <div class="form-label text-sm">{{ t('ai.engine.preset') }}</div>
                     <div class="d-flex flex-wrap gap-2" role="group" :aria-label="t('ai.engine.preset')">
                         <button
-                            v-for="preset in ENGINE_PRESETS"
+                            v-for="preset in presets"
                             :key="preset.id"
                             type="button"
                             class="btn-sm"
@@ -196,7 +208,7 @@ defineExpose({ open });
                             :aria-pressed="presetId === preset.id"
                             @click="pickPreset(preset.id)"
                         >
-                            <span v-if="preset.cloud" aria-hidden="true">☁️ </span>{{ t(preset.label) }}
+                            <span v-if="preset.cloud" aria-hidden="true">☁️ </span>{{ presetLabel(preset) }}
                         </button>
                     </div>
                     <div class="form-text text-xs">{{ t('ai.engine.presetHint') }}</div>
@@ -223,7 +235,7 @@ defineExpose({ open });
                     <div>
                         <label class="form-label text-sm" for="engine-kind">{{ t('ai.engine.kind') }}</label>
                         <select id="engine-kind" v-model="form.kind" class="form-control" :disabled="loading">
-                            <option v-for="item in ENGINE_KINDS" :key="item.kind" :value="item.kind">{{ t(item.label) }}</option>
+                            <option v-for="item in kindChoices" :key="item.kind" :value="item.kind">{{ item.label }}</option>
                         </select>
                         <div class="form-text text-xs">{{ t('ai.engine.kindHint') }}</div>
                     </div>
@@ -334,12 +346,12 @@ defineExpose({ open });
                                 <div class="form-text text-xs">{{ t('ai.engine.startTimeoutHint') }}</div>
                             </div>
                         </div>
-                        <div v-if="form.kind === 'llamacpp' || form.modelDir">
+                        <div v-if="hasModelRows(form.kind, kinds) || form.modelDir">
                             <label class="form-label text-sm" for="engine-model-dir">{{ t('ai.engine.modelDir') }}</label>
                             <input id="engine-model-dir" v-model="form.modelDir" type="text" class="form-control font-monospace" maxlength="1000" />
                             <div class="form-text text-xs">{{ t('ai.engine.modelDirHint') }}</div>
                         </div>
-                        <div v-if="hasPresetField(form.kind)">
+                        <div v-if="hasPresetField(form.kind, kinds)">
                             <label class="d-flex align-items-center gap-2 text-sm m-0">
                                 <input class="check" type="checkbox" :checked="form.preset === true" @change="setFlag('preset', $event)" />{{ t('ai.engine.presetField') }}
                             </label>

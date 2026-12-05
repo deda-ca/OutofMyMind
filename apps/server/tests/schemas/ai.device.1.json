@@ -9,7 +9,10 @@
         },
         "kind": {
             "type": "string",
-            "enum": ["android", "satellite"]
+            "enum": [
+                "android",
+                "satellite"
+            ]
         },
         "name": {
             "type": "string",
@@ -53,5 +56,13 @@
             ]
         }
     },
-    "required": ["_id", "kind", "name", "tokenHash", "app", "createdAt", "lastSeenAt"]
+    "required": [
+        "_id",
+        "kind",
+        "name",
+        "tokenHash",
+        "app",
+        "createdAt",
+        "lastSeenAt"
+    ]
 }

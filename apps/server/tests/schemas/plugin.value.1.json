@@ -14,7 +14,11 @@
             "$ref": "#/$defs/__schema0"
         }
     },
-    "required": ["plugin", "key", "value"],
+    "required": [
+        "plugin",
+        "key",
+        "value"
+    ],
     "$defs": {
         "__schema0": {
             "anyOf": [

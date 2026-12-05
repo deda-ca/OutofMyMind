@@ -30,5 +30,9 @@
             ]
         }
     },
-    "required": ["name", "allowedHash", "allowedAt"]
+    "required": [
+        "name",
+        "allowedHash",
+        "allowedAt"
+    ]
 }

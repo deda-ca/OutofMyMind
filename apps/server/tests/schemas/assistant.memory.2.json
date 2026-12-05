@@ -14,7 +14,14 @@
         },
         "kind": {
             "type": "string",
-            "enum": ["instruction", "preference", "fact", "project", "decision", "context"]
+            "enum": [
+                "instruction",
+                "preference",
+                "fact",
+                "project",
+                "decision",
+                "context"
+            ]
         },
         "topic": {
             "type": "string",
@@ -22,7 +29,10 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["always", "recall"]
+            "enum": [
+                "always",
+                "recall"
+            ]
         },
         "agents": {
             "maxItems": 50,
@@ -53,7 +63,10 @@
             "properties": {
                 "by": {
                     "type": "string",
-                    "enum": ["user", "jarvis"]
+                    "enum": [
+                        "user",
+                        "jarvis"
+                    ]
                 },
                 "conversationId": {
                     "type": "integer",
@@ -61,7 +74,9 @@
                     "maximum": 9007199254740991
                 }
             },
-            "required": ["by"]
+            "required": [
+                "by"
+            ]
         },
         "deletedAt": {
             "anyOf": [
@@ -86,5 +101,18 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
         }
     },
-    "required": ["_id", "text", "kind", "topic", "mode", "agents", "until", "enabled", "source", "deletedAt", "createdAt", "updatedAt"]
+    "required": [
+        "_id",
+        "text",
+        "kind",
+        "topic",
+        "mode",
+        "agents",
+        "until",
+        "enabled",
+        "source",
+        "deletedAt",
+        "createdAt",
+        "updatedAt"
+    ]
 }

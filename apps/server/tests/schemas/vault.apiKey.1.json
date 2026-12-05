@@ -49,11 +49,21 @@
                         "maxLength": 16384
                     }
                 },
-                "required": ["at", "sealed"],
+                "required": [
+                    "at",
+                    "sealed"
+                ],
                 "additionalProperties": false
             }
         }
     },
-    "required": ["id", "value", "createdAt", "updatedAt", "deletedAt", "history"],
+    "required": [
+        "id",
+        "value",
+        "createdAt",
+        "updatedAt",
+        "deletedAt",
+        "history"
+    ],
     "additionalProperties": false
 }

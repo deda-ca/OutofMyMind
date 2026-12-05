@@ -69,7 +69,10 @@
                     "properties": {
                         "kind": {
                             "type": "string",
-                            "enum": ["once", "always"]
+                            "enum": [
+                                "once",
+                                "always"
+                            ]
                         },
                         "at": {
                             "type": "string",
@@ -77,7 +80,10 @@
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                         }
                     },
-                    "required": ["kind", "at"]
+                    "required": [
+                        "kind",
+                        "at"
+                    ]
                 },
                 {
                     "type": "null"
@@ -113,7 +119,19 @@
                     },
                     "action": {
                         "type": "string",
-                        "enum": ["created", "renamed", "deleted", "restored", "granted", "revoked", "used", "merged", "unmerged", "ignored", "unignored"]
+                        "enum": [
+                            "created",
+                            "renamed",
+                            "deleted",
+                            "restored",
+                            "granted",
+                            "revoked",
+                            "used",
+                            "merged",
+                            "unmerged",
+                            "ignored",
+                            "unignored"
+                        ]
                     },
                     "name": {
                         "type": "string"
@@ -122,7 +140,10 @@
                         "anyOf": [
                             {
                                 "type": "string",
-                                "enum": ["once", "always"]
+                                "enum": [
+                                    "once",
+                                    "always"
+                                ]
                             },
                             {
                                 "type": "null"
@@ -134,12 +155,27 @@
                     },
                     "by": {
                         "type": "string",
-                        "enum": ["user", "jarvis"]
+                        "enum": [
+                            "user",
+                            "jarvis"
+                        ]
                     }
                 },
-                "required": ["at", "action", "name", "by"]
+                "required": [
+                    "at",
+                    "action",
+                    "name",
+                    "by"
+                ]
             }
         }
     },
-    "required": ["_id", "name", "grant", "createdAt", "deletedAt", "history"]
+    "required": [
+        "_id",
+        "name",
+        "grant",
+        "createdAt",
+        "deletedAt",
+        "history"
+    ]
 }

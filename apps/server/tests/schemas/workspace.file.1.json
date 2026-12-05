@@ -39,5 +39,12 @@
             ]
         }
     },
-    "required": ["_id", "path", "bytes", "type", "hash", "content"]
+    "required": [
+        "_id",
+        "path",
+        "bytes",
+        "type",
+        "hash",
+        "content"
+    ]
 }

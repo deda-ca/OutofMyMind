@@ -12,15 +12,24 @@
         },
         "effect": {
             "type": "string",
-            "enum": ["read", "write", "destructive"]
+            "enum": [
+                "read",
+                "write",
+                "destructive"
+            ]
         },
         "external": {
             "type": "boolean"
         },
         "ask": {
             "type": "string",
-            "enum": ["always", "never"]
+            "enum": [
+                "always",
+                "never"
+            ]
         }
     },
-    "required": ["name"]
+    "required": [
+        "name"
+    ]
 }

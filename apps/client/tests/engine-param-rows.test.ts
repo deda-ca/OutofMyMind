@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp, nextTick, reactive, type App } from 'vue';
 import type { LlamaParam } from '@jarvis/api';
-import LlamaParamRows from '../src/pages/ai/LlamaParamRows.vue';
+import EngineParamRows from '../src/pages/ai/EngineParamRows.vue';
+import { modelsText } from '../src/pages/ai/common/models-text.ts';
 
-// The settings rows of the llama.cpp models dialog (docs/engines.md, llama.cpp models): headers, the On/Off button, and
+// The settings rows of the models dialog (docs/engines.md, llama.cpp models; docs/engine-plugins.md): headers, the On/Off button, and
 // moving rows by dragging the handle or with the arrow keys. jsdom has no drag and drop, so the events are made by hand.
 
 let app: App | null = null;
@@ -23,7 +24,7 @@ function mount(initial: LlamaParam[]): { params: LlamaParam[]; root: HTMLElement
     const params = reactive(initial);
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp(LlamaParamRows, { params, issues: {}, prefix: 'global' });
+    app = createApp(EngineParamRows, { params, issues: {}, prefix: 'global', text: modelsText('llamacpp') });
     app.mount(host);
     return { params, root: host };
 }
@@ -38,7 +39,7 @@ function dragEvent(type: string): Event {
 const rows = (root: HTMLElement) => [...root.querySelectorAll('tbody tr')] as HTMLElement[];
 const order = (params: LlamaParam[]) => params.map((param) => (param.header ? `# ${param.value}` : param.key));
 
-describe('LlamaParamRows', () => {
+describe('EngineParamRows', () => {
     it('shows a setting with its argument, value and an On button, and a header with just its name', () => {
         const { root } = mount([header('GPU'), setting('ctx-size', '8192')]);
         const [headerRow, settingRow] = rows(root);

@@ -21,7 +21,10 @@
                     ]
                 }
             },
-            "required": ["key", "value"]
+            "required": [
+                "key",
+                "value"
+            ]
         }
     ]
 }

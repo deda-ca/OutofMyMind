@@ -6,7 +6,7 @@ import { blankAudioParam } from './common/audio-preset.ts';
 
 // An audio.cpp model's settings (or the server's), edited in place: the key, its value, an On/Off button and a delete
 // button. A JSON object has neither comments nor an order that matters, so there are no headers and no moving, as in the
-// llama.cpp rows (LlamaParamRows.vue).
+// models dialog’s rows (EngineParamRows.vue).
 
 const props = defineProps<{
     params: AudioParam[];
@@ -50,9 +50,9 @@ async function add() {
             <tr>
                 <th scope="col" class="text-sm fw-normal fg-2">{{ t('ai.audio.key') }}</th>
                 <th scope="col" class="text-sm fw-normal fg-2">{{ t('ai.audio.value') }}</th>
-                <th scope="col" class="text-sm fw-normal fg-2 text-center" style="width: 1%">{{ t('ai.llama.on') }}</th>
+                <th scope="col" class="text-sm fw-normal fg-2 text-center" style="width: 1%">{{ t('ai.models.on') }}</th>
                 <th scope="col" style="width: 1%">
-                    <span class="visually-hidden">{{ t('ai.llama.removeSetting') }}</span>
+                    <span class="visually-hidden">{{ t('ai.models.removeSetting') }}</span>
                 </th>
             </tr>
         </thead>
@@ -77,7 +77,7 @@ async function add() {
                         type="text"
                         class="form-control form-control-sm font-monospace"
                         :class="{ 'is-invalid': issues[`${prefix}.${index}.value`] }"
-                        :placeholder="t('ai.llama.valuePlaceholder')"
+                        :placeholder="t('ai.models.valuePlaceholder')"
                         :aria-label="t('ai.audio.value')"
                         spellcheck="false"
                     />
@@ -93,18 +93,18 @@ async function add() {
                         :title="param.enabled ? t('ai.audio.toggleOnHint') : t('ai.audio.toggleOffHint')"
                         @click="param.enabled = !param.enabled"
                     >
-                        <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ param.enabled ? t('ai.llama.toggleOn') : t('ai.llama.toggleOff') }}
+                        <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ param.enabled ? t('ai.models.toggleOn') : t('ai.models.toggleOff') }}
                     </button>
                 </td>
                 <td>
-                    <button type="button" class="btn-icon btn-sm" :aria-label="t('ai.llama.removeSetting')" :title="t('ai.llama.removeSetting')" @click="params.splice(index, 1)">
+                    <button type="button" class="btn-icon btn-sm" :aria-label="t('ai.models.removeSetting')" :title="t('ai.models.removeSetting')" @click="params.splice(index, 1)">
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                     </button>
                 </td>
             </tr>
         </tbody>
     </table>
-    <button type="button" class="btn-outline theme-secondary btn-sm" @click="add"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.llama.addSetting') }}</button>
+    <button type="button" class="btn-outline theme-secondary btn-sm" @click="add"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.models.addSetting') }}</button>
 </template>
 
 <style scoped>

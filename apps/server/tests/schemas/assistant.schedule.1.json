@@ -19,7 +19,13 @@
         },
         "kind": {
             "type": "string",
-            "enum": ["timer", "alarm", "reminder", "task", "script"]
+            "enum": [
+                "timer",
+                "alarm",
+                "reminder",
+                "task",
+                "script"
+            ]
         },
         "title": {
             "type": "string",
@@ -45,7 +51,14 @@
                     "properties": {
                         "every": {
                             "type": "string",
-                            "enum": ["minute", "hour", "day", "week", "month", "year"]
+                            "enum": [
+                                "minute",
+                                "hour",
+                                "day",
+                                "week",
+                                "month",
+                                "year"
+                            ]
                         },
                         "interval": {
                             "type": "integer",
@@ -57,7 +70,15 @@
                             "type": "array",
                             "items": {
                                 "type": "string",
-                                "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                                "enum": [
+                                    "sun",
+                                    "mon",
+                                    "tue",
+                                    "wed",
+                                    "thu",
+                                    "fri",
+                                    "sat"
+                                ]
                             }
                         },
                         "until": {
@@ -66,7 +87,9 @@
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                         }
                     },
-                    "required": ["every"]
+                    "required": [
+                        "every"
+                    ]
                 },
                 {
                     "type": "null"
@@ -129,7 +152,9 @@
                     "maximum": 9007199254740991
                 }
             },
-            "required": ["untilAcknowledged"]
+            "required": [
+                "untilAcknowledged"
+            ]
         },
         "snooze": {
             "type": "integer",
@@ -180,7 +205,12 @@
         "notifyOn": {
             "default": "failure",
             "type": "string",
-            "enum": ["failure", "output", "always", "never"]
+            "enum": [
+                "failure",
+                "output",
+                "always",
+                "never"
+            ]
         },
         "failures": {
             "default": 0,
@@ -193,7 +223,10 @@
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": ["conversation", "screen"]
+                    "enum": [
+                        "conversation",
+                        "screen"
+                    ]
                 },
                 "id": {
                     "type": "integer",
@@ -201,7 +234,9 @@
                     "maximum": 9007199254740991
                 }
             },
-            "required": ["kind"]
+            "required": [
+                "kind"
+            ]
         },
         "last": {
             "anyOf": [
@@ -215,7 +250,13 @@
                         },
                         "result": {
                             "type": "string",
-                            "enum": ["sent", "late", "skipped", "failed", "quiet"]
+                            "enum": [
+                                "sent",
+                                "late",
+                                "skipped",
+                                "failed",
+                                "quiet"
+                            ]
                         },
                         "note": {
                             "type": "string",
@@ -232,7 +273,10 @@
                             "maximum": 9007199254740991
                         }
                     },
-                    "required": ["at", "result"]
+                    "required": [
+                        "at",
+                        "result"
+                    ]
                 },
                 {
                     "type": "null"
