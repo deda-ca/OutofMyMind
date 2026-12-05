@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MemoryStorage } from '../index.ts';
+import { MemoryStorage, type ChangeEvent } from '../index.ts';
 import { open, owner } from './helpers.ts';
 
 const schema = { type: 'object', properties: { food: { type: 'string' } }, required: ['food'], additionalProperties: false };
@@ -130,5 +130,30 @@ describe('undoing a collection made, renamed or dropped', () => {
         await db.as(owner).createCollection('user.meal', { schema });
         await db.as(owner).updateCollection('user.meal', { schema: { ...schema, properties: { ...schema.properties, calories: { type: 'number' } } } });
         await expect(db.as(owner).undo(await latest(db))).rejects.toMatchObject({ code: 'not-undoable' });
+    });
+});
+
+describe("a collection's record told to the watchers", () => {
+    it('names the collection, before and after, when made, changed, renamed, dropped and purged', async () => {
+        const db = await open(new MemoryStorage());
+        const events: ChangeEvent[] = [];
+        db.watch((event) => events.push(event));
+        await db.as(owner).createCollection('user.a', { schema });
+        await db.as(owner).updateCollection('user.a', { info: { description: 'A' } });
+        await db.as(owner).renameCollection('user.a', 'user.b');
+        await db.as(owner).collection('user.b').insertOne({ food: 'x' });
+        await db.as(owner).dropCollection('user.b');
+        await db.as(owner).createCollection('user.c');
+        await db.as(owner).purgeCollection('user.c');
+        expect(events.map(({ collection, names, deleted }) => [collection, names ?? null, deleted])).toEqual([
+            ['system.collection', ['user.a'], false],
+            ['system.collection', ['user.a'], false],
+            ['system.collection', ['user.a', 'user.b'], false],
+            ['user.b', null, false],
+            ['system.collection', ['user.b'], true],
+            ['user.b', null, true],
+            ['system.collection', ['user.c'], false],
+            ['system.collection', ['user.c'], true]
+        ]);
     });
 });

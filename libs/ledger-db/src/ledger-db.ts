@@ -107,6 +107,11 @@ export interface ChangeEvent {
     to: number;
     deleted: boolean;
     purged?: true;
+    /**
+     * For a collection's record (`collection` is `system.collection`, `id` its number): its names before and after the
+     * change, the same name once when it kept it (made, changed, dropped, purged: one; renamed: two).
+     */
+    names?: string[];
 }
 
 export interface HistoryEntry<T> {
@@ -670,6 +675,10 @@ export class Engine {
         }
         if (!writes.length && !extra.purged?.length) return null;
         this.checkFamily(tx, writes, extra.purged ?? []);
+        // A collection's names before the change, for its event: a rename or a drop forgets the old one.
+        const namesBefore = new Map<number, string>();
+        for (const w of writes) if (w.op.col.n === COLLECTIONS) namesBefore.set(w.op.id, this.cols.get(w.op.id)?.name ?? '');
+        for (const { c, i } of extra.purged ?? []) if (c === COLLECTIONS) namesBefore.set(i, this.cols.get(i)?.name ?? '');
 
         const id = this.nextId();
         if (this.changes.has(id)) throw new LedgerError('invalid', `The id maker gave ${id}, which is not a new id`);
@@ -694,12 +703,19 @@ export class Engine {
         // Kept as written, not the caller's own `meta`: changed after, it would change what a compaction writes again.
         this.cacheBody(id, toChangeBody(parseTyped(changeBody)) as ChangeBody);
         this.order.push(id);
-        const events: ChangeEvent[] = writes
-            .filter((w) => w.op.col.n !== COLLECTIONS)
-            .map((w) => ({ change: id, collection: w.op.col.name, id: w.op.id, from: w.from, to: w.from + 1, deleted: w.op.value === null }));
+        const namesOf = (n: number, after: string | undefined): string[] => [...new Set([namesBefore.get(n), after].filter((name): name is string => !!name))];
+        const events: ChangeEvent[] = writes.map((w) => {
+            const event: ChangeEvent = { change: id, collection: w.op.col.name, id: w.op.id, from: w.from, to: w.from + 1, deleted: w.op.value === null };
+            if (w.op.col.n === COLLECTIONS) event.names = namesOf(w.op.id, (w.held as CollectionRecord | undefined)?.name);
+            return event;
+        });
         for (const { c, i } of extra.purged ?? []) {
-            const col = c === COLLECTIONS ? undefined : this.cols.get(c);
-            if (col) events.push({ change: id, collection: col.name, id: i, from: this.records.get(c)?.get(i)?.at(-1)?.v ?? 0, to: 0, deleted: true, purged: true });
+            const col = c === COLLECTIONS ? this.system : this.cols.get(c);
+            if (col) {
+                const event: ChangeEvent = { change: id, collection: col.name, id: i, from: this.records.get(c)?.get(i)?.at(-1)?.v ?? 0, to: 0, deleted: true, purged: true };
+                if (c === COLLECTIONS) event.names = namesOf(i, undefined);
+                events.push(event);
+            }
             this.forget(c, i);
         }
         for (const event of events)
