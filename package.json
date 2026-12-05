@@ -29,6 +29,7 @@
         "apps/shared",
         "apps/module",
         "apps/ledger-db",
+        "apps/ledger-viewer",
         "modules/*",
         "apps/api",
         "apps/server",
