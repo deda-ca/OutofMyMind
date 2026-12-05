@@ -179,5 +179,7 @@ describe('estimates', () => {
         expect(estimateText(120)).toBe('2 h');
         expect(estimateText(210)).toBe('3½ h');
         expect(estimateText(70)).toBe('1 h 10 min');
+        // And reads back what it wrote.
+        for (const minutes of [30, 120, 210, 70]) expect(parseEstimate(estimateText(minutes))).toBe(minutes);
     });
 });

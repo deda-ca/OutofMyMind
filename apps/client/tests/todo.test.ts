@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import type { Todo, TodoList } from '@jarvis/api';
 
-import { DUE_CHOICES, choiceOf, dueOf, dueText, listScreen, masterScreen, sections, stepsText } from '../src/pages/assistant/common/todo.ts';
+import {
+    DUE_CHOICES,
+    boardColumns,
+    boardScreen,
+    choiceOf,
+    dueOf,
+    dueText,
+    estimateLabel,
+    listScreen,
+    masterScreen,
+    overLimit,
+    sections,
+    stageLabel,
+    stageOf,
+    stepsText
+} from '../src/pages/assistant/common/todo.ts';
+import { dropIndex, dropSide, moved, stepIndex } from '../src/pages/assistant/common/todo-drag.ts';
 
 // The To-do screen's helpers (docs/todos.md): due days in words, the due choices, and a list by heading.
 
@@ -25,6 +41,12 @@ function todo(change: Partial<Todo> = {}): Todo {
         done: false,
         doneAt: null,
         createdBy: { kind: 'screen' },
+        stage: null,
+        stageAt: null,
+        stageNote: '',
+        stageOrder: 0,
+        estimate: null,
+        order: null,
         ...change
     };
 }
@@ -41,6 +63,7 @@ const LIST: TodoList = {
         { _id: 10, name: 'Repairs' },
         { _id: 11, name: 'Errands' }
     ],
+    order: 0,
     open: 0,
     overdue: 0
 };
@@ -153,5 +176,76 @@ describe('the screen, for the bubble', () => {
         );
         expect(screen.title).toBe('To-do › Master to-do');
         expect(screen.view).toBe(['The master to-do: built from the lists Home (list 1); left out: Work (list 2).', '', '## Today', '- [ ] Call Orkin (todo 7) · 🏠 Home › Repairs'].join('\n'));
+    });
+});
+
+describe('stages and the Now board', () => {
+    const DOING = { id: 'doing', name: 'Doing', icon: '🔧', limit: 1 };
+    const WAITING = { id: 'waiting', name: 'Waiting', icon: '⏳' };
+    const where = { listName: 'Home', listIcon: '', headingName: null };
+
+    it('finds a to-do’s stage, and none when its stage was removed', () => {
+        expect(stageOf(todo({ stage: 'doing' }), [DOING])).toBe(DOING);
+        expect(stageOf(todo({ stage: 'gone' }), [DOING])).toBeNull();
+        expect(stageOf(todo(), [DOING])).toBeNull();
+        expect(stageLabel(DOING)).toBe('🔧 Doing');
+        expect(estimateLabel(90)).toBe('~1½ h');
+        expect(estimateLabel(null)).toBe('');
+    });
+
+    it('filters the columns by list, adds the estimates up again, and says when a column is past its limit', () => {
+        const home = { ...todo({ _id: 1, stage: 'doing', estimate: 30 }), ...where };
+        const work = { ...todo({ _id: 2, listId: 2, stage: 'doing', estimate: 60 }), ...where, listName: 'Work' };
+        const view = {
+            columns: [
+                { stage: DOING, todos: [home, work], minutes: 90 },
+                { stage: WAITING, todos: [], minutes: 0 }
+            ],
+            lists: [LIST, { ...LIST, _id: 2, name: 'Work' }]
+        };
+        expect(overLimit(view.columns[0]!)).toBe(true);
+        expect(overLimit(view.columns[1]!)).toBe(false);
+        const [doing] = boardColumns(view, new Set([2]));
+        expect(doing!.todos.map((item) => item._id)).toEqual([2]);
+        expect(doing!.minutes).toBe(60);
+        expect(boardColumns(view, null)[0]!.minutes).toBe(90);
+        const screen = boardScreen(view, new Set([1]), TODAY, null);
+        expect(screen.view).toBe(
+            [
+                'The Now board: the to-dos in a stage, a column per stage, only Home (list 1).',
+                '',
+                '## Doing (1 of 1, ~30 min)',
+                '1. Tap (todo 1) · Home · ~30 min',
+                '',
+                '## Waiting (0)',
+                'Nothing in it.'
+            ].join('\n')
+        );
+    });
+});
+
+describe('dragging', () => {
+    it('tells the half the pointer is in', () => {
+        const rect = { top: 100, height: 20, left: 0, width: 200 };
+        expect(dropSide({ clientX: 0, clientY: 105 }, rect)).toBe('before');
+        expect(dropSide({ clientX: 0, clientY: 115 }, rect)).toBe('after');
+        expect(dropSide({ clientX: 150, clientY: 105 }, rect, true)).toBe('after');
+    });
+
+    it('counts the place of a drop as the server does: without the dragged one, nor one ticked just now', () => {
+        const items = [{ id: 1 }, { id: 2 }, { id: 3, counts: false }, { id: 4 }];
+        expect(dropIndex(items, 1, { id: 4, side: 'before' })).toBe(1);
+        expect(dropIndex(items, 1, { id: 4, side: 'after' })).toBe(2);
+        expect(dropIndex(items, 4, { id: 1, side: 'before' })).toBe(0);
+        expect(dropIndex(items, 9, null)).toBe(3);
+    });
+
+    it('steps one place up or down, and moves an item in a list', () => {
+        expect(stepIndex([1, 2, 3], 2, -1)).toBe(0);
+        expect(stepIndex([1, 2, 3], 2, 1)).toBe(2);
+        expect(stepIndex([1, 2, 3], 1, -1)).toBeNull();
+        expect(stepIndex([1, 2, 3], 3, 1)).toBeNull();
+        expect(moved(['a', 'b', 'c'], 'a', 2)).toEqual(['b', 'c', 'a']);
+        expect(moved(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
     });
 });

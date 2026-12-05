@@ -1,5 +1,21 @@
-import { TODO_PRIORITIES, addDays, compareTodos, dayDate, endOfMonth, endOfWeek, isOverdue, type TodoDue, type TodoMasterPart, type TodoPriority, type TodoSort } from '@jarvis/shared';
-import type { Id, ScreenContext, ScreenItem, Todo, TodoList, TodoMasterItem, TodoMasterView } from '@jarvis/api';
+import {
+    TODO_PRIORITIES,
+    addDays,
+    compareTodos,
+    dayDate,
+    daysBetween,
+    endOfMonth,
+    endOfWeek,
+    estimateText,
+    isOverdue,
+    localDay,
+    type TodoDue,
+    type TodoMasterPart,
+    type TodoPriority,
+    type TodoSort,
+    type TodoStage
+} from '@jarvis/shared';
+import type { Id, ScreenContext, ScreenItem, Todo, TodoBoardView, TodoList, TodoMasterItem, TodoMasterView } from '@jarvis/api';
 import { t, type TranslationKey } from '../../../i18n/index.ts';
 
 // What the To-do screen shows (docs/todos.md): a list by heading, due days in words, and the due choices of the add box
@@ -141,13 +157,16 @@ export function stepsText(todo: Todo): string {
 
 // ------------------------------------------------------------------ the screen, for the bubble (docs/bubble.md)
 
-/** A to-do as the bubble's screen gives it to Jarvis: `- [ ] Buy milk (todo 123) · Today · high · pinned · steps 1/3 · notes`. */
-function screenTodo(todo: Todo, today: string, where?: string): string {
+/** A to-do as the bubble's screen gives it to Jarvis: `- [ ] Buy milk (todo 123) · Today · high · pinned · Doing · steps 1/3 · notes`. */
+function screenTodo(todo: Todo, today: string, where?: string, stages: readonly TodoStage[] = []): string {
     const parts = [`- [${todo.done ? 'x' : ' '}] ${todo.title} (todo ${todo._id})`];
     if (where) parts.push(where);
     if (todo.due && !todo.done) parts.push(dueText(todo.due, today).text);
     if (todo.priority !== 'normal') parts.push(todo.priority);
     if (todo.pinned) parts.push('pinned');
+    const stage = todo.done ? null : stageOf(todo, stages);
+    if (stage) parts.push(stage.name);
+    if (todo.estimate) parts.push(`~${estimateText(todo.estimate)}`);
     const steps = stepsText(todo);
     if (steps) parts.push(`steps ${steps}`);
     if (todo.notes) parts.push('notes');
@@ -168,27 +187,86 @@ export function whereOf(item: Pick<TodoMasterItem, 'listName' | 'listIcon' | 'he
  * A list on screen, for Jarvis: the list and its id, then each heading with its open to-dos (and how many are done, not
  * shown). `folded`: the headings folded on screen, which are still listed (Jarvis may be asked about them), marked.
  */
-export function listScreen(list: TodoList, todos: Todo[], today: string, selected: Todo | null, folded: (headingId: Id | null) => boolean): ScreenContext {
+export function listScreen(list: TodoList, todos: Todo[], today: string, selected: Todo | null, folded: (headingId: Id | null) => boolean, stages: readonly TodoStage[] = []): ScreenContext {
     const lines = [`List: ${list.icon ? `${list.icon} ` : ''}${list.name} (list ${list._id}), ordered ${list.sort === 'due' ? 'by due date' : 'by priority'}.`];
     for (const section of sections(list, todos)) {
         const name = section.name === null ? 'No heading' : `${section.name} (heading ${section.headingId})`;
         lines.push('', `## ${name}${folded(section.headingId) ? ' [folded on screen]' : ''}`);
         if (!section.open.length) lines.push('Nothing open.');
-        for (const todo of section.open) lines.push(screenTodo(todo, today));
+        for (const todo of section.open) lines.push(screenTodo(todo, today, undefined, stages));
         if (section.done.length) lines.push(`Done: ${section.done.length} (hidden)`);
     }
     return { app: 'todo', title: `${t('menu.item.todo')} › ${list.name}`, selected: selectedItems(selected), view: lines.join('\n') };
 }
 
 /** The master on screen, for Jarvis: the lists it is built from, then each part with its to-dos and where they are. */
-export function masterScreen(view: TodoMasterView, today: string, selected: Todo | null, folded: (part: string) => boolean): ScreenContext {
+export function masterScreen(view: TodoMasterView, today: string, selected: Todo | null, folded: (part: string) => boolean, stages: readonly TodoStage[] = []): ScreenContext {
     const shown = view.lists.filter((list) => list.inMaster).map((list) => `${list.name} (list ${list._id})`);
     const left = view.lists.filter((list) => !list.inMaster).map((list) => `${list.name} (list ${list._id})`);
     const lines = [`The master to-do: built from the lists ${shown.join(', ') || 'none'}${left.length ? `; left out: ${left.join(', ')}` : ''}.`];
     for (const part of view.parts) {
         if (!part.todos.length) continue;
         lines.push('', `## ${t(PART_LABEL[part.part])}${folded(part.part) ? ' [folded on screen]' : ''}`);
-        for (const todo of part.todos) lines.push(screenTodo(todo, today, whereOf(todo)));
+        for (const todo of part.todos) lines.push(screenTodo(todo, today, whereOf(todo), stages));
     }
     return { app: 'todo', title: `${t('menu.item.todo')} › ${t('assistant.todo.master')}`, selected: selectedItems(selected), view: lines.join('\n') };
+}
+
+// ------------------------------------------------------------------ stages and the Now board (docs/todos.md)
+
+/** The stage a to-do is in, among these; null when none, or when its stage was removed (it is then off the board). */
+export function stageOf(todo: Pick<Todo, 'stage'>, stages: readonly TodoStage[]): TodoStage | null {
+    return todo.stage === null ? null : (stages.find((stage) => stage.id === todo.stage) ?? null);
+}
+
+/** A stage's name with its icon: "🔧 Doing". */
+export function stageLabel(stage: TodoStage): string {
+    return `${stage.icon ? `${stage.icon} ` : ''}${stage.name}`;
+}
+
+/** How long a to-do has been in its stage, shortly: "today", "1 d", "12 d". */
+export function stageAge(stageAt: string | null, today: string): string {
+    if (!stageAt) return '';
+    const days = Math.max(0, daysBetween(localDay(new Date(stageAt)), today));
+    return days === 0 ? t('assistant.todo.stageToday') : t('assistant.todo.stageDays', { days });
+}
+
+/** An estimate in short words, with its "about": "~30 min", "~3½ h"; '' with none. */
+export function estimateLabel(minutes: number | null): string {
+    return minutes ? `~${estimateText(minutes)}` : '';
+}
+
+/** The board's columns as shown: only the lists shown (`shown` null: every list), the estimates added up again. */
+export function boardColumns(view: TodoBoardView, shown: ReadonlySet<Id> | null): TodoBoardView['columns'] {
+    return view.columns.map((column) => {
+        const todos = shown === null ? column.todos : column.todos.filter((todo) => shown.has(todo.listId));
+        return { ...column, todos, minutes: todos.reduce((sum, todo) => sum + (todo.estimate ?? 0), 0) };
+    });
+}
+
+/** Whether a column is past its limit: its header turns amber (a warning only). */
+export function overLimit(column: { stage: TodoStage; todos: unknown[] }): boolean {
+    return column.stage.limit !== undefined && column.todos.length > column.stage.limit;
+}
+
+/** The board on screen, for Jarvis: the lists shown, then each column with its to-dos, where they are, and how long. */
+export function boardScreen(view: TodoBoardView, shown: ReadonlySet<Id> | null, today: string, selected: Todo | null): ScreenContext {
+    const names = view.lists.filter((list) => shown === null || shown.has(list._id)).map((list) => `${list.name} (list ${list._id})`);
+    const lines = [`The Now board: the to-dos in a stage, a column per stage, ${shown === null ? 'every list' : `only ${names.join(', ') || 'no list'}`}.`];
+    for (const column of boardColumns(view, shown)) {
+        const count = column.stage.limit ? `${column.todos.length} of ${column.stage.limit}` : String(column.todos.length);
+        lines.push('', `## ${column.stage.name} (${count}${column.minutes ? `, ~${estimateText(column.minutes)}` : ''})`);
+        if (!column.todos.length) lines.push('Nothing in it.');
+        column.todos.forEach((todo, at) => {
+            const parts = [`${at + 1}. ${todo.title} (todo ${todo._id})`, whereOf(todo)];
+            const age = stageAge(todo.stageAt, today);
+            if (age) parts.push(age);
+            if (todo.stageNote) parts.push(todo.stageNote);
+            if (todo.estimate) parts.push(`~${estimateText(todo.estimate)}`);
+            if (todo.due) parts.push(dueText(todo.due, today).text);
+            if (todo.priority !== 'normal') parts.push(todo.priority);
+            lines.push(parts.join(' · '));
+        });
+    }
+    return { app: 'todo', title: `${t('menu.item.todo')} › ${t('assistant.todo.now')}`, selected: selectedItems(selected), view: lines.join('\n') };
 }

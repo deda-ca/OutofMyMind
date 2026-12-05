@@ -266,6 +266,8 @@ export function parseEstimate(text: string): number | null {
         .trim()
         .toLowerCase()
         .replace(/[~≈]/g, ' ')
+        // As `estimateText` writes it: "3½ h".
+        .replace(/(\d*)½/g, (_, n: string) => String(Number(n || 0) + 0.5))
         .replace(/\b(about|around|roughly|maybe|approximately|approx|probably|or so|tops|at most|max)\b\.?/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
