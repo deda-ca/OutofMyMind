@@ -173,6 +173,20 @@ describe('undo', () => {
         await expect(db.as(owner).undo(session)).rejects.toMatchObject({ code: 'not-undoable' });
     });
 
+    it('undoes a change once the later ones are undone, the record back as it wrote it ("undo both")', async () => {
+        const db = await sample(new MemoryStorage());
+        const first = (await db.collection(todos).history(1))[1]!.change; // Jarvis's rename
+        await db.as(owner).collection(todos).updateOne(1, { title: 'Buy soy milk' });
+        const latest = (await db.collection(todos).history(1)).at(-1)!.change;
+        await expect(db.as(owner).undo(first)).rejects.toMatchObject({ code: 'conflict' });
+        const undone = await db.as(owner).undo(latest);
+        await db.as(owner).undo(first);
+        expect((await db.collection(todos).get(1))!.title).toBe('Buy milk');
+        // Changed to something else since: still refused.
+        await db.as(owner).collection(todos).updateOne(1, { title: 'Tea' });
+        await expect(db.as(owner).undo(undone.id)).rejects.toMatchObject({ code: 'conflict' });
+    });
+
     it("finds the latest change to undo: the test's, skipping undos, counting a redo", async () => {
         const db = await sample(new MemoryStorage());
         const latest = await db.latestUndoable(notSystem);
@@ -183,6 +197,18 @@ describe('undo', () => {
         expect((await db.latestUndoable(notSystem))!.id).toBe(redo.id);
         expect((await db.latestUndoable((meta) => meta?.by === 'jarvis'))!.meta).toEqual(jarvis);
         expect(await db.latestUndoable(() => false)).toBeNull();
+    });
+
+    it('gives the test the records a change wrote, so a caller can pass over changes of some collections', async () => {
+        const db = await sample(new MemoryStorage());
+        const seen: { collection: string; id: number }[][] = [];
+        const latest = await db.latestUndoable((meta, records) => {
+            seen.push(records);
+            return notSystem(meta) && !records.every((record) => record.collection === 'app.todo');
+        });
+        expect(seen[0]).toEqual([{ collection: 'app.todo', id: 5 }]);
+        expect(latest!.meta).toEqual(owner);
+        expect(latest!.records.map((record) => record.collection).sort()).toEqual(['app.conversation', 'app.message']);
     });
 });
 
