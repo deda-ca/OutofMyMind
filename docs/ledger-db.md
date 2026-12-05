@@ -528,7 +528,7 @@ Built with whichever needs it first, [Search](search.md) or Memory; until then n
 
 ## The workspace's history
 
-> **Status: design (2026-12-05), step 10, reviewed by the owner the same day ([Decided](#decided-the-workspaces-history)).** Replaces the first design, which kept the files' history in Git (2026-12-02); [why it changed](#why-not-git) is below. Not built: until it is, a file save is not undone.
+> **Status: built (2026-12-05), step 10: steps 1 to 5 of [its order of work](#order-of-work); step 6 is the owner's to try ([What to try](#what-to-try-the-workspaces-history)). Designed and reviewed by the owner the same day ([Decided](#decided-the-workspaces-history)); the choices made building it are in [Built: notes](#built-notes-the-workspaces-history).** Compression is designed, not built. Replaces the first design, which kept the files' history in Git (2026-12-02); [why it changed](#why-not-git) is below.
 
 **The files stay plain files** in `workspace/`, where you, your editor and every tool use them as now. **Their versions are kept in the ledger**, beside every other record: each save you mean (Ctrl+S, not every autosave: [When a version is made](#when-a-version-is-made)) is a version, in the same change as whatever else the action did, with who made it, undone and redone like any change, and shown on the same History screen.
 
@@ -638,6 +638,60 @@ By the owner, 2026-12-05:
 4. **Compression designed, not built**: when it is, old versions only, the current one plain; Search indexes before compaction, so history stays searchable.
 
 **To decide after it is built**: whether a script run's snapshots ([Scripts → Undo](scripts.md#undo-and-history)) move onto file versions, so a run's files are undone from History like any change. It will be clearer once file versions are in use.
+
+### Built: notes (the workspace's history)
+
+Built 2026-12-05, steps 1 to 5. The choices made where the design left them open:
+
+- **The `{ days }` rule** (in the package, `libs/ledger-db`): a version is let go once it was **replaced** more than the days ago, so the file as it was at any moment within the days can still be had. The newest version of each record is always kept, and a record whose newest version is a delete older than the days goes whole. The days are set at run time with `updateCollection(name, { history: { days } })`, which a declared collection accepts for its days only (and only when its declaration is `{ days }`); the file's days then win over the declaration's at the next open. The settings model's `onChange('workspace')` calls it (`db.workspace.setDays`), as a change by `system`.
+- **`keptBy`, a package feature**: `workspace.content` is declared `keptBy: { collection: 'workspace.file', field: 'content' }`, so compaction drops a content record that no kept version of a file points to (after a purge, or versions let go). Its history is `none`, so an undo never touches a content record: undo and Restore only point the file back at a content it had. If a file version's body can't be read, compaction keeps every content, so it never drops what might still be wanted.
+- **One `WorkspaceHistory`** (`models/workspace-history.ts`), owned by `WorkspaceModel`, does everything one operation at a time (a queue), so a write, the watcher, the safety net and an undo never cross. It keeps an index in memory of each path's record, and of the deleted records by their last path: **a file made again at a deleted file's path continues its record**, so its History goes on.
+- **The folder watcher is new** (`utility/folder-watcher.ts`, recursive `fs.watch`): Search isn't built yet, so there was no watcher to share. It gathers what it hears until the folder is quiet for 1 second (5 at most), and the paths heard together are **one change**. Search can listen to it too. A watch that fails is logged, and changes are then found at the next start.
+- **30 seconds**: the first change outside Jarvis to a file is a version at once. Saves within the next 30 seconds are held, and made **one** version when the 30 seconds are up (or at stop). A file renamed outside (gone, and come back with the same bytes in one batch) is the same record with its new path, "renamed" on History.
+- **Autosave is known by its hash**: the watcher passes over a file whose bytes are the screen's last autosave. A version made on leaving the file, by Ctrl+S or by the safety net is by you, with action `workspace.save`. Anything else on the disk that isn't a version yet is `workspace.outside` ("outside Jarvis").
+- **Before any write or undo, the disk is made a version first** (`flushPath`). If a tool writes a file you were typing in, your text is kept as a version before Jarvis's. After an edit in your editor, an undo of an earlier change is refused by the undo rule (`changedSince`), naming that edit, since the edit is now a version. The database got a hook for this, `db.change.prepare(collections, fn)`, run before an undo or a revert, beside `follow`, run after.
+- **Refused before they are made**:
+    - A Restore to, or an undo back to, a version whose content isn't kept (`409 api.workspace.notKept`). A rename alone is still undone, by moving the file.
+    - An undo of a delete of such a file.
+    - Anything that would put a file at a path another file holds now (`409 api.workspace.pathTaken`).
+- **Written back**: after an undo, a redo or a restore, the file is written at its record's path from its content. The file at the old path (a rename undone, a delete) is removed only if it still has the bytes its record said, so nothing changed outside is lost. The open screens are told (`workspace` event).
+- **Each Jarvis tool call is its own change**, with its conversation: "write the list and add the to-do" is two changes, as it is two tool calls. Grouping a reply's calls into one change wasn't built.
+- **At start**:
+    - A file whose size is its record's, and whose time is within 2 seconds of its version's, is taken as unchanged without reading it; any other file is hashed. What changed while Jarvis was stopped is **one change by you**, outside Jarvis.
+    - A crash between a write's change and its rename is put right only from the write's temporary file (`<file>.<pid>.tmp`) holding the record's bytes, never by guessing from times.
+    - A crash between a delete's change and the removal is finished only when the file has the deleted version's bytes and its content is kept.
+- **The first start** (no `workspace.file` record yet): every file recorded as it is, in **one change by `system`** (action `workspace.initial`), never offered for undo. It writes new records only; no file is moved, renamed or changed. For the owner's workspace (about 200 KB of text and 507 MB of media in `sandbox/`), that change holds:
+    - about 200 KB of text, stored once;
+    - a record of about 150 to 200 bytes per file;
+    - for each media file, a record without content.
+
+    That is about 250 to 350 KB added to `db.ledger`. The 507 MB are read once to hash them (as a stream, never held whole), and not read again at start unless their size or time changes.
+
+- **A file's type** is its extension's MIME type. A name without a known one is `text/plain` when its first 8 KB read as UTF-8, else `application/octet-stream`. SVG is `image/svg+xml`, not kept by default (it can carry a script, and isn't shown as text).
+- **Left out of the history**: dot names, `node_modules`, `__pycache__` and the writes' `.tmp` files, as the Workspace screen hides them.
+- **The settings** are a new section, `workspace`. `settings.section` is version 2 for it: a key added, its records rewritten once at the first open, by `system`. `types` and `maxBytes` apply from the next save; `days` rewrites the collection's rule at once.
+- **The screen**:
+    - Save and History are on the toolbar. Ctrl+S (⌘S) saves a version anywhere on the page, the editor included.
+    - Leaving the file calls `POST /assistant/workspace/version`, with `keepalive` so it goes on as the page closes. Typing not yet autosaved when the page closes is lost, as before; the safety net still makes a version of what was autosaved.
+    - History shows the file's changes (`ChangeHistory`, given two slots for it), each with **Show**: the diff of that version against the one before. The diff is made in the browser by [`diff`](https://www.npmjs.com/package/diff) (jsdiff, no dependencies, nothing loaded from outside), with unchanged runs folded to 3 lines around each change.
+- **Naming for Undo**: noun `file`, title its path, app `workspace` (its records link to Assistant → Workspace with the file open). A change of `path` alone reads **renamed**. Size, hash, content and type are left out of "changed (…)". A change outside Jarvis reads "…, outside Jarvis".
+- **A script run's file writes** are seen by the watcher as changes outside Jarvis, by you. Whether runs move onto file versions is the open question above.
+- **Not built**:
+    - Purging a file's whole history from its History (a purge from System → Database works on its records).
+    - Compression.
+
+### What to try (the workspace's history)
+
+1. **Writing**: open a note on Assistant → Workspace, Edit, and type. "Saving…" comes and goes, and History shows no new change. Press **Ctrl+S**: "Saved" shows, and History has a version by you. Type more, then open another file: the first one gets a version. Leave a file you typed in for 10 minutes without Ctrl+S: a version comes by itself.
+2. **Jarvis's edit, undone**: "add eggs to my shopping list". History (or System → History) shows "Jarvis changed the file 'shopping.md'", and Show gives the line added. Say "undo that", or press Undo on History: the file is as it was, on the screen and on disk.
+3. **Your editor's edit, undone**: change the file in another editor and save. Within a couple of seconds History shows "You changed the file … outside Jarvis". Save it several times in a few seconds: one version (two at most). Undo it from History: the file on disk is back. Then try to undo Jarvis's earlier change: it is refused, naming your later change, with Undo both.
+4. **A file restored**: on a file with three or four versions, Show an older one, then **Restore** it. The file has that text again, and the Restore is itself a change you can undo.
+5. **A deleted file brought back**: "delete old-notes.md" (it doesn't ask, since it can be undone), then "undo that": it is back with its text. Delete one in your file manager: System → History shows the delete, and Undo brings it back.
+6. **An image, not versioned**: save a photo into the workspace ("save this photo as pics/cat.jpg"). Its History says its content isn't kept, and has no Show or Restore. "Delete pics/cat.jpg": Jarvis asks first, saying it can't be undone.
+7. **The settings**: on System → Configuration, `workspace.history`.
+    - Lower `maxBytes` (say to 1 KB) and save a longer note: its new version keeps no content, and History says so. Put it back.
+    - Set `days` to 30: System → Database shows `workspace.file` with "history kept 30 days".
+8. **The first start**: after updating, System → History, with the server's changes shown, has one change, "Server added the file … and N files". Every file in `workspace/` is untouched.
 
 ## Collections Jarvis keeps
 
@@ -862,7 +916,7 @@ The review's open items either go with the code they were in (the update's rollb
 7. **Undo** (built 2026-12-05, [Undo](undo.md)): System → History, the Undo toast after a change on a screen, the 🕘 History tools ("undo that", "redo"), one history component for a record (Memory's dialog first), and the models that hold state following an undo or a revert. The package gained one rule for it: an undo is allowed when a record's newest version is the very version the change wrote, the later change having been undone since, so "Undo both" works; and `latestUndoable`'s test is given the change's records as well as its meta.
 8. **Collections Jarvis keeps** (built 2026-12-05, steps 1 to 6 of [Records](records.md#order-of-work)): `user.*` collections made and changed by talking, their fields as JSON Schema in their record in collection 0 with their words in its `info`, `db.records`, `RecordModel`, the 🗂️ Records tools, the routes and the API client, and History naming their records by their own words. The package gained `info`, the two undo rules for collections, watch events and returned changes for a collection's record, collection 0 read by number, and a dropped collection's last name ([Records → Built: notes](records.md#built-notes)). Assistant → Records waits for Views' client.
 9. **Contacts**: its own design, on People.
-10. **The workspace's history**: the files' versions in the ledger, each save in the same change as the rest of its action, undone and restored from History; the files stay plain files ([The workspace's history](#the-workspaces-history), its own order of work; decided by the owner). Replaces Git (2026-12-05).
+10. **The workspace's history** (built 2026-12-05, [Built: notes](#built-notes-the-workspaces-history)): the files' versions in the ledger, each save you mean, each change by Jarvis and each change outside Jarvis a version, undone and restored from History; the files stay plain files ([The workspace's history](#the-workspaces-history), its own order of work; decided by the owner). Replaces Git (2026-12-05). The package gained the `{ days }` history rule, `keptBy`, and a declared collection's days changed at run time.
 
 After step 2, before step 3: **settings into the ledger** (built 2026-12-04, [Settings](settings.md)): the collections `settings.section`, `settings.engine` and `settings.plugin`, the settings model read before the models start and telling each its part, the screens writing records instead of the file (AI → Engines, the plugin switch, System → Configuration's JSON view with export and import), `safeMode`, and the owner's settings carried over by a one-off conversion. The engine records are `settings.engine`, not `ai.engine`: the three are kept together.
 

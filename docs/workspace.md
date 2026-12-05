@@ -70,30 +70,43 @@ The screen and the Workspace tool share them (`apps/server/src/utility/workspace
 
 ## Routes
 
-| Route                                 | Body / query                    | Answer                                                                                                                         |
-| ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /assistant/workspace`            |                                 | Every file and folder: `{ path, folder, bytes, updatedAt }`, by path.                                                          |
-| `GET /assistant/workspace/content`    | `?path=recipes/soup.md`         | `{ path, text, bytes, updatedAt }`.                                                                                            |
-| `GET /assistant/workspace/image`      | `?path=recipes/images/soup.jpg` | The image's bytes, with its type and `nosniff`; `422 api.workspace.notImage` for anything else.                                |
-| `GET /assistant/workspace/media-link` | `?path=clips/talk.mp4`          | `{ token, expireAt }`: a link token for that file; `422 api.workspace.notMedia`, `404 api.workspace.notFound`.                 |
-| `GET /assistant/workspace/media`      | `?path=clips/talk.mp4&token=…`  | The file, in pieces (`Range`), with its type, `nosniff` and a sandbox. Public, with the link token: `401` without a right one. |
-| `PUT /assistant/workspace/content`    | `{ path, text, updatedAt? }`    | `{ success, bytes, updatedAt }`; `409 api.workspace.changed` when it changed since `updatedAt`.                                |
+| Route                                                | Body / query                           | Answer                                                                                                                                                                                             |
+| ---------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /assistant/workspace`                           |                                        | Every file and folder: `{ path, folder, bytes, updatedAt }`, by path.                                                                                                                              |
+| `GET /assistant/workspace/content`                   | `?path=recipes/soup.md`                | `{ path, text, bytes, updatedAt }`.                                                                                                                                                                |
+| `GET /assistant/workspace/image`                     | `?path=recipes/images/soup.jpg`        | The image's bytes, with its type and `nosniff`; `422 api.workspace.notImage` for anything else.                                                                                                    |
+| `GET /assistant/workspace/media-link`                | `?path=clips/talk.mp4`                 | `{ token, expireAt }`: a link token for that file; `422 api.workspace.notMedia`, `404 api.workspace.notFound`.                                                                                     |
+| `GET /assistant/workspace/media`                     | `?path=clips/talk.mp4&token=…`         | The file, in pieces (`Range`), with its type, `nosniff` and a sandbox. Public, with the link token: `401` without a right one.                                                                     |
+| `PUT /assistant/workspace/content`                   | `{ path, text, updatedAt?, version? }` | `{ success, bytes, updatedAt }`; `409 api.workspace.changed` when it changed since `updatedAt`. `version`: a save you mean (Ctrl+S, Save), a version in its history; without it an autosave, none. |
+| `POST /assistant/workspace/version`                  | `{ path }`                             | `{ success, versioned }`: what was autosaved since the file's last version made one (the file left, the page closed).                                                                              |
+| `GET /assistant/workspace/file`                      | `?path=notes.md`                       | The file's record in its history: `{ id, path, bytes, type, kept }`; `404 api.workspace.noHistory`.                                                                                                |
+| `GET /assistant/workspace/file/:id/version/:version` |                                        | One version: `{ id, version, path, bytes, type, deleted, text }` (`text` null when not kept, or not text); `404 api.workspace.versionGone`.                                                        |
 
 The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 
 ## The parts
 
-| File                                                        | Role                                                                                                        |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `apps/server/src/utility/workspace-folder.ts`               | The folder's rules, shared with the Workspace tool: resolving a path, walking the folder, the atomic write. |
-| `apps/server/src/types/workspace.ts`, `models/workspace.ts` | The schemas and the model (`WorkspaceModel`).                                                               |
-| `apps/client/src/pages/assistant/WorkspacePage.vue`         | The page: player, viewer, editor, the change-made-meanwhile choice.                                         |
-| `apps/client/src/pages/assistant/WorkspaceTree.vue`         | The tree in the panel.                                                                                      |
-| `apps/client/src/pages/assistant/common/workspace.ts`       | The store (open, edit, save, reload, keep mine) and the tree helpers, tested in `tests/file.test.ts`.       |
+| File                                                                                 | Role                                                                                                                              |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/utility/workspace-folder.ts`                                        | The folder's rules, shared with the Workspace tool: resolving a path, walking the folder, the atomic write.                       |
+| `apps/server/src/types/workspace.ts`, `models/workspace.ts`                          | The schemas and the model (`WorkspaceModel`).                                                                                     |
+| `apps/client/src/pages/assistant/WorkspacePage.vue`                                  | The page: player, viewer, editor, the change-made-meanwhile choice.                                                               |
+| `apps/client/src/pages/assistant/WorkspaceTree.vue`                                  | The tree in the panel.                                                                                                            |
+| `apps/client/src/pages/assistant/common/workspace.ts`                                | The store (open, edit, save, save a version, leave, reload, keep mine) and the tree helpers, tested in `tests/workspace.test.ts`. |
+| `apps/server/src/models/workspace-history.ts`                                        | The files' history (`WorkspaceHistory`): versions, the watcher, the start's comparison, undo written back.                        |
+| `apps/server/src/utility/folder-watcher.ts`                                          | The folder watcher (recursive `fs.watch`, batched), for the history and later Search.                                             |
+| `apps/client/src/pages/assistant/WorkspaceFileHistory.vue`, `common/file-history.ts` | A file's History: its changes, Show (the line diff, `diff`), Undo and Restore.                                                    |
 
 ## Undo
 
-A save replaces the file: there is no history yet. The change check above keeps an edit here and a write by Jarvis from overwriting each other unseen. Designed and decided (2026-12-05): a version on Ctrl+S, on leaving the file and after 10 minutes (autosave makes none), each change by Jarvis a version, a file's History on this page with Restore, and undo like any change ([Ledger DB → The workspace's history](ledger-db.md#the-workspaces-history), step 10).
+Built 2026-12-05 ([Ledger DB → The workspace's history](ledger-db.md#the-workspaces-history), step 10). Each file is a record in the ledger (`workspace.file`), its bytes in `workspace.content`; the file stays a plain file here.
+
+- **Typing autosaves and makes no version.** **Ctrl+S** (or **Save**) makes one; so do leaving the file (another file, another screen, the page closed) and 10 minutes of autosaves without one. "Saved" shows for a moment after a version.
+- **Each change by Jarvis** (a Workspace tool's write, append, attachment saved, delete) is a version at once, in a change with its conversation: "undo that" takes it back.
+- **A change outside Jarvis** (your editor, a script, a copy) is seen by the folder watcher and is a version by you, "outside Jarvis"; saves closer than 30 seconds are one. What changed while Jarvis was stopped is found at start.
+- **History** on the toolbar shows the file's changes, newest first, each with Undo, **Show** (what that version changed, line by line) and **Restore**. Undo and Restore write the file back on disk; an undo is refused when the file changed since, even in your editor.
+- **What isn't kept**: only text (by MIME type) up to 1 MB keeps its content, by the settings `workspace.history` (`types`, `maxBytes`, `days`; System → Configuration). An image or a large file gets a record of its details, so its History lists its changes but can't put one back, and a Workspace tool's delete of one asks first. Versions are kept 90 days, the newest of each file always.
+- The change check above still keeps an edit here and a write by Jarvis from overwriting each other unseen.
 
 ## Later
 
