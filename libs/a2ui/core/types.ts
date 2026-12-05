@@ -101,6 +101,12 @@ export interface CreateSurfaceMessage {
     createSurface: CreateSurface;
 }
 
+/** A `createSurface` message whose surface is whole (its components and data model there): what a host builds and keeps. */
+export interface SurfaceMessage {
+    version: typeof A2UI_VERSION;
+    createSurface: Surface;
+}
+
 export interface UpdateComponentsMessage {
     version: typeof A2UI_VERSION;
     updateComponents: { surfaceId: string; components: A2uiComponent[] };

@@ -40,6 +40,7 @@ import { ChangeModel } from './change.ts';
 import { ListenPhrases } from '../utility/wake.ts';
 import { Vault, pluginSecretId } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
+import { FORM_SECRETS_KEPT } from '../types/index.ts';
 import { ScreenChannel } from '../channels/screen.ts';
 import { AndroidChannel } from '../channels/android.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
@@ -376,6 +377,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         scriptWait: () => settings.current.script.wait,
         // The History tools (docs/undo.md): the change model, made below.
         change: () => change,
+        // The Form tool (docs/a2ui.md): the conversation model's wait for a form's answer.
+        form: () => ({ awaitForm: (conversationId, callId, form, signal) => conversation.awaitForm(conversationId, callId, form, signal) }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -466,6 +469,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         snapshot: (target) => db.snapshot(target)
     });
     // Replies come from the conversation's agent and model (or the defaults), on its engine.
+    /** The secrets typed in forms that the filter knows, oldest first. */
+    const formSecrets: string[] = [];
     const conversation = new ConversationModel({
         logger: log('Conversation'),
         db,
@@ -473,6 +478,14 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         checkAgent: (id) => agent.get(id),
         speaker: voice,
         attachments: attachment,
+        // A secret typed in a tool's form (docs/a2ui.md, Secrets): the filter learns it before the tool runs, so no
+        // result or log line holds it. The latest `FORM_SECRETS_KEPT` are kept while the server runs.
+        learnSecret: (key, name, value) => {
+            if (!filter) return;
+            filter.set(key, name, [value], 'a form');
+            formSecrets.push(key);
+            while (formSecrets.length > FORM_SECRETS_KEPT) filter.remove(formSecrets.shift()!);
+        },
         // The conversation opened last is shared by every screen and device: they follow it.
         onLastOpened: (id) => {
             event.publish({ type: 'lastConversation', conversation: id });

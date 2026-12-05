@@ -11,10 +11,10 @@ export class SecretFilter {
     /** Every value and its label, longest first (a password that holds another is replaced whole). */
     private list: { value: string; label: string }[] = [];
 
-    /** The entry's secrets now (replacing what it had): `name` is what the replacement says. */
-    public set(id: string, name: string, values: readonly string[]): void {
+    /** The entry's secrets now (replacing what it had): `name` is what the replacement says, and `from` where it came from. */
+    public set(id: string, name: string, values: readonly string[], from = 'the Vault'): void {
         const kept = [...new Set(values.filter((value) => value.length >= FILTER_MIN_LENGTH))];
-        if (kept.length) this.entries.set(id, { label: `[from the Vault: ${name}]`, values: kept });
+        if (kept.length) this.entries.set(id, { label: `[from ${from}: ${name}]`, values: kept });
         else this.entries.delete(id);
         this.rebuild();
     }

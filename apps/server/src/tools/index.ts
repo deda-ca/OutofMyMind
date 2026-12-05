@@ -11,6 +11,7 @@ import { TranscriptProvider, type TranscriptBackend } from './transcript.ts';
 import { ScreenProvider, type ScreenBackend } from './screen.ts';
 import { ScriptsProvider, type ScriptBackend } from './scripts.ts';
 import { ChangeProvider, type ChangeBackend } from './change.ts';
+import { FormProvider, type FormBackend } from './form.ts';
 import type { ToolProvider } from './tool.ts';
 
 export * from './tool.ts';
@@ -27,6 +28,7 @@ export * from './transcript.ts';
 export * from './screen.ts';
 export * from './scripts.ts';
 export * from './change.ts';
+export * from './form.ts';
 export * from './mcp.ts';
 export * from './mcp-folder.ts';
 export * from './toolset.ts';
@@ -60,6 +62,8 @@ export interface BuiltInProviderContext {
     scriptWait?: number | (() => number);
     /** The changes, for the History tools (docs/undo.md): a getter too; without it there are none (tests). */
     change?: () => ChangeBackend;
+    /** The wait for a form's answer, for the Form tool (docs/a2ui.md): a getter too; without it there is none (tests). */
+    form?: () => FormBackend;
 }
 
 /**
@@ -80,6 +84,7 @@ export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
         ...(ctx.transcript ? [new TranscriptProvider(ctx.transcript)] : []),
         ...(ctx.screen ? [new ScreenProvider(ctx.workspaceDir, ctx.screen)] : []),
         ...(ctx.script ? [new ScriptsProvider(ctx.script, ctx.scriptWait)] : []),
-        ...(ctx.change ? [new ChangeProvider(ctx.change)] : [])
+        ...(ctx.change ? [new ChangeProvider(ctx.change)] : []),
+        ...(ctx.form ? [new FormProvider(ctx.form)] : [])
     ];
 }

@@ -147,11 +147,14 @@ export const ScriptRuns = defineCollection({ name: 'assistant.scriptRun', schema
 export const ScriptRules = defineCollection({ name: 'assistant.scriptRule', schema: ScriptRuleSchema });
 export const ScriptFolders = defineCollection({ name: 'assistant.scriptFolder', schema: ScriptFolderSchema });
 export const Conversations = defineCollection({ name: 'assistant.conversation', schema: ConversationRecordSchema });
-/** Messages: version 2 added `messenger`, optional, so no migration step: the records go on as they are (docs/messengers.md). */
+/**
+ * Messages: version 2 added `messenger`, optional, so no migration step: the records go on as they are (docs/messengers.md).
+ * Version 3 added a call's `form` and `approval.secret`, and a user's message's `form` (docs/a2ui.md), all optional: no step either.
+ */
 export const Messages = defineCollection({
     name: 'assistant.message',
     schema: MessageRecordSchema,
-    version: 2,
+    version: 3,
     load: 'demand',
     parent: { field: 'conversationId', collection: 'assistant.conversation' }
 });

@@ -122,7 +122,8 @@ class AskingResponder implements ConversationResponder {
         if (this.failWith) throw this.failWith;
         if (this.asks) {
             yield { toolCall: call('waiting') };
-            const answer = await options.askOwner!({ id: 'c1', summary: 'Buy the shoes for $50', always: null }, signal);
+            const raw = await options.askOwner!({ id: 'c1', summary: 'Buy the shoes for $50', always: null }, signal);
+            const answer = typeof raw === 'string' ? raw : raw.decision;
             yield { toolCall: call('done', answer === 'always' ? 'allowed' : signal.aborted ? 'stopped' : answer) };
             yield { text: answer === 'allowed' ? 'Bought them.' : 'I didn’t buy them.' };
             return;

@@ -937,13 +937,23 @@ export class Database {
                     return true;
                 }),
 
-            /** Adds messages at the end, each a record of its own: the conversation isn't written. `false` when there is no such conversation. */
-            appendMessages: async (id: Id, messages: ConversationMessage[]): Promise<boolean> => {
-                if (messages.length === 0) return (await this.ledger.collection(Conversations).get(id)) !== undefined;
+            /**
+             * Adds messages at the end, each a record of its own: the conversation isn't written. `false` when there is no such
+             * conversation. `changed`: an earlier message of the conversation as it is now, written in the same change (a
+             * reply whose form was answered late, docs/a2ui.md).
+             */
+            appendMessages: async (id: Id, messages: ConversationMessage[], changed?: ConversationMessage): Promise<boolean> => {
+                if (messages.length === 0 && !changed) return (await this.ledger.collection(Conversations).get(id)) !== undefined;
                 const copies = structuredClone(messages);
+                const earlier = changed ? structuredClone(changed) : undefined;
                 return this.writeThread(id, 'assistant.conversation.appendMessages', async (tx, thread) => {
                     if (!(await tx.collection(Conversations).get(id))) return false;
-                    await tx.collection(Messages).insertMany(copies.map((message, index) => ({ ...message, conversationId: id, position: thread.count + index })));
+                    if (earlier) {
+                        const old = await tx.collection(Messages).get(earlier._id);
+                        if (!old || old.conversationId !== id) return false;
+                        await tx.collection(Messages).replaceOne(earlier._id, { ...earlier, conversationId: id, position: old.position });
+                    }
+                    if (copies.length) await tx.collection(Messages).insertMany(copies.map((message, index) => ({ ...message, conversationId: id, position: thread.count + index })));
                     added(thread, copies);
                     return true;
                 });

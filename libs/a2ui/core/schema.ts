@@ -343,6 +343,11 @@ export function componentSchema(profile: Profile, name: string): z.ZodObject | n
     return flat[profile][name as ComponentName];
 }
 
+/** A profile's components as one-line signatures, from their schemas (`TextField(label, value: {"@path"}, …)`): a tool's description lists them. */
+export function componentSignatures(profile: Profile): string[] {
+    return PROFILE_COMPONENTS[profile].map((name) => flat[profile][name].description ?? name);
+}
+
 /**
  * A profile's components written nested (children inline, ids optional; docs/a2ui.md, Local models), for a tool's
  * parameters: one schema whose JSON Schema an engine can enforce. `nest.ts` flattens what is sent.

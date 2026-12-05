@@ -162,6 +162,11 @@ export default {
             approvalNotFound: 'That action isn’t waiting for an answer any more: it was answered, timed out, or the reply stopped.',
             alwaysNotOffered: 'Always isn’t offered for this action: allow it once, or deny it.',
             actionNotFound: 'That action on the page isn’t waiting for the screen any more: it was answered, timed out, or the reply stopped.',
+            formNotFound: 'That form isn’t waiting for an answer any more: it was answered, or the reply stopped.',
+            formInvalid: 'The form can’t take that answer. Check what you entered and try again.',
+            formRequired: 'Fill in the form to allow this.',
+            secretNotAsked: 'This form didn’t ask for that password.',
+            secretMissing: 'Type the password to go on.',
             emptyMessage: 'Write a message or add a file first.'
         },
         attachment: {

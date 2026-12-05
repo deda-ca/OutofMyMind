@@ -3,7 +3,8 @@ import { IdSchema, IsoDate, type Id } from './common.ts';
 import { EffortSchema, ModelRefSchema, TemperatureSchema, type Effort } from './engine.ts';
 import { ReplyAgentSchema } from './agent.ts';
 import { AttachmentSchema, MESSAGE_ATTACHMENTS_MAX } from './attachment.ts';
-import { TOOL_CALLS_MAX, ToolCallRecordSchema } from './tool.ts';
+import { ActionSchema } from '@jarvis/a2ui';
+import { FORM_TITLE_MAX, TOOL_CALLS_MAX, ToolCallIdParamSchema, ToolCallRecordSchema } from './tool.ts';
 import { ScreenContextSchema } from './screen.ts';
 
 // A conversation with Jarvis (docs/conversations.md). Each is kept in its own file, `<data>/conversations/<id>.json`,
@@ -22,6 +23,13 @@ export const MESSAGE_DICTATIONS_MAX = 50;
 /** The most lines of what others said kept on a message (docs/hands-free.md), and the longest line. */
 export const MESSAGE_HEARD_MAX = 30;
 export const HEARD_TEXT_MAX = 500;
+
+/**
+ * A form answered after its call expired (docs/a2ui.md, Not answered in time, and answered later): the call it was
+ * under, its title, and the answer, as the screen sent it. The model reads it as a `<form>` block before the text.
+ */
+export const MessageFormSchema = z.object({ callId: ToolCallIdParamSchema, title: z.string().max(FORM_TITLE_MAX), action: ActionSchema });
+export type MessageForm = z.infer<typeof MessageFormSchema>;
 
 /** Who said a message, when it was spoken hands-free by someone other than the owner, let in by them (docs/hands-free.md, Grants). */
 export const MessageSpeakerSchema = z.object({ name: z.string().max(60), owner: z.literal(false) });
@@ -148,7 +156,9 @@ export const ConversationMessageSchema = z.object({
     /** The user's, said on a paired device (a phone), whose voice turn the server handled: which. */
     device: MessageDeviceSchema.optional(),
     /** The user's, written on a messenger (Telegram), whose reply the server sent back there: which, and the message's id there. */
-    messenger: MessageMessengerSchema.optional()
+    messenger: MessageMessengerSchema.optional(),
+    /** The user's: a form answered after its call expired (docs/a2ui.md). */
+    form: MessageFormSchema.optional()
 });
 
 export type ConversationMessage = z.infer<typeof ConversationMessageSchema>;
@@ -237,6 +247,8 @@ export const ConversationMessageCreateSchema = z.object({
     speaker: MessageSpeakerSchema.optional(),
     voice: MessageVoiceSchema.optional(),
     heard: z.array(HeardLineSchema).max(MESSAGE_HEARD_MAX).optional(),
+    /** A form answered after its call expired (docs/a2ui.md): the call and the answer, checked against the form as it was. */
+    form: z.object({ callId: ToolCallIdParamSchema, action: ActionSchema }).optional(),
     speak: z.boolean().optional()
 });
 

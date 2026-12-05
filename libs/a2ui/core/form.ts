@@ -2,7 +2,7 @@ import { CANCEL_EVENT } from './checks.ts';
 import { isBinding } from './functions.ts';
 import { flatten } from './nest.ts';
 import { INPUT_NAMES, type Profile } from './schema.ts';
-import { A2UI_VERSION, CATALOG_ID, type A2uiComponent, type A2uiError, type ActionEvent, type CreateSurfaceMessage, type Surface } from './types.ts';
+import { A2UI_VERSION, CATALOG_ID, type A2uiComponent, type A2uiError, type ActionEvent, type Surface, type SurfaceMessage } from './types.ts';
 import { validateSurface } from './validate.ts';
 
 // A form built (docs/a2ui.md, Forms in a conversation): components written nested (a model's, or a tool's code with the
@@ -24,7 +24,7 @@ export interface FormInput {
 /** A form, built: the surface, as the wire's `createSurface`, and its errors (none: it can be shown). */
 export interface BuiltForm {
     surface: Surface;
-    message: CreateSurfaceMessage;
+    message: SurfaceMessage;
     errors: A2uiError[];
 }
 
@@ -55,7 +55,7 @@ export function buildForm(input: FormInput, profile: Profile = 'form'): BuiltFor
     const flattened = flatten(input.components, input.surfaceId);
     const components = flattened.components;
     const surface: Surface = { surfaceId: input.surfaceId, catalogId: CATALOG_ID, components, dataModel: { ...(input.data ?? {}) } };
-    const message: CreateSurfaceMessage = { version: A2UI_VERSION, createSurface: surface };
+    const message: SurfaceMessage = { version: A2UI_VERSION, createSurface: surface };
     if (flattened.errors.length) return { surface, message, errors: flattened.errors };
 
     if (!components.some((component) => eventOf(component))) {

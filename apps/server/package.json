@@ -18,6 +18,7 @@
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
     "license": "ISC",
     "dependencies": {
+        "@jarvis/a2ui": "*",
         "@jarvis/ledger-db": "*",
         "@jarvis/ledger-viewer": "*",
         "@jarvis/plugin": "*",

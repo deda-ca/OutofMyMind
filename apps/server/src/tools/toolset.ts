@@ -1,6 +1,8 @@
-import { APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
+import { FORM_TITLE_MAX, FORM_SURFACE_BYTES_MAX, APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
 import { changesBy } from '../db/index.ts';
 import { mcpText } from './mcp.ts';
+import { jsonBytes, validateSurface, type SurfaceMessage } from '@jarvis/a2ui';
+import type { ToolForm } from '@jarvis/plugin';
 import type { Tool, ToolProvider } from './tool.ts';
 
 /** A tool as the model is offered it (OpenAI's chat completions `tools`). */
@@ -77,6 +79,14 @@ export interface ToolsetParts {
 export interface CallApproval {
     summary: string;
     always: string | null;
+    /** The form it asks with, in place of Allow and Deny (`ToolAskAnswer.form`): checked against the `code` profile. */
+    form?: { title: string; surface: SurfaceMessage };
+}
+
+/** What a run is given besides its arguments, by the loop: where a form it shows goes, and the secrets its ask's form was given. */
+export interface RunExtras {
+    onForm?: (form: ToolForm) => void;
+    secret?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -99,6 +109,8 @@ export class Toolset {
      * can't save memories then (docs/memory.md, Safety), and each tool is told (`readOutside`), to decide what it means for it.
      */
     private tainted = false;
+    /** The calls of each tool that failed in this reply, by full name: told to its next run (`attempt`). */
+    private readonly failures = new Map<string, number>();
 
     constructor(parts: ToolsetParts) {
         this.skills = parts.skills ?? [];
@@ -196,10 +208,15 @@ export class Toolset {
         if (!found || (found.ask === 'never' && !found.tool.alwaysAsks && !found.tool.asksByRule)) return null;
         const parsed = parseArgs(args);
         if (!parsed) return null;
-        let answer: { summary: string; always: string | null } | null;
+        let answer: { summary: string; always: string | null; form?: CallApproval['form'] } | null;
         try {
             const own = (await found.tool.ask?.(parsed, { readOutside: this.tainted })) ?? null;
-            answer = own === null ? null : typeof own === 'string' ? { summary: own, always: null } : { summary: own.summary, always: this.tainted ? null : (own.always?.label ?? null) };
+            answer =
+                own === null
+                    ? null
+                    : typeof own === 'string'
+                      ? { summary: own, always: null }
+                      : { summary: own.summary, always: this.tainted ? null : (own.always?.label ?? null), ...(own.form ? { form: checkedForm(own.form) } : {}) };
             if (answer === null && (found.ask === 'always' || found.tool.alwaysAsks)) answer = { summary: '', always: null };
         } catch {
             // A tool that can't say whether to ask, asks.
@@ -207,20 +224,25 @@ export class Toolset {
         }
         if (answer === null) return null;
         const own = answer.summary.trim() || `${found.provider.name}: ${found.tool.name} ${args.trim() || '{}'}`;
-        return { summary: own.length > APPROVAL_SUMMARY_MAX ? `${own.slice(0, APPROVAL_SUMMARY_MAX - 1)}…` : own, always: answer.always ? answer.always.slice(0, 120) : null };
+        return {
+            summary: own.length > APPROVAL_SUMMARY_MAX ? `${own.slice(0, APPROVAL_SUMMARY_MAX - 1)}…` : own,
+            always: answer.always ? answer.always.slice(0, 120) : null,
+            ...(answer.form ? { form: answer.form } : {})
+        };
     }
 
     /**
      * Runs a call of the model's: `name` as it wrote it, `args` its JSON text. A call that asks first runs only with
      * `approved` (the loop asked, and the owner allowed it: once, or Always); without, it is refused. `callId`: the call's
-     * id, given to the tool's run.
+     * id, given to the tool's run; `extras`, what else the loop gives it (`RunExtras`).
      */
-    public async run(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always' = false, callId?: string): Promise<ToolRun> {
-        const run = await this.runUnfiltered(name, args, signal, approved, callId);
+    public async run(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always' = false, callId?: string, extras: RunExtras = {}): Promise<ToolRun> {
+        const run = await this.runUnfiltered(name, args, signal, approved, callId, extras);
+        if (run.isError) this.failures.set(name, (this.failures.get(name) ?? 0) + 1);
         return { ...run, result: this.filter(run.result) };
     }
 
-    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always', callId: string | undefined): Promise<ToolRun> {
+    private async runUnfiltered(name: string, args: string, signal: AbortSignal, approved: false | 'once' | 'always', callId: string | undefined, extras: RunExtras): Promise<ToolRun> {
         const provider = this.providerOf(name);
         const { tool } = splitToolName(name);
         const found = this.byName.get(name);
@@ -263,7 +285,10 @@ export class Toolset {
                     readOutside: this.tainted,
                     ...(approved ? { approval: approved } : {}),
                     ...(this.unattended ? { unattended: true } : {}),
-                    ...(callId !== undefined ? { callId } : {})
+                    ...(callId !== undefined ? { callId } : {}),
+                    ...(extras.onForm ? { form: extras.onForm } : {}),
+                    ...(extras.secret ? { secret: extras.secret } : {}),
+                    attempt: this.failures.get(name) ?? 0
                 })
             );
             if (found.provider.source === 'mcp' || found.tool.external || outcome.outside) this.tainted = true;
@@ -295,6 +320,17 @@ export class Toolset {
         if (missing.length > 0) parts.push(`You can't use these tools here: ${missing.join(', ')}. If the task needs them, tell {{user}} it can't be done in this conversation.`);
         return this.fill(parts.join('\n\n'));
     }
+}
+
+/**
+ * A tool's ask's form, checked: the `code` profile (a `SecretField` allowed), at most `FORM_SURFACE_BYTES_MAX`. A tool's
+ * code built it, so a form that fails is the tool's bug: it throws, and the call asks without it.
+ */
+function checkedForm(form: { title: string; surface: SurfaceMessage }): { title: string; surface: SurfaceMessage } {
+    const errors = validateSurface(form.surface.createSurface, { profile: 'code' });
+    if (errors.length) throw new Error(`The ask's form isn't valid: ${errors.map((error) => `${error.path}: ${error.message}`).join('; ')}`);
+    if (jsonBytes(form.surface) > FORM_SURFACE_BYTES_MAX) throw new Error('The ask’s form is too big.');
+    return { title: form.title.trim().slice(0, FORM_TITLE_MAX), surface: form.surface };
 }
 
 /** A call's arguments as an object, or null when they aren't a JSON object. Empty is `{}`. */
