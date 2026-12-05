@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatPcie, formatUsage, loadTheme, monitorGauges, nextMonitorMode, percentOf, readMonitorMode } from '../src/pages/system/common/monitor.ts';
+import { figureWidth, formatPcie, formatUsage, formatUsageExact, loadTheme, monitorGauges, nextMonitorMode, percentOf, readMonitorMode } from '../src/pages/system/common/monitor.ts';
 
 describe('formatUsage', () => {
     const G = 1024 ** 3;
@@ -15,6 +15,24 @@ describe('formatUsage', () => {
     test('a dash without a total', () => {
         expect(formatUsage(5, 0)).toBe('–');
         expect(formatUsage(Number.NaN, 8 * G)).toBe('–');
+    });
+});
+
+describe('formatUsageExact', () => {
+    const G = 1024 ** 3;
+    test('two decimals, each in its own unit', () => {
+        expect(formatUsageExact(11.236 * G, 15.994 * G)).toBe('11.24G / 15.99G');
+        expect(formatUsageExact(410.5 * G, 1.8 * 1024 * G)).toBe('410.50G / 1.80T');
+    });
+    test('a dash without a total', () => {
+        expect(formatUsageExact(5, 0)).toBe('–');
+    });
+});
+
+describe('figureWidth', () => {
+    test('the longest figure, at least 3', () => {
+        expect(figureWidth(['9.6/24G', '37%'])).toBe('7ch');
+        expect(figureWidth(['5%'])).toBe('3ch');
     });
 });
 

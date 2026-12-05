@@ -37,6 +37,19 @@ export function formatUsage(usedBytes: number, totalBytes: number): string {
     return `${used}/${amount(totalBytes, 1024 * GIB)}T`;
 }
 
+/** Used out of the total in full, for the tooltip: `11.24G / 15.99G`, in the same units as `formatUsage`, two decimals. */
+export function formatUsageExact(usedBytes: number, totalBytes: number): string {
+    if (!(totalBytes > 0) || !Number.isFinite(usedBytes)) return '–';
+    const T = 1024 * GIB;
+    const amount = (bytes: number): string => (Math.max(0, bytes) < T ? `${(Math.max(0, bytes) / GIB).toFixed(2)}G` : `${(bytes / T).toFixed(2)}T`);
+    return `${amount(usedBytes)} / ${amount(totalBytes)}`;
+}
+
+/** The width, in `ch`, of the menu's figure column: the longest figure shown, so the bars end together and close to it. */
+export function figureWidth(figures: string[]): string {
+    return `${Math.max(3, ...figures.map((figure) => figure.length))}ch`;
+}
+
 /** The temperature (°C) above which a card's reading is shown as a warning. */
 export const HOT_C = 80;
 

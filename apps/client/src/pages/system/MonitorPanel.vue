@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { t } from '../../i18n/index.ts';
-import { HOT_C, formatPcie, formatUsage, loadTheme, percentOf } from './common/monitor.ts';
+import { HOT_C, figureWidth, formatPcie, formatUsage, formatUsageExact, loadTheme, percentOf } from './common/monitor.ts';
 import { useMonitor } from './common/use-monitor.ts';
 import CoreStrip from './CoreStrip.vue';
 import MiniMeter from './MiniMeter.vue';
@@ -10,16 +10,28 @@ import MiniMeter from './MiniMeter.vue';
 // link, then the System's RAM, CPU with its cores, and disk. `mini` drops the temperature/power/PCIe line, the cores and
 // the disk. It reads the machine only while it is mounted, so MiniMonitor mounts it only when it is not docked.
 
-defineProps<{ mini: boolean }>();
+const props = defineProps<{ mini: boolean }>();
 
 const { view } = useMonitor();
 
 const ram = computed(() => (view.value ? percentOf(view.value.system.ram.usedBytes, view.value.system.ram.totalBytes) : 0));
+const MB = 1024 ** 2;
+
+// The figures the bars show, for the width of their column: the longest one.
+const width = computed(() => {
+    const v = view.value;
+    if (!v) return figureWidth([]);
+    const figures = v.gpus.flatMap((gpu) => [formatUsage(gpu.memoryUsedMb * MB, gpu.memoryTotalMb * MB), gpu.utilizationPct !== null ? `${gpu.utilizationPct}%` : '']);
+    figures.push(formatUsage(v.system.ram.usedBytes, v.system.ram.totalBytes), `${v.system.cpu.overallPercent}%`);
+    if (!props.mini) figures.push(formatUsage(v.system.disk.usedBytes, v.system.disk.totalBytes));
+    return figureWidth(figures);
+});
+
 const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedBytes, view.value.system.disk.totalBytes) : 0));
 </script>
 
 <template>
-    <div class="d-flex flex-column gap-2 px-3 py-2 border-top">
+    <div class="d-flex flex-column gap-2 px-3 py-2 border-top" :style="{ '--mini-figure-width': width }">
         <template v-if="view">
             <div v-for="gpu in view.gpus" :key="gpu.id" class="d-flex flex-column gap-1">
                 <div class="d-flex align-items-center justify-content-between gap-2">
@@ -32,7 +44,8 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
                     :label="t('system.monitor.miniMemory')"
                     :name="t('system.monitor.memory')"
                     :percent="percentOf(gpu.memoryUsedMb, gpu.memoryTotalMb)"
-                    :value="formatUsage(gpu.memoryUsedMb * 1024 ** 2, gpu.memoryTotalMb * 1024 ** 2)"
+                    :value="formatUsage(gpu.memoryUsedMb * MB, gpu.memoryTotalMb * MB)"
+                    :detail="formatUsageExact(gpu.memoryUsedMb * MB, gpu.memoryTotalMb * MB)"
                     theme="info"
                 />
                 <MiniMeter
@@ -60,6 +73,7 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
                     :name="t('system.monitor.ram')"
                     :percent="ram"
                     :value="formatUsage(view.system.ram.usedBytes, view.system.ram.totalBytes)"
+                    :detail="formatUsageExact(view.system.ram.usedBytes, view.system.ram.totalBytes)"
                     theme="info"
                 />
                 <MiniMeter :label="t('system.monitor.cpu')" :name="t('system.monitor.cpu')" :percent="view.system.cpu.overallPercent" :theme="loadTheme(view.system.cpu.overallPercent)" />
@@ -70,6 +84,7 @@ const disk = computed(() => (view.value ? percentOf(view.value.system.disk.usedB
                     :name="t('system.monitor.disk')"
                     :percent="disk"
                     :value="formatUsage(view.system.disk.usedBytes, view.system.disk.totalBytes)"
+                    :detail="formatUsageExact(view.system.disk.usedBytes, view.system.disk.totalBytes)"
                     theme="accent"
                 />
             </div>
