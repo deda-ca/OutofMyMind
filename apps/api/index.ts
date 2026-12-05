@@ -173,6 +173,7 @@ export type {
     MessageSpeaker,
     MessageVoice,
     MessageDevice,
+    MessageMessenger,
     LiveReply,
     DeviceMessage,
     DeviceConversation,

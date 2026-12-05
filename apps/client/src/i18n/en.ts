@@ -848,6 +848,8 @@ export default {
             voiceShort: '{line} (short, a guess)',
             screenTitle: 'Sent from this screen, with what was selected',
             deviceTitle: 'Said on this device, by voice',
+            viaMessenger: 'Written on {name}; the reply was sent there',
+            forwardedFrom: 'forwarded from {name}',
             contextPartReplies: 'Jarvis’s replies',
             contextPartToolCalls: 'Tool calls and results'
         },

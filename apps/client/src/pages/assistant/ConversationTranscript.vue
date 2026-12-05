@@ -187,8 +187,15 @@ function statsTitle(message: ShownMessage): string {
                             </details>
                             <MarkdownText v-if="message.text" :text="message.text" />
                             <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
-                            <div v-if="message.voice || message.device || screenShown(message.screen) || message.dictations?.length" class="d-flex align-items-center gap-3 text-xs fg-2 mt-2">
+                            <div
+                                v-if="message.voice || message.device || message.messenger || screenShown(message.screen) || message.dictations?.length"
+                                class="d-flex align-items-center gap-3 text-xs fg-2 mt-2"
+                            >
                                 <span v-if="message.device" class="min-w-0 text-truncate" :title="t('assistant.conversation.deviceTitle')">📱 {{ message.device.name }}</span>
+                                <span v-if="message.messenger" class="min-w-0 text-truncate" :title="t('assistant.conversation.viaMessenger', { name: message.messenger.name })"
+                                    >{{ message.messenger.icon ?? '💬' }} {{ message.messenger.name
+                                    }}<template v-if="message.messenger.forwarded"> · {{ t('assistant.conversation.forwardedFrom', { name: message.messenger.forwarded.name }) }}</template></span
+                                >
                                 <span v-if="screenShown(message.screen)" class="min-w-0 text-truncate" :title="t('assistant.conversation.screenTitle')">
                                     <i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.conversation.screenTitle') }}: </span
                                     >{{ screenLine(message.screen) }}
