@@ -165,7 +165,7 @@ function saidDay(words: string, now: Date): { day: string; hint?: 'am' | 'pm' } 
             return { day: addDays(today, -back) };
         }
     }
-    const named = monthDay(words, today);
+    const named = monthDay(words.replace(/^on\s+/, ''), today);
     return named ? { day: named } : null;
 }
 

@@ -1,6 +1,6 @@
 # Records: collections you keep by talking
 
-> **Status: design reviewed, being built.** Step 8 of [Ledger DB's order of work](ledger-db.md#order-of-work) ("Collections Jarvis keeps: the Records tool"), and step 5 of [A2UI's](a2ui.md#order-of-work), whose saved views are its main user. Reviewed by the owner 2026-12-05: every open question answered as recommended ([Decided](#decided)), and [A2UI's design](a2ui.md) changed to match.
+> **Status: built, steps 1 to 6 (2026-12-05), for the owner to try ([What to try](#what-to-try)).** Step 8 of [Ledger DB's order of work](ledger-db.md#order-of-work) ("Collections Jarvis keeps: the Records tool"), and step 5 of [A2UI's](a2ui.md#order-of-work), whose saved views are its main user. Reviewed by the owner 2026-12-05: every open question answered as recommended ([Decided](#decided)), and [A2UI's design](a2ui.md) changed to match. Built: Ledger DB's changes, the fields and the query, `db.records` and History's naming, `RecordModel`, the 🗂️ Records tools, the routes and the API client ([Built: notes](#built-notes)). Not built yet: step 7 (the owner's trial) and step 8 (Assistant → Records).
 
 Some records belong to no app: meals, sleep, weight, workouts, a reading list, the car's oil changes. Today each is a Markdown table in `workspace/logs/`, which a skill's instructions spend most of their words laying out, and which the model adds up by hand (and gets wrong). **Records** lets the owner make a collection by talking ("keep track of my oil changes: the date, the odometer and the cost"), each a typed collection in the ledger, `user.<name>`, with a 🗂️ **Records** tool for the model, and one query language shared by the tool (`records__find`) and A2UI's saved views (a view's `sources`).
 
@@ -472,6 +472,39 @@ Server, then API, then client, each step tested before the next. This is A2UI's 
 8. **Assistant → Records**, after A2UI's step 7 so its table is A2UI's `Table` ([Decided](#decided), 12).
 
 The owner's three logs move afterwards, in a change of their own with their views ([A2UI → The one-off conversion](a2ui.md#the-one-off-conversion)): the throwaway script makes `user.meal`, `user.sleep` and `user.weight` through `RecordModel`, with the fields A2UI lists.
+
+## What to try
+
+By voice or in a conversation, with any agent (every agent has the 🗂️ Records tools), then System → History:
+
+1. **"Keep track of my car's oil changes: the date, the odometer and the cost."** Jarvis makes `user.oilChange` without asking and says its fields back. History: "Jarvis added the collection “oilChange”".
+2. **"I changed the oil yesterday at 84,200 km, $79 at Jiffy."** Logged with the day worked out ("Fri 4 Dec") and said back with its id. History names it by its own noun: "Jarvis added the oil change “Jiffy”" (or the day, when no text field names it).
+3. **Log two or three more**, one "on March 1", one "today", then **"how much did I spend on oil changes this year?"**: `records__find` with `sum`, answered from the query ("$236, over 3 oil changes"), never added up by the model.
+4. **"Add a field for the place"**, then **"rename odometer to km"**: each asks first, saying how many records it touches and that undo can't take it back. Allow. "Undo that" after one is refused in words (`api.change.schemaChange`), and Jarvis offers to change it back.
+5. **"Delete the last oil change"**: one record, no ask; **"delete the first two"**: asks, listing them. "Undo that" brings them back.
+6. **"Rename the collection to carService"**: asks; "undo that" puts the old name back. **"Delete the collection"**: asks, with its count; "undo that" brings it back with every record.
+7. **"Undo"** right after making a new, empty collection takes it away; once it holds records, undo refuses, saying to delete it instead.
+8. **System → History**, filtered by **Records**: the lines above, each with you or Jarvis, and the collection's own lines ("changed the collection “oilChange” (fields)").
+
+Assistant → Records (the screen) is step 8, after Views' client: until then System → Database shows the records as stored.
+
+## Built: notes
+
+The choices made while building that the design left open, and what changed beyond it:
+
+- **The time zone is the machine's**, through `Date`'s local methods, as decided (3). Tests run in America/Toronto with a fixed clock, across both daylight-saving changes.
+- **Dates as said** are worked out by `models/record-dates.ts` (an extra file beside `record-fields.ts` and `record-query.ts`), with `@jarvis/shared`'s `parseTime` for the time of day but day words of its own: `parseDate` is the to-dos' due words ("this week", "end of month"), which look ahead where a log looks back. It takes "now", "today", "yesterday 7pm", "this morning at 8", "friday", "next friday", "Dec 4", "2026-12-04", "2026-12-04 19:30", ISO with or without a zone, and "-2h"/"+3d". **A weekday alone is the latest one** (today included), "next" looks ahead; **a month and day without a year is the latest one, never in the future**; **a day without a time is now when it is today, else noon** ("this morning" 08:00; "this afternoon", "this evening", "tonight" and "last night" 19:00, and "at 7" after them is 19:00).
+- **`eq` and `ne` on a date field mean "on" and "not on"** that day; on other fields, as written.
+- **A `limit` over the most is clamped**, not refused (the tool's 200, a view's 5,000): the model asking for 500 gets 200 and "200 of 412; the next with skip 200".
+- **`db.records.find` isn't built**: a query runs in memory over `db.records.all(name)` (the collections are loaded at start), so the matching lives in one pure place, `record-query.ts`. `updateMany` is `replaceMany` (the model merges a change over the record and writes it whole); `lastAdded(name)` is new, for a collection's `last`.
+- **Field names are found without case** in a record given (`Calories` is `calories`) and in a change of fields; choices too (`lunch` is `Lunch`). Numbers are taken from text where they plainly are ("84,200"), yes and no from "yes"/"no".
+- **A required field added without `fill`** to a collection that holds records is refused before writing, with how many and which ("2 records (…) have no place: give fill…"), as an option removed that records hold.
+- **`records__change_collection` refuses a rename with other changes** in the same call, saying to make it a call of its own (it is undone, a change of fields isn't).
+- **The title follows its field**: renamed with it, and when its field is dropped the collection falls back to the first text field.
+- **`api.record.*` errors carry their words as `issues`** of zod's `custom` code (the message is the English the tools read; the screen will show it as is). `api.record.collectionNotFound` gives the closest name in `data.closest`. A route's `:collection` that isn't `user.*` is answered `404 collectionNotFound`, like one that isn't there.
+- **History, beyond the design**: a change of a collection's own record reads "(fields)", "(words)" or "(name)" for what changed, and its records come after it ("deleted the collection “test” and 12 records"); the History tools' `kind` takes `user.oilChange`; two new refusals, `api.change.collectionNotEmpty` (making a collection, undone once it holds records) and `api.change.nameTaken` (a drop or rename, its old name taken since), with their text in `en.ts`. The ledger's own records of Jarvis's collections in collection 0 (written at open, by the server) are kept out of the **Records** filter. The client's app filter links Records to System → Database until the screen exists.
+- **Ledger DB, beyond its three changes**: the watchers are told of a collection's record too, with its names before and after (`ChangeEvent.names`), so History and the screens hear a collection made, renamed or dropped; the collection calls (`createCollection`, `updateCollection`, `renameCollection`, `dropCollection`, `purgeCollection`) answer with their change; `collection('system.collection')` reads collection 0's versions by a collection's number; and a change's records in a collection dropped since are named by its last name, not "(collection n)".
+- **What is stored that wasn't**: a collection's record in collection 0 may hold `info` (optional, typed JSON, read by nothing in the package). No collection's record was rewritten, and none of the owner's data was moved: no `user.*` collection exists until one is made by talking.
 
 ## Decided
 

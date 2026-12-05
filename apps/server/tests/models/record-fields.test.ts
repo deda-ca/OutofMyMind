@@ -212,6 +212,7 @@ describe('dates as said, in the owner’s time zone', () => {
         expect(parseSaidDay('today', NOW)).toBe('2026-12-05');
         expect(parseSaidDay('yesterday', NOW)).toBe('2026-12-04');
         expect(parseSaidDay('friday', NOW)).toBe('2026-12-04');
+        expect(parseSaidDay('on March 1', NOW)).toBe('2026-03-01');
         expect(parseSaidDay('Dec 4', NOW)).toBe('2026-12-04');
         expect(parseSaidDay('dec 28', NOW)).toBe('2025-12-28'); // a log is of what happened: last year's
         expect(parseSaidDay('4 december 2025', NOW)).toBe('2025-12-04');
