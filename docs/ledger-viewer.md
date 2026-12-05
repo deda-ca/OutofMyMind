@@ -1,6 +1,6 @@
 # Ledger Viewer: the database, as it is
 
-> **Status: design (2026-12-05), not built; for the owner's review.** A read-only viewer for a [Ledger DB](ledger-db.md) file, in the manner of MongoDB Compass or Studio 3T: the collections, their records, each record's versions, and the changes, who made them and when. A package of its own, `@jarvis/ledger-viewer` (`apps/ledger-viewer/`), the standalone companion of `@jarvis/ledger-db`, mounted in Jarvis as **System → Database**. The open questions are at the end ([Open questions](#open-questions)).
+> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** A read-only viewer for a [Ledger DB](ledger-db.md) file, in the manner of MongoDB Compass or Studio 3T: the collections, their records, each record's versions, and the changes, who made them and when. A package of its own, `@jarvis/ledger-viewer` (`apps/ledger-viewer/`), the standalone companion of `@jarvis/ledger-db`, mounted in Jarvis as **System → Database**: the screen says _database_, which everyone understands; the code, the package and the routes' handler say _ledger viewer_.
 
 ## Why
 
@@ -11,7 +11,8 @@ It is a **technical, raw view**. It is not [System → History](undo.md) (the ow
 ## What it is, and is not
 
 - **Read-only.** v1 has no write route at all: no edit, no delete, no undo, no purge, no compaction. A bug in it can't change the database.
-- **Of the package, not of Jarvis.** It knows Ledger DB's collections, versions, changes and typed JSON, and nothing of Jarvis's areas, apps, naming or meta. Jarvis gives it what it needs to know (which fields are secret, how to link a conversation) when it mounts it.
+- **Of the package, not of Jarvis.** It knows Ledger DB's collections, versions, changes and typed JSON, and nothing of Jarvis's areas, apps, naming, meta or data: no type, schema or import from Jarvis's server, API client or client. It views whatever is in the file it is given. Jarvis gives it what it needs to know (a [mask file](#masking-the-mask-file), the meta's columns, how to link a conversation) when it mounts it.
+- **One folder, whole.** Its server, its API (the routes and the client that calls them) and its screens are one package, `apps/ledger-viewer/`: the two halves only work together, so copying the folder to another project brings all of it.
 - **For large files.** Ledger DB is meant for many GB and millions of versions. The viewer reads the index, and a body only when it is shown: a page at a time, never a whole collection.
 - **Core, not a module.** It reaches nothing outside Jarvis's own data, so by [the v3 rule](v3-plugins.md#the-principle-the-core-is-data-plugins-reach-the-outside) it is core; and a module can't have routes of its own yet ([Modules → Not yet](modules.md#not-yet-v3)). It is an `apps/` package, like `ledger-db`.
 
@@ -30,43 +31,47 @@ It is a **technical, raw view**. It is not [System → History](undo.md) (the ow
 
 ### The package
 
+Three parts in one folder: **`server/`** (the queries and the routes), **`api/`** (the wire types and the client that calls the routes) and **`client/`** (the Vue screens). Decided 2026-12-05: one package, since a project wants both halves or neither.
+
 ```text
 apps/ledger-viewer/
-├── index.ts            the server part: createViewer, viewerHandler, the redaction and their types
-├── client.ts           the client part: the Vue components and httpSource (exported as ./client)
-├── types.ts            the wire types, plain interfaces shared by both parts (exported as ./types)
-├── i18n/en.ts          its English text, keys to strings (exported as ./i18n)
-├── package.json        @jarvis/ledger-db a dependency; zod a peer (as ledger-db's); vue an optional peer
-├── README.md           how another project mounts it
-├── src/
-│   ├── server/
-│   │   ├── viewer.ts       createViewer: the queries, over a LedgerReader
-│   │   ├── scan.ts         paging by the index, filters, the scan budget
-│   │   ├── redact.ts       the redaction rule, applied before any value leaves
-│   │   ├── values.ts       a record as typed JSON, cut to size
-│   │   └── http.ts         viewerHandler: paths and query strings to queries, zod-checked, errors as codes
-│   └── client/
-│       ├── LedgerViewer.vue        all of it in one, for a project with no layout of its own
-│       ├── CollectionList.vue      the collections (a list, or the overview table)
-│       ├── RecordTable.vue         a collection's records, paged
-│       ├── RecordView.vue          a record: its JSON, header, versions, diff, parent and children
-│       ├── ChangeList.vue, ChangeView.vue
-│       ├── SchemaView.vue, HealthView.vue
-│       ├── JsonTree.vue            typed JSON, the tags shown as what they are
-│       ├── diff.ts                 the diff of two typed-JSON values (tested on its own)
-│       ├── typed.ts                reading the tags for display
-│       ├── location.ts             where the viewer is (a plain object, for the host's router)
-│       └── source.ts               ViewerSource, and httpSource
+├── package.json        exports: "." (server), "./api", "./client", "./i18n"; @jarvis/ledger-db a dependency; zod a peer; vue an optional peer
+├── README.md           how another project mounts it, and the mask file
+├── mask.default.json   the mask used when the host gives none (below)
+├── server/
+│   ├── index.ts        createViewer, viewerHandler, loadMask, their types
+│   ├── viewer.ts       createViewer: the queries, over a LedgerReader
+│   ├── scan.ts         paging by the index, filters, the scan budget
+│   ├── mask.ts         the mask file read and checked (zod), applied before any value leaves
+│   ├── values.ts       a record as typed JSON, cut to size
+│   └── http.ts         viewerHandler: the routes, query strings checked with zod, errors as codes
+├── api/
+│   ├── index.ts        the wire types (plain interfaces) and ROUTES, the paths both halves use
+│   └── source.ts       ViewerSource (one method per route) and httpSource(request): the API client
+├── client/
+│   ├── index.ts        the components, exported
+│   ├── LedgerViewer.vue        all of it in one, for a project with no layout of its own
+│   ├── CollectionList.vue      the collections (a list, or the overview table)
+│   ├── RecordTable.vue         a collection's records, paged
+│   ├── RecordView.vue          a record: its JSON, header, versions, diff, parent and children
+│   ├── ChangeList.vue, ChangeView.vue
+│   ├── SchemaView.vue, HealthView.vue
+│   ├── JsonTree.vue            typed JSON, the tags shown as what they are
+│   ├── diff.ts                 the diff of two typed-JSON values (tested on its own)
+│   ├── typed.ts                reading the tags for display
+│   └── location.ts             where the viewer is (a plain object, for the host's router)
+├── i18n/en.ts          its English text, keys to strings
 └── test/
 ```
 
 **Its imports, held by a test** (as `ledger-db`'s "stands alone" test):
 
-| Part                       | May import                                             | Never                                                       |
-| -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------- |
-| `index.ts`, `src/server/`  | `@jarvis/ledger-db`, zod, `types.ts`, Node's built-ins | Vue, anything of Jarvis, any server framework (no Express)  |
-| `client.ts`, `src/client/` | Vue, `types.ts`, `i18n/en.ts`                          | `@jarvis/ledger-db` (at run time), Node, anything of Jarvis |
-| `types.ts`, `i18n/en.ts`   | nothing                                                |                                                             |
+| Part      | May import                                         | Never                                                          |
+| --------- | -------------------------------------------------- | -------------------------------------------------------------- |
+| `server/` | `@jarvis/ledger-db`, zod, `api/`, Node's built-ins | Vue, anything of Jarvis, any server framework (no Express)     |
+| `api/`    | nothing but its own files                          | `@jarvis/ledger-db` at run time, Vue, Node, anything of Jarvis |
+| `client/` | Vue, `api/`, `i18n/`                               | `@jarvis/ledger-db` (at run time), Node, anything of Jarvis    |
+| `i18n/`   | nothing                                            |                                                                |
 
 So the server never loads Vue, the browser never loads the database, and nothing of Jarvis is imported anywhere: it could leave for a repository of its own with `ledger-db`.
 
@@ -78,7 +83,7 @@ import { createViewer, viewerHandler } from '@jarvis/ledger-viewer';
 const viewer = createViewer({
     db, // a LedgerDB; the viewer types it as a LedgerReader, so a write call doesn't compile
     file: '/path/to/db.ledger', // optional: for Check (the package's check(), reading the file read-only)
-    redact: { collections: { 'auth.user': 'all', 'vault.*': 'all' }, fields: /password|secret|token|apiKey|hash|sealed|privateKey/i },
+    mask: loadMask('/path/to/ledger-viewer.mask.json'), // optional: the package's mask.default.json when left out
     meta: { columns: ['by', 'action'], filters: ['by'] }, // the change meta's fields worth a column and a filter; any shape otherwise
     limits: {}, // the defaults in Performance, below
     log // optional info/warn/error callbacks, as ledger-db's
@@ -87,30 +92,48 @@ const viewer = createViewer({
 const handle = viewerHandler(viewer); // (request: { method, path, query }) => Promise<{ status, body }>
 ```
 
-- **`createViewer`** is the query interface: one async method per thing shown (below), each returning plain JSON-safe objects (`types.ts`). A project that wants no HTTP (a desktop app, a CLI) calls it directly.
+- **`createViewer`** is the query interface: one async method per thing shown (below), each returning plain JSON-safe objects (the wire types in `api/`). A project that wants no HTTP (a desktop app, a CLI) calls it directly.
 - **`LedgerReader`** is the read calls of `LedgerDB` only (`listCollections`, `collection(name)` with `get`, `version`, `childIds` and the index reads, `listChanges`, `getChange`, `stats`, `damage`). The viewer takes that, so it can't write by construction, and a test checks the file's size and last change are the same after every query.
-- **`viewerHandler`** is framework-agnostic: a method, a path relative to where it is mounted, and the query string in; a status and a JSON body out. It checks every parameter with zod, and answers `405` to anything but `GET`. Errors are codes, never sentences: `{ error: 'not-found' | 'bad-request' | 'busy' | 'too-large' | 'redacted' }`. A two-line adapter mounts it in Express, Fastify, Hono or `node:http`; the README shows Express's.
+- **`viewerHandler`** is framework-agnostic: a method, a path relative to where it is mounted, and the query string in; a status and a JSON body out. It checks every parameter with zod, and answers `405` to anything but `GET`. Errors are codes, never sentences: `{ error: 'not-found' | 'bad-request' | 'busy' | 'too-large' | 'masked' }`. A two-line adapter mounts it in Express, Fastify, Hono or `node:http`; the README shows Express's.
 - **No auth of its own.** It is mounted behind the host's: Jarvis's `authed` router. The README says so in bold: never mount it where anyone can reach it.
+
+### Masking: the mask file
+
+What is secret differs per project, so **the viewer is told by a JSON file**, the host's, not by code or by Jarvis's schemas:
+
+```jsonc
+// ledger-viewer.mask.json
+{
+    "collections": ["auth.*", "vault.*"], // every value masked but _id
+    "fields": ["password*", "*Hash", "*secret*", "*token*", "apiKey", "privateKey", "env"] // masked in any collection, at any depth
+}
+```
+
+- **Patterns are globs on names**, `*` any run of characters, case ignored: JSON can't hold a regular expression, and a glob is enough for names. A collection pattern matches the collection's name; a field pattern a key's name at any depth (`settings.section`'s `tools.mcp.*.env` by `env`).
+- **`loadMask(path)`** reads it and checks it with zod at start; a file that doesn't parse stops the start rather than showing everything. It is read once; a change needs a restart.
+- **Without a file, `mask.default.json`**: no collections, and the common secret field names (`password*`, `*secret*`, `*token*`, `*Hash`, `apiKey`, `privateKey`). So a project that sets nothing up still hides the obvious, and a project's file replaces the default whole (it says everything it wants masked; nothing is merged, so what is masked is in one place).
+- **Masked is shown whole, its values hidden**: a masked collection is listed with its counts and rules, and its records show every key and the type of each value, each value replaced by `masked` (a string by its length), except `_id`. See [Safety](#safety).
 
 ### The routes
 
-Relative to the mount (Jarvis: `/api/v1/system/database`). All `GET`.
+The package declares them (`ROUTES` in `api/`, used by both halves); the host only chooses where they are mounted (Jarvis: `/api/v1/system/database`). All `GET`.
 
-| Path                                         | Query                                                                                                           | Returns                                                                                                                                                                                                                                                              |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/collections`                               |                                                                                                                 | Every collection, 0 and 1 included: number, name, kind, history, load, parent, schema version, documents, deleted, versions, bytes now and in history, its child collections, whether redacted                                                                       |
-| `/collections/:name/schema`                  |                                                                                                                 | The JSON Schema now, and every version of the collection's record in collection 0: when, by which change, what changed (schema, rule, load, parent)                                                                                                                  |
-| `/collections/:name/records`                 | `after`, `limit`, `order`, `deleted`, `id`, `parent`, `field` + `value`, `contains`, `sort` (start-loaded only) | A page of rows `{ id, v, at, change, bytes, deleted, preview }`, `next`, and for a scan `scanned` and `more`                                                                                                                                                         |
-| `/collections/:name/records/:id`             |                                                                                                                 | The record: its value as typed JSON (redacted), its header (version, schema version written at, parent, bytes, offset, change, time), every version's index entry (no body), its parent and its children's counts by collection; or, when purged, the purge's change |
-| `/collections/:name/records/:id/versions/:v` |                                                                                                                 | One version's value (`null` for a delete), with its change and time                                                                                                                                                                                                  |
-| `/changes`                                   | `before`, `limit`, `collection`, `id`, `since`, `until`, `meta.<field>`, `purges`                               | A page of changes, newest first: id, time, meta, how many records, `undoes`, purged                                                                                                                                                                                  |
-| `/changes/:id`                               | `after`, `limit`                                                                                                | The change and, a page at a time, each record it wrote: collection, id, version, the value before and after                                                                                                                                                          |
-| `/health`                                    | `check=1`                                                                                                       | `stats()`, `damage()`, the space by collection; with `check=1`, runs `check` on the file (one at a time, `busy` otherwise) and returns its report, kept with its time until the next                                                                                 |
+| Path                                         | Query                                                                                                                              | Returns                                                                                                                                                                                                                                                             |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/collections`                               |                                                                                                                                    | Every collection, 0 and 1 included: number, name, kind, history, load, parent, schema version, documents, deleted, versions, bytes now and in history, its child collections, whether masked                                                                        |
+| `/collections/:name/schema`                  |                                                                                                                                    | The JSON Schema now, and every version of the collection's record in collection 0: when, by which change, what changed (schema, rule, load, parent)                                                                                                                 |
+| `/collections/:name/records`                 | `after`, `limit`, `order`, `previews`, one of `deleted`, `id`, `parent`, `field` + `value`, `contains`; `sort` (start-loaded only) | A page of rows from the headers `{ id, v, at, change, bytes, deleted, parent }` (`preview` too with `previews=1`), `next`, and for a scan `scanned` and `more`                                                                                                      |
+| `/collections/:name/records/:id`             |                                                                                                                                    | The record: its value as typed JSON (masked) , its header (version, schema version written at, parent, bytes, offset, change, time), every version's index entry (no body), its parent and its children's counts by collection; or, when purged, the purge's change |
+| `/collections/:name/records/:id/versions/:v` |                                                                                                                                    | One version's value (`null` for a delete), with its change and time                                                                                                                                                                                                 |
+| `/changes`                                   | `before`, `limit`, `collection`, `id`, `since`, `until`, `meta.<field>`, `purges`                                                  | A page of changes, newest first: id, time, meta, how many records, `undoes`, purged                                                                                                                                                                                 |
+| `/changes/:id`                               | `after`, `limit`                                                                                                                   | The change and, a page at a time, each record it wrote: collection, id, version, the value before and after                                                                                                                                                         |
+| `/health`                                    | `check=1`                                                                                                                          | `stats()`, `damage()`, the space by collection; with `check=1`, runs `check` on the file (one at a time, `busy` otherwise) and returns its report, kept with its time until the next                                                                                |
 
 ### The client part
 
 - **Components, not a page.** `CollectionList`, `RecordTable`, `RecordView`, `ChangeList`, `ChangeView`, `SchemaView`, `HealthView`, and `JsonTree`; `LedgerViewer` arranges all of them for a project that has no layout of its own. A host places the parts in its own layout: Jarvis puts the collections in its right-hand panel and the rest in its page.
-- **They talk only to a `ViewerSource`**: an interface with one method per route above, typed by `types.ts`. `httpSource(get)` builds one from a function `(path, query) => Promise<unknown>`, so the host decides how a request travels (its base URL, its token, its errors). A project without HTTP can implement `ViewerSource` over `createViewer` directly.
+- **They talk only to a `ViewerSource`**, the package's API client (`api/`): one method per route above, typed by the package's own wire types. `httpSource(request)` builds one from a function `(path, query) => Promise<unknown>`, so the host decides how a request travels (its base URL, its token, its errors). A project without HTTP can implement `ViewerSource` over `createViewer` directly.
+- **Vue, Bootstrap and Font Awesome**: the standard basics, which the host loads; the package brings none of them.
 - **Where they are is a plain object**, `ViewerLocation` (`{ view: 'records', collection: 'assistant.todo', filter, id?, v? }`), given as a `v-model`. The host keeps it in its router's query, so back and forward, a reload and a pasted link all work; `LedgerViewer` keeps it in the URL's hash when no host does.
 - **Links out are the host's**: an optional `link(target)` prop, `target` a meta field and its value (`conversationId`), or a change (`{ change: id }` → History), returning an `href` or null. Nothing is linked when the host gives none.
 - **Styling: Bootstrap 6's classes.** The components are written in Bootstrap 6 markup (`table`, `btn-subtle`, `badge theme-*`, `fg-2`, `bg-2`, `text-sm`), checked against `bootstrap.css` as the client's rules say, plus a small scoped stylesheet for what Bootstrap has no class for (the JSON tree's indent, the diff's added and removed lines, from `--bs-*` variables so the dark theme follows). The host loads Bootstrap; the package doesn't. A project on another CSS gets readable, unstyled tables; a stylesheet of its own is [Later](#later).
@@ -124,20 +147,20 @@ Jarvis does as it does for a module's text ([Modules → Its text](modules.md#it
 
 ## Mounted in Jarvis
 
-| Where            | Name                                                                                                                                                                                                                                                                  |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain, area     | `database`, `system`                                                                                                                                                                                                                                                  |
-| Menu             | `{ area: 'system', domain: 'database', about: 'the database, raw: collections, records, versions and changes' }` in `MENU_SCREENS`, after `config`; `menu.item.database`, `menu.card.database`, `ICONS.database` (`fa-database`)                                      |
-| Route            | `authed.get('/system/database/*path', this.database.handle)`: Express 5's wildcard, on the `authed` router, so it needs the access token like any route                                                                                                               |
-| Routes object    | `this.database.handle`: a plain function that calls the package's handler with the path after `/system/database` and the query, sends its body, and turns an error code into `AppError` (`api.database.notFound`, `badRequest`, `busy`, `tooLarge`, `redacted`)       |
-| Where it is made | `Server` creates the viewer from `Database`'s ledger, which hands it out as a `LedgerReader` only (`db.reader()`): models still never touch the ledger; the file's path for Check; the redaction and the meta below                                                   |
-| Log              | A child logger, module `DB` (already in `LOG_MODULES`)                                                                                                                                                                                                                |
-| API client       | `api.database.get(path, query)`: one method, since the route is one; the page wraps it with `httpSource`. Its types are the package's (`@jarvis/ledger-viewer/types`), imported as types only, not written again by hand: they would only drift. _(Open question 3.)_ |
-| Page             | `pages/system/DatabasePage.vue`: `PageHeader` (title, a refresh button, the panel button), `CollectionList` in a `SidePanel`, the page's tabs (Records, Changes, Health) from the package's components; `ViewerLocation` kept in the route's query                    |
-| Text             | `system.database.*` for the page's own few strings; the package's under `ledgerViewer.*`; `api.database.*` for the errors                                                                                                                                             |
-| Deploy           | `@jarvis/ledger-viewer` added to `LOCAL_PACKAGES`, as `ledger-db` is                                                                                                                                                                                                  |
+| Where            | Name                                                                                                                                                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain, area     | `database`, `system`                                                                                                                                                                                                                                                                            |
+| Menu             | `{ area: 'system', domain: 'database', about: 'the database, raw: collections, records, versions and changes' }` in `MENU_SCREENS`, after `config`; `menu.item.database`, `menu.card.database`, `ICONS.database` (`fa-database`)                                                                |
+| Route            | `authed.get('/system/database/*path', this.database.handle)`: Express 5's wildcard, on the `authed` router, so it needs the access token like any route                                                                                                                                         |
+| Routes object    | `this.database.handle`: a plain function that calls the package's handler with the path after `/system/database` and the query, sends its body, and turns an error code into `AppError` (`api.database.notFound`, `badRequest`, `busy`, `tooLarge`, `masked`)                                   |
+| Where it is made | `Server` creates the viewer from `Database`'s ledger, which hands it out as a `LedgerReader` only (`db.reader()`): models still never touch the ledger; the file's path for Check; the mask file and the meta below                                                                             |
+| Log              | A child logger, module `DB` (already in `LOG_MODULES`)                                                                                                                                                                                                                                          |
+| API client       | The package's own (`@jarvis/ledger-viewer/api`): the page builds `httpSource` on Jarvis's request function (its base URL, the access token, its error handling). Nothing is added to `apps/api`: the types and the methods are the package's, so nothing is written twice (decided 2026-12-05). |
+| Page             | `pages/system/DatabasePage.vue`: `PageHeader` (title, a refresh button, the panel button), `CollectionList` in a `SidePanel`, the page's tabs (Records, Changes, Health) from the package's components; `ViewerLocation` kept in the route's query                                              |
+| Text             | `system.database.*` for the page's own few strings; the package's under `ledgerViewer.*`; `api.database.*` for the errors                                                                                                                                                                       |
+| Deploy           | `@jarvis/ledger-viewer` added to `LOCAL_PACKAGES`, as `ledger-db` is                                                                                                                                                                                                                            |
 
-**Jarvis's redaction**: `auth.user`, `auth.key`, `auth.session`, `vault.key`, `vault.account`, `vault.apiKey` fully ([Safety](#safety)); and the field rule everywhere, which catches an MCP server's `env` and an engine's `apiKey` in `settings.*`, `ai.device`'s `tokenHash`, and the like.
+**Jarvis's mask file**: `auth.*` and `vault.*` as collections; the default's field names and `env`, which catch an MCP server's `env` and an engine's `apiKey` in `settings.*`, `ai.device`'s `tokenHash`, `auth.user`'s `passwordHash`, and the like ([Masking](#masking-the-mask-file)).
 
 **Jarvis's meta**: `{ by, action, conversationId? }` ([Database → Who made a change](database.md#who-made-a-change)): `by` and `action` as columns, `by` as a filter (owner, jarvis, system), `conversationId` linked to Assistant → Conversations.
 
@@ -159,7 +182,7 @@ Jarvis does as it does for a module's text ([Modules → Its text](modules.md#it
 │ ┌ Record 223633158776834 · v4 of 4 · schema v1 ───────────────────────┐ │ └─────────────────────────────┘
 │ │ [JSON] [Versions] [Children]                                        │ │   ⟳ history forever
 │ │ { "_id": 223633158776834,                                          │ │   S load at start, D on demand
-│ │   "listId": 223633158770001  ↗ assistant.todoList                  │ │   🔒 redacted
+│ │   "listId": 223633158770001  ↗ assistant.todoList                  │ │   🔒 masked
 │ │   "title": "Buy milk",                                             │ │
 │ │   "done": true,                                                    │ │
 │ │   "createdAt": 2026-12-04 14:03:11  (date) }                       │ │
@@ -190,7 +213,8 @@ Collections 0 and 1 are listed first, as the system's. Choosing collection 0 ope
 ### Records
 
 - **A page at a time**, by `_id` (Ledger DB's ids sort by when they were made), newest or oldest first, 50 a page (up to 200), with **Next** and **Previous** by cursor, never by skip: a deep page costs what the first does, and a record added meanwhile doesn't shift them.
-- **Each row** is from the index: id, version, when and by whom it last changed, its size; and a one-line preview of the body, cut at 200 characters. For a collection read on demand, the preview is read for that page's 50 records only.
+- **Each row is the record's header**, from the index, with no body read: id, version, when it last changed and by which change, its size, its parent, deleted. **A click opens it** (the one body read). Counts, sizes and parents in the collection list come from the headers too.
+- **Previews** (a one-line view of each body, cut at 200 characters) are a switch on the screen, **off by default**, remembered in the browser: on, each page reads its 50 bodies. The host can turn the switch off altogether (`limits.previews: false`).
 - **Filters**, one at a time in v1:
     - **id**: one record, from the index.
     - **parent**: the records of one parent, from the index (`p`): a conversation's messages.
@@ -227,11 +251,11 @@ A collection's JSON Schema now, as a tree, and its history: every version of its
 ## Safety
 
 - **No write route, and no write call.** The handler answers only `GET`; the core holds a `LedgerReader`, so a write doesn't compile; a test runs every query and checks the file is unchanged. The viewer never calls the access signal either ([Ledger DB → What is used](ledger-db.md#what-is-used-the-access-signal)): looking is not using.
-- **It must not widen what a session can read.** Today no Jarvis route returns a password hash, a signing key, a session's hash, a device's token hash or a Vault secret, sealed or not. The viewer must not be the first, so **redaction is on the server, in the package, before any value leaves**:
-    - **Redacted collections** (Jarvis: `auth.*`, `vault.*`) are **listed, with their counts and rules, and their records shown masked**: the record's shape, every key and its type, with each value replaced by `redacted` (strings by their length), except `_id`. Hiding them would make the collection list lie about what is in the file; showing them masked shows the shape, which is in the schema anyway, and nothing else. _(Open question 1.)_
-    - **Redacted fields** anywhere, by name (Jarvis's pattern above), masked the same way.
+- **It must not widen what a session can read.** Today no Jarvis route returns a password hash, a signing key, a session's hash, a device's token hash or a Vault secret, sealed or not. The viewer must not be the first, so **masking is on the server, in the package, before any value leaves**, by the host's [mask file](#masking-the-mask-file):
+    - **Masked collections** (Jarvis: `auth.*`, `vault.*`) are **listed, with their counts and rules, and their records shown whole, masked**: every key and its type, each value replaced by `masked` (strings by their length), except `_id` (decided 2026-12-05). The list stays the whole file; the shape is in the schema anyway.
+    - **Masked fields** anywhere, by name, masked the same way.
     - **Everywhere a value goes**: rows' previews, a record, its versions, a change's before and after, diffs (a masked field "changed", never its values).
-    - **Filters run on what can be seen**: a field filter on a masked field, or a text filter in a redacted collection, is refused (`redacted`), so a filter can't be used to guess a secret one character at a time.
+    - **Filters run on what can be seen**: a field filter on a masked field, or a text filter in a masked collection, is refused (`masked`), so a filter can't be used to guess a secret one character at a time.
 - **Secrets' history is not kept anyway**: these collections are `none`, so their old versions leave the file at the next compaction. The viewer shows the versions still in the index, masked.
 - **Purged is gone**: a purged record shows its purge's change and ids only ([Ledger DB → Purge](ledger-db.md#purge)).
 - **Behind the access token**, on the `authed` router, like every route. The package has no auth and says so.
@@ -243,7 +267,7 @@ The rule: **the index answers, a body is read only to be shown, and every answer
 | What                                     | Costs                                                                                            | Limit (default, the host can lower)   |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
 | Collections, counts, sizes               | The index only                                                                                   |                                       |
-| A page of records by id, parent, deleted | The index, then 50 bodies for the previews (none for a collection held in memory)                | 50 a page, 200 at most                |
+| A page of records by id, parent, deleted | The index only; 50 bodies with previews on (none for a collection held in memory)                | 50 a page, 200 at most                |
 | A field or text filter, held in memory   | A loop over the decoded records, in memory                                                       | Pages as above                        |
 | A field or text filter, read on demand   | A scan: reads bodies in id order until the page is full or the budget is spent; returns a cursor | 5,000 bodies or 1 s a request         |
 | A record                                 | One body; its versions from the index                                                            | A value over 1 MB is cut, and says so |
@@ -291,7 +315,7 @@ Until they are built the viewer works on today's calls, with the limits above he
 
 ## v1 and Later
 
-**v1** is the viewer: the collections, records, a record with its versions and diff, parent and children, changes, schema, health and Check; read-only, redacted, paged; the package with its server part, handler and components; mounted as System → Database.
+**v1** is the viewer: the collections, records, a record with its versions and diff, parent and children, changes, schema, health and Check; read-only, masked, paged; the package with its server, API and client parts; mounted as System → Database.
 
 ## Later
 
@@ -300,7 +324,7 @@ Each has its seam now, and no code:
 - **Editing** a record, through its schema, as a change with meta `{ by: 'owner', action: 'database.edit' }`, so History lists it and Undo takes it back. Seam: the core takes a `LedgerReader`; editing would take the full `LedgerDB` under a separate, opt-in `editable` option, and add `PUT`/`DELETE` routes behind it.
 - **Purge from the screen**, with a confirmation naming what goes; and **compact** from Health. The same seam.
 - **A query language**: MongoDB's filter operators (`$lt`, `$in`, `$exists`) once Ledger DB has them ([Ledger DB → Later](ledger-db.md#later)), combined filters, and a saved query. The filter is one object in `ViewerLocation`, so it grows there.
-- **Export**: a record, a page, a collection, or a filter's result as JSON (typed JSON, redaction kept), streamed; and a value over the size limit downloaded whole.
+- **Export**: a record, a page, a collection, or a filter's result as JSON (typed JSON, masking kept), streamed; and a value over the size limit downloaded whole.
 - **Another file**: a backup's snapshot, or any `.ledger` file, opened read-only beside the live one. Seam: the core takes any `LedgerReader`; this needs a read-only open in Ledger DB (`LedgerDB.open({ readOnly: true })`: no declarations synced, nothing cut back, nothing compacted). With it, **compare a record now with the backup's**.
 - **The body as stored**: the header line and the body exactly as in the file, before migrations and decoding: for a damaged block, a record a schema refuses, or an old version at its old schema.
 - **The self-contained page** (option D): `LedgerViewer` built into one HTML page with its own small stylesheet, served by the handler at its root, for a project without Vue or Bootstrap, and **`npm run db -- view <file>`** opening it on a file on this machine.
@@ -313,17 +337,25 @@ Each has its seam now, and no code:
 Each step tested before the next; nothing on screen until the server part answers.
 
 1. **Ledger DB's read additions** ([Needs from Ledger DB](#needs-from-ledger-db)): `entries`, `versions`, `stats` by collection, `listChanges` by cursor with the index first, the bounded change-body cache. Tests in `apps/ledger-db/test/`, including that none reads a body it doesn't return.
-2. **The package's server part**: `createViewer` over a `LedgerReader`, the paging and the scan budget, typed JSON out, cut to size, redaction; tests on a `MemoryStorage` database with every typed value, a collection read on demand of 100,000 records (a page reads 50 bodies; a scan stops at its budget), redacted collections and fields (no secret in any answer, filters refused), purged records, and the file unchanged after every query. The standalone test of its imports.
+2. **The package's server part**: `createViewer` over a `LedgerReader`, the paging and the scan budget, typed JSON out, cut to size, the mask file and `mask.default.json`; tests on a `MemoryStorage` database with every typed value, a collection read on demand of 100,000 records (a page reads 50 bodies; a scan stops at its budget), masked collections and fields (no secret in any answer, filters refused, a bad mask file refused), purged records, and the file unchanged after every query. The standalone test of its imports.
 3. **The handler**: paths and query strings to queries, zod, codes, `405` for anything but `GET`; tests by request.
-4. **Mounted in Jarvis's server**: `db.reader()`, the viewer made by `Server`, `this.database.handle` on the `authed` router, `api.database.*` keys in `en.ts`, `api.database.get` in the API client with its test.
-5. **The client part**: `JsonTree` and `diff.ts` first, tested as plain `.ts` (every tag, nested; a diff of added, removed, changed and moved fields); then the components, each on `httpSource` over a stub.
+4. **Mounted in Jarvis's server**: `db.reader()`, the viewer made by `Server`, `this.database.handle` on the `authed` router, `api.database.*` keys in `en.ts`, Jarvis's mask file.
+5. **The API and client parts**: `ROUTES` and `httpSource`, tested against the handler; `JsonTree` and `diff.ts`, tested as plain `.ts` (every tag, nested; a diff of added, removed, changed and moved fields); then the components, each on `httpSource` over a stub.
 6. **System → Database**: the menu entry, the page, the panel, the location in the route's query, the links; the text under `ledgerViewer` and `system.database`.
 7. **Tried by the owner** on the real `db.ledger`, with the dev server running on it: the viewer only reads.
 
-## Open questions
+## Decided
 
-1. **Secret collections: masked, or hidden?** Recommended: **listed and masked** (shape and counts, every value but `_id` redacted), as above. The other choice is to leave `auth.*` and `vault.*` out of the viewer altogether; safer by a little, but the list would no longer be the whole file.
-2. **One package, or two?** Recommended: **one**, `@jarvis/ledger-viewer`, with a server and a client part (`.` and `./client`), as `@jarvis/module-browser` has its `./client`; a test keeps the two apart. Two packages (`-server`, `-client`) would only matter if a project wanted one half without the other's `package.json`.
-3. **The API client's types: the package's, or written again in `apps/api`?** Recommended: **the package's**, imported as types (`@jarvis/ledger-viewer/types`), with `api.database.get(path, query)` as the one method. It bends two rules ("one method per route", "types written by hand in `apps/api`"), because the route is one and its types belong to a package meant to leave Jarvis; a hand-written copy would only drift. The other choice is a method per route in `apps/api`, typed by hand.
-4. **The name**: `@jarvis/ledger-viewer` and System → **Database** (recommended: the screen says what it shows, the package says what it views); or **Ledger** for both.
-5. **v1's filters: one at a time, or combined** (a parent _and_ a text)? Recommended: **one at a time** in v1, since that is what is needed to find a record; combined filters come with the query language ([Later](#later)).
+By the owner, 2026-12-05:
+
+1. **Secret collections are listed and shown whole, masked**; what is masked is a JSON file the host gives, since every project's secrets differ ([Masking](#masking-the-mask-file)).
+2. **One package, three parts**: `server/`, `api/`, `client/`, in one folder, since the halves only work together.
+3. **The API is the package's**: its routes, wire types and client; the host mounts the routes (Jarvis under `/api/v1/system/database`) and passes its request function. Nothing of Jarvis's types or data is used, and nothing is added to `apps/api`.
+4. **System → Database** on screen; `ledger-viewer` in the code.
+5. **One filter at a time** in v1.
+6. **Rows are headers**; a click opens a record; previews are a switch, off by default. Counts, parents and sizes come from the headers.
+7. **Jarvis's mask file is in the repository**, `apps/server/src/db/ledger-viewer.mask.json`, beside the collections it names.
+8. **With no mask file, the package's default** masks the common secret names.
+9. **Ledger DB's read additions are built first**, in `@jarvis/ledger-db` ([Needs from Ledger DB](#needs-from-ledger-db)).
+
+None open.
