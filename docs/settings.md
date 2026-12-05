@@ -6,9 +6,9 @@
 
 **The line**: if Jarvis needs it before the database opens, or the owner would need it to fix a Jarvis that won't start, it stays in the file ([Configuration](config.md)). Everything else is a setting here.
 
-| In `config.jsonc` (how Jarvis starts)                                                                                          | In the database (settings)                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `env`, `port`, `tls`, `trustProxy`, `domain`, `dataDir`, `client`, `restart`, `log`, `backup`, `auth`, `rateLimit`, `safeMode` | `ai` (the engines, the default model, the voice, the gateway, the thinking budgets, `stopOnExit`), `notification`, `schedule`, `script`, `memory`, `listen`, `tools`, `plugins`, `vault`, `accounts` |
+| In `config.jsonc` (how Jarvis starts)                                                                                          | In the database (settings)                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env`, `port`, `tls`, `trustProxy`, `domain`, `dataDir`, `client`, `restart`, `log`, `backup`, `auth`, `rateLimit`, `safeMode` | `ai` (the engines, the default model, the voice, the gateway, the thinking budgets, `stopOnExit`), `notification`, `schedule`, `script`, `memory`, `listen`, `workspace` (the [files' history](ledger-db.md#what-isnt-kept): `history.types`, `maxBytes`, `days`), `tools`, `plugins`, `vault`, `accounts` |
 
 ## How they are kept
 

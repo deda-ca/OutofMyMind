@@ -11,7 +11,8 @@ import { changeText, undoChange, undoKind, whoText, type UndoOutcome } from '../
 /**
  * A record's own history (docs/undo.md, Per-record history): System → History's list for one record, newest first, with
  * Undo (or Redo) on each change and Restore on each version before the newest. Restore goes back to how the record was
- * after that change: the ledger's revert, or the app's own (`restore`, Memory's, which keeps its rules).
+ * after that change: the ledger's revert, or the app's own (`restore`, Memory's, which keeps its rules). Slots `actions`
+ * (by the buttons) and `detail` (below) add to each change: a file's History shows what a version changed.
  */
 const props = defineProps<{
     collection: string;
@@ -100,6 +101,7 @@ function when(at: string): string {
                         <div class="text-break">{{ changeText(change) }}</div>
                         <div v-if="change.undoneBy" class="text-xs fg-2">{{ t('system.change.undoneBy', { at: when(change.undoneBy.at), by: whoText(change.undoneBy.by) }) }}</div>
                     </div>
+                    <slot name="actions" :change="change" :position="position"></slot>
                     <button v-if="change.undoable" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="busy" @click="undo(change)">
                         <i class="fa-solid me-1" :class="undoKind(change) === 'redo' ? 'fa-rotate-right' : 'fa-rotate-left'" aria-hidden="true"></i
                         >{{ undoKind(change) === 'redo' ? t('system.change.redo') : t('system.change.undo') }}
@@ -121,6 +123,7 @@ function when(at: string): string {
                         {{ t('system.change.undoBoth') }}
                     </button>
                 </div>
+                <slot name="detail" :change="change" :position="position"></slot>
             </li>
         </ol>
     </div>

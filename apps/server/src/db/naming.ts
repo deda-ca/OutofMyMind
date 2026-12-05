@@ -25,7 +25,8 @@ import {
     ToolStates,
     Transcripts,
     Views,
-    VoiceClips
+    VoiceClips,
+    WorkspaceFiles
 } from './collections.ts';
 
 /**
@@ -50,6 +51,10 @@ export interface CollectionNaming<T = unknown> {
      * messages of a conversation, its title or pin, a transcript. Still undone by name, on the History screen.
      */
     undoLatest?: false;
+    /** Fields that change with others and say nothing of their own: left out of what changed (a file's size and hash with its text). */
+    quiet?: readonly string[];
+    /** A field whose change, alone, reads "renamed" (a file's path). */
+    renamed?: string;
 }
 
 /** The fields every collection's toggles have, when the record has them. */
@@ -91,6 +96,8 @@ named(Settings, { noun: 'setting', app: 'settings', title: (setting) => setting.
 named(SettingSections, { noun: 'setting', app: 'settings', title: (section) => section.key });
 named(EngineSettings, { noun: 'engine', app: 'settings', title: (engine) => engine.id });
 named(PluginSettings, { noun: 'plugin', app: 'settings', title: (setting) => setting.plugin });
+// The workspace's files (docs/ledger-db.md, The workspace's history): "Jarvis changed the file 'shopping.md'".
+named(WorkspaceFiles, { noun: 'file', app: 'workspace', title: (file) => file.path, quiet: ['bytes', 'hash', 'content', 'type'], renamed: 'path' });
 
 /**
  * Collection 0's records: each collection's own (the ledger's name for them). A `user.*` collection made, changed or

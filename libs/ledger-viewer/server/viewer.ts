@@ -260,7 +260,7 @@ export function createViewer(options: CreateViewerOptions): Viewer {
             const handle = db.collection(name);
             const entries = await handle.versions(id);
             const masked = mask.collection(name);
-            const keepsHistory = info.history === 'forever';
+            const keepsHistory = info.history !== 'none';
             if (!entries.length) {
                 const purge = await purgeOf(name, id);
                 if (!purge) throw new ViewerError('not-found', `There is no ${name} ${id}`);

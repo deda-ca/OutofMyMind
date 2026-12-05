@@ -535,6 +535,8 @@ export interface FetchOptions {
     binary?: boolean;
     /** Aborting it cancels the call, which then throws the abort's reason. */
     signal?: AbortSignal;
+    /** The call goes on when the page is closed (`fetch`'s `keepalive`): a file's version made as you leave it. */
+    keepalive?: boolean;
 }
 
 /**
@@ -2532,11 +2534,40 @@ export interface WorkspaceContent {
     updatedAt: string;
 }
 
-/** Body of `PUT /assistant/workspace/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over whatever is there. */
+/**
+ * Body of `PUT /assistant/workspace/content`. `updatedAt`: when it last changed as the editor knows it; absent: saved over
+ * whatever is there. `version`: a save you mean (Ctrl+S, Save), which makes a version in the file's history; an
+ * autosave makes none (docs/ledger-db.md, When a version is made).
+ */
 export interface WorkspaceSave {
     path: string;
     text: string;
     updatedAt?: string;
+    version?: boolean;
+}
+
+/** `GET /assistant/workspace/file?path=`: a file's record in its history, for its History (docs/ledger-db.md, The workspace's history). */
+export interface WorkspaceFileInfo {
+    /** Its record in `workspace.file`: the History lists its changes (`change.list({ collection: 'workspace.file', id })`). */
+    id: number;
+    path: string;
+    bytes: number;
+    /** Its MIME type. */
+    type: string;
+    /** Its content is kept: it can be restored, and a delete undone. */
+    kept: boolean;
+}
+
+/** `GET /assistant/workspace/file/:id/version/:version`: one version of a file, its text when it is text and kept. */
+export interface WorkspaceVersion {
+    id: number;
+    version: number;
+    path: string;
+    bytes: number;
+    type: string;
+    /** The version is a delete. */
+    deleted: boolean;
+    text: string | null;
 }
 
 /** `GET /assistant/workspace/media-link`: a URL's token to play one audio or video file, and when it stops working. */
@@ -2853,7 +2884,8 @@ export interface ViewUpdate {
 // Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
 
 /** The apps History filters by: each collection belongs to one. */
-export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record' | 'view';
+export type ChangeApp =
+    'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record' | 'view' | 'workspace';
 export const CHANGE_APPS: readonly ChangeApp[] = [
     'todo',
     'schedule',
@@ -2869,11 +2901,12 @@ export const CHANGE_APPS: readonly ChangeApp[] = [
     'reading',
     'settings',
     'record',
-    'view'
+    'view',
+    'workspace'
 ];
 
 /** What happened to a record. */
-export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged';
+export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged' | 'renamed';
 
 /** A record's noun: `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many) in the client's catalog. */
 export type ChangeNoun =
@@ -2899,7 +2932,8 @@ export type ChangeNoun =
     | 'plugin'
     | 'record'
     | 'collection'
-    | 'view';
+    | 'view'
+    | 'file';
 
 /** Who made a change: you, Jarvis, or the server on its own (hidden by default, never undone). */
 export type ChangeBy = 'owner' | 'jarvis' | 'system';
@@ -2937,6 +2971,8 @@ export interface ChangeSummary {
     purge: boolean;
     /** Listed for one record (`collection` and `id`): the version of it this change wrote, which Restore goes back to. */
     version?: number;
+    /** A change to the workspace's files seen outside Jarvis (your editor, a script, a copy). */
+    outside?: true;
 }
 
 /** One record of a change, before and after (secret fields masked). `null`: there was none, or it was deleted. */

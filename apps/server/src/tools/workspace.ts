@@ -18,6 +18,32 @@ export interface AttachmentBackend {
     content(id: number): Promise<{ attachment: { name: string; type: string; size: number }; bytes: Buffer }>;
 }
 
+/**
+ * Where the Workspace tools write (docs/ledger-db.md, The workspace's history): the files' history, each write and delete
+ * a version by Jarvis, in the change of the call. Without it (tests), straight to disk.
+ */
+export interface WorkspaceFilesBackend {
+    /** Writes a file, by its path in the workspace, as a version; its folder made. */
+    write(path: string, data: string | Buffer): Promise<unknown>;
+    /** Deletes a file as a version. */
+    remove(path: string): Promise<unknown>;
+    /** Whether its delete can be undone: its content is kept in its history. */
+    undoable(path: string): Promise<boolean>;
+}
+
+/** Straight to disk, no history: the tools' own tests. */
+function diskFiles(dir: string): WorkspaceFilesBackend {
+    return {
+        write: async (name, data) => {
+            const file = path.join(dir, name);
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            await writeAtomic(file, data);
+        },
+        remove: async (name) => fs.rm(path.join(dir, name)),
+        undoable: async () => true
+    };
+}
+
 const FilePath = z.string().trim().min(1).max(200).describe('The file, relative to the workspace: "shopping" or "recipes/soup.md". Without an extension, ".md" is added.');
 
 /**
@@ -37,16 +63,22 @@ export class WorkspaceProvider extends BuiltInProvider {
     private readonly dir: string;
     private readonly attachments: (() => AttachmentBackend) | null;
     private readonly onChange: (path: string) => void;
+    private readonly files: () => WorkspaceFilesBackend;
+    private readonly history: boolean;
 
     /**
      * `attachments`: the files given in conversations, for `save_attachment`; without it there is no such tool (tests).
      * `onChange`: a file was written, added to or deleted, by its path in the folder (the Workspace screen shows it again).
+     * `files`: the files' history, which each write and delete goes through as a version; without it, straight to disk.
      */
-    constructor(dir: string, attachments?: () => AttachmentBackend, onChange?: (path: string) => void) {
+    constructor(dir: string, attachments?: () => AttachmentBackend, onChange?: (path: string) => void, files?: () => WorkspaceFilesBackend) {
         super();
         this.dir = path.resolve(dir);
         this.attachments = attachments ?? null;
         this.onChange = onChange ?? (() => {});
+        const disk = diskFiles(this.dir);
+        this.files = files ?? (() => disk);
+        this.history = !!files;
     }
 
     protected makeTools(): Tool[] {
@@ -83,8 +115,7 @@ export class WorkspaceProvider extends BuiltInProvider {
                 const stat = await fs.lstat(file).catch(() => null);
                 if (stat && !stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is a folder: give a file name in it.`);
                 if (stat && !replace) throw new ToolFailure(`${this.relative(file)} exists already. Pick another name, or pass replace: true if the user asked to replace it.`);
-                await fs.mkdir(path.dirname(file), { recursive: true });
-                await writeAtomic(file, given.bytes);
+                await this.files().write(this.relative(file), given.bytes);
                 const saved = this.relative(file);
                 this.onChange(saved);
                 const link = FILE_IMAGE_TYPES[path.extname(file).toLowerCase()] ? `![${path.basename(saved, path.extname(saved))}](${saved})` : `[${path.basename(saved)}](${saved})`;
@@ -156,8 +187,7 @@ export class WorkspaceProvider extends BuiltInProvider {
                     this.checkNotImage(file);
                     this.checkSize(content);
                     const existed = await exists(file);
-                    await fs.mkdir(path.dirname(file), { recursive: true });
-                    await writeAtomic(file, content.endsWith('\n') || content === '' ? content : `${content}\n`);
+                    await this.files().write(this.relative(file), content.endsWith('\n') || content === '' ? content : `${content}\n`);
                     this.onChange(this.relative(file));
                     return `${existed ? 'Replaced' : 'Created'} ${this.relative(file)} (${lineCount(content)} lines).`;
                 }
@@ -176,8 +206,7 @@ export class WorkspaceProvider extends BuiltInProvider {
                     const joined = before === '' || before.endsWith('\n') ? before : `${before}\n`;
                     const after = `${joined}${content.replace(/^\n+/, '')}${content.endsWith('\n') ? '' : '\n'}`;
                     this.checkSize(after);
-                    await fs.mkdir(path.dirname(file), { recursive: true });
-                    await writeAtomic(file, after);
+                    await this.files().write(this.relative(file), after);
                     this.onChange(this.relative(file));
                     return `Added ${lineCount(content)} line${lineCount(content) === 1 ? '' : 's'} to ${this.relative(file)}${before === '' ? ' (a new file)' : ''}.`;
                 }
@@ -185,15 +214,28 @@ export class WorkspaceProvider extends BuiltInProvider {
             defineTool({
                 name: 'delete',
                 effect: 'destructive',
-                description: 'Deletes a file. It can’t be undone: only when asked to.',
+                description: this.history
+                    ? 'Deletes a file, only when asked to. A text file’s delete can be undone (its versions are kept); a file whose content isn’t kept (an image, a large file) can’t, and asks first.'
+                    : 'Deletes a file. It can’t be undone: only when asked to.',
                 args: z.object({ path: FilePath }),
+                // A file whose content its history doesn't keep can't be brought back: the owner says so first.
+                ...(this.history
+                    ? {
+                          asksByRule: true,
+                          ask: async ({ path: name }: { path: string }) => {
+                              const file = await this.resolve(name);
+                              if (await this.files().undoable(this.relative(file))) return null;
+                              return `Delete ${this.relative(file)}: its content isn’t kept in its history (its type or size), so the delete can’t be undone.`;
+                          }
+                      }
+                    : {}),
                 run: async ({ path: name }) => {
                     const file = await this.resolve(name);
                     this.checkNotScript(file);
                     const stat = await fs.lstat(file).catch(() => null);
                     if (!stat) throw new ToolFailure(`There is no file "${this.relative(file)}". List the files to see their names.`);
                     if (!stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is not a file.`);
-                    await fs.rm(file);
+                    await this.files().remove(this.relative(file));
                     this.onChange(this.relative(file));
                     return `Deleted ${this.relative(file)}.`;
                 }

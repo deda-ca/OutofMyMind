@@ -163,7 +163,7 @@ A collection's record holds what the file needs to know about it:
 }
 ```
 
-- **`kind`**: where its schema comes from ([Schemas](#schemas)). **`history`**: `forever` or `none` ([History rules](#history-rules)). **`load`**: `start` or `demand` ([Memory](#memory)). **`parent`** ([Parents](#parents)). **`version`**: its schema's version, 0 with none. **`schema`**: its schema as JSON Schema, `null` with none. A collection kept in the file also has its **`migrations`**, as data.
+- **`kind`**: where its schema comes from ([Schemas](#schemas)). **`history`**: `forever`, `none` or `{ days }` ([History rules](#history-rules)); **`keptBy`** when it has one. **`load`**: `start` or `demand` ([Memory](#memory)). **`parent`** ([Parents](#parents)). **`version`**: its schema's version, 0 with none. **`schema`**: its schema as JSON Schema, `null` with none. A collection kept in the file also has its **`migrations`**, as data.
 - **A collection's records are versioned like any other's.** Renaming a collection, changing its rule or its schema is a new version of its record, so **a schema's history is the record's history**, and the number its blocks carry never changes.
 - **The code declares; the file follows.** At open, each collection the code declares is compared with its record. A new collection, or one whose rule, load, parent, version or schema changed, gets a new version of its record, all in one change whose meta is the `systemMeta` option.
 - **A name starting `system.` is the package's.**
@@ -187,7 +187,7 @@ const tasks = defineCollection({
     schema: TaskSchema, // the record's only definition; written into collection 0 as JSON Schema
     version: 1, // the schema's version (1 when left out)
     migrations: {}, // { 2: (json) => json' }: the stored JSON of version 1 carried to version 2
-    history: 'forever', // or 'none'
+    history: 'forever', // or 'none', or { days: 90 }
     load: 'start', // or 'demand': only the index in memory, bodies read when asked for
     parent: { field: 'listId', collection: 'app.list' },
     strict: false // true: a record that can't be read stops the open, rather than being left out
@@ -279,8 +279,13 @@ Each collection has a **history rule**, set by its declaration and kept in its r
 | ----------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `'forever'` | All kept (the default).                                                   | Anything a user would want to see, or take back.                                  |
 | `'none'`    | Not kept: gone from memory at once, from the file at the next compaction. | Sessions, keys, logs written once; data that is rewritten often and never undone. |
+| `{ days }`  | Those replaced within the last `days`; each record's newest always.       | What grows fast and matters less with age: a workspace's file versions.           |
 
-Two rules only, because history is small (a record changed 50 times a day for a year is ~9 MB), and a rule that trims by age is code that can let go of the wrong thing. **The rule is the collection's; the age is the version's**: every version has its change's time in the index, so a rule by age (`{ days: 90 }`) is a look at the index when it is needed.
+**The rule is the collection's; the age is the version's**: every version has its change's time in the index, so a rule by age is a look at the index, and costs no body read.
+
+- **`{ days }`** (built 2026-12-05): a compaction lets go of a version replaced more than `days` ago (the version after it is older than that), so the record as it was any time within the days is still there; its newest is always kept. A record whose newest version is a delete older than the days is let go whole. A version whose change can't be named has no time, and is kept. An undo that needs a version let go is refused (`not-undoable`). `stats().wanted` counts what it will let go.
+- **A declared collection's days can be set at run time**: declared with `{ days }`, `updateCollection(name, { history: { days } })` sets other days (and nothing else of it), and the file's days stand at the next open, over the declaration's. Not undone, like any change to a declared collection.
+- **`keptBy: { collection, field }`**: a collection whose records are kept only while a version of another collection names them by that field (a file's content, kept while a version of the file points to it). A compaction drops the rest (after letting go by age, and after a purge), reading the bodies of the versions it keeps of that collection; if one can't be read, it drops none. Kept in the collection's record, like its rule.
 
 ### Purge
 
@@ -362,17 +367,17 @@ Every call is async. MongoDB's names, kept small; MongoDB's equivalents are in t
 
 `createCollection`, `renameCollection`, `updateCollection`, `dropCollection` and `purgeCollection` resolve with the change they wrote (`null` when nothing changed). Collection 0's records can be read as `collection('system.collection')`, by a collection's number: `versions(n)` and `version(n, v)` (a dropped collection's too); never written.
 
-| Call                                                                                            | Does                                                                                                           |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `defineCollection({ name, schema?, version?, migrations?, history?, load?, parent?, strict? })` | A collection declared by the code, typed by its zod schema. Passed to `open`.                                  |
-| `collection(declaration \| name)`                                                               | Its handle. A name not declared: a collection kept in the file, or one with no schema made by its first write. |
-| `listCollections()`                                                                             | Each collection: number, name, kind, history, load, parent, version, schema, and how many documents.           |
-| `createCollection(name, { schema?, history?, load?, parent?, info? })`                          | Makes one while running; `schema` is zod or JSON Schema, kept as JSON Schema.                                  |
-| `renameCollection(from, to)`                                                                    | A new version of its record; its number stays, so no block is touched. Children's parent rules follow.         |
-| `updateCollection(name, { schema?, migrate?, history?, load?, parent?, info? })`                | A new version of its record; with a schema, the current records carried over and checked in the same change.   |
-| `collectionHistory(name)`                                                                       | Every version of its record in collection 0, with its change and time.                                         |
-| `dropCollection(name)`                                                                          | Every document deleted, and the collection, in one change: undone like any.                                    |
-| `purgeCollection(name)`                                                                         | The collection and every version of every document gone from the file.                                         |
+| Call                                                                                                     | Does                                                                                                           |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `defineCollection({ name, schema?, version?, migrations?, history?, load?, parent?, keptBy?, strict? })` | A collection declared by the code, typed by its zod schema. Passed to `open`.                                  |
+| `collection(declaration \| name)`                                                                        | Its handle. A name not declared: a collection kept in the file, or one with no schema made by its first write. |
+| `listCollections()`                                                                                      | Each collection: number, name, kind, history, load, parent, version, schema, and how many documents.           |
+| `createCollection(name, { schema?, history?, load?, parent?, info? })`                                   | Makes one while running; `schema` is zod or JSON Schema, kept as JSON Schema.                                  |
+| `renameCollection(from, to)`                                                                             | A new version of its record; its number stays, so no block is touched. Children's parent rules follow.         |
+| `updateCollection(name, { schema?, migrate?, history?, load?, parent?, info? })`                         | A new version of its record; with a schema, the current records carried over and checked in the same change.   |
+| `collectionHistory(name)`                                                                                | Every version of its record in collection 0, with its change and time.                                         |
+| `dropCollection(name)`                                                                                   | Every document deleted, and the collection, in one change: undone like any.                                    |
+| `purgeCollection(name)`                                                                                  | The collection and every version of every document gone from the file.                                         |
 
 The last four refuse a collection the code declares (`declared`): change its declaration instead.
 

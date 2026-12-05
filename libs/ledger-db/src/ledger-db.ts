@@ -32,6 +32,8 @@ import { LedgerError, message } from './errors.ts';
 import {
     bodyOf,
     bodyValue,
+    historyDays,
+    isHistoryRule,
     parseLog,
     toChangeBody,
     toCollection,
@@ -992,8 +994,8 @@ export class Engine {
         const tx = new Tx(this);
         let next = this.nextCollection(tx);
         for (const declaration of this.declared.values()) {
-            const wanted = recordOf(declaration);
             const col = this.byName.get(declaration.name);
+            const wanted = recordOf(declaration, col?.stored);
             if (!col) {
                 tx.cols.set(wanted.name, colOf(next, wanted, declaration));
                 tx.put(this.system, next++, wanted);
@@ -1206,15 +1208,15 @@ export class Engine {
 
     /** The blocks a compaction keeps, in the file's order, with each change record after its own; every body's checksum checked on the way. */
     private async *keptBlocks(dropDamaged: boolean): AsyncGenerator<Buffer> {
+        const named = await this.namedIds();
         yield firstLine(this.base);
         type Item = { version: Version; ch: number; key: string; name: string };
         const blocks: Item[] = [];
         for (const [c, byId] of this.records) {
             const col = c === COLLECTIONS ? this.system : this.cols.get(c);
             for (const [i, versions] of byId) {
-                const last = versions.at(-1)!;
-                if (col?.history === 'none' && isDeleted(last)) continue;
-                for (const version of versions) blocks.push({ version, ch: version.ch, key: `${c}:${i}:${version.v}`, name: `${col?.name ?? `collection ${c}`} ${i} version ${version.v}` });
+                for (const version of this.kept(col, i, versions, named))
+                    blocks.push({ version, ch: version.ch, key: `${c}:${i}:${version.v}`, name: `${col?.name ?? `collection ${c}`} ${i} version ${version.v}` });
             }
         }
         blocks.sort((a, b) => a.version.offset - b.version.offset);
@@ -1289,14 +1291,72 @@ export class Engine {
         if (records.length) yield blockBytes({ c: CHANGES, i: this.nextId(), v: 1, p: null, t: 'json', a, x: false }, typedBytes({ records, recovered: true }));
     }
 
+    /**
+     * The versions of a record a compaction keeps, by its collection's rule: a collection that keeps no history, none of
+     * a deleted record; a rule by age, those replaced within the days (the newest always, unless it is a delete older
+     * than the days: then nothing). A version whose change can't be named has no time, and is kept. With `named` (a
+     * collection kept by another's versions, `keptBy`), a record no kept version names is let go whole.
+     */
+    private kept(col: Col | undefined, id: number, versions: Version[], named?: Map<number, Set<number> | null>): Version[] {
+        const last = versions.at(-1)!;
+        if (col?.history === 'none' && isDeleted(last)) return [];
+        if (col && named?.has(col.n)) {
+            const ids = named.get(col.n);
+            if (ids && !ids.has(id)) return [];
+        }
+        const days = col ? historyDays(col.history) : null;
+        if (days === null) return versions;
+        const cutoff = Math.floor(this.now().getTime() / 1000) - this.base - days * 86_400;
+        const timeOf = (version: Version): number | undefined => this.changes.get(version.ch)?.a;
+        const lastAt = timeOf(last);
+        if (isDeleted(last) && lastAt !== undefined && lastAt < cutoff) return [];
+        return versions.filter((_version, k) => {
+            if (k === versions.length - 1) return true;
+            const replacedAt = timeOf(versions[k + 1]!);
+            return replacedAt === undefined || replacedAt >= cutoff;
+        });
+    }
+
+    /**
+     * For each collection kept by another's versions (`keptBy`), the ids the versions a compaction keeps of that one name
+     * in its field; `null` (keep every record) when one of those versions can't be read, or the collection isn't there.
+     */
+    private async namedIds(): Promise<Map<number, Set<number> | null>> {
+        const out = new Map<number, Set<number> | null>();
+        for (const col of this.cols.values()) {
+            if (!col.keptBy) continue;
+            const by = this.byName.get(col.keptBy.collection);
+            if (!by) {
+                out.set(col.n, null);
+                continue;
+            }
+            const ids = new Set<number>();
+            let readable = true;
+            for (const [i, versions] of this.records.get(by.n) ?? []) {
+                for (const version of this.kept(by, i, versions)) {
+                    if (isDeleted(version) || version.t !== 'json') continue;
+                    try {
+                        const stored = await this.readStored(version);
+                        const value = isPlain(stored) ? stored[col.keptBy.field] : undefined;
+                        if (typeof value === 'number') ids.add(value);
+                    } catch {
+                        readable = false;
+                    }
+                }
+            }
+            out.set(col.n, readable ? ids : null);
+        }
+        return out;
+    }
+
+    /** The bytes a compaction would keep: by the rules of each collection, from the index (a collection kept by another's versions isn't counted out: that needs their bodies). */
     private wantedBytes(): number {
         let wanted = firstLine(this.base).length;
         const kept = new Map<number, number>();
         for (const [c, byId] of this.records) {
             const col = c === COLLECTIONS ? this.system : this.cols.get(c);
-            for (const versions of byId.values()) {
-                if (col?.history === 'none' && isDeleted(versions.at(-1)!)) continue;
-                for (const version of versions) {
+            for (const [i, all] of byId) {
+                for (const version of this.kept(col, i, all)) {
                     wanted += version.bodyAt + version.n + 1 - version.offset;
                     kept.set(version.ch, (kept.get(version.ch) ?? 0) + 1);
                 }
@@ -1816,7 +1876,7 @@ export class LedgerDB {
             }
             let only: Set<number> | null = null;
             const col = options.collection === undefined ? undefined : this.engine.byName.get(options.collection);
-            if (col && options.id !== undefined && col.history === 'forever') {
+            if (col && options.id !== undefined && col.history !== 'none') {
                 const versions = this.engine.records.get(col.n)?.get(options.id);
                 if (versions) only = new Set(versions.map((version) => version.ch));
             }
@@ -1939,6 +1999,8 @@ export class LedgerDB {
      */
     async updateCollection(name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): Promise<ChangeInfo | null> {
         const { change } = await this.engine.run(this.meta, async (tx) => {
+            if (options.history !== undefined && !isHistoryRule(options.history)) throw new LedgerError('invalid', `${name}: history ${JSON.stringify(options.history)} isn't a rule`);
+            if (tx.col(name)?.declared) return this.updateDeclaredHistory(tx, name, options);
             const col = this.undeclared(tx, name);
             const record: CollectionRecord = { ...col.stored };
             if (options.history) record.history = options.history;
@@ -2004,6 +2066,24 @@ export class LedgerDB {
         if (!col) throw new LedgerError('not-found', `There is no collection ${name}`);
         if (col.declared) throw new LedgerError('declared', `${name} is declared by the code: change its declaration instead`);
         return this.engine.purge(this.meta, [{ c: COLLECTIONS, i: col.n }]);
+    }
+
+    /**
+     * A collection the code declares with a rule by age (`{ days }`) has its days set at run time (a setting): only its
+     * history, to another rule by age. Anything else of it is its declaration's. Like any change to a declared
+     * collection, it isn't undone (the setting that set it is).
+     */
+    private updateDeclaredHistory(tx: Tx, name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): void {
+        const col = tx.col(name)!;
+        const declaration = this.engine.declared.get(name)!;
+        const others = Object.entries(options).filter(([key, value]) => key !== 'history' && value !== undefined);
+        const days = options.history === undefined ? null : historyDays(options.history);
+        if (others.length || days === null || historyDays(declaration.history ?? 'forever') === null)
+            throw new LedgerError('declared', `${name} is declared by the code: only its days (history: { days }) are set at run time, when it is declared with days`);
+        const record: CollectionRecord = { ...col.stored, history: { days } };
+        if (canonical(record) === canonical(col.stored)) return;
+        tx.cols.set(name, { ...colOf(col.n, record, declaration), current: col.current });
+        tx.put(this.engine.system, col.n, record);
     }
 
     private undeclared(tx: Tx, name: string): Col {

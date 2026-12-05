@@ -56,7 +56,8 @@ import {
     type VaultApiKeyRecord,
     type VaultKeyRecord,
     type VoiceChoice,
-    type VoiceClip
+    type VoiceClip,
+    type WorkspaceFile
 } from '../types/index.ts';
 import { changeAuthor, noteChange, type ChangeMeta } from './change-meta.ts';
 import { RecordInfoSchema, type RecordInfo, type RecordRow } from '../types/index.ts';
@@ -110,7 +111,9 @@ import {
     type MessageRecord,
     type ReadingRecord,
     type TranscriptRecord,
-    type TranscriptTally
+    type TranscriptTally,
+    WorkspaceContents,
+    WorkspaceFiles
 } from './collections.ts';
 
 /**
@@ -118,6 +121,23 @@ import {
  * model holds), once it is written: a model holding state for these records brings itself in step.
  */
 export type ChangeFollower = (change: ChangeInfo) => void | Promise<void>;
+
+/**
+ * A record an undo or a revert is about to put back (docs/undo.md, When an undo changes what a model holds): `to`, the
+ * version it brings back (0: none, the record goes); `wrote`, for an undo, the version the change being undone wrote.
+ */
+export interface UndoTarget {
+    collection: string;
+    id: Id;
+    to: number;
+    wrote?: number;
+}
+
+/** Told before an undo or a revert of these records, and may refuse it (an `AppError`): a model brings what it holds into the ledger first. */
+export type UndoPreparer = (targets: UndoTarget[]) => Promise<void>;
+
+/** A file's new version, for `db.workspace.file.write`: its details and its bytes (`null`: not kept), or a delete. With `id`, of that record (one deleted comes back). */
+export type WorkspaceWrite = { id?: Id; file: Omit<WorkspaceFile, '_id' | 'content'>; data: Buffer | null } | { id: Id; deleted: true };
 
 /** A JSON object, as a settings record holds one. */
 export type JsonObject = Record<string, unknown>;
@@ -244,6 +264,10 @@ export class Database {
     private readonly watchers = new Set<(event: ChangeEvent) => void>();
     /** The models following changes they didn't make, by the collections they hold state for. */
     private readonly followers: { collections: ReadonlySet<string>; follow: ChangeFollower }[] = [];
+    /** The models told before an undo or a revert of their records. */
+    private readonly preparers: { collections: ReadonlySet<string>; prepare: UndoPreparer }[] = [];
+    /** A file's content by the hash of its bytes, so the same bytes are stored once: built when first needed. */
+    private contentByHash: Map<string, Id> | null = null;
 
     constructor(file: string, logger: Logger) {
         this.file = file;
@@ -287,6 +311,7 @@ export class Database {
         for (const id of await this.ledger.collection(Conversations).ids()) await this.loadThread(id);
         this.readingSummaries.clear();
         for (const reading of await this.ledger.collection(Readings).find()) this.readingSummaries.set(reading._id, summarizeReading(reading));
+        this.contentByHash = null;
     }
 
     /** Waits for the writes in line, and closes the file. Call on shutdown. */
@@ -1130,11 +1155,19 @@ export class Database {
         /** The latest change still in effect that passes `test` (its meta, and the records it wrote). */
         latestUndoable: async (test: UndoableTest): Promise<ChangeInfo | null> => this.ledger.latestUndoable(test),
 
-        /** Takes a change back, whole, as a new change (redo: an undo's undo). Throws the ledger's refusals (`conflict`, `not-undoable`, `not-found`). */
-        undo: async (id: Id): Promise<ChangeInfo> => this.followed(await this.ledger.as(this.meta('system.change.undo')).undo(id)),
+        /**
+         * Takes a change back, whole, as a new change (redo: an undo's undo). Throws the ledger's refusals (`conflict`,
+         * `not-undoable`, `not-found`), or a preparer's.
+         */
+        undo: async (id: Id): Promise<ChangeInfo> => {
+            const change = await this.ledger.getChange(id);
+            if (change) await this.prepared(change.records.map((record) => ({ collection: record.collection, id: record.id, to: record.v - 1, wrote: record.v })));
+            return this.followed(await this.ledger.as(this.meta('system.change.undo')).undo(id));
+        },
 
         /** Writes version `v` of a record again as its newest (a delete, if it was one). `null` when there is no such version, or it is what the record is now. */
         revert: async (collection: string, id: Id, v: number): Promise<ChangeInfo | null> => {
+            await this.prepared([{ collection, id, to: v }]);
             let found = false;
             const change = await this.ledger.change({ ...this.meta('system.change.revert') }, async (tx) => {
                 found = await tx.collection(collection).revert(id, v);
@@ -1150,6 +1183,99 @@ export class Database {
         /** Calls `follow` after each undo, redo or revert that wrote a record of these collections. */
         follow: (collections: readonly string[], follow: ChangeFollower): void => {
             this.followers.push({ collections: new Set(collections), follow });
+        },
+
+        /** Calls `prepare` before each undo, redo or revert of a record of these collections; what it throws refuses it. */
+        prepare: (collections: readonly string[], prepare: UndoPreparer): void => {
+            this.preparers.push({ collections: new Set(collections), prepare });
+        }
+    };
+
+    /**
+     * The workspace's files' history (docs/ledger-db.md, The workspace's history): a record per file (`workspace.file`),
+     * read when asked for, its versions kept for the days set; each version's bytes a record of `workspace.content`,
+     * written once, the same bytes stored once. The files themselves stay on disk: the workspace model writes them.
+     */
+    readonly workspace = {
+        file: {
+            /** Every file's record now. Each is read from the file. */
+            findAll: async (): Promise<WorkspaceFile[]> => this.ledger.collection(WorkspaceFiles).find(),
+
+            findOne: async (id: Id): Promise<WorkspaceFile | null> => (await this.ledger.collection(WorkspaceFiles).get(id)) ?? null,
+
+            /** Whether a file was ever recorded: the first start records them all. */
+            any: async (): Promise<boolean> => {
+                const files = this.ledger.collection(WorkspaceFiles);
+                return (await files.entries({ limit: 1 })).length > 0 || (await files.entries({ deleted: true, limit: 1 })).length > 0;
+            },
+
+            /** The files deleted, each as its last version before the delete: to bring the record back when a file comes back at its path. */
+            deleted: async (): Promise<WorkspaceFile[]> => {
+                const files = this.ledger.collection(WorkspaceFiles);
+                const out: WorkspaceFile[] = [];
+                for (const entry of await files.entries({ deleted: true })) {
+                    const last = [...(await files.versions(entry.id))].reverse().find((version) => !version.deleted);
+                    const record = last ? await files.version(entry.id, last.v) : null;
+                    if (record) out.push(record);
+                }
+                return out;
+            },
+
+            /** A file's versions, oldest first, from the index. */
+            versions: async (id: Id): Promise<VersionEntry[]> => this.ledger.collection(WorkspaceFiles).versions(id),
+
+            /** One version: `null` a delete, `undefined` not kept. */
+            version: async (id: Id, v: number): Promise<WorkspaceFile | null | undefined> => this.ledger.collection(WorkspaceFiles).version(id, v),
+
+            /**
+             * Writes these files' new versions as one change, with who made it: each with its content (the same bytes stored
+             * once), or a delete. What is the same as now writes nothing. The records as they are after it, in the order given.
+             */
+            write: async (action: string, items: WorkspaceWrite[]): Promise<{ change: ChangeInfo | null; files: (WorkspaceFile | { _id: Id; deleted: true })[] }> => {
+                const byHash = await this.contentIndex();
+                const added = new Map<string, Id>();
+                const files: (WorkspaceFile | { _id: Id; deleted: true })[] = [];
+                const change = await this.ledger.change({ ...this.meta(action) }, async (tx) => {
+                    const records = tx.collection(WorkspaceFiles);
+                    const contents = tx.collection(WorkspaceContents);
+                    for (const item of items) {
+                        if ('deleted' in item) {
+                            await records.deleteOne(item.id);
+                            files.push({ _id: item.id, deleted: true });
+                            continue;
+                        }
+                        let content: Id | null = null;
+                        if (item.data) {
+                            // Held already (and not let go by a compaction since), or made now.
+                            const known = added.get(item.file.hash) ?? byHash.get(item.file.hash);
+                            if (known !== undefined && (added.has(item.file.hash) || (await contents.versions(known)).length > 0)) content = known;
+                            else {
+                                content = await contents.insertOne(new Uint8Array(item.data));
+                                added.set(item.file.hash, content);
+                            }
+                        }
+                        const record = { ...item.file, content };
+                        const id = await records.upsert(item.id !== undefined ? { ...record, _id: item.id } : record);
+                        files.push({ ...record, _id: id });
+                    }
+                });
+                for (const [hash, id] of added) byHash.set(hash, id);
+                if (change) this.noted(change);
+                return { change, files };
+            }
+        },
+
+        content: {
+            /** A content's bytes; `null` when it isn't there (let go by a compaction). */
+            get: async (id: Id): Promise<Buffer | null> => {
+                const bytes = await this.ledger.collection(WorkspaceContents).get(id);
+                return bytes ? Buffer.from(bytes) : null;
+            }
+        },
+
+        /** How long old versions are kept (the setting `workspace.history.days`): the collection's rule, let go of at the next compaction. */
+        setDays: async (days: number): Promise<void> => {
+            await this.ledger.as({ by: 'system', action: 'workspace.days' }).updateCollection(WorkspaceFiles.name, { history: { days } });
         }
     };
 
@@ -1462,6 +1588,34 @@ export class Database {
             }
         }
         return change;
+    }
+
+    /** The preparers of these records told, in turn, before an undo or a revert; what one throws refuses it. */
+    private async prepared(targets: UndoTarget[]): Promise<void> {
+        for (const preparer of this.preparers) {
+            const mine = targets.filter((target) => preparer.collections.has(target.collection));
+            if (mine.length) await preparer.prepare(mine);
+        }
+    }
+
+    /**
+     * The files' content by the hash of its bytes, from every version of every file (one read each), the first time it is
+     * needed; kept in step by `workspace.file.write`. A content a compaction let go of since is found missing when used.
+     */
+    private async contentIndex(): Promise<Map<string, Id>> {
+        if (this.contentByHash) return this.contentByHash;
+        const index = new Map<string, Id>();
+        const files = this.ledger.collection(WorkspaceFiles);
+        const ids = [...(await files.entries()), ...(await files.entries({ deleted: true }))].map((entry) => entry.id);
+        for (const id of ids) {
+            for (const version of await files.versions(id)) {
+                if (version.deleted) continue;
+                const record = await files.version(id, version.v);
+                if (record?.content) index.set(record.hash, record.content);
+            }
+        }
+        this.contentByHash = index;
+        return index;
     }
 
     /** Adds a record whose `_id` must be new; throws `exists` when it isn't. */

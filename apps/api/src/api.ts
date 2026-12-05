@@ -141,6 +141,8 @@ import {
     type WorkspaceEntry,
     type WorkspaceSave,
     type WorkspaceMediaLink,
+    type WorkspaceFileInfo,
+    type WorkspaceVersion,
     type FileSaved,
     type RecordCollectionView,
     type RecordFind,
@@ -990,8 +992,17 @@ export default class ApiClient {
             const url = new URL(this.options.baseUrl + '/assistant/workspace/media' + queryString({ path, token }), globalThis.location?.href).href;
             return { url, expireAt };
         },
-        /** Saves its text. `409 api.workspace.changed` when it changed since `updatedAt`. */
-        save: (input: WorkspaceSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/workspace/content', input)
+        /** Saves its text; with `version`, a version in its history. `409 api.workspace.changed` when it changed since `updatedAt`. */
+        save: (input: WorkspaceSave): Promise<FileSaved> => this.fetch<FileSaved>('PUT', '/assistant/workspace/content', input),
+        /**
+         * Makes a version of what was autosaved since the last one, as you leave the file (another file, another screen,
+         * the page closed: the call goes on). `versioned: false` when there was nothing new.
+         */
+        version: (path: string): Promise<{ success: true; versioned: boolean }> => this.fetch('POST', '/assistant/workspace/version', { path }, { keepalive: true }),
+        /** A file's record in its history. `404 api.workspace.noHistory` when it has none yet. */
+        file: (path: string): Promise<WorkspaceFileInfo> => this.fetch<WorkspaceFileInfo>('GET', '/assistant/workspace/file', undefined, { query: { path } }),
+        /** One version of a file, with its text when it is text and kept. `404 api.workspace.versionGone`. */
+        fileVersion: (id: Id, version: number): Promise<WorkspaceVersion> => this.fetch<WorkspaceVersion>('GET', `/assistant/workspace/file/${id}/version/${version}`)
     };
 
     /** The log viewer (docs/logger.md, Log viewer). */
@@ -1139,7 +1150,14 @@ export default class ApiClient {
 
         let response: Response;
         try {
-            response = await fetch(url, { method, credentials: 'include', headers, body: file ?? (body != null ? JSON.stringify(body) : undefined), signal: options.signal });
+            response = await fetch(url, {
+                method,
+                credentials: 'include',
+                headers,
+                body: file ?? (body != null ? JSON.stringify(body) : undefined),
+                signal: options.signal,
+                keepalive: options.keepalive
+            });
         } catch (error) {
             if (options.signal?.aborted) throw error;
             throw new ApiError(0, 'api.error.network');

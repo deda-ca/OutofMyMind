@@ -14,7 +14,8 @@ import { COLLECTIONS } from '../src/db/collections.ts';
 const DIR = path.join(import.meta.dirname, 'schemas');
 
 describe('the collections’ schemas', () => {
-    for (const collection of COLLECTIONS) {
+    // A collection of bytes (a file's content) has no schema to keep.
+    for (const collection of COLLECTIONS.filter((declaration) => declaration.schema)) {
         const version = collection.version ?? 1;
         it(`${collection.name} is the shape its version ${version} says`, () => {
             const json = z.toJSONSchema(collection.schema!, { io: 'input', unrepresentable: 'any' });

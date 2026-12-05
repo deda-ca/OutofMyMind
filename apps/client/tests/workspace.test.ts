@@ -163,12 +163,15 @@ describe('the store', () => {
                 if (!found) throw new ApiError(404, 'api.workspace.notFound');
                 return { ...found };
             }),
-            save: vi.fn(async (input: { path: string; text: string; updatedAt?: string }) => {
+            save: vi.fn(async (input: { path: string; text: string; updatedAt?: string; version?: boolean }) => {
                 if (conflict && input.updatedAt) throw new ApiError(409, 'api.workspace.changed');
                 const updatedAt = '2026-12-02T10:05:00.000Z';
                 files.set(input.path, { path: input.path, text: input.text, bytes: input.text.length, updatedAt });
                 return { success: true as const, bytes: input.text.length, updatedAt };
-            })
+            }),
+            version: vi.fn(async (_path: string) => ({ success: true as const, versioned: true })),
+            file: vi.fn(async (path: string) => ({ id: 1, path, bytes: 4, type: 'text/markdown', kept: true })),
+            fileVersion: vi.fn(async (id: number, version: number) => ({ id, version, path: 'a.md', bytes: 4, type: 'text/markdown', deleted: false, text: 'One.' }))
         } satisfies WorkspaceApi;
         return { api, files, setConflict: (value: boolean) => (conflict = value) };
     }
@@ -315,6 +318,42 @@ describe('the store', () => {
         expect(api.save).not.toHaveBeenCalled();
         await store.open('a.md');
         expect(store.state.other).toBe(false);
+    });
+
+    it('makes a version on Ctrl+S, and when an autosaved file is left; autosave makes none', async () => {
+        vi.useFakeTimers();
+        const { api } = fakeApi();
+        api.list.mockResolvedValue([file('a.md', 4), file('b.md', 4)]);
+        const store = createWorkspaceStore(api);
+        await store.loadList();
+        await store.open('a.md');
+        // Autosave: no version.
+        store.edit('One. Two.');
+        await vi.advanceTimersByTimeAsync(FILE_SAVE_MS);
+        expect(api.save).toHaveBeenLastCalledWith({ path: 'a.md', text: 'One. Two.', updatedAt: at });
+        expect(api.version).not.toHaveBeenCalled();
+        // Ctrl+S with typing waiting: saved as a version at once.
+        store.edit('One. Two. Three.');
+        await store.saveVersion();
+        expect(api.save).toHaveBeenLastCalledWith({ path: 'a.md', text: 'One. Two. Three.', updatedAt: '2026-12-02T10:05:00.000Z', version: true });
+        expect(store.state.versionedAt).toBeGreaterThan(0);
+        // Ctrl+S with nothing waiting: what was autosaved, made a version.
+        await store.saveVersion();
+        expect(api.version).toHaveBeenCalledWith('a.md');
+        api.version.mockClear();
+        // Left after an autosave: a version; left with none since: nothing.
+        store.edit('Four.');
+        await vi.advanceTimersByTimeAsync(FILE_SAVE_MS);
+        await store.open('b.md');
+        expect(api.version).toHaveBeenCalledTimes(1);
+        expect(api.version).toHaveBeenCalledWith('a.md');
+        await store.open('a.md');
+        expect(api.version).toHaveBeenCalledTimes(1);
+        // Typing waiting when left: saved, then made a version.
+        store.edit('Five.');
+        await store.leave();
+        expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Five.' }));
+        expect(api.version).toHaveBeenCalledTimes(2);
     });
 
     it('says when a file is missing', async () => {
