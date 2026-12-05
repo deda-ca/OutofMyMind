@@ -50,6 +50,9 @@ export type AuthEvents = {
     'auth.loggedOut': () => void;
 };
 
+/** A call changed something (its answer's `Jarvis-Change` header, docs/undo.md): the changes it made, for the Undo toast. */
+export type ChangeListener = (changes: number[]) => void;
+
 /** `GET /health`. Everything but `status` is only told to a signed-in caller (or on the server's own machine). */
 export interface Health {
     status: 'ok';
@@ -429,6 +432,8 @@ export interface ScreenEventHandlers {
     transcript?(transcript: Id | null, item: TranscriptItem | null): void;
     /** What was sent while no screen was open ("while you were away"), newest first; empty: it was closed. */
     away?(notifications: Notification[]): void;
+    /** Something was changed, by you, Jarvis or an undo (docs/undo.md): System → History and the Undo toast follow. `collections`: the records' collections. */
+    change?(change: number, collections: string[]): void;
 }
 
 /** The body of an error response, as the server sends it. */
@@ -2556,4 +2561,118 @@ export interface PersonMatches {
     looked: number;
     /** There were more lines than are looked at in one go. */
     more: boolean;
+}
+
+// Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
+
+/** The apps History filters by: each collection belongs to one. */
+export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings';
+export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings'];
+
+/** What happened to a record. */
+export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged';
+
+/** A record's noun: `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many) in the client's catalog. */
+export type ChangeNoun =
+    | 'todo'
+    | 'todoList'
+    | 'schedule'
+    | 'memory'
+    | 'agent'
+    | 'skill'
+    | 'person'
+    | 'voiceClip'
+    | 'preset'
+    | 'tool'
+    | 'script'
+    | 'rule'
+    | 'folder'
+    | 'conversation'
+    | 'message'
+    | 'transcript'
+    | 'reading'
+    | 'setting'
+    | 'engine'
+    | 'module'
+    | 'record';
+
+/** Who made a change: you, Jarvis, or the server on its own (hidden by default, never undone). */
+export type ChangeBy = 'owner' | 'jarvis' | 'system';
+
+/** What a change did, to make words from: its first record, the verb, the fields changed, and how many more of each noun. */
+export interface ChangeLine {
+    verb: ChangeVerb;
+    noun: ChangeNoun;
+    title: string;
+    fields: string[];
+    more: { noun: ChangeNoun; count: number }[];
+    /** The change is an undo (or a redo) of the one described. */
+    undo?: 'undid' | 'redid';
+}
+
+/** A change, as History lists it. Dates are ISO strings. */
+export interface ChangeSummary {
+    id: number;
+    at: string;
+    by: ChangeBy;
+    conversationId?: Id;
+    line: ChangeLine;
+    records: number;
+    app: ChangeApp | null;
+    /** It is an undo of this change. */
+    undoes?: number;
+    /** The undo that took it back, still in effect. */
+    undoneBy?: { id: number; at: string; by: ChangeBy };
+    /** Undo (or, for an undo, Redo) is offered. */
+    undoable: boolean;
+    purge: boolean;
+}
+
+/** One record of a change, before and after (secret fields masked). `null`: there was none, or it was deleted. */
+export interface ChangeRecordView {
+    collection: string;
+    id: Id;
+    noun: ChangeNoun;
+    app: ChangeApp | null;
+    title: string;
+    verb: ChangeVerb;
+    /** The version it wrote; the one before is less one. */
+    version: number;
+    fields: string[];
+    before: unknown;
+    after: unknown;
+}
+
+/** `GET /system/change/:id`. */
+export interface ChangeDetail extends ChangeSummary {
+    items: ChangeRecordView[];
+    /** More records than the detail shows. */
+    truncated: boolean;
+}
+
+/** `GET /system/change`: a page, newest first; `next` is the next page's cursor (`before`), null at the end. */
+export interface ChangeListView {
+    changes: ChangeSummary[];
+    next: number | null;
+}
+
+/** What `GET /system/change` lists. */
+export interface ChangeListQuery {
+    /** One collection's changes, or with `id` one record's. */
+    collection?: string;
+    id?: Id;
+    app?: ChangeApp;
+    /** Who; none: everyone. */
+    by?: ChangeBy[];
+    /** ISO times. */
+    since?: string;
+    until?: string;
+    /** The page before this change. */
+    before?: number;
+    limit?: number;
+}
+
+/** `409 api.change.changedSince`'s data: the later change that is in the way. */
+export interface ChangeRefusal {
+    later: ChangeSummary;
 }

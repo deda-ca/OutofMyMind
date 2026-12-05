@@ -310,6 +310,51 @@ describe('maintenance', () => {
     });
 });
 
+describe('change (System → History, docs/undo.md)', () => {
+    const withToken = (reply: (call: Seen) => Response) => install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : reply(call)));
+
+    it('reaches each route, with who as one comma list', async () => {
+        const seen = withToken(() => json({ changes: [], next: null }));
+        const api = client();
+        await api.change.list({ by: ['owner', 'jarvis'], app: 'todo', before: 40, limit: 20 });
+        await api.change.list();
+        await api.change.get(12);
+        await api.change.undo(12);
+        await api.change.revert('assistant.todo', 3, 1);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
+            ['GET', `${BASE}/system/change?app=todo&before=40&limit=20&by=owner%2Cjarvis`, undefined],
+            ['GET', `${BASE}/system/change`, undefined],
+            ['GET', `${BASE}/system/change/12`, undefined],
+            ['POST', `${BASE}/system/change/12/undo`, undefined],
+            ['POST', `${BASE}/system/change/revert`, JSON.stringify({ collection: 'assistant.todo', id: 3, version: 1 })]
+        ]);
+    });
+
+    it('tells the change listeners of a call’s Jarvis-Change header, and stops when told', async () => {
+        withToken((call) =>
+            call.method === 'GET' ? json({ todos: [] }) : new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json', 'Jarvis-Change': '41,42' } })
+        );
+        const api = client();
+        const listener = vi.fn();
+        api.on('change', listener);
+        await api.todo.lists();
+        expect(listener).not.toHaveBeenCalled();
+        await api.todo.deleteList(3);
+        expect(listener).toHaveBeenCalledWith([41, 42]);
+        api.off('change', listener);
+        await api.todo.deleteList(3);
+        expect(listener).toHaveBeenCalledOnce();
+    });
+
+    it('reads a change event from the screen’s stream', async () => {
+        const body = `event: change\ndata: ${JSON.stringify({ change: 9, collections: ['assistant.todo'] })}\n\n`;
+        withToken((call) => (call.url.endsWith('/system/event') ? new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }) : json({})));
+        const handlers = { change: vi.fn() };
+        await client().system.events(handlers, new AbortController().signal);
+        expect(handlers.change).toHaveBeenCalledWith(9, ['assistant.todo']);
+    });
+});
+
 describe('vault', () => {
     it('reaches each of the Vault’s routes', async () => {
         const seen = install((call) => (call.url.endsWith('/auth/refresh') ? json({ success: true, jwt: jwt(10 * 60_000) }) : json({ success: true })));
