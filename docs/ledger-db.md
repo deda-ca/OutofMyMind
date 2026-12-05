@@ -528,9 +528,9 @@ Built with whichever needs it first, [Search](search.md) or Memory; until then n
 
 ## The workspace's history
 
-> **Status: design (2026-12-05), step 10, for review.** Replaces the first design, which kept the files' history in Git (2026-12-02); [why it changed](#why-not-git) is below. Not built: until it is, a file save is not undone.
+> **Status: design (2026-12-05), step 10, reviewed by the owner the same day ([Decided](#decided-the-workspaces-history)).** Replaces the first design, which kept the files' history in Git (2026-12-02); [why it changed](#why-not-git) is below. Not built: until it is, a file save is not undone.
 
-**The files stay plain files** in `workspace/`, where you, your editor and every tool use them as now. **Their versions are kept in the ledger**, beside every other record: each save is a version, in the same change as whatever else the action did, with who made it, undone and redone like any change, and shown on the same History screen.
+**The files stay plain files** in `workspace/`, where you, your editor and every tool use them as now. **Their versions are kept in the ledger**, beside every other record: each save you mean (Ctrl+S, not every autosave: [When a version is made](#when-a-version-is-made)) is a version, in the same change as whatever else the action did, with who made it, undone and redone like any change, and shown on the same History screen.
 
 ### Why not Git
 
@@ -544,16 +544,31 @@ The first design used Git, a repository in `workspace/.git`. Looked at again wit
 
 ### How it works
 
-**Two collections**, both `forever`, both loaded on demand:
+**Two collections**, both loaded on demand; `workspace.file` keeps its versions for the days the owner sets ([Letting go](#size-compression-and-letting-go)):
 
-| Collection          | A record is                                                                                                                                                      | Its versions                                          |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `workspace.file`    | One file, by path: `{ path, bytes, hash, content }` (`hash` SHA-256 of the bytes, `content` the id of its content record; none when [not kept](#what-isnt-kept)) | The file's history: each save, rename and delete      |
-| `workspace.content` | One file's bytes, as a [bytes body](#blocks), never changed once written                                                                                         | None: a content record is written once, and only read |
+| Collection          | A record is                                                                                                                                                                                  | Its versions                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `workspace.file`    | One file, by path: `{ path, bytes, type, hash, content }` (`type` its MIME type, `hash` SHA-256 of the bytes, `content` the id of its content record; none when [not kept](#what-isnt-kept)) | The file's history: each save, rename and delete      |
+| `workspace.content` | One file's bytes, as a [bytes body](#blocks), never changed once written                                                                                                                     | None: a content record is written once, and only read |
 
 - **Content apart from the file**, so the same bytes are stored once: a version whose hash is a content already held points to it. **Undo and Restore write no bytes**: going back to a version points the file at the content it had. A content record no version of any file points to any more (after a purge, or old versions let go) is dropped at the next compaction.
-- **A save on Assistant → Workspace or by a Workspace tool** goes through `WorkspaceModel`, which writes the file to a temporary file, writes the change (the file's new version and its content, beside any other record the action changed, with its meta: `by`, `action`, `conversationId`), then renames the temporary file over the file. A crash between leaves the ledger a version ahead of the disk, found at the next start (below).
-- **A file changed outside Jarvis** (your editor, a script, a copy from the desktop) is seen by the folder watcher that [Search](search.md) already runs, and kept once the file has been quiet for 30 seconds: a version `by: 'owner'`, action "Changed outside Jarvis". Several saves in your editor within the quiet time are one version.
+- **A version is written** by `WorkspaceModel`, which writes the file to a temporary file, writes the change (the file's new version and its content, beside any other record the action changed, with its meta: `by`, `action`, `conversationId`), then renames the temporary file over the file. A crash between leaves the ledger a version ahead of the disk, found at the next start (below).
+
+### When a version is made
+
+Two levels, so that typing doesn't fill the history (decided 2026-12-05):
+
+- **Typing is the editor's.** Assistant → Workspace still saves to the disk on its own, shortly after you stop typing (as it does today), so the file on disk is always what you see: Jarvis, Search and another tab read what you just typed. **An autosave makes no version.** While you type, undo and redo are the editor's own.
+- **A version is a save you mean**, on Assistant → Workspace:
+    - **Ctrl+S** (and the Save button): a version of the file as it is;
+    - **leaving the file** (another file opened, the page closed) with text saved since the last version;
+    - **a safety net**: text saved by autosave and not made a version for **10 minutes** is made one, so an afternoon's writing without Ctrl+S is a handful of versions, never none.
+
+    Until then, `WorkspaceModel` knows the file's last autosave came from the screen, so the watcher doesn't take it for a change outside Jarvis.
+
+- **Each change Jarvis makes is a version**, at once (a Workspace tool's write, edit, append or delete): "undo that" needs it, and it is one change with whatever else the reply did. Jarvis helping you write a document is a version per edit it makes, which is what you would undo one at a time.
+- **A file changed outside Jarvis** (your editor, a script, a copy from the desktop) is seen by the folder watcher that [Search](search.md) already runs. Each save there is meant (your editor's Ctrl+S), so each is a version `by: 'owner'`, action "Changed outside Jarvis"; saves closer together than **30 seconds** are one version, so an editor that saves by itself every few seconds doesn't fill the history either.
+- **Drafts are not kept in the browser.** Keeping the text in the browser until Ctrl+S was weighed and left out: the disk would be behind what is on screen, so Jarvis and Search would read old text while you write with them, and a tab closed would lose what it held.
 - **At start**, every file is compared with its record (size and time, then the hash when they differ), as Search does: a file that changed while Jarvis was stopped is a version "Changed outside Jarvis"; a file gone is deleted; a new file is added. After a crash between the change and the rename, the disk is put back to the ledger's version, since the change was written and the save was answered as done.
 - **A delete** is a version with no content (the record deleted), so undo brings the file back. **A rename or a move** is the same record with its new path, so a file's history follows it. A delete and an add of the same bytes within the quiet time, outside Jarvis, are taken as a rename.
 - **Undo** follows the [undo rule](#changes-undo-and-redo): refused when the file changed since, and that includes a change made in your editor, which is a version like any other. Undone, `WorkspaceModel` writes the content back to the disk (it [listens to the database's changes](undo.md#when-an-undo-changes-what-a-model-holds), as the models that hold state do) and tells the open screens (`workspace` event).
@@ -562,14 +577,26 @@ The first design used Git, a repository in `workspace/.git`. Looked at again wit
 
 ### What isn't kept
 
-- **Files over 5 MB** have a record (path, size, hash, so a change is still seen and listed) and no content: their history says when they changed, and can't go back. Media is the case (the 507 MB in `sandbox/`), and is rarely edited.
+The workspace is for every kind of file (images, media, a photo library later), but only what is worth versioning goes into the database. Two settings decide, set on System → Configuration (`workspace.history` in the [settings](settings.md), a record like any setting, not the config file):
+
+| Setting                      | Default                                                                               | Means                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `workspace.history.types`    | Text: `text/*` (Markdown, plain text, CSV, HTML), `application/json`, YAML, TOML, XML | MIME types whose content is kept; a pattern may end in `/*` |
+| `workspace.history.maxBytes` | 1 MB                                                                                  | Larger files keep no content, whatever their type           |
+
+- **Any other file has a record without content**: its path, size, type and hash, so History still says when it changed, was renamed or deleted, and can't go back. This is the seam for images: their details (a photo's date, its size, later what is in it) are records, and the photo stays a file.
+- **A file that isn't versioned can't be brought back once deleted**, so a Workspace tool's delete of one **asks first**, naming that it can't be undone.
+- **A setting changed applies from then on**: a type added is versioned from its next save; one taken out keeps the versions it has until they are let go.
 - **What Search leaves out** is left out here too: dot names (hidden in the workspace already), and folders of what can be made again (`node_modules`, `.venv`).
 - **The cache** (`system/cache/`) has no history: it can be made again ([What lives where](#what-lives-where)).
 
 ### Size, compression and letting go
 
-- **Whole versions, compressed later.** Each version stores the file whole. For the workspace as it is, that is small: a 4 KB note saved a thousand times is 4 MB, and an unchanged save stores nothing (its hash is already held). When the file grows, **compaction compresses content bodies** as it rewrites the file (a segment, once [segments](#segments) are built; Zstandard or gzip, both in Node, nothing to install): text shrinks three to five times, and a body that doesn't get smaller by a tenth (media, already compressed) is left as it is. The header says so (`t: "bytes"` gains a compressed form), so a body is unpacked when read and nothing else changes. Compressing at compaction keeps the write path as it is, and a body already compressed is copied as it is, so each is compressed once.
-- **Letting go of old versions**: `workspace.file` is `forever` at first. When a file's history grows past what is wanted, the history rule's `{ days: 90 }` shape ([Versions](#versions)) is built for it: versions older than that let go at compaction, the newest of each file always kept. A file's whole history can also be **purged** from its History (the name typed, as [Records](records.md) purges a collection): every version and every content only it pointed to, gone from the file's bytes.
+- **Whole versions.** Each version stores the file whole. For the workspace as it is, that is small: a 4 KB note saved a thousand times is 4 MB, and an unchanged save stores nothing (its hash is already held).
+- **Letting go of old versions, from the start**: `workspace.history.days` (a setting, default **90**). Versions older than that are let go at compaction, **the newest of each file always kept**, and the content records only they pointed to with them. This is the history rule's `{ days }` shape ([Versions](#versions)), whose place in collection 0 is there but whose code isn't: compaction learns to let go by age (small, with its tests), and the setting's change rewrites the collection's rule (`updateCollection(name, { history: { days } })`) through the settings model's `onChange`.
+- **Purge**: a file's whole history can be purged from its History (the name typed, as [Records](records.md) purges a collection): every version and every content only it pointed to, gone from the file's bytes.
+- **Compression: designed, not built**, as the data is too small for it today. When it is wanted, a collection flag (`compress: 'old'`) tells compaction to compress **old versions only**: the current version's content stays plain (readable in the file, shown and searched at once), and an older one is compressed as compaction rewrites it (Zstandard or gzip, both in Node, nothing to install; text shrinks three to five times; a body that doesn't get smaller by a tenth, such as media, is left as it is). The header says so (`t: "bytes"` gains a compressed form), so a body is unpacked when read and nothing else changes.
+- **Search and compression**: [Search](search.md) indexes a version's text when it is written, before any compaction, and keeps its words and vectors apart from the body; so history stays searchable when old bodies are compressed. Two costs: a snippet from an old version is unpacked to be shown (milliseconds), and a raw `grep` of `db.ledger` no longer finds an old version's text (`npm run db -- dump` still shows it).
 
 ### Why not diffs
 
@@ -583,31 +610,34 @@ Storing each version as a diff from the one before (Git's packs, a video's frame
 
 ### Changes to Ledger DB
 
-1. **A compressed bytes body**, written only by compaction, read back as bytes: a value of the header's `t`, and a test that every body reads the same compressed or not.
-2. **The `{ days }` history rule**, when a file's history first needs it (not in the first build).
+1. **The `{ days }` history rule**: compaction lets go of versions older than the days, the newest of each record always kept. In the first build.
+2. **A compressed bytes body** for old versions (`compress: 'old'`), written only by compaction, read back as bytes: a value of the header's `t`, and a test that every body reads the same compressed or not. **Not in the first build**: when the file's size asks for it.
 
 Nothing else: bytes bodies, demand loading, purge and the undo rule are built.
 
 ### Order of work
 
-1. **The collections and the saves**: `workspace.file` and `workspace.content`, `WorkspaceModel` writing a save as a change (temporary file, change, rename), the Workspace tools through it, the same bytes stored once. Tests: a save is a version with its meta; a save and a record in one change, undone whole; an unchanged save stores nothing; a crash between the change and the rename put right at start.
-2. **Outside changes**: the watcher's versions after 30 quiet seconds, the start's comparison, deletes and renames, what isn't kept. Tests with a fixed clock.
-3. **Undo and Restore**: the file written back, refused when changed since, the screens told; naming for History.
-4. **The API client and the screen**: a file's History on Assistant → Workspace, the line diff, Restore; Jarvis's "as it was this morning" through 🕘 History.
-5. **Compression at compaction**, when the file's size first asks for it.
-6. **Tried by the owner**: edits on the screen, by Jarvis and in an editor, each undone; a file restored; a deleted file brought back.
+1. **The `{ days }` rule** in Ledger DB, with its tests.
+2. **The collections and the versions**: `workspace.file` and `workspace.content`, the `workspace.history` settings (types, size, days), `WorkspaceModel` writing a version as a change (temporary file, change, rename), the Workspace tools through it, the same bytes stored once, what isn't kept. Tests: a version with its meta; a write and a record in one change, undone whole; an unchanged save stores nothing; a file of another type or too large has a record without content; a crash between the change and the rename put right at start.
+3. **When a version is made**: autosave without a version, Ctrl+S and the Save button, leaving the file, the 10-minute safety net; outside changes, 30 seconds apart at least; the start's comparison; deletes and renames. Tests with a fixed clock.
+4. **Undo and Restore**: the file written back, refused when changed since, the screens told; naming for History; a delete of a file without content asking first.
+5. **The API client and the screen**: Ctrl+S on Assistant → Workspace, a file's History, the line diff, Restore; Jarvis's "as it was this morning" through 🕘 History.
+6. **Tried by the owner**: writing with autosave and Ctrl+S, edits by Jarvis and in an editor, each undone; a file restored; a deleted file brought back; an image saved and not versioned.
+
+Compression is not in the order: it is built when the file's size asks for it ([Size, compression and letting go](#size-compression-and-letting-go)).
 
 The workspace's files are not moved or converted: they stay where they are, and the first start with this built records each one as it is, as one change by `system` ("The workspace's files as they were").
 
-### Open questions
+### Decided: the workspace's history
 
-Each with a recommendation; "1 yes, 2 no…" answers them.
+By the owner, 2026-12-05:
 
-1. **An outside change is kept after 30 quiet seconds**, several editor saves within that time one version? Recommended: **yes**.
-2. **Files over 5 MB keep no content**, only that they changed? Recommended: **yes**: media, rarely edited, already backed up with the workspace.
-3. **`forever` at first**, the `{ days }` rule built when a history needs it, and a file's purge on its History? Recommended: **yes**.
-4. **Compression at compaction, not at write**? Recommended: **yes**: the write path stays simple, and each body is compressed once.
-5. **A script run's snapshots** ([Scripts → Undo](scripts.md#undo-and-history)) move onto file versions afterwards, so a run's files are undone from History like any change? Recommended: **yes, as its own change after this**: a run's undo works today, and this gives it exact before-images for every file it touched.
+1. **Two levels**: autosave keeps the disk current and makes no version; a version is Ctrl+S, leaving the file, or 10 minutes of unversioned saves; each change by Jarvis is a version; outside saves at least 30 seconds apart. No drafts in the browser ([When a version is made](#when-a-version-is-made)).
+2. **What is versioned is set by the owner**: MIME types (text by default) and a size (1 MB), as settings; any other file has a record of its details only ([What isn't kept](#what-isnt-kept)).
+3. **Not `forever`**: versions kept for the days set (90 by default), the newest of each file always; the `{ days }` rule is built for it.
+4. **Compression designed, not built**: when it is, old versions only, the current one plain; Search indexes before compaction, so history stays searchable.
+
+**To decide after it is built**: whether a script run's snapshots ([Scripts → Undo](scripts.md#undo-and-history)) move onto file versions, so a run's files are undone from History like any change. It will be clearer once file versions are in use.
 
 ## Collections Jarvis keeps
 
@@ -830,7 +860,7 @@ The review's open items either go with the code they were in (the update's rollb
 7. **Undo** (built 2026-12-05, [Undo](undo.md)): System → History, the Undo toast after a change on a screen, the 🕘 History tools ("undo that", "redo"), one history component for a record (Memory's dialog first), and the models that hold state following an undo or a revert. The package gained one rule for it: an undo is allowed when a record's newest version is the very version the change wrote, the later change having been undone since, so "Undo both" works; and `latestUndoable`'s test is given the change's records as well as its meta.
 8. **Collections Jarvis keeps**: the Records tool. Its own design, for review: [Records](records.md) (the field kinds, making and changing a collection by talking, the query views share, the tools, the screen).
 9. **Contacts**: its own design, on People.
-10. **The workspace's history**: the files' versions in the ledger, each save in the same change as the rest of its action, undone and restored from History; the files stay plain files ([The workspace's history](#the-workspaces-history), its own order of work and open questions). Replaces Git (2026-12-05).
+10. **The workspace's history**: the files' versions in the ledger, each save in the same change as the rest of its action, undone and restored from History; the files stay plain files ([The workspace's history](#the-workspaces-history), its own order of work; decided by the owner). Replaces Git (2026-12-05).
 
 After step 2, before step 3: **settings into the ledger** (built 2026-12-04, [Settings](settings.md)): the collections `settings.section`, `settings.engine` and `settings.plugin`, the settings model read before the models start and telling each its part, the screens writing records instead of the file (AI → Engines, the plugin switch, System → Configuration's JSON view with export and import), `safeMode`, and the owner's settings carried over by a one-off conversion. The engine records are `settings.engine`, not `ai.engine`: the three are kept together.
 
@@ -847,7 +877,7 @@ Decided since: the file is an append-only log, with no free list, padding or sta
 
 ## Later
 
-- **History rules that trim**: `{ "days": 90 }` (and always the last version before the current), `{ "versions": 10 }`, when `check` shows a collection whose history is worth trimming. The rule's place in collection 0 takes either; compaction already is where versions are let go.
+- **History rules that trim**: `{ "days": 90 }` is built with [the workspace's history](#the-workspaces-history) (step 10); `{ "versions": 10 }`, and `{ "days" }` for other collections, when `check` shows a collection whose history is worth trimming. The rule's place in collection 0 takes either; compaction already is where versions are let go.
 - **Drafts** of a streamed reply (`d`): saved every couple of seconds as it streams, each a whole block with no change record, the newest block of the record read as it, kept at the end of the file by a crash rather than cut back as an unfinished change, and dropped by compaction once the finished version is written. Adding them raises the format's version; files written before have none, so nothing is rewritten. Only if holding the text in the client or the server's memory proves not enough.
 - **Fields of the caller's in the header** (`m`, kept in the index to filter on without reading a body, when a project needs it), **bytes** as a body for search's vectors (Search), the **access signal** (Search or Memory), and **events** beyond `onChange`: each has its room in the format or the API, and is built with what needs it.
 - **Segments**, with a saved index for each sealed one ([Segments](#segments)): for when writes waiting on a compaction, or reading every header at start, is felt; and before large binary moves in.
