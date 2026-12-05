@@ -64,6 +64,8 @@ function list(): void {
 const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
     '@jarvis/shared': { from: 'apps/shared', to: 'shared' },
     '@jarvis/module': { from: 'apps/module', to: 'module' },
+    '@jarvis/ledger-db': { from: 'apps/ledger-db', to: 'ledger-db' },
+    '@jarvis/ledger-viewer': { from: 'apps/ledger-viewer', to: 'ledger-viewer' },
     '@jarvis/module-web': { from: 'modules/web', to: 'modules/web' },
     '@jarvis/module-browser': { from: 'modules/browser', to: 'modules/browser' },
     '@jarvis/module-weather': { from: 'modules/weather', to: 'modules/weather' },
@@ -171,9 +173,10 @@ async function deploy(options: Options, temp: string[]): Promise<void> {
     const copy = (from: string, to: string) => fs.cpSync(path.join(repo, from), path.join(stage, to), { recursive: true });
     for (const item of ['app.js', 'package.json', 'src', 'models']) copy(`apps/server/${item}`, item);
     copy('apps/client/dist', 'client');
-    // Jarvis's own packages: their package.json, entry and source (a module's text too), not their tests.
+    // Jarvis's own packages: their package.json, entry and source (a module's text too), not their tests. The ledger
+    // viewer's server part is `server/` and `api/`, with its default mask; its client is built into the client.
     for (const { from, to } of Object.values(LOCAL_PACKAGES)) {
-        for (const item of ['package.json', 'index.ts', 'src', 'i18n']) if (fs.existsSync(path.join(repo, from, item))) copy(`${from}/${item}`, `${to}/${item}`);
+        for (const item of ['package.json', 'index.ts', 'src', 'i18n', 'server', 'api', 'mask.default.json']) if (fs.existsSync(path.join(repo, from, item))) copy(`${from}/${item}`, `${to}/${item}`);
         pinDependencies(stage, repo, to);
     }
     pinDependencies(stage, repo, '.', { start: 'node app.js' });

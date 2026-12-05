@@ -135,7 +135,7 @@ Every module has a card with a **Module** badge, on or off. One that is **off** 
 
 ## Deploying
 
-`scripts/deploy.sh` stages Jarvis's own packages next to the server (`shared/`, `module/`, `modules/<id>/`: each one's `package.json`, `index.ts`, `src/` and `i18n/`) and links them as `file:` dependencies, with every other dependency pinned to the version the tests ran on. A new module is added to `LOCAL_PACKAGES` in `scripts/deploy/deploy.ts`.
+`scripts/deploy.sh` stages Jarvis's own packages next to the server (`shared/`, `module/`, `ledger-db/`, `ledger-viewer/`, `modules/<id>/`: each one's `package.json`, `index.ts`, `src/` and `i18n/`, and the ledger viewer's `server/`, `api/` and default mask) and links them as `file:` dependencies, with every other dependency pinned to the version the tests ran on. A new module is added to `LOCAL_PACKAGES` in `scripts/deploy/deploy.ts`.
 
 ## Adding a module
 

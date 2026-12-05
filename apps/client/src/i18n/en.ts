@@ -215,6 +215,13 @@ export default {
             invalid: 'Not saved: {reason}',
             none: 'The server keeps no settings here.'
         },
+        database: {
+            notFound: 'There is no such collection, record, version or change.',
+            badRequest: 'The database viewer could not read that request.',
+            busy: 'A check of the database is already running. Wait for it to finish.',
+            tooLarge: 'That is more than the database viewer shows at once.',
+            masked: 'That is masked: the viewer doesn’t search what it hides.'
+        },
         engine: {
             notFound: 'There is no engine "{id}" in the configuration.',
             unmanaged: '{name} has no command in its settings: Jarvis only talks to it, and cannot start or stop it.',
