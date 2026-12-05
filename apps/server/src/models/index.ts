@@ -381,6 +381,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         scriptWait: () => settings.current.script.wait,
         // The History tools (docs/undo.md): the change model, made below.
         change: () => change,
+        // The Records tools (docs/records.md): the records model, made below.
+        record: () => record,
         // The Form tool (docs/a2ui.md): the conversation model's wait for a form's answer.
         form: () => ({ awaitForm: (conversationId, callId, form, signal) => conversation.awaitForm(conversationId, callId, form, signal) }),
         // The Settings tools (docs/setup-by-talking.md): the settings model, the plugins as the Tools screen sees them (their

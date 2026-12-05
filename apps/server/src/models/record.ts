@@ -93,12 +93,12 @@ function distance(a: string, b: string): number {
 export class RecordModel {
     private readonly logger: Logger;
     private readonly db: Database;
-    private readonly now: () => Date;
+    private readonly clock: () => Date;
 
     constructor(ctx: RecordContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
-        this.now = ctx.now ?? (() => new Date());
+        this.clock = ctx.now ?? (() => new Date());
     }
 
     public start(): void {
@@ -106,6 +106,11 @@ export class RecordModel {
     }
 
     public stop(): void {}
+
+    /** The clock dates are worked out and said back by. */
+    public now(): Date {
+        return this.clock();
+    }
 
     // ------------------------------------------------------------------ collections
 

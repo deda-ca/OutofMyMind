@@ -17,6 +17,7 @@ import {
     type ScreenBackend,
     type ScriptBackend,
     type ChangeBackend,
+    type RecordBackend,
     type FormBackend,
     type SettingsBackend,
     type VaultBackend,
@@ -35,6 +36,7 @@ import {
     MEMORY_PROVIDER_ID,
     PEOPLE_PROVIDER_ID,
     CHANGE_PROVIDER_ID,
+    RECORDS_PROVIDER_ID,
     FORM_PROVIDER_ID,
     SETTINGS_PROVIDER_ID,
     VAULT_PROVIDER_ID,
@@ -103,6 +105,8 @@ export interface ToolContext {
     scriptWait?: number | (() => number);
     /** The changes, for the History tools (docs/undo.md): a getter, as the change model is made after the tools. */
     change?: () => ChangeBackend;
+    /** The collections the owner keeps by talking, for the Records tools (docs/records.md). */
+    record?: () => RecordBackend;
     /** The wait for a form's answer, for the Form tool (docs/a2ui.md): a getter, as the conversation model is made after the tools. */
     form?: () => FormBackend;
     /** The settings, the plugins, the Vault's accounts and the engines, for the Settings tools (docs/setup-by-talking.md): a getter, as they are made after the tools. */
@@ -177,6 +181,7 @@ export class ToolModel {
                 ...(ctx.script ? { script: ctx.script } : {}),
                 ...(ctx.scriptWait ? { scriptWait: ctx.scriptWait } : {}),
                 ...(ctx.change ? { change: ctx.change } : {}),
+                ...(ctx.record ? { record: ctx.record } : {}),
                 ...(ctx.form ? { form: ctx.form } : {}),
                 ...(ctx.settingsTools ? { settings: ctx.settingsTools } : {}),
                 ...(ctx.vault ? { vault: ctx.vault } : {})
@@ -415,7 +420,13 @@ export class ToolModel {
                         if (screen && (!options.screen || (tool.name === SCREEN_ACT_TOOL && !options.actions?.length))) return false;
                         // The Memory, People, Transcript, History, Form and Screen tools are every agent's, listed or not.
                         const everyAgent =
-                            memory || screen || provider.id === PEOPLE_PROVIDER_ID || provider.id === TRANSCRIPT_PROVIDER_ID || provider.id === CHANGE_PROVIDER_ID || provider.id === FORM_PROVIDER_ID;
+                            memory ||
+                            screen ||
+                            provider.id === PEOPLE_PROVIDER_ID ||
+                            provider.id === TRANSCRIPT_PROVIDER_ID ||
+                            provider.id === CHANGE_PROVIDER_ID ||
+                            provider.id === FORM_PROVIDER_ID ||
+                            provider.id === RECORDS_PROVIDER_ID;
                         return (listed.has(name) || everyAgent) && this.allowed(provider, tool, state, effects);
                     })
                     .map((tool) => {

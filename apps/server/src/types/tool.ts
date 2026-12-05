@@ -40,7 +40,8 @@ export const BUILTIN_PROVIDER_IDS: readonly string[] = [
     'change',
     'form',
     'settings',
-    'vault'
+    'vault',
+    'records'
 ];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
@@ -52,6 +53,8 @@ export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 export { SCREEN_PROVIDER_ID };
 /** The History tools (docs/undo.md): every agent's, as the Memory tools are, so "undo that" works whatever the agent. */
 export const CHANGE_PROVIDER_ID = 'change';
+/** The Records tools (docs/records.md): every agent's, as the Memory and History tools are. */
+export const RECORDS_PROVIDER_ID = 'records';
 /** The Form tool (docs/a2ui.md, Forms in a conversation): every agent's, as the History tools are. */
 export const FORM_PROVIDER_ID = 'form';
 /** The Settings tools (docs/setup-by-talking.md): only for agents that list them, and never given to a new agent by themselves. */
