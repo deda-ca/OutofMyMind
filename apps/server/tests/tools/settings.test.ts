@@ -214,7 +214,7 @@ describe('settings__set', () => {
         const tools = toolset(provider);
         expect((await tools.run('settings__set', set({ path: 'ai.engines.llama.enabled', value: false }), signal, 'once')).result).toContain('Changed the engine llama: enabled true → false');
         const described = await provider.tools().find((tool) => tool.name === 'set')!.describe!();
-        expect(described).toContain('Parts: ai, notification, schedule, script, memory, listen, workspace;');
+        expect(described).toContain('Parts: ai, notification, schedule, script, memory, listen, workspace, todo;');
         expect(described).toContain('weather (on)');
         expect(described).toContain('telegram (off)');
     });
@@ -227,6 +227,9 @@ describe('neverSet', () => {
         expect(neverSet('plugins.weather.home', described)).toBeNull();
         expect(neverSet('ai.voice.stt', described)).toBeNull();
         expect(neverSet('ai.engines.llama.enabled', described)).toBeNull();
+        // The to-do stages are Jarvis's to set too (docs/todos.md, Stages): "add a Review stage after Doing".
+        expect(neverSet('todo.stages', described)).toBeNull();
+        expect(neverSet('todo', described)).toBeNull();
         expect(neverSet('listen', described)).toContain('marked as theirs');
         expect(neverSet('plugins.web', described)).toContain('marked as theirs');
         expect(neverSet('ai.engines', described)).toContain('AI → Engines');

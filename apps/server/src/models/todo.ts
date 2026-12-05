@@ -1,6 +1,6 @@
-import { TODO_DEFAULT_PRIORITY, TODO_MASTER_PARTS, compareMaster, compareTodos, isOverdue, localDay, masterPart } from '@jarvis/shared';
+import { ORDER_STEP, TODO_DEFAULT_PRIORITY, TODO_MASTER_PARTS, compareCards, compareMaster, compareTodos, isOverdue, localDay, masterPart, orderAt, placeDrop, type TodoStage } from '@jarvis/shared';
 
-import type { Database } from '../db/index.ts';
+import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import { parseV1Todo } from '../utility/todo-import.ts';
 import {
@@ -8,8 +8,15 @@ import {
     MAX_TODO_HEADINGS,
     MAX_TODO_LISTS,
     TODO_TITLE_MAX,
+    TodoSettingsSchema,
     type Id,
     type Todo,
+    type TodoBoardView,
+    type TodoMove,
+    type TodoSettings,
+    type TodoStageMove,
+    type TodoStagesUpdate,
+    type TodoStagesView,
     type TodoCreate,
     type TodoImport,
     type TodoList,
@@ -31,7 +38,15 @@ export interface TodoContext {
     /** Called when anything changes: the open screens are told. */
     onChange?: () => void;
     now?: () => Date;
+    /**
+     * Writes the `todo` settings section (the stages) and the to-dos of the stages removed, in one change: the settings
+     * model checks it and tells its listeners (this model's `applySettings`). None (tests): kept here, and the to-dos written.
+     */
+    saveSettings?: (section: JsonObject, todos: Todo[]) => Promise<void>;
 }
+
+/** The fields of a to-do in no stage. */
+const NO_STAGE = { stage: null, stageAt: null, stageNote: '', stageOrder: 0 } as const;
 
 /**
  * To-do lists (docs/todos.md): lists with headings, their to-dos, and the master to-do, built from them each time it is
@@ -43,12 +58,27 @@ export class TodoModel {
     private readonly db: Database;
     private readonly onChange: () => void;
     private readonly now: () => Date;
+    private readonly saveSettings: ((section: JsonObject, todos: Todo[]) => Promise<void>) | null;
+    private settings: TodoSettings = TodoSettingsSchema.parse({});
 
     constructor(ctx: TodoContext) {
         this.logger = ctx.logger;
         this.db = ctx.db;
         this.onChange = ctx.onChange ?? (() => undefined);
         this.now = ctx.now ?? (() => new Date());
+        this.saveSettings = ctx.saveSettings ?? null;
+    }
+
+    /** The `todo` settings, at load and after each change (a stage renamed or added): the open screens are told. */
+    public applySettings(settings: { stages: readonly TodoStage[] }): void {
+        const changed = JSON.stringify(settings.stages) !== JSON.stringify(this.settings.stages);
+        this.settings = { stages: settings.stages.map((stage) => ({ ...stage })) };
+        if (changed) this.onChange();
+    }
+
+    /** The stages, in the board's order. */
+    public stages(): TodoStage[] {
+        return this.settings.stages.map((stage) => ({ ...stage }));
     }
 
     public start(): void {
@@ -67,7 +97,7 @@ export class TodoModel {
     /** Every list, in order, with its counts. */
     public async lists(): Promise<TodoListsView> {
         const [lists, todos] = await Promise.all([this.db.assistant.todoList.findAll(), this.db.assistant.todo.findAll()]);
-        return { lists: lists.map((list) => this.listView(list, todos)) };
+        return { lists: sortLists(lists).map((list) => this.listView(list, todos)) };
     }
 
     /** One list and its to-dos: open ones in the list's order, then done ones, the most recent first. */
@@ -82,7 +112,8 @@ export class TodoModel {
         if (lists.length >= MAX_TODO_LISTS) throw new AppError(StatusCode.BadRequest, 'api.todo.tooMany', { params: { max: MAX_TODO_LISTS } });
         this.checkListName(lists, input.name);
         const now = this.now();
-        const list: TodoList = { _id: generateId(), createdAt: now, updatedAt: now, name: input.name, icon: input.icon ?? '', inMaster: true, sort: 'due', headings: [] };
+        const order = lists.length ? Math.max(...lists.map((item) => item.order)) + ORDER_STEP : 0;
+        const list: TodoList = { _id: generateId(), createdAt: now, updatedAt: now, name: input.name, icon: input.icon ?? '', inMaster: true, sort: 'due', headings: [], order };
         await this.db.assistant.todoList.insertOne(list);
         this.logger.info({ listId: list._id }, 'To-do list made.');
         this.onChange();
@@ -169,7 +200,8 @@ export class TodoModel {
             icon: '',
             inMaster: true,
             sort: 'due',
-            headings: names.map((name) => ({ _id: generateId(), name }))
+            headings: names.map((name) => ({ _id: generateId(), name })),
+            order: lists.length ? Math.max(...lists.map((item) => item.order)) + ORDER_STEP : 0
         };
         const todos: Todo[] = parsed.todos.map((item) => {
             const createdAt = item.createdAt ?? now;
@@ -188,7 +220,10 @@ export class TodoModel {
                 master: 'auto',
                 done: item.done,
                 doneAt: item.done ? (item.doneAt ?? createdAt) : null,
-                createdBy: { kind: 'import' }
+                createdBy: { kind: 'import' },
+                ...NO_STAGE,
+                estimate: null,
+                order: null
             };
         });
         await this.db.assistant.todoList.insertOne(list, todos);
@@ -226,7 +261,10 @@ export class TodoModel {
             master: input.master ?? 'auto',
             done: false,
             doneAt: null,
-            createdBy: source
+            createdBy: source,
+            ...NO_STAGE,
+            estimate: null,
+            order: null
         };
         await this.db.assistant.todo.insertOne(todo);
         this.logger.info({ todoId: todo._id, listId: list._id }, 'To-do added.');
@@ -234,18 +272,25 @@ export class TodoModel {
         return todo;
     }
 
-    /** Any of its fields; a new `listId` or `headingId` moves it (to the top of a new list unless a heading is given). */
-    public async update(id: Id, input: TodoUpdate): Promise<Todo> {
-        return (await this.updateMany([id], input))[0]!;
+    /**
+     * Any of its fields; a new `listId` or `headingId` moves it (to the top of a new list unless a heading is given).
+     * `stageIndex`: its place in its stage's column (the one `stage` puts it in, or the one it is in), as shown without it.
+     */
+    public async update(id: Id, input: TodoUpdate, place: { stageIndex?: number } = {}): Promise<Todo> {
+        return (await this.updateMany([id], input, place))[0]!;
     }
 
     /** The same change to several, in one write ("done with the bag and the tree"). */
-    public async updateMany(ids: Id[], input: TodoUpdate): Promise<Todo[]> {
+    public async updateMany(ids: Id[], input: TodoUpdate, place: { stageIndex?: number } = {}): Promise<Todo[]> {
         const now = this.now();
         const changed: Todo[] = [];
+        const staging = input.stage !== undefined || place.stageIndex !== undefined;
+        const all = staging ? await this.db.assistant.todo.findAll() : [];
+        // A column numbered again, when a drop in it found no room: written with the change.
+        const renumbered: Todo[] = [];
         for (const id of ids) {
             const todo = await this.get(id);
-            const next: Todo = { ...todo, updatedAt: now };
+            let next: Todo = { ...todo, updatedAt: now };
             if (input.listId !== undefined && input.listId !== todo.listId) {
                 await this.requireList(input.listId);
                 next.listId = input.listId;
@@ -260,6 +305,22 @@ export class TodoModel {
             if (input.due !== undefined) next.due = input.due;
             if (input.pinned !== undefined) next.pinned = input.pinned;
             if (input.master !== undefined) next.master = input.master;
+            if (input.estimate !== undefined) next.estimate = input.estimate;
+            if (staging) {
+                const others = [...all.filter((item) => !ids.includes(item._id)), ...changed];
+                const stage = input.stage !== undefined ? input.stage : (this.stageOf(next)?.id ?? null);
+                if (stage === null && place.stageIndex !== undefined) throw new AppError(StatusCode.BadRequest, 'api.todo.notInStage');
+                next = this.staged(next, stage, others, place.stageIndex);
+                if (stage !== null && place.stageIndex !== undefined) {
+                    const column = this.column(others, stage);
+                    const again = orderAt(
+                        column.map((item) => item.stageOrder),
+                        place.stageIndex
+                    ).others;
+                    if (again) column.forEach((item, i) => renumbered.push({ ...item, stageOrder: again[i]! }));
+                }
+            }
+            if (input.stageNote !== undefined && next.stage !== null) next.stageNote = input.stageNote;
             if (input.done !== undefined && input.done !== todo.done) {
                 next.done = input.done;
                 next.doneAt = input.done ? now : null;
@@ -268,7 +329,7 @@ export class TodoModel {
             }
             changed.push(next);
         }
-        await this.db.assistant.todo.replaceMany(changed);
+        await this.db.assistant.todo.replaceMany([...changed, ...renumbered.filter((item) => !ids.includes(item._id))]);
         this.onChange();
         return changed;
     }
@@ -278,6 +339,140 @@ export class TodoModel {
         await this.db.assistant.todo.deleteMany([id]);
         this.onChange();
         return todo;
+    }
+
+    // ------------------------------------------------------------------ moving and ordering (docs/todos.md, Dragging)
+
+    /**
+     * Dragged in a list: to another heading or list (under no heading unless one is given), and, with `index`, to its
+     * place among that heading's open to-dos as shown without it. The list's sort still rules (`placeDrop`): by priority
+     * the drop may give it the priority of those it lands among; by due date its due day never changes. One change: it
+     * first (so History reads as it), then any others numbered again.
+     */
+    public async move(id: Id, input: TodoMove): Promise<Todo> {
+        const todo = await this.get(id);
+        const listId = input.listId ?? todo.listId;
+        const list = await this.requireList(listId);
+        const headingId = input.headingId !== undefined ? input.headingId : listId !== todo.listId ? null : todo.headingId;
+        this.checkHeading(list, headingId);
+        const next: Todo = { ...todo, listId, headingId, updatedAt: this.now() };
+        const written: Todo[] = [next];
+        if (input.index !== undefined && !todo.done) {
+            const others = (await this.db.assistant.todo.findAll())
+                .filter((item) => item._id !== id && !item.done && item.listId === listId && item.headingId === headingId)
+                .sort((a, b) => compareTodos(a, b, list.sort));
+            const drop = placeDrop(next, others, input.index, list.sort);
+            next.priority = drop.priority;
+            if (drop.order !== null) next.order = drop.order;
+            for (const other of others) if (drop.others.has(other._id)) written.push({ ...other, order: drop.others.get(other._id)! });
+        }
+        await this.db.assistant.todo.replaceMany(written);
+        this.onChange();
+        return next;
+    }
+
+    /**
+     * Moved on the board (or by voice): into a stage (`stageAt` now, last in its column, or at `index` among the others
+     * there as shown without it), within its stage (its place), or back to its list (`stage` null: the stage fields
+     * cleared). `404 api.todo.stageNotFound`; `400 api.todo.stageDone` for a to-do that is done.
+     */
+    public async moveStage(id: Id, input: TodoStageMove): Promise<Todo> {
+        return this.update(
+            id,
+            { stage: input.stage, ...(input.note !== undefined ? { stageNote: input.note } : {}) },
+            input.index !== undefined && input.stage !== null ? { stageIndex: input.index } : {}
+        );
+    }
+
+    /** A list dragged in the panel, to its place among the others. One change: it, then any numbered again. */
+    public async moveList(id: Id, index: number): Promise<TodoList> {
+        const list = await this.requireList(id);
+        const others = sortLists(await this.db.assistant.todoList.findAll()).filter((item) => item._id !== id);
+        const { moved, others: again } = orderAt(
+            others.map((item) => item.order),
+            index
+        );
+        const orders = [{ id, order: moved }, ...(again ? others.map((item, i) => ({ id: item._id, order: again[i]! })) : [])];
+        await this.db.assistant.todoList.setOrder(orders, this.now());
+        this.onChange();
+        return { ...list, order: moved };
+    }
+
+    // ------------------------------------------------------------------ stages and the Now board (docs/todos.md)
+
+    /** The Now board: a column per stage, in order, each with its open to-dos (of every list) and their estimates added up. */
+    public async board(): Promise<TodoBoardView> {
+        const [lists, todos] = await Promise.all([this.db.assistant.todoList.findAll(), this.db.assistant.todo.findAll()]);
+        const byId = new Map(lists.map((list) => [list._id, list]));
+        const columns = this.settings.stages.map((stage) => {
+            const items = this.column(todos, stage.id)
+                .filter((todo) => byId.has(todo.listId))
+                .map((todo) => this.masterItem(todo, byId.get(todo.listId)!));
+            return { stage: { ...stage }, todos: items, minutes: items.reduce((sum, todo) => sum + (todo.estimate ?? 0), 0) };
+        });
+        return { columns, lists: sortLists(lists).map((list) => this.listView(list, todos)) };
+    }
+
+    /** The stages, each with how many open to-dos it holds. */
+    public async stagesView(): Promise<TodoStagesView> {
+        const todos = await this.db.assistant.todo.findAll();
+        return { stages: this.settings.stages.map((stage) => ({ ...stage, count: this.column(todos, stage.id).length })) };
+    }
+
+    /**
+     * The stages, set whole, in order (the board's ⚙): one without an id is new, its id made from its name. A stage left
+     * out that holds open to-dos is refused (`409 api.todo.stageInUse`, its name and count) unless `confirm`: then they go
+     * back to their lists, in the same change as the stages. `409 api.todo.stageTaken` for two of the same name.
+     */
+    public async setStages(input: TodoStagesUpdate): Promise<TodoStage[]> {
+        const known = new Set(this.settings.stages.map((stage) => stage.id));
+        const taken = new Set(input.stages.flatMap((stage) => (stage.id ? [stage.id] : [])));
+        const names = new Set<string>();
+        const stages: TodoStage[] = input.stages.map((stage) => {
+            if (stage.id && !known.has(stage.id)) throw new AppError(StatusCode.NotFound, 'api.todo.stageNotFound');
+            if (names.has(stage.name.toLowerCase())) throw new AppError(StatusCode.Conflict, 'api.todo.stageTaken', { params: { name: stage.name } });
+            names.add(stage.name.toLowerCase());
+            const current = stage.id ? this.settings.stages.find((item) => item.id === stage.id) : undefined;
+            const id = stage.id ?? freeStageId(stage.name, new Set([...taken, ...known]));
+            taken.add(id);
+            const limit = stage.limit === undefined ? current?.limit : (stage.limit ?? undefined);
+            return { id, name: stage.name, icon: stage.icon ?? current?.icon ?? '', ...(limit !== undefined ? { limit } : {}) };
+        });
+        const kept = new Set(stages.map((stage) => stage.id));
+        const todos = await this.db.assistant.todo.findAll();
+        const gone = todos.filter((todo) => !todo.done && todo.stage !== null && known.has(todo.stage) && !kept.has(todo.stage));
+        if (gone.length && !input.confirm) {
+            const stage = this.settings.stages.find((item) => item.id === gone[0]!.stage)!;
+            throw new AppError(StatusCode.Conflict, 'api.todo.stageInUse', { params: { name: stage.name, count: gone.filter((todo) => todo.stage === stage.id).length } });
+        }
+        const now = this.now();
+        const back = gone.map((todo) => ({ ...todo, ...NO_STAGE, updatedAt: now }));
+        const section = { stages } as unknown as JsonObject;
+        if (this.saveSettings) await this.saveSettings(section, back);
+        else {
+            await this.db.assistant.todo.setStages(section, back);
+            this.applySettings({ stages });
+        }
+        this.logger.info({ stages: stages.map((stage) => stage.id), back: back.length }, 'To-do stages set.');
+        this.onChange();
+        return this.stages();
+    }
+
+    /** A stage by name (any case: exact, then the start of a name, then a part of one) or id. */
+    public findStage(query: string): TodoStage[] {
+        const text = query.trim().toLowerCase();
+        if (!text) return [];
+        const stages = this.stages();
+        const exact = stages.filter((stage) => stage.id === text || stage.name.toLowerCase() === text);
+        if (exact.length) return exact;
+        const start = stages.filter((stage) => stage.name.toLowerCase().startsWith(text));
+        return start.length ? start : stages.filter((stage) => stage.name.toLowerCase().includes(text));
+    }
+
+    /** The stage a to-do is in now: null when none, or when its stage was removed elsewhere (it is then off the board). */
+    public stageOf(todo: Pick<Todo, 'stage'>): TodoStage | null {
+        if (todo.stage === null) return null;
+        return this.settings.stages.find((stage) => stage.id === todo.stage) ?? null;
     }
 
     // ------------------------------------------------------------------ the master
@@ -291,12 +486,11 @@ export class TodoModel {
         for (const todo of todos) {
             const list = byId.get(todo.listId);
             if (!list || todo.done || todo.master === 'hide' || (!list.inMaster && todo.master !== 'show')) continue;
-            const heading = list.headings.find((item) => item._id === todo.headingId);
-            parts.get(masterPart(todo, today))!.push({ ...todo, listName: list.name, listIcon: list.icon, headingName: heading?.name ?? null });
+            parts.get(masterPart(todo, today))!.push(this.masterItem(todo, list));
         }
         return {
             parts: TODO_MASTER_PARTS.map((part) => ({ part, todos: parts.get(part)!.sort(compareMaster) })),
-            lists: lists.map((list) => this.listView(list, todos))
+            lists: sortLists(lists).map((list) => this.listView(list, todos))
         };
     }
 
@@ -334,6 +528,37 @@ export class TodoModel {
 
     // ------------------------------------------------------------------ parts
 
+    /** A to-do with its list's and heading's names. */
+    private masterItem(todo: Todo, list: TodoList): TodoMasterItem {
+        const heading = list.headings.find((item) => item._id === todo.headingId);
+        return { ...todo, listName: list.name, listIcon: list.icon, headingName: heading?.name ?? null };
+    }
+
+    /** A stage's open to-dos, in its column's order. */
+    private column(todos: Todo[], stage: string): Todo[] {
+        return todos.filter((todo) => !todo.done && todo.stage === stage).sort(compareCards);
+    }
+
+    /**
+     * A to-do put in a stage (`stage`, an id) or back in its list (null), among `others` (every other to-do). Into a new
+     * stage: `stageAt` now, its note cleared, last in the column, or at `index` there. Within its stage: its place only.
+     */
+    private staged(todo: Todo, stage: string | null, others: Todo[], index?: number): Todo {
+        if (stage === null) return { ...todo, ...NO_STAGE };
+        if (!this.settings.stages.some((item) => item.id === stage)) throw new AppError(StatusCode.NotFound, 'api.todo.stageNotFound');
+        if (todo.done) throw new AppError(StatusCode.BadRequest, 'api.todo.stageDone');
+        const entering = this.stageOf(todo)?.id !== stage;
+        const column = this.column(others, stage);
+        const next: Todo = entering ? { ...todo, stage, stageAt: this.now(), stageNote: '' } : { ...todo };
+        if (index !== undefined)
+            next.stageOrder = orderAt(
+                column.map((item) => item.stageOrder),
+                index
+            ).moved;
+        else if (entering) next.stageOrder = column.length ? column.at(-1)!.stageOrder + ORDER_STEP : 0;
+        return next;
+    }
+
     /** Open to-dos in the list's order, then done ones, the most recent first. */
     private ordered(todos: Todo[], list: TodoList): Todo[] {
         const open = todos.filter((todo) => !todo.done).sort((a, b) => compareTodos(a, b, list.sort));
@@ -367,4 +592,23 @@ export class TodoModel {
         for (let n = 2; lists.some((list) => list.name.toLowerCase() === free.toLowerCase()); n++) free = `${name.slice(0, 54)} (${n})`;
         return free;
     }
+}
+
+/** The lists in the panel's order: by `order`, then the oldest first. */
+function sortLists(lists: TodoList[]): TodoList[] {
+    return [...lists].sort((a, b) => a.order - b.order || a._id - b._id);
+}
+
+/** An id for a new stage, from its name: "Review" → `review`, `review-2` when taken. */
+function freeStageId(name: string, taken: ReadonlySet<string>): string {
+    const slug = name
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 30);
+    const base = slug || 'stage';
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    return id;
 }

@@ -70,7 +70,13 @@ const TODO_BASE = {
     master: 'auto' as const,
     done: false,
     doneAt: null,
-    createdBy: { kind: 'screen' as const }
+    createdBy: { kind: 'screen' as const },
+    stage: null,
+    stageAt: null,
+    stageNote: '',
+    stageOrder: 0,
+    estimate: null,
+    order: null
 };
 const list = (id: number): TodoList => ({
     _id: id,
@@ -79,6 +85,7 @@ const list = (id: number): TodoList => ({
     inMaster: true,
     sort: TODO_SORTS[0],
     headings: [],
+    order: 0,
     createdAt: new Date('2026-01-04T00:00:00Z'),
     updatedAt: new Date('2026-01-04T00:00:00Z')
 });

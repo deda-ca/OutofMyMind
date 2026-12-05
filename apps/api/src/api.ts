@@ -80,11 +80,16 @@ import {
     type ScriptRunQuery,
     type ScriptUndoResult,
     type ScheduleUpdate,
+    type TodoBoardView,
     type TodoCreate,
     type TodoListDetail,
     type TodoListUpdate,
     type TodoListsView,
     type TodoMasterView,
+    type TodoMove,
+    type TodoStageMove,
+    type TodoStagesUpdate,
+    type TodoStagesView,
     type TodoUpdate,
     type ScreenEventHandlers,
     type Notification,
@@ -679,7 +684,19 @@ export default class ApiClient {
         create: (input: TodoCreate): Promise<{ _id: Id }> => this.fetch<{ _id: Id }>('POST', '/assistant/todo/item', input),
         /** Any of its fields; `done` ticks it. `404 api.todo.notFound`. */
         update: (id: Id, input: TodoUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/todo/item/${id}`, input),
-        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`)
+        delete: (id: Id): Promise<SuccessResponse> => this.fetch<SuccessResponse>('DELETE', `/assistant/todo/item/${id}`),
+        /** Dragged in a list: to its place in a heading, another heading or list (docs/todos.md, Dragging). */
+        move: (id: Id, input: TodoMove): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/todo/item/${id}/move`, input),
+        /** Moved on the board: into a stage, within one, or back to its list (`stage` null). `404 api.todo.stageNotFound`. */
+        moveStage: (id: Id, input: TodoStageMove): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/todo/item/${id}/stage`, input),
+        /** A list dragged in the panel, to its place. */
+        moveList: (id: Id, index: number): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/assistant/todo/list/${id}/move`, { index }),
+        /** The Now board: a column per stage. */
+        board: (): Promise<TodoBoardView> => this.fetch<TodoBoardView>('GET', '/assistant/todo/now'),
+        /** The stages, with how many to-dos each holds. */
+        stages: (): Promise<TodoStagesView> => this.fetch<TodoStagesView>('GET', '/assistant/todo/stages'),
+        /** The stages, all of them in order. `409 api.todo.stageInUse` for one removed that holds to-dos, without `confirm`. */
+        setStages: (input: TodoStagesUpdate): Promise<{ stages: TodoStagesView['stages'] }> => this.fetch<{ stages: TodoStagesView['stages'] }>('PUT', '/assistant/todo/stages', input)
     };
 
     /**

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Id, Todo, TodoList, TodoListDetail, TodoMasterItem, TodoMasterView, TodoUpdate } from '@jarvis/api';
+import type { Id, Todo, TodoBoardView, TodoList, TodoListDetail, TodoMasterItem, TodoMasterView, TodoMove, TodoStagesView, TodoUpdate } from '@jarvis/api';
 import { TODO_SORTS, localDay, type TodoMasterPart, type TodoSort } from '@jarvis/shared';
 import { api } from '../../api/index.ts';
 import { onScreenEvent } from '../../alerts.ts';
@@ -13,29 +13,39 @@ import { useTextSize, zoomKeyStep } from '../../components/text-size.ts';
 import { closeNarrowPanel } from '../../components/side-panel.ts';
 import { ICONS } from '../../icons.ts';
 import { t } from '../../i18n/index.ts';
+import TodoBoard from './TodoBoard.vue';
 import TodoDialog from './TodoDialog.vue';
 import TodoListDialog from './TodoListDialog.vue';
+import TodoMoveMenu from './TodoMoveMenu.vue';
 import TodoRow from './TodoRow.vue';
-import { PART_LABEL, SORT_LABEL, listScreen, masterScreen, sections, whereOf } from './common/todo.ts';
+import TodoStagesDialog from './TodoStagesDialog.vue';
+import { PART_LABEL, SORT_LABEL, boardColumns, boardScreen, listScreen, masterScreen, sections, stageOf, whereOf, type TodoSection as ListSection } from './common/todo.ts';
+import { dragged, dropAt, dropClass, dropIndex, endDrag, moved, overItem, overPlace, startDrag, stepIndex, type TodoDragged } from './common/todo-drag.ts';
 import { todoViewActions, type TodoSection } from './common/todo-actions.ts';
 import { scrollToShown, selectActions, textSizeActions } from '../../page-actions.ts';
 import { useScreen, type PageAction, type PageScreen } from '../../screen.ts';
 
 /**
  * Assistant → To-do (docs/todos.md, The To-do screen): the chosen list in the middle, by heading, or the master to-do
- * when none is chosen; the lists in the right-hand panel, the master first. Ticking, pinning and adding (behind a +) are here; the
- * rest of a to-do is in its dialog, and the list's settings in theirs. Anything changed elsewhere (by Jarvis, on another
- * screen) comes on the event stream, and the page reloads.
+ * when none is chosen, or the Now board (`/assistant/todo/now`: Stages and the Now board); the lists in the right-hand
+ * panel, the master and the board first. Ticking, pinning and adding (behind a +) are here; the rest of a to-do is in its
+ * dialog, and the list's settings in theirs. To-dos, headings, the lists in the panel and the board's cards are dragged
+ * (docs/todos.md, Dragging), or moved from their menus or with Alt and the arrows. Anything changed elsewhere (by Jarvis,
+ * on another screen) comes on the event stream, and the page reloads.
  */
 const route = useRoute();
 const router = useRouter();
 const rowDialog = useTemplateRef<InstanceType<typeof TodoDialog>>('rowDialog');
 const listDialog = useTemplateRef<InstanceType<typeof TodoListDialog>>('listDialog');
+const stagesDialog = useTemplateRef<InstanceType<typeof TodoStagesDialog>>('stagesDialog');
 const importInput = useTemplateRef<HTMLInputElement>('importInput');
 
 const lists = ref<TodoList[] | null>(null);
 const detail = ref<TodoListDetail | null>(null);
 const master = ref<TodoMasterView | null>(null);
+const board = ref<TodoBoardView | null>(null);
+/** The stages, for the badges, the dialog and the Move menus. */
+const stages = ref<TodoStagesView['stages']>([]);
 const error = ref('');
 /** A note about one list ("Brought over 43 to-dos…"), shown while that list is open. */
 const notice = ref<{ listId: Id; text: string } | null>(null);
@@ -60,10 +70,45 @@ function closeAdd(key: string, text: string | undefined): void {
     if (addOpen.value === key && !text?.trim()) addOpen.value = null;
 }
 
-/** The list in the route; null: the master. */
-const listId = computed<Id | null>(() => (typeof route.params.id === 'string' && route.params.id ? Number(route.params.id) : null));
+/** The Now board's place in the route: `/assistant/todo/now`. */
+const BOARD = 'now';
+/** The place in the route: '' (the master), `now` (the board) or a list's id. */
+const place = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''));
+const isBoard = computed(() => place.value === BOARD);
+/** The list in the route; null: the master, or the board. */
+const listId = computed<Id | null>(() => (/^\d+$/.test(place.value) ? Number(place.value) : null));
+/** The master is shown: no list, and not the board. */
+const isMaster = computed(() => listId.value === null && !isBoard.value);
 const list = computed(() => (listId.value !== null ? (detail.value?.list ?? lists.value?.find((item) => item._id === listId.value) ?? null) : null));
-const title = computed(() => (listId.value === null ? t('assistant.todo.master') : list.value ? `${list.value.icon ? `${list.value.icon} ` : ''}${list.value.name}` : t('menu.item.todo')));
+const title = computed(() =>
+    isBoard.value
+        ? t('assistant.todo.now')
+        : listId.value === null
+          ? t('assistant.todo.master')
+          : list.value
+            ? `${list.value.icon ? `${list.value.icon} ` : ''}${list.value.name}`
+            : t('menu.item.todo')
+);
+
+/** The lists the board shows (`?list=1,2`, from a list's Board button or the chips); null: every list. */
+const boardShown = computed<Set<Id> | null>(() => {
+    const value = route.query.list;
+    if (typeof value !== 'string' || !value) return null;
+    const ids = value
+        .split(',')
+        .map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0);
+    return ids.length ? new Set(ids) : null;
+});
+
+function setBoardShown(next: Set<Id> | null): void {
+    void router.replace({ name: 'assistant-todo', params: { id: BOARD }, query: next ? { list: [...next].join(',') } : {} });
+}
+
+/** A list's Board button: the Now board, filtered to that list. */
+function openBoard(id: Id): void {
+    void router.push({ name: 'assistant-todo', params: { id: BOARD }, query: { list: String(id) } });
+}
 const masterOpen = computed(() => master.value?.parts.reduce((sum, part) => sum + part.todos.length, 0) ?? 0);
 
 // ------------------------------------------------------------------ ticked here: kept in place until the screen changes
@@ -77,7 +122,8 @@ const kept = ref(new Map<Id, { before: Todo; part: TodoMasterPart | null; index:
 const keptBefore = computed(() => new Map([...kept.value].map(([id, item]) => [id, item.before])));
 
 function keep(todo: Todo): void {
-    const part = listId.value === null ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id)) : undefined;
+    if (isBoard.value) return;
+    const part = isMaster.value ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id)) : undefined;
     const index = part ? part.todos.findIndex((one) => one._id === todo._id) : 0;
     kept.value = new Map(kept.value).set(todo._id, { before: { ...todo }, part: part ? (part.part as TodoMasterPart) : null, index });
 }
@@ -139,6 +185,7 @@ const sectionKey = (headingId: Id | null) => `${listId.value}:${headingId ?? 'to
 
 /** What can be folded on the screen now: the master's parts with to-dos, or the list's headings. */
 const foldKeys = computed<string[]>(() => {
+    if (isBoard.value) return [];
     if (listId.value === null) return masterParts.value.filter((part) => part.todos.length).map((part) => `master:${part.part}`);
     if (!detail.value) return [];
     return sections(detail.value.list, detail.value.todos)
@@ -182,7 +229,10 @@ function setDoneShown(keys: string[], show: boolean): void {
 
 /** The to-do selected: what "this" means when talking to Jarvis. A click selects, again (or Esc) clears; the pencil edits. */
 const selectedId = ref<Id | null>(null);
-const shownTodos = computed<Todo[]>(() => (listId.value === null ? (master.value?.parts.flatMap((part) => part.todos) ?? []) : (detail.value?.todos ?? [])));
+const shownTodos = computed<Todo[]>(() => {
+    if (isBoard.value) return board.value ? boardColumns(board.value, boardShown.value).flatMap((column) => column.todos) : [];
+    return listId.value === null ? (master.value?.parts.flatMap((part) => part.todos) ?? []) : (detail.value?.todos ?? []);
+});
 /** The selected to-do as it is now; null when none is, or it is gone (deleted, or moved to another list). */
 const selected = computed(() => shownTodos.value.find((todo) => todo._id === selectedId.value) ?? null);
 
@@ -213,12 +263,13 @@ function onKeydown(event: KeyboardEvent): void {
     setZoom(step);
 }
 
-watch(listId, () => (selectedId.value = null));
+watch(place, () => (selectedId.value = null));
 
 // ------------------------------------------------------------------ what Jarvis can do on the screen (docs/bubble.md, Step 5)
 
 /** The headings of the list on screen, or the master's parts, as the actions name them. */
 const screenSections = computed<TodoSection[]>(() => {
+    if (isBoard.value) return [];
     if (listId.value === null)
         return masterParts.value
             .filter((part) => part.todos.length)
@@ -237,8 +288,12 @@ const screenSections = computed<TodoSection[]>(() => {
 function showTodo(todo: Todo | null): void {
     selectedId.value = todo?._id ?? null;
     if (!todo) return;
-    const part = listId.value === null ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id))?.part : undefined;
+    const part = isMaster.value ? master.value?.parts.find((item) => item.todos.some((one) => one._id === todo._id))?.part : undefined;
     const key = part ? `master:${part}` : sectionKey(todo.headingId);
+    if (isBoard.value) {
+        scrollToShown('.board-card.is-selected');
+        return;
+    }
     if (folded.value.has(key)) setFolded([key], false);
     if (todo.done && !kept.value.has(todo._id)) setDoneShown([key], true);
     scrollToShown('.todo-row.is-selected');
@@ -246,62 +301,73 @@ function showTodo(todo: Todo | null): void {
 
 function screenActions(): PageAction[] {
     const controls = { folded: (key: string) => folded.value.has(key), fold: setFolded, doneShown: (key: string) => showDone.value.has(key), showDone: setDoneShown };
-    return [...todoViewActions(screenSections.value, listId.value === null, controls), ...selectActions('todo', shownTodos.value, (todo) => `“${todo.title}”`, showTodo), ...textSizeActions(setZoom)];
+    return [...todoViewActions(screenSections.value, isMaster.value, controls), ...selectActions('todo', shownTodos.value, (todo) => `“${todo.title}”`, showTodo), ...textSizeActions(setZoom)];
 }
 
 /** The screen for Jarvis: the list or the master, what is selected, and what can be done on it. */
 function describeScreen(): PageScreen | null {
     const actions = screenActions();
-    if (listId.value === null) return master.value ? { ...masterScreen(master.value, today.value, selected.value, (part) => folded.value.has(`master:${part}`)), actions } : null;
-    return detail.value ? { ...listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId))), actions } : null;
+    if (isBoard.value) return board.value ? { ...boardScreen(board.value, boardShown.value, today.value, selected.value), actions } : null;
+    if (listId.value === null) return master.value ? { ...masterScreen(master.value, today.value, selected.value, (part) => folded.value.has(`master:${part}`), stages.value), actions } : null;
+    return detail.value ? { ...listScreen(detail.value.list, detail.value.todos, today.value, selected.value, (headingId) => folded.value.has(sectionKey(headingId)), stages.value), actions } : null;
 }
 
 useScreen(describeScreen);
 
 // ------------------------------------------------------------------ the list open last, remembered here
 
-/** The list open last ('' or none: the master), opened again when To-do is opened without one (from the menu, or after a reload). */
+/** The list (or the board) open last ('' or none: the master), opened again when To-do is opened without one (from the menu, or after a reload). */
 const LAST_KEY = 'jarvis.todo.list';
 
-function readLast(): Id | null {
+function readLast(): string | null {
     try {
-        return Number(window.localStorage.getItem(LAST_KEY)) || null;
+        const saved = window.localStorage.getItem(LAST_KEY) ?? '';
+        return saved === BOARD || /^\d+$/.test(saved) ? saved : null;
     } catch {
         return null;
     }
 }
 
-function saveLast(id: Id | null): void {
+function saveLast(at: string): void {
     try {
-        window.localStorage.setItem(LAST_KEY, id === null ? '' : String(id));
+        window.localStorage.setItem(LAST_KEY, at);
     } catch {
         // Storage blocked: To-do opens on the master.
     }
 }
 
 /** The list opened from memory, not by a click: if it is gone, the master is shown instead of an error. */
-let restored: Id | null = null;
+let restored: string | null = null;
 
 // ------------------------------------------------------------------ loading
 
 async function load(): Promise<void> {
     today.value = localDay(new Date());
     try {
-        const id = listId.value;
-        if (id === null) {
+        const at = place.value;
+        const known = api.todo.stages();
+        if (at === BOARD) {
+            const view = await api.todo.board();
+            if (at !== place.value) return;
+            board.value = view;
+            lists.value = view.lists;
+            detail.value = null;
+        } else if (listId.value === null) {
             const view = await api.todo.master();
+            if (at !== place.value) return;
             master.value = view;
             lists.value = view.lists;
             detail.value = null;
         } else {
-            const [all, one] = await Promise.all([api.todo.lists(), api.todo.list(id)]);
-            if (id !== listId.value) return;
+            const [all, one] = await Promise.all([api.todo.lists(), api.todo.list(listId.value)]);
+            if (at !== place.value) return;
             lists.value = all.lists;
             detail.value = one;
         }
+        stages.value = (await known).stages;
         error.value = '';
     } catch (caught) {
-        if (restored !== null && restored === listId.value) {
+        if (restored !== null && restored === place.value) {
             restored = null;
             void router.replace({ name: 'assistant-todo' });
             return;
@@ -310,8 +376,8 @@ async function load(): Promise<void> {
     }
 }
 
-watch(listId, (id) => {
-    saveLast(id);
+watch(place, (at) => {
+    saveLast(at);
     addOpen.value = null;
     kept.value = new Map();
     detail.value = null;
@@ -320,12 +386,12 @@ watch(listId, (id) => {
 
 const offs: (() => void)[] = [];
 onMounted(() => {
-    const last = listId.value === null ? readLast() : null;
+    const last = place.value === '' ? readLast() : null;
     if (last !== null) {
         restored = last;
         void router.replace({ name: 'assistant-todo', params: { id: last } });
     } else {
-        saveLast(listId.value);
+        saveLast(place.value);
         void load();
     }
     // A to-do added, ticked or moved by Jarvis or on another screen shows at once.
@@ -388,9 +454,117 @@ function setSort(sort: TodoSort): void {
 
 // ------------------------------------------------------------------ lists
 
-function openList(id: Id | null): void {
+/** Opens a list, the master (null) or the board (`now`). */
+function openList(id: Id | null | typeof BOARD): void {
     closeNarrowPanel();
-    if (id !== listId.value) void router.push({ name: 'assistant-todo', params: id === null ? {} : { id } });
+    const at = id === null ? '' : String(id);
+    if (at !== place.value) void router.push({ name: 'assistant-todo', params: id === null ? {} : { id: at } });
+}
+
+// ------------------------------------------------------------------ stages, moving and dragging (docs/todos.md)
+
+/** Into a stage (at `index` in its column), within one, or back to its list (null). */
+function moveStage(todo: Todo, stage: string | null, index?: number): void {
+    void act(() => api.todo.moveStage(todo._id, { stage, ...(index !== undefined ? { index } : {}) }));
+}
+
+/** Moved in a list: to a heading, another list, or a place among a heading's open to-dos. */
+function moveTodo(id: Id, input: TodoMove): void {
+    void act(() => api.todo.move(id, input));
+}
+
+/** A heading's open to-dos as the server counts them: those ticked here just now don't count. */
+const openIds = (section: ListSection) => section.open.filter((todo) => !todo.done).map((todo) => todo._id);
+
+/** One step up or down in its heading (the Move menu, Alt and the arrows). */
+function stepTodo(section: ListSection, todo: Todo, by: -1 | 1): void {
+    const index = stepIndex(openIds(section), todo._id, by);
+    if (index !== null) moveTodo(todo._id, { index });
+}
+
+function onRowKey(event: KeyboardEvent, section: ListSection, todo: Todo): void {
+    if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || todo.done || busy.value) return;
+    event.preventDefault();
+    stepTodo(section, todo, event.key === 'ArrowUp' ? -1 : 1);
+}
+
+const acceptsTodo = (item: TodoDragged) => item.kind === 'todo';
+const acceptsHeadingOrTodo = (item: TodoDragged) => item.kind === 'heading' || item.kind === 'todo';
+const acceptsListOrTodo = (item: TodoDragged) => item.kind === 'list' || item.kind === 'todo';
+
+/** A to-do dropped in a heading: on a row (before or after it), or on the heading's empty space (last). */
+function onRowDrop(event: DragEvent, section: ListSection, target: Todo | null): void {
+    const item = dragged.value;
+    const at = dropAt.value;
+    endDrag();
+    const current = list.value;
+    if (!item || item.kind !== 'todo' || !current) return;
+    event.preventDefault();
+    const side = target && at?.key === `row:${target._id}` ? at.side : 'after';
+    const index = dropIndex(
+        section.open.map((todo) => ({ id: todo._id, counts: !todo.done })),
+        item.id,
+        target ? { id: target._id, side } : null
+    );
+    moveTodo(item.id, { ...(item.listId !== current._id ? { listId: current._id } : {}), ...(item.headingId !== section.headingId ? { headingId: section.headingId } : {}), index });
+}
+
+/** On a heading's name: a heading dropped moves before or after it; a to-do dropped goes under it. */
+function onHeadingDrop(event: DragEvent, section: ListSection): void {
+    const item = dragged.value;
+    const at = dropAt.value;
+    endDrag();
+    const current = list.value;
+    if (!item || !current || section.headingId === null) return;
+    event.preventDefault();
+    if (item.kind === 'todo') {
+        if (item.headingId !== section.headingId) moveTodo(item.id, { headingId: section.headingId });
+        return;
+    }
+    if (item.kind !== 'heading' || item.id === section.headingId) return;
+    const heading = current.headings.find((one) => one._id === item.id);
+    if (!heading) return;
+    const side = at?.key === `heading:${section.headingId}` ? at.side : 'after';
+    const index = dropIndex(
+        current.headings.map((one) => ({ id: one._id })),
+        item.id,
+        { id: section.headingId, side }
+    );
+    const headings = moved(current.headings, heading, index).map((one) => ({ _id: one._id, name: one.name }));
+    void act(() => api.todo.updateList(current._id, { headings }));
+}
+
+/** On a list in the panel: a list dropped moves before or after it; a to-do dropped goes into it (under no heading). */
+function onPanelDrop(event: DragEvent, target: TodoList): void {
+    const item = dragged.value;
+    const at = dropAt.value;
+    endDrag();
+    if (!item) return;
+    event.preventDefault();
+    if (item.kind === 'todo') {
+        if (item.listId !== target._id) moveTodo(item.id, { listId: target._id });
+        return;
+    }
+    if (item.kind !== 'list' || item.id === target._id) return;
+    const side = at?.key === `list:${target._id}` ? at.side : 'after';
+    const index = dropIndex(
+        (lists.value ?? []).map((one) => ({ id: one._id })),
+        item.id,
+        { id: target._id, side }
+    );
+    void act(() => api.todo.moveList(item.id, index));
+}
+
+/** Alt and the arrows on a list in the panel: up or down a place. */
+function onPanelKey(event: KeyboardEvent, target: TodoList): void {
+    if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || busy.value) return;
+    event.preventDefault();
+    const index = stepIndex(
+        (lists.value ?? []).map((one) => one._id),
+        target._id,
+        event.key === 'ArrowUp' ? -1 : 1
+    );
+    if (index !== null) void act(() => api.todo.moveList(target._id, index));
 }
 
 function createList(): void {
@@ -442,7 +616,20 @@ function onDeleted(): void {
                     <i class="fa-solid fa-angles-down" aria-hidden="true"></i>
                 </button>
             </template>
+            <button
+                v-if="isBoard"
+                type="button"
+                class="btn-text btn-icon btn-sm"
+                :title="t('assistant.todo.stagesSettings')"
+                :aria-label="t('assistant.todo.stagesSettings')"
+                @click="stagesDialog?.open()"
+            >
+                <i class="fa-solid fa-gear" aria-hidden="true"></i>
+            </button>
             <template v-if="list">
+                <button type="button" class="btn-text btn-sm" :title="t('assistant.todo.boardButtonTitle', { name: list.name })" @click="openBoard(list._id)">
+                    <i class="fa-solid fa-table-columns me-1" aria-hidden="true"></i>{{ t('assistant.todo.boardButton') }}
+                </button>
                 <button
                     type="button"
                     class="btn-text btn-icon btn-sm"
@@ -468,8 +655,24 @@ function onDeleted(): void {
             <div v-if="notice && notice.listId === listId" class="alert theme-info" role="status">{{ notice.text }}</div>
             <p v-if="!lists && !error" class="fg-2">{{ t('assistant.todo.loading') }}</p>
 
+            <!-- The Now board: a column per stage, the to-dos in a stage from every list (or those the chips show). -->
+            <div v-else-if="isBoard && board" :style="{ zoom: String(zoom) }">
+                <TodoBoard
+                    :board="board"
+                    :shown="boardShown"
+                    :today="today"
+                    :selected-id="selectedId"
+                    :busy="busy"
+                    @select="select"
+                    @open="edit"
+                    @stage="moveStage"
+                    @done="(todo) => change(todo, { done: true })"
+                    @filter="setBoardShown"
+                />
+            </div>
+
             <!-- The master: built from the lists, in parts. The list (not the header) is zoomed to its text size. -->
-            <div v-else-if="listId === null && master" :style="{ zoom: String(zoom) }">
+            <div v-else-if="isMaster && master" :style="{ zoom: String(zoom) }">
                 <p class="fg-2 text-sm mb-2">{{ t('assistant.todo.masterIntro') }}</p>
                 <div v-if="master.lists.length" class="d-flex flex-wrap align-items-center gap-2 mb-3" role="group" :aria-label="t('assistant.todo.masterLists')">
                     <button
@@ -508,12 +711,17 @@ function onDeleted(): void {
                                 :today="today"
                                 :where="whereOf(todo)"
                                 :busy="busy"
+                                :stage="stageOf(todo, stages)"
                                 @done="(done) => change(todo, { done })"
                                 @pin="(pinned) => change(todo, { pinned })"
                                 :selected="todo._id === selectedId"
                                 @select="select(todo)"
                                 @open="edit(todo)"
-                            />
+                            >
+                                <template v-if="!todo.done && stages.length" #menu>
+                                    <TodoMoveMenu :todo="todo" :stages="stages" :busy="busy" @stage="(stage) => moveStage(todo, stage)" />
+                                </template>
+                            </TodoRow>
                         </ul>
                     </section>
                 </template>
@@ -535,8 +743,24 @@ function onDeleted(): void {
                     @keydown.esc.stop="addOpen = null"
                     @blur="closeAdd('top', adding.top)"
                 />
-                <section v-for="section in sections(detail.list, detail.todos, keptBefore)" :key="section.headingId ?? 'top'" class="mb-3">
-                    <div v-if="section.name" class="section-head">
+                <section
+                    v-for="section in sections(detail.list, detail.todos, keptBefore)"
+                    :key="section.headingId ?? 'top'"
+                    class="mb-3 todo-section"
+                    :class="{ 'is-drop': dropClass(`section:${section.headingId}`) }"
+                    @dragover="overPlace($event, `section:${section.headingId}`, acceptsTodo)"
+                    @drop="onRowDrop($event, section, null)"
+                >
+                    <div
+                        v-if="section.name"
+                        class="section-head"
+                        :class="dropClass(`heading:${section.headingId}`)"
+                        :draggable="!busy"
+                        @dragstart="startDrag($event, { kind: 'heading', id: section.headingId!, listId: detail.list._id })"
+                        @dragend="endDrag"
+                        @dragover="overItem($event, `heading:${section.headingId}`, acceptsHeadingOrTodo)"
+                        @drop.stop="onHeadingDrop($event, section)"
+                    >
                         <button
                             type="button"
                             class="section-toggle"
@@ -566,12 +790,38 @@ function onDeleted(): void {
                                 :todo="todo"
                                 :today="today"
                                 :busy="busy"
+                                :stage="stageOf(todo, stages)"
+                                :class="dropClass(`row:${todo._id}`)"
+                                :draggable="!todo.done && !busy"
+                                :aria-keyshortcuts="todo.done ? undefined : 'Alt+ArrowUp Alt+ArrowDown'"
+                                @dragstart="startDrag($event, { kind: 'todo', id: todo._id, listId: todo.listId, headingId: todo.headingId })"
+                                @dragend="endDrag"
+                                @dragover="overItem($event, `row:${todo._id}`, acceptsTodo)"
+                                @drop.stop="onRowDrop($event, section, todo)"
+                                @keydown="onRowKey($event, section, todo)"
                                 @done="(done) => change(todo, { done })"
                                 @pin="(pinned) => change(todo, { pinned })"
                                 :selected="todo._id === selectedId"
                                 @select="select(todo)"
                                 @open="edit(todo)"
-                            />
+                            >
+                                <template v-if="!todo.done" #menu>
+                                    <TodoMoveMenu
+                                        :todo="todo"
+                                        :stages="stages"
+                                        :headings="detail.list.headings"
+                                        :lists="lists ?? []"
+                                        :can-up="stepIndex(openIds(section), todo._id, -1) !== null"
+                                        :can-down="stepIndex(openIds(section), todo._id, 1) !== null"
+                                        :busy="busy"
+                                        @up="stepTodo(section, todo, -1)"
+                                        @down="stepTodo(section, todo, 1)"
+                                        @heading="(headingId) => moveTodo(todo._id, { headingId })"
+                                        @list="(id) => moveTodo(todo._id, { listId: id })"
+                                        @stage="(stage) => moveStage(todo, stage)"
+                                    />
+                                </template>
+                            </TodoRow>
                         </ul>
                         <input
                             v-if="section.name && addOpen === String(section.headingId)"
@@ -634,13 +884,35 @@ function onDeleted(): void {
                 <input ref="importInput" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" class="d-none" @change="importFile" />
             </template>
             <ul class="list-group list-group-flush">
-                <li class="list-group-item list-item" :class="{ 'is-active': listId === null }">
-                    <button type="button" class="list-open" :aria-current="listId === null ? 'true' : undefined" @click="openList(null)">
+                <li class="list-group-item list-item" :class="{ 'is-active': isMaster }">
+                    <button type="button" class="list-open" :aria-current="isMaster ? 'true' : undefined" @click="openList(null)">
                         <span class="text-truncate fw-semibold"><i class="fa-solid fa-star me-2 fg-warning" aria-hidden="true"></i>{{ t('assistant.todo.master') }}</span>
                     </button>
                 </li>
-                <li v-for="item in lists ?? []" :key="item._id" class="list-group-item list-item" :class="{ 'is-active': item._id === listId }">
-                    <button type="button" class="list-open" :aria-current="item._id === listId ? 'true' : undefined" @click="openList(item._id)">
+                <li class="list-group-item list-item" :class="{ 'is-active': isBoard }">
+                    <button type="button" class="list-open" :aria-current="isBoard ? 'true' : undefined" @click="openList(BOARD)">
+                        <span class="text-truncate fw-semibold"><i class="fa-solid fa-table-columns me-2 fg-primary" aria-hidden="true"></i>{{ t('assistant.todo.now') }}</span>
+                    </button>
+                </li>
+                <li
+                    v-for="item in lists ?? []"
+                    :key="item._id"
+                    class="list-group-item list-item"
+                    :class="[{ 'is-active': item._id === listId }, dropClass(`list:${item._id}`)]"
+                    :draggable="!busy"
+                    @dragstart="startDrag($event, { kind: 'list', id: item._id })"
+                    @dragend="endDrag"
+                    @dragover="overItem($event, `list:${item._id}`, acceptsListOrTodo)"
+                    @drop="onPanelDrop($event, item)"
+                >
+                    <button
+                        type="button"
+                        class="list-open"
+                        :aria-current="item._id === listId ? 'true' : undefined"
+                        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                        @click="openList(item._id)"
+                        @keydown="onPanelKey($event, item)"
+                    >
                         <span class="text-truncate">
                             <span v-if="item.icon" class="me-2" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
                             <i v-if="!item.inMaster" class="fa-solid fa-eye-slash text-xs fg-2 ms-1" :title="t('assistant.todo.masterListOff', { name: item.name })" aria-hidden="true"></i>
@@ -666,8 +938,9 @@ function onDeleted(): void {
             </div>
         </SidePanel>
 
-        <TodoDialog ref="rowDialog" :lists="lists ?? []" :today="today" @changed="load" />
+        <TodoDialog ref="rowDialog" :lists="lists ?? []" :today="today" :stages="stages" @changed="load" />
         <TodoListDialog ref="listDialog" @changed="load" @deleted="onDeleted" />
+        <TodoStagesDialog ref="stagesDialog" @changed="load" />
     </div>
 </template>
 
@@ -741,6 +1014,28 @@ function onDeleted(): void {
 .list-item.is-active {
     background: var(--bs-bg-3);
     box-shadow: inset 3px 0 0 var(--bs-primary-bg);
+}
+
+/* Dragged (docs/todos.md, Dragging): where it would land is a line, or the heading's space outlined. */
+.section-head[draggable='true'],
+.list-item[draggable='true'] {
+    cursor: grab;
+}
+
+.section-head.drop-before,
+.list-item.drop-before {
+    box-shadow: inset 0 2px 0 var(--bs-primary-bg);
+}
+
+.section-head.drop-after,
+.list-item.drop-after {
+    box-shadow: inset 0 -2px 0 var(--bs-primary-bg);
+}
+
+.todo-section.is-drop {
+    outline: 1px dashed var(--bs-primary-bg);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
 }
 
 .list-open {

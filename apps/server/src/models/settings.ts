@@ -303,11 +303,15 @@ export class SettingsModel {
         return value ? structuredClone(value) : undefined;
     }
 
-    /** Sets a section as written (`null`: its defaults). Checked first: `422 invalidKey` with the first error. */
-    public async setSection(key: SettingSection, value: JsonObject | null, invalidKey = 'api.settings.invalid'): Promise<void> {
+    /**
+     * Sets a section as written (`null`: its defaults). Checked first: `422 invalidKey` with the first error. `write`, for
+     * a caller whose change holds more than the section (the to-do stages and the to-dos they held: one change), writes
+     * it in place of the settings' own query.
+     */
+    public async setSection(key: SettingSection, value: JsonObject | null, invalidKey = 'api.settings.invalid', write?: (section: JsonObject | null) => Promise<void>): Promise<void> {
         await this.change(
             (current) => ({ ...current, sections: withEntry(current.sections, key, value) }),
-            (next) => this.db.settings.setSection(key, next.sections[key] ?? null),
+            (next) => (write ? write(next.sections[key] ?? null) : this.db.settings.setSection(key, next.sections[key] ?? null)),
             invalidKey
         );
     }

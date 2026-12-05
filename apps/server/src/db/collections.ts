@@ -69,7 +69,7 @@ export type SettingValue<K extends SettingKey> = Extract<Setting, { key: K }>['v
  * (`"5min"`, not milliseconds). The section's own schema checks it in the settings model, on write and on read, so a
  * section that can't be read falls back to its defaults instead of stopping a start.
  */
-export const SETTING_SECTIONS = ['ai', 'notification', 'schedule', 'script', 'memory', 'listen', 'tools', 'vault', 'accounts', 'workspace'] as const;
+export const SETTING_SECTIONS = ['ai', 'notification', 'schedule', 'script', 'memory', 'listen', 'tools', 'vault', 'accounts', 'workspace', 'todo'] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number];
 
 export const SettingSectionSchema = z.object({ _id: IdSchema, key: z.enum(SETTING_SECTIONS), value: z.record(z.string(), z.json()) });
@@ -140,8 +140,12 @@ export const Skills = defineCollection({ name: 'assistant.skill', schema: SkillS
  */
 export const Memories = defineCollection({ name: 'assistant.memory', schema: MemorySchema, version: 2 });
 export const Schedules = defineCollection({ name: 'assistant.schedule', schema: ScheduleSchema });
-export const TodoLists = defineCollection({ name: 'assistant.todoList', schema: TodoListSchema });
-export const Todos = defineCollection({ name: 'assistant.todo', schema: TodoSchema, parent: { field: 'listId', collection: 'assistant.todoList' } });
+/**
+ * To-do lists and their to-dos (docs/todos.md). Version 2 added a list's `order` and a to-do's stage, estimate and
+ * `order` (Stages and the Now board), each with a default: no migration step, the records go on as they are.
+ */
+export const TodoLists = defineCollection({ name: 'assistant.todoList', schema: TodoListSchema, version: 2 });
+export const Todos = defineCollection({ name: 'assistant.todo', schema: TodoSchema, version: 2, parent: { field: 'listId', collection: 'assistant.todoList' } });
 export const ToolStates = defineCollection({ name: 'assistant.toolState', schema: ToolStateSchema });
 export const Notifications = defineCollection({ name: 'assistant.notification', schema: NotificationSchema, history: 'none' });
 export const Scripts = defineCollection({ name: 'assistant.script', schema: ScriptRecordSchema });
@@ -189,8 +193,11 @@ export const VaultApiKeys = defineCollection({ name: 'vault.apiKey', schema: Vau
 export const Settings = defineCollection({ name: 'settings', schema: SettingSchema });
 export const States = defineCollection({ name: 'state', schema: StateSchema, history: 'none' });
 export const PluginValues = defineCollection({ name: 'plugin.value', schema: PluginValueSchema, history: 'none' });
-/** Version 2 added the `workspace` section (docs/ledger-db.md, The workspace's history): a key more, so no migration step. */
-export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema, version: 2 });
+/**
+ * Version 2 added the `workspace` section (docs/ledger-db.md, The workspace's history), and version 3 the `todo`
+ * section (the to-do stages, docs/todos.md): each a key more, so no migration step.
+ */
+export const SettingSections = defineCollection({ name: 'settings.section', schema: SettingSectionSchema, version: 3 });
 export const EngineSettings = defineCollection({ name: 'settings.engine', schema: EngineSettingSchema });
 export const PluginSettings = defineCollection({ name: 'settings.plugin', schema: PluginSettingSchema });
 

@@ -1,8 +1,21 @@
 import z from 'zod';
-import { TODO_DEFAULT_PRIORITY, TODO_PRIORITIES, TODO_SORTS, WhenError, describeDue, parseDue, type TodoMasterPart } from '@jarvis/shared';
+import {
+    TODO_DEFAULT_PRIORITY,
+    TODO_PRIORITIES,
+    TODO_SORTS,
+    WhenError,
+    daysBetween,
+    describeDue,
+    estimateText,
+    localDay,
+    parseDue,
+    parseEstimate,
+    type TodoMasterPart,
+    type TodoStage
+} from '@jarvis/shared';
 
 import { AppError } from '../utility/index.ts';
-import type { Id, Todo, TodoCreate, TodoList, TodoListDetail, TodoListUpdate, TodoListsView, TodoMasterView, TodoSource, TodoUpdate } from '../types/index.ts';
+import type { Id, Todo, TodoBoardView, TodoCreate, TodoList, TodoListDetail, TodoListUpdate, TodoListsView, TodoMasterView, TodoSource, TodoUpdate } from '../types/index.ts';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 
 /** What the To-do tools need: the to-do model's methods. */
@@ -15,11 +28,17 @@ export interface TodoBackend {
     clearDone(id: Id): Promise<number>;
     ensureHeading(listId: Id, name: string): Promise<{ list: TodoList; headingId: Id; made: boolean }>;
     create(input: TodoCreate, source: TodoSource): Promise<Todo>;
-    update(id: Id, input: TodoUpdate): Promise<Todo>;
+    update(id: Id, input: TodoUpdate, place?: { stageIndex?: number }): Promise<Todo>;
     delete(id: Id): Promise<Todo>;
     master(): Promise<TodoMasterView>;
     findList(query: string): Promise<TodoList[]>;
     find(query: string, options?: { listId?: Id; done?: boolean }): Promise<Todo[]>;
+    /** The stages, in the board's order (docs/todos.md, Stages). */
+    stages(): TodoStage[];
+    findStage(query: string): TodoStage[];
+    stageOf(todo: Pick<Todo, 'stage'>): TodoStage | null;
+    board(): Promise<TodoBoardView>;
+    today(): string;
 }
 
 const PART_NAMES: Record<TodoMasterPart, string> = {
@@ -51,7 +70,7 @@ export class TodoProvider extends BuiltInProvider {
     readonly icon = '📝';
     readonly description = 'The to-do lists (Home, Work…), their headings and to-dos, and the master to-do built from them.';
     readonly instructions =
-        'To-dos live in lists (Home, Work…) under headings; the master to-do is built from the lists (it has no to-dos of its own): "add to the master" means add to the list it belongs in. Add under an existing heading when one fits (todo__read shows them); a new heading only when none does. Titles short, a verb first. "Done with", "finished", "I did" is todo__done. Never work out a date: pass what {{user}} said as due, and confirm with the day the tool answers. When no list is said and none clearly fits, ask which.';
+        'To-dos live in lists (Home, Work…) under headings; the master to-do is built from the lists (it has no to-dos of its own): "add to the master" means add to the list it belongs in. Add under an existing heading when one fits (todo__read shows them); a new heading only when none does. Titles short, a verb first. "Done with", "finished", "I did" is todo__done. Never work out a date: pass what {{user}} said as due, and confirm with the day the tool answers. When no list is said and none clearly fits, ask which. Stages (Doing, Next, Waiting…) are where a to-do is between open and done: "what am I working on", "what’s next" is todo__read list "now"; "start X" is todo__change stage "Doing"; "not now", "back to the list" is stage null; what it waits on is stageNote. An estimate is passed as said ("2 hours"), never worked out.';
     private readonly backend: () => TodoBackend;
 
     /** `backend` is a getter: the to-do model is made after the tools. */
@@ -65,18 +84,20 @@ export class TodoProvider extends BuiltInProvider {
             defineTool({
                 name: 'read',
                 effect: 'read',
-                description:
-                    'Reads the to-dos. No arguments: every list with its headings and counts. list "master": the master to-do, in its parts (pinned, overdue, today, this week, this month, later). A list name: its to-dos by heading. search: matching to-dos in every list.',
+                description: READ_DESCRIPTION,
+                describe: async () => `${READ_DESCRIPTION} ${this.stagesLine()}`,
                 args: z.object({
-                    list: z.string().max(80).optional().describe('A list name, or "master".'),
+                    list: z.string().max(80).optional().describe('A list name, "master", or "now" (the Now board).'),
                     heading: z.string().max(80).optional().describe('Only this heading of the list.'),
+                    stage: z.string().max(40).optional().describe('With list "now": only this stage’s column ("next").'),
                     done: z.boolean().optional().describe('Also the done ones (the most recent).'),
                     search: z.string().max(200).optional().describe('Words in the title, across every list.')
                 }),
                 run: async (args) => {
                     if (args.search) return this.searchText(args.search, args.done);
-                    if (!args.list) return this.overview();
+                    if (!args.list) return args.stage ? this.boardText(args.stage) : this.overview();
                     if (/^(the )?master( to-?do( list)?)?$/i.test(args.list.trim())) return this.masterText();
+                    if (/^(the )?(now|board|now board)$/i.test(args.list.trim())) return this.boardText(args.stage);
                     return this.listText(await this.oneList(args.list), args.heading, args.done ?? false);
                 }
             }),
@@ -119,8 +140,8 @@ export class TodoProvider extends BuiltInProvider {
             defineTool({
                 name: 'change',
                 effect: 'write',
-                description:
-                    'Changes a to-do, found by its id or title: its title, notes, steps, priority, due, pin, its place in the master, or moves it (list, heading). Answers with what it is now.',
+                description: CHANGE_DESCRIPTION,
+                describe: async () => `${CHANGE_DESCRIPTION} ${this.stagesLine()}`,
                 args: z.object({
                     todo: z.string().max(200).describe('Its id or words of its title ("orkin").'),
                     title: z.string().max(200).optional(),
@@ -138,11 +159,28 @@ export class TodoProvider extends BuiltInProvider {
                         .optional()
                         .describe('Its place in the master: hide takes it off without ticking it; show puts it on even if its list is left out; auto follows its list.'),
                     list: z.string().max(80).optional().describe('Move it to this list.'),
-                    heading: z.string().max(80).optional().describe('Move it under this heading (of its list, or the list it moves to); "none": to the top.')
+                    heading: z.string().max(80).optional().describe('Move it under this heading (of its list, or the list it moves to); "none": to the top.'),
+                    stage: z
+                        .string()
+                        .max(40)
+                        .nullable()
+                        .optional()
+                        .describe('Put it in this stage, by name ("Doing"): it goes last in its column, unless position says. null (or "none"): back to its list, out of every stage.'),
+                    stageNote: z.string().max(300).optional().describe('What it waits on, or where it got to: "on Service Canada". Shown on its card.'),
+                    estimate: z.string().max(40).optional().describe('How long it should take, as the user said it: "2 hours", "30 min", "half a day"; "none" clears it. Never work it out.'),
+                    position: z.number().int().min(1).max(5000).optional().describe('Its place in its stage’s column, 1 first ("make it first": 1); in the stage given, or the one it is in.')
                 }),
                 run: async (args) => {
                     const todo = await this.oneTodo(args.todo);
                     const change: TodoUpdate = {};
+                    if (args.stage !== undefined) change.stage = args.stage === null || /^(none|no stage|backlog|the list|list|back)$/i.test(args.stage.trim()) ? null : this.oneStage(args.stage).id;
+                    if (args.stageNote !== undefined) change.stageNote = args.stageNote.trim();
+                    if (args.estimate !== undefined) change.estimate = estimateOf(args.estimate);
+                    if (args.position !== undefined && change.stage === null) throw new ToolFailure('Not done: a position is a place in a stage’s column, and stage null takes it out of every stage.');
+                    if (args.position !== undefined && change.stage === undefined && !this.backend().stageOf(todo))
+                        throw new ToolFailure(`Not done: "${todo.title}" is in no stage, so it has no place in a column. Say which stage too.`);
+                    if (args.stageNote !== undefined && change.stage === undefined && !this.backend().stageOf(todo))
+                        throw new ToolFailure(`Not done: "${todo.title}" is in no stage; a stage note goes with a stage. Say which stage too.`);
                     if (args.title !== undefined) change.title = args.title.trim();
                     if (args.notes !== undefined) change.notes = args.notes;
                     if (args.addNote) change.notes = [change.notes ?? todo.notes, args.addNote.trim()].filter(Boolean).join('\n');
@@ -159,7 +197,9 @@ export class TodoProvider extends BuiltInProvider {
                     if (args.heading !== undefined) {
                         change.headingId = /^(none|no heading|top)$/i.test(args.heading.trim()) ? null : (await this.backend().ensureHeading(listId, args.heading).catch(failure)).headingId;
                     }
-                    const changed = await this.backend().update(todo._id, change).catch(failure);
+                    const changed = await this.backend()
+                        .update(todo._id, change, args.position !== undefined ? { stageIndex: args.position - 1 } : {})
+                        .catch(failure);
                     return `Changed: ${await this.placed(changed)}.`;
                 }
             }),
@@ -270,6 +310,39 @@ export class TodoProvider extends BuiltInProvider {
             .join('\n');
     }
 
+    /** "The stages now: Doing, Next, Waiting." for the tools' descriptions, so a stage just added is known. */
+    private stagesLine(): string {
+        const stages = this.backend().stages();
+        return stages.length ? `The stages now: ${stages.map((stage) => stage.name).join(', ')}.` : 'There are no stages now.';
+    }
+
+    /** The Now board, a column at a time, each to-do short: or one column (`stage`). */
+    private async boardText(stageQuery?: string): Promise<string> {
+        const board = await this.backend().board();
+        const wanted = stageQuery ? this.oneStage(stageQuery).id : null;
+        const columns = board.columns.filter((column) => wanted === null || column.stage.id === wanted);
+        if (!columns.length) return 'There are no stages: the owner sets them on the Now board’s ⚙.';
+        if (wanted === null && columns.every((column) => !column.todos.length)) return `The Now board is empty: no open to-do is in a stage. ${this.stagesLine()}`;
+        const today = this.backend().today();
+        return columns
+            .map((column) => {
+                const count = column.stage.limit ? `${column.todos.length} of ${column.stage.limit}${column.todos.length > column.stage.limit ? ', over its limit' : ''}` : `${column.todos.length}`;
+                const head = `${column.stage.name} (${count}${column.minutes ? `, ~${estimateText(column.minutes)}` : ''}):`;
+                if (!column.todos.length) return `${head} nothing.`;
+                const lines = column.todos.map((todo, at) => {
+                    const parts = [`${at + 1}. "${todo.title}" [id ${todo._id}]`, `${todo.listName}${todo.headingName ? ` › ${todo.headingName}` : ''}`];
+                    if (todo.stageAt) parts.push(sinceText(localDay(todo.stageAt), today));
+                    if (todo.stageNote) parts.push(todo.stageNote);
+                    if (todo.estimate) parts.push(`~${estimateText(todo.estimate)}`);
+                    if (todo.due) parts.push(`due ${describeDue(todo.due)}`);
+                    if (todo.priority !== TODO_DEFAULT_PRIORITY) parts.push(`${todo.priority} priority`);
+                    return parts.join(' · ');
+                });
+                return `${head}\n${lines.join('\n')}`;
+            })
+            .join('\n\n');
+    }
+
     private async masterText(): Promise<string> {
         const master = await this.backend().master();
         const parts = master.parts.filter((part) => part.todos.length);
@@ -313,6 +386,10 @@ export class TodoProvider extends BuiltInProvider {
         if (todo.due) parts.push(`due ${describeDue(todo.due)}`);
         if (todo.priority !== TODO_DEFAULT_PRIORITY) parts.push(`${todo.priority} priority`);
         if (todo.pinned) parts.push('pinned');
+        const stage = this.backend().stageOf(todo);
+        if (stage && !todo.done)
+            parts.push(`stage ${stage.name}${todo.stageAt ? ` (${sinceText(localDay(todo.stageAt), this.backend().today())})` : ''}${todo.stageNote ? `: ${todo.stageNote}` : ''}`);
+        if (todo.estimate) parts.push(`about ${estimateText(todo.estimate)}`);
         if (todo.master !== 'auto') parts.push(todo.master === 'hide' ? 'kept off the master' : 'always on the master');
         if (todo.steps.length)
             parts.push(
@@ -423,6 +500,17 @@ export class TodoProvider extends BuiltInProvider {
         throw new ToolFailure(`There is no list "${query}". The lists: ${names.join(', ') || 'none yet'}. Ask the user which, or make it (todo__organize createList) if they asked for a new list.`);
     }
 
+    /** The one stage a name means; a failure the model can act on otherwise. */
+    private oneStage(query: string): TodoStage {
+        const found = this.backend().findStage(query);
+        if (found.length === 1) return found[0]!;
+        const names = this.backend()
+            .stages()
+            .map((stage) => stage.name);
+        if (found.length > 1) throw new ToolFailure(`Several stages match "${query}": ${found.map((stage) => stage.name).join(', ')}. Ask the user which.`);
+        throw new ToolFailure(`There is no stage "${query}". The stages: ${names.join(', ') || 'none'}. The owner adds stages on the Now board’s ⚙ (or with the settings: todo.stages).`);
+    }
+
     /** The one to-do a query means (open ones first, or done ones for `done: true`). */
     private async oneTodo(query: string, options: { done?: boolean } = {}): Promise<Todo> {
         let found = await this.backend().find(query, options.done === undefined ? {} : { done: options.done });
@@ -431,6 +519,27 @@ export class TodoProvider extends BuiltInProvider {
         if (!found.length) throw new ToolFailure(`No to-do matches "${query}": todo__read with search finds them.`);
         const lines = await Promise.all(found.slice(0, 10).map(async (todo) => `"${todo.title}" [id ${todo._id}] in ${await this.listName(todo.listId)}`));
         throw new ToolFailure(`Several to-dos match "${query}": ${lines.join('; ')}. Ask the user which, or use the id.`);
+    }
+}
+
+const READ_DESCRIPTION =
+    'Reads the to-dos. No arguments: every list with its headings and counts. list "master": the master to-do, in its parts (pinned, overdue, today, this week, this month, later). list "now": the Now board, the to-dos in a stage, a column per stage in order (stage: one column). A list name: its to-dos by heading. search: matching to-dos in every list.';
+const CHANGE_DESCRIPTION =
+    'Changes a to-do, found by its id or title: its title, notes, steps, priority, due, pin, its place in the master, its stage (and its place in the stage, its stage note), its estimate, or moves it (list, heading). Answers with what it is now.';
+
+/** "since today", "for 12 days": how long since a day. */
+function sinceText(day: string, today: string): string {
+    const days = Math.max(0, daysBetween(day, today));
+    return days === 0 ? 'since today' : `for ${days} day${days === 1 ? '' : 's'}`;
+}
+
+/** An estimate as said → minutes (null: none); a failure the model can act on otherwise. */
+function estimateOf(text: string): number | null {
+    try {
+        return parseEstimate(text);
+    } catch (error) {
+        if (error instanceof RangeError) throw new ToolFailure(`Not done: ${error.message}`);
+        throw error;
     }
 }
 
@@ -473,7 +582,10 @@ function failure(error: unknown): never {
             'api.todo.headingNotFound': 'That heading isn’t in the list.',
             'api.todo.listTaken': 'There is a list by that name already.',
             'api.todo.headingTaken': 'The list has a heading by that name already.',
-            'api.todo.tooMany': `There are too many already (at most ${(error.params as { max?: number } | undefined)?.max ?? 'the limit'}).`
+            'api.todo.tooMany': `There are too many already (at most ${(error.params as { max?: number } | undefined)?.max ?? 'the limit'}).`,
+            'api.todo.stageNotFound': 'That stage no longer exists.',
+            'api.todo.stageDone': 'That to-do is done: a stage is for an open one. Open it again first (todo__done with undo) if the user means it.',
+            'api.todo.notInStage': 'That to-do is in no stage, so it has no place in a column.'
         };
         if (words[error.key]) throw new ToolFailure(`Not done: ${words[error.key]}`);
     }

@@ -171,3 +171,112 @@ describe('import', () => {
         expect(await key(model.importList({ markdown: 'nothing here' }))).toBe('api.todo.importEmpty');
     });
 });
+
+describe('stages and the Now board (docs/todos.md, Stages and the Now board)', () => {
+    it('starts with Doing, Next and Waiting; a to-do moves in, last in its column, and back out', async () => {
+        expect(model.stages().map((stage) => stage.name)).toEqual(['Doing', 'Next', 'Waiting']);
+        const home = await model.createList({ name: 'Home' });
+        const gate = await model.create({ listId: home._id, title: 'Fix the gate' }, screen);
+        const bags = await model.create({ listId: home._id, title: 'Order vacuum bags' }, screen);
+        await model.update(gate._id, { estimate: 180 });
+        expect(await model.moveStage(gate._id, { stage: 'next' })).toMatchObject({ stage: 'next', stageAt: NOW, stageNote: '' });
+        await model.moveStage(bags._id, { stage: 'next', note: 'the blue ones' });
+        const board = await model.board();
+        expect(board.columns.map((column) => [column.stage.id, column.todos.map((todo) => todo.title), column.minutes])).toEqual([
+            ['doing', [], 0],
+            ['next', ['Fix the gate', 'Order vacuum bags'], 180],
+            ['waiting', [], 0]
+        ]);
+        expect(board.columns[1]!.todos[1]).toMatchObject({ stageNote: 'the blue ones', listName: 'Home', headingName: null });
+        // First in the column, then back to the list: the four stage fields cleared.
+        await model.moveStage(bags._id, { stage: 'next', index: 0 });
+        expect((await model.board()).columns[1]!.todos.map((todo) => todo.title)).toEqual(['Order vacuum bags', 'Fix the gate']);
+        expect(await model.moveStage(bags._id, { stage: null })).toMatchObject({ stage: null, stageAt: null, stageNote: '', stageOrder: 0 });
+        expect(await key(model.moveStage(gate._id, { stage: 'nope' }))).toBe('api.todo.stageNotFound');
+    });
+
+    it('keeps the stage of a to-do ticked off, and leaves it off the board; a done one can’t go in a stage', async () => {
+        const home = await model.createList({ name: 'Home' });
+        const todo = await model.create({ listId: home._id, title: 'Passport renewal' }, screen);
+        await model.update(todo._id, { stage: 'waiting', stageNote: 'on Service Canada' });
+        expect(await model.update(todo._id, { done: true })).toMatchObject({ stage: 'waiting', stageNote: 'on Service Canada' });
+        expect((await model.board()).columns[2]!.todos).toEqual([]);
+        expect(await key(model.moveStage(todo._id, { stage: 'doing' }))).toBe('api.todo.stageDone');
+    });
+
+    it('edits the stages: a rename keeps the id, a new one gets an id from its name, a removed one asks first and puts its to-dos back', async () => {
+        const home = await model.createList({ name: 'Home' });
+        const todo = await model.create({ listId: home._id, title: 'Passport renewal' }, screen);
+        await model.moveStage(todo._id, { stage: 'waiting' });
+        const stages = await model.setStages({ stages: [{ id: 'doing', name: 'Working on', limit: 3 }, { name: 'Review' }, { id: 'next', name: 'Next' }, { id: 'waiting', name: 'Waiting' }] });
+        expect(stages).toEqual([
+            { id: 'doing', name: 'Working on', icon: '', limit: 3 },
+            { id: 'review', name: 'Review', icon: '' },
+            { id: 'next', name: 'Next', icon: '' },
+            { id: 'waiting', name: 'Waiting', icon: '' }
+        ]);
+        expect(await key(model.setStages({ stages: [{ name: 'A' }, { name: 'a' }] }))).toBe('api.todo.stageTaken');
+        const without = { stages: stages.filter((stage) => stage.id !== 'waiting').map((stage) => ({ id: stage.id, name: stage.name })) };
+        expect(await key(model.setStages(without))).toBe('api.todo.stageInUse');
+        expect((await model.get(todo._id)).stage).toBe('waiting');
+        await model.setStages({ ...without, confirm: true });
+        expect(model.stages().map((stage) => stage.id)).toEqual(['doing', 'review', 'next']);
+        expect(await model.get(todo._id)).toMatchObject({ stage: null, stageAt: null });
+        expect((await model.stagesView()).stages.map((stage) => stage.count)).toEqual([0, 0, 0]);
+    });
+
+    it('finds a stage by its name as lists are found, and treats a stage removed elsewhere as none', () => {
+        expect(model.findStage('doing').map((stage) => stage.id)).toEqual(['doing']);
+        expect(model.findStage('wait').map((stage) => stage.id)).toEqual(['waiting']);
+        expect(model.findStage('n').map((stage) => stage.id)).toEqual(['next']);
+        model.applySettings({ stages: [{ id: 'doing', name: 'Doing', icon: '' }] });
+        expect(model.stageOf({ stage: 'waiting' })).toBeNull();
+        expect(model.stageOf({ stage: 'doing' })).toMatchObject({ name: 'Doing' });
+    });
+});
+
+describe('dragging (docs/todos.md, Dragging)', () => {
+    it('moves a to-do to its place in a heading: the drag breaks the sort’s ties, in place of the oldest first', async () => {
+        const home = await model.createList({ name: 'Home' });
+        const a = await model.create({ listId: home._id, title: 'A' }, screen);
+        await model.create({ listId: home._id, title: 'B' }, screen);
+        const c = await model.create({ listId: home._id, title: 'C' }, screen);
+        const titles = async () => (await model.list(home._id)).todos.map((todo) => todo.title);
+        expect(await titles()).toEqual(['A', 'B', 'C']);
+        await model.move(c._id, { index: 0 });
+        expect(await titles()).toEqual(['C', 'A', 'B']);
+        await model.move(a._id, { index: 2 });
+        expect(await titles()).toEqual(['C', 'B', 'A']);
+        // The master uses the same order last.
+        expect((await model.master()).parts.find((part) => part.part === 'later')!.todos.map((todo) => todo.title)).toEqual(['C', 'B', 'A']);
+    });
+
+    it('by priority, a drop among another priority takes theirs; by due date, the due day never changes', async () => {
+        const home = await model.createList({ name: 'Home' });
+        await model.updateList(home._id, { sort: 'priority' });
+        await model.create({ listId: home._id, title: 'High', priority: 'high' }, screen);
+        const low = await model.create({ listId: home._id, title: 'Low', priority: 'low' }, screen);
+        expect(await model.move(low._id, { index: 0 })).toMatchObject({ priority: 'high' });
+        expect((await model.list(home._id)).todos.map((todo) => todo.title)).toEqual(['Low', 'High']);
+        await model.updateList(home._id, { sort: 'due' });
+        const friday = await model.create({ listId: home._id, title: 'Friday', due: { day: '2026-12-04', within: 'day' } }, screen);
+        expect(await model.move(friday._id, { index: 2 })).toMatchObject({ due: { day: '2026-12-04', within: 'day' }, priority: 'normal' });
+        expect((await model.list(home._id)).todos[0]!.title).toBe('Friday');
+    });
+
+    it('moves to another heading and list, and orders the lists in the panel', async () => {
+        const home = await model.createList({ name: 'Home' });
+        const work = await model.createList({ name: 'Work' });
+        const admin = await model.ensureHeading(work._id, 'Admin');
+        const todo = await model.create({ listId: home._id, title: 'GST registration' }, screen);
+        expect(await model.move(todo._id, { listId: work._id, headingId: admin.headingId, index: 0 })).toMatchObject({ listId: work._id, headingId: admin.headingId });
+        expect(await model.move(todo._id, { headingId: null })).toMatchObject({ listId: work._id, headingId: null });
+        expect(await key(model.move(todo._id, { headingId: 999 }))).toBe('api.todo.headingNotFound');
+        const garden = await model.createList({ name: 'Garden' });
+        await model.moveList(garden._id, 0);
+        expect((await model.lists()).lists.map((list) => list.name)).toEqual(['Garden', 'Home', 'Work']);
+        await model.moveList(home._id, 2);
+        expect((await model.lists()).lists.map((list) => list.name)).toEqual(['Garden', 'Work', 'Home']);
+        expect((await model.master()).lists.map((list) => list.name)).toEqual(['Garden', 'Work', 'Home']);
+    });
+});

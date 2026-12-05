@@ -48,8 +48,8 @@ const PARAMS: Record<string, string> = {
     'assistant-conversation': '/:id(\\d+)?',
     'assistant-reading': '/:id(\\d+)?',
     'assistant-transcript': '/:id(\\d+)?',
-    // A list's id; none: the master to-do.
-    'assistant-todo': '/:id(\\d+)?'
+    // A list's id; `now`: the Now board; none: the master to-do.
+    'assistant-todo': '/:id(\\d+|now)?'
 };
 
 declare module 'vue-router' {

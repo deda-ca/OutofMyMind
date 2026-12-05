@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { startTestServer, type TestServer } from './helpers.ts';
 import { TodoProvider } from '../src/tools/index.ts';
-import type { TodoListDetail, TodoListsView, TodoMasterView } from '../src/types/index.ts';
+import type { ChangeSummary, TodoBoardView, TodoListDetail, TodoListsView, TodoMasterView, TodoStagesView } from '../src/types/index.ts';
 
 // To-do lists through the API and the To-do tools (docs/todos.md). The rules are tested in tests/models/todo.test.ts.
 
@@ -120,5 +120,125 @@ describe('To-do routes', () => {
         expect(imported.todos[0]).toMatchObject({ title: 'Book doctor', priority: 'high', createdBy: { kind: 'import' } });
         expect((await call('DELETE', `/list/${made._id}`)).status).toBe(200);
         expect((await call<TodoListsView>('GET', '/list')).json.lists.map((list) => list.name)).toEqual(['To-do']);
+    });
+});
+
+describe('Stages and the Now board, by voice', () => {
+    it('starts a to-do, puts one next and first, says what it waits on, reads the board a column at a time, and back to the list', async () => {
+        const { t } = await signedIn();
+        const provider = new TodoProvider(() => t.server.model.todo);
+        await tool(provider, 'organize', { action: 'createList', list: 'Work' });
+        await tool(provider, 'add', { list: 'Work', heading: 'Admin', title: 'GST registration' });
+        await tool(provider, 'add', { list: 'Work', title: 'Call the accountant' });
+        await tool(provider, 'add', { list: 'Work', title: 'Fix the gate' });
+        expect((await tool(provider, 'read', { list: 'now' })).text).toBe('The Now board is empty: no open to-do is in a stage. The stages now: Doing, Next, Waiting.');
+        expect((await tool(provider, 'change', { todo: 'gst', stage: 'doing' })).text).toMatch(/^Changed: "GST registration" \[id \d+\] · in Work › Admin · stage Doing \(since today\)\.$/);
+        await tool(provider, 'change', { todo: 'gate', stage: 'Next', estimate: 'about 3 hours' });
+        expect((await tool(provider, 'change', { todo: 'accountant', stage: 'next', position: 1, estimate: '30 min' })).text).toContain('stage Next (since today) · about 30 min');
+        await tool(provider, 'change', { todo: 'gate', stage: 'waiting', stageNote: 'on the welder' });
+        await tool(provider, 'change', { todo: 'gate', stage: 'next' });
+        const board = (await tool(provider, 'read', { list: 'now' })).text;
+        expect(board).toMatch(
+            /^Doing \(1\):\n1\. "GST registration" \[id \d+\] · Work › Admin · since today\n\nNext \(2, ~3½ h\):\n1\. "Call the accountant" \[id \d+\] · Work · since today · ~30 min\n2\. "Fix the gate" \[id \d+\] · Work · since today · ~3 h\n\nWaiting \(0\): nothing\.$/
+        );
+        expect((await tool(provider, 'read', { list: 'now', stage: 'next' })).text).toMatch(/^Next \(2, ~3½ h\):\n1\. "Call the accountant"/);
+        expect((await tool(provider, 'change', { todo: 'gst', stage: 'Waiting', stageNote: 'on the CRA' })).text).toContain('stage Waiting (since today): on the CRA');
+        expect((await tool(provider, 'change', { todo: 'gst', stage: null })).text).toMatch(/^Changed: "GST registration" \[id \d+\] · in Work › Admin\.$/);
+        expect(await tool(provider, 'change', { todo: 'gst', stage: 'review' })).toMatchObject({
+            isError: true,
+            text: 'There is no stage "review". The stages: Doing, Next, Waiting. The owner adds stages on the Now board’s ⚙ (or with the settings: todo.stages).'
+        });
+        expect(await tool(provider, 'change', { todo: 'gst', position: 1 })).toMatchObject({ isError: true, text: expect.stringMatching(/is in no stage, so it has no place in a column/) });
+        expect(await tool(provider, 'change', { todo: 'gate', estimate: 'a while' })).toMatchObject({
+            isError: true,
+            text: expect.stringMatching(/^Not done: "a while" isn't an estimate I understand/)
+        });
+    });
+
+    it('lists the stages now in its descriptions, and follows the stages set by talking (settings, todo.stages)', async () => {
+        const { t } = await signedIn();
+        const provider = new TodoProvider(() => t.server.model.todo);
+        const describe = (name: string) => provider.tools().find((item) => item.name === name)!.describe!();
+        expect(await describe('change')).toContain('The stages now: Doing, Next, Waiting.');
+        await t.server.model.settings.apply([
+            {
+                path: 'todo.stages',
+                value: [
+                    { id: 'doing', name: 'Doing' },
+                    { id: 'review', name: 'Review' },
+                    { id: 'next', name: 'Next' },
+                    { id: 'waiting', name: 'Waiting', limit: 2 }
+                ]
+            }
+        ]);
+        expect(await describe('read')).toContain('The stages now: Doing, Review, Next, Waiting.');
+        expect(t.server.model.todo.stages()[3]).toEqual({ id: 'waiting', name: 'Waiting', icon: '', limit: 2 });
+        await expect(
+            t.server.model.settings.apply([
+                {
+                    path: 'todo.stages',
+                    value: [
+                        { id: 'a', name: 'A' },
+                        { id: 'a', name: 'B' }
+                    ]
+                }
+            ])
+        ).rejects.toMatchObject({ key: 'api.settings.invalid' });
+    });
+});
+
+describe('Stages and dragging, on the screen', () => {
+    it('moves on the board and in the lists, edits the stages in one change, and History says what moved where', async () => {
+        const { t, headers } = await signedIn();
+        const call = async <T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T; change: number }> => {
+            const response = await fetch(`${t.url}${url}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+            return { status: response.status, json: (await response.json()) as T, change: Number(response.headers.get('Jarvis-Change')) };
+        };
+        const line = async (change: number) => (await call<ChangeSummary & { items: unknown[] }>('GET', `/system/change/${change}`)).json.line;
+        const { json: home } = await call<{ _id: number }>('POST', '/assistant/todo/list', { name: 'Home' });
+        const { json: work } = await call<{ _id: number }>('POST', '/assistant/todo/list', { name: 'Work' });
+        const { json: gst } = await call<{ _id: number }>('POST', '/assistant/todo/item', { listId: work._id, title: 'GST registration' });
+        const { json: gate } = await call<{ _id: number }>('POST', '/assistant/todo/item', { listId: home._id, title: 'Fix the gate' });
+
+        const staged = await call('POST', `/assistant/todo/item/${gst._id}/stage`, { stage: 'doing' });
+        expect(staged.status).toBe(200);
+        expect(await line(staged.change)).toMatchObject({ verb: 'moved', noun: 'todo', title: 'GST registration', to: 'Doing' });
+        const sentence = t.server.model.change.sentence((await t.server.model.change.list({ limit: 1 })).changes[0]!);
+        expect(sentence).toMatch(/^The user moved the to-do "GST registration" to Doing,/);
+        await call('POST', `/assistant/todo/item/${gate._id}/stage`, { stage: 'doing', index: 0 });
+        const { json: board } = await call<TodoBoardView>('GET', '/assistant/todo/now');
+        expect(board.columns[0]!.todos.map((todo) => [todo.title, todo.listName])).toEqual([
+            ['Fix the gate', 'Home'],
+            ['GST registration', 'Work']
+        ]);
+        const reordered = await call('POST', `/assistant/todo/item/${gst._id}/stage`, { stage: 'doing', index: 0 });
+        expect(await line(reordered.change)).toMatchObject({ verb: 'reordered', title: 'GST registration' });
+        const back = await call('POST', `/assistant/todo/item/${gst._id}/stage`, { stage: null });
+        expect(await line(back.change)).toMatchObject({ verb: 'moved', to: 'Work' });
+
+        const moved = await call('POST', `/assistant/todo/item/${gst._id}/move`, { listId: home._id, index: 0 });
+        expect(await line(moved.change)).toMatchObject({ verb: 'moved', to: 'Home' });
+        const listMoved = await call('POST', `/assistant/todo/list/${work._id}/move`, { index: 0 });
+        expect(await line(listMoved.change)).toMatchObject({ verb: 'reordered', noun: 'todoList', title: 'Work' });
+        expect((await call<TodoListsView>('GET', '/assistant/todo/list')).json.lists.map((list) => list.name)).toEqual(['Work', 'Home']);
+
+        await call('PUT', `/assistant/todo/item/${gate._id}`, { stageNote: 'on the welder', estimate: 90 });
+        expect((await call<TodoStagesView>('GET', '/assistant/todo/stages')).json.stages.map((stage) => [stage.name, stage.count])).toEqual([
+            ['Doing', 1],
+            ['Next', 0],
+            ['Waiting', 0]
+        ]);
+        const refused = await call<{ key: string; params: { name: string; count: number } }>('PUT', '/assistant/todo/stages', { stages: [{ id: 'next', name: 'Next' }] });
+        expect(refused).toMatchObject({ status: 409, json: { key: 'api.todo.stageInUse', params: { name: 'Doing', count: 1 } } });
+        const set = await call<{ stages: { id: string }[] }>('PUT', '/assistant/todo/stages', { stages: [{ id: 'next', name: 'Next' }, { name: 'Review' }], confirm: true });
+        expect(set.json.stages.map((stage) => stage.id)).toEqual(['next', 'review']);
+        expect(t.server.model.settings.current.todo.stages.map((stage) => stage.name)).toEqual(['Next', 'Review']);
+        expect((await call<TodoListDetail>('GET', `/assistant/todo/list/${home._id}`)).json.todos.find((todo) => todo._id === gate._id)).toMatchObject({ stage: null, estimate: 90 });
+        // One change: the stages and the to-do they held; undone as one.
+        const detail = (await call<{ items: { collection: string }[] }>('GET', `/system/change/${set.change}`)).json;
+        expect(detail.items.map((item) => item.collection).sort()).toEqual(['assistant.todo', 'settings.section']);
+        expect((await call('POST', `/system/change/${set.change}/undo`)).status).toBe(200);
+        expect(t.server.model.todo.stages().map((stage) => stage.name)).toEqual(['Doing', 'Next', 'Waiting']);
+        expect((await call<TodoBoardView>('GET', '/assistant/todo/now')).json.columns[0]!.todos.map((todo) => todo.title)).toEqual(['Fix the gate']);
     });
 });

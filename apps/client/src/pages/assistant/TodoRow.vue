@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Todo } from '@jarvis/api';
+import type { TodoStage } from '@jarvis/shared';
 import { t } from '../../i18n/index.ts';
-import { PRIORITY_ICON, PRIORITY_LABEL, dueText } from './common/todo.ts';
+import { PRIORITY_ICON, PRIORITY_LABEL, dueText, estimateLabel, stageLabel } from './common/todo.ts';
 
 /**
  * One to-do on the To-do screen (docs/todos.md): its box, its title (a click selects it, for the bubble: docs/bubble.md,
  * Selecting), and what it carries: where it is (in the master), its due day and priority, a notes mark after the title, and its steps listed under it. The pencil opens
  * it (as a double click does); the pencil and the pin show on hover or when selected, and the pin always when pinned.
+ * Its stage, when it is in one, is a badge (docs/todos.md, Stages), and its estimate after it. The `menu` slot is its
+ * Move menu (docs/todos.md, Dragging: the way without the mouse). A row is dragged by the page, through its attributes.
  */
-const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean; selected?: boolean }>();
+const props = defineProps<{ todo: Todo; today: string; where?: string; busy?: boolean; selected?: boolean; stage?: TodoStage | null }>();
 /** `done`: the box was ticked or unticked. `pin`: pinned or unpinned. `select`: the title was clicked. `open`: the pencil (or a double click). */
 const emit = defineEmits<{ done: [done: boolean]; pin: [pinned: boolean]; select: []; open: [] }>();
 
@@ -35,8 +38,12 @@ const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today
                         ><i class="fa-regular fa-note-sticky" aria-hidden="true"></i><span class="visually-hidden">{{ t('assistant.todo.notesTitle') }}</span></span
                     >
                 </span>
-                <span v-if="where || due || todo.master !== 'auto'" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
+                <span v-if="where || due || todo.master !== 'auto' || (stage && !todo.done) || todo.estimate" class="d-flex flex-wrap align-items-center gap-2 text-xs fg-2 mt-1">
                     <span v-if="where" class="todo-where">{{ where }}</span>
+                    <span v-if="stage && !todo.done" class="badge theme-info" :title="t('assistant.todo.inStage', { name: stage.name })"
+                        ><i class="fa-solid fa-table-columns me-1" aria-hidden="true"></i>{{ stageLabel(stage) }}</span
+                    >
+                    <span v-if="todo.estimate && !todo.done" :title="t('assistant.todo.estimateTitle')">{{ estimateLabel(todo.estimate) }}</span>
                     <span v-if="due && !todo.done" class="badge" :class="due.overdue ? 'theme-danger' : due.soon ? 'theme-warning' : 'theme-secondary'">
                         <i class="fa-regular fa-calendar me-1" aria-hidden="true"></i>{{ due.text }}
                     </span>
@@ -51,6 +58,7 @@ const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today
                 </li>
             </ul>
         </div>
+        <slot name="menu" />
         <button type="button" class="btn-text btn-icon btn-sm todo-edit" :title="t('assistant.todo.edit')" :aria-label="t('assistant.todo.editTodo', { name: todo.title })" @click="emit('open')">
             <i class="fa-solid fa-pen" aria-hidden="true"></i>
         </button>
@@ -131,26 +139,44 @@ const due = computed(() => (props.todo.due ? dueText(props.todo.due, props.today
     outline-offset: -2px;
 }
 
-/* The pencil and the pin show on hover, focus or when selected, the pin always when pinned (and both on touch screens, which have no hover). */
+/* The pencil, the pin and the Move menu show on hover, focus or when selected, the pin always when pinned (and all on touch screens, which have no hover). */
 .todo-pin,
-.todo-edit {
+.todo-edit,
+.todo-row :slotted(.todo-menu) {
     opacity: 0;
 }
 
 .is-pinned .todo-pin,
 .is-selected .todo-pin,
 .is-selected .todo-edit,
+.todo-row.is-selected :slotted(.todo-menu),
 .todo-row:hover .todo-pin,
 .todo-row:hover .todo-edit,
+.todo-row:hover :slotted(.todo-menu),
 .todo-row:focus-within .todo-pin,
-.todo-row:focus-within .todo-edit {
+.todo-row:focus-within .todo-edit,
+.todo-row:focus-within :slotted(.todo-menu) {
     opacity: 1;
 }
 
 @media (hover: none) {
     .todo-pin,
-    .todo-edit {
+    .todo-edit,
+    .todo-row :slotted(.todo-menu) {
         opacity: 1;
     }
+}
+
+/* Dragged (docs/todos.md, Dragging): where it would land is a line above or below a row. */
+.todo-row[draggable='true'] {
+    cursor: grab;
+}
+
+.todo-row.drop-before {
+    box-shadow: inset 0 2px 0 var(--bs-primary-bg);
+}
+
+.todo-row.drop-after {
+    box-shadow: inset 0 -2px 0 var(--bs-primary-bg);
 }
 </style>

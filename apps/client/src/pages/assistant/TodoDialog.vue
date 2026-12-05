@@ -2,18 +2,19 @@
 import { computed, ref, useTemplateRef } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { Todo, TodoList, TodoStep, TodoUpdate } from '@jarvis/api';
-import type { TodoPriority } from '@jarvis/shared';
+import { estimateText, parseEstimate, type TodoPriority, type TodoStage } from '@jarvis/shared';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t } from '../../i18n/index.ts';
 import { whenText } from './common/notification.ts';
-import { DUE_CHOICES, DUE_CHOICE_LABEL, PRIORITY_LABEL, TODO_PRIORITIES, choiceOf, dueOf, type DueChoice } from './common/todo.ts';
+import { DUE_CHOICES, DUE_CHOICE_LABEL, PRIORITY_LABEL, TODO_PRIORITIES, choiceOf, dueOf, stageLabel, stageOf, type DueChoice } from './common/todo.ts';
 
 /**
  * A to-do opened (docs/todos.md, The To-do screen): its title, notes and steps, due day, priority, pin, its place in the
- * master, and its list and heading (to move it); who made it and when. Delete is here too.
+ * master, and its list and heading (to move it); its stage, the stage's note and its estimate (docs/todos.md, Stages);
+ * who made it and when. Delete is here too.
  */
-const props = defineProps<{ lists: TodoList[]; today: string }>();
+const props = defineProps<{ lists: TodoList[]; today: string; stages: TodoStage[] }>();
 /** `changed`: saved or deleted; the page reloads. */
 const emit = defineEmits<{ changed: [] }>();
 
@@ -28,6 +29,11 @@ interface Draft {
     master: Todo['master'];
     listId: number;
     headingId: number | null;
+    /** A stage's id, or '' for none. */
+    stage: string;
+    stageNote: string;
+    /** As typed: "2 h", "30 min". */
+    estimate: string;
 }
 
 const dialog = useTemplateRef<HTMLDialogElement>('dialog');
@@ -39,7 +45,15 @@ const error = ref('');
 const busy = ref(false);
 
 const changed = computed(() => draft.value !== null && JSON.stringify(draft.value) !== baseline.value);
-const canSave = computed(() => changed.value && !!draft.value?.title.trim() && !busy.value && (draft.value.dueChoice !== 'date' || draft.value.dueDate !== ''));
+/** The estimate typed, in minutes: null for none, `undefined` when it can't be read. */
+const estimate = computed<number | null | undefined>(() => {
+    try {
+        return parseEstimate(draft.value?.estimate ?? '');
+    } catch {
+        return undefined;
+    }
+});
+const canSave = computed(() => changed.value && !!draft.value?.title.trim() && !busy.value && (draft.value.dueChoice !== 'date' || draft.value.dueDate !== '') && estimate.value !== undefined);
 const headings = computed(() => props.lists.find((list) => list._id === draft.value?.listId)?.headings ?? []);
 
 /** Opens the dialog on a to-do. */
@@ -56,7 +70,10 @@ function open(item: Todo): void {
         pinned: item.pinned,
         master: item.master,
         listId: item.listId,
-        headingId: item.headingId
+        headingId: item.headingId,
+        stage: stageOf(item, props.stages)?.id ?? '',
+        stageNote: item.stageNote,
+        estimate: item.estimate ? estimateText(item.estimate) : ''
     };
     baseline.value = JSON.stringify(draft.value);
     newStep.value = '';
@@ -98,6 +115,9 @@ function update(): TodoUpdate {
     if (now.master !== before.master) out.master = now.master;
     if (now.listId !== before.listId) out.listId = now.listId;
     if (now.headingId !== before.headingId || now.listId !== before.listId) out.headingId = now.headingId;
+    if (now.stage !== before.stage) out.stage = now.stage || null;
+    if (now.stage && (now.stageNote !== before.stageNote || now.stage !== before.stage)) out.stageNote = now.stageNote.trim();
+    if (now.estimate !== before.estimate) out.estimate = estimate.value ?? null;
     return out;
 }
 
@@ -227,6 +247,34 @@ const madeText = computed(() => {
                 </div>
             </div>
 
+            <div class="d-flex flex-wrap gap-3">
+                <div class="field">
+                    <label class="form-label text-sm" for="todo-stage">{{ t('assistant.todoDialog.stage') }}</label>
+                    <select id="todo-stage" v-model="draft.stage" class="form-control" :disabled="todo.done">
+                        <option value="">{{ t('assistant.todoDialog.noStage') }}</option>
+                        <option v-for="stage in stages" :key="stage.id" :value="stage.id">{{ stageLabel(stage) }}</option>
+                    </select>
+                </div>
+                <div v-if="draft.stage" class="field field-wide">
+                    <label class="form-label text-sm" for="todo-stage-note">{{ t('assistant.todoDialog.stageNote') }}</label>
+                    <input id="todo-stage-note" v-model="draft.stageNote" class="form-control" maxlength="300" :placeholder="t('assistant.todoDialog.stageNotePlaceholder')" />
+                </div>
+                <div class="field">
+                    <label class="form-label text-sm" for="todo-estimate">{{ t('assistant.todoDialog.estimate') }}</label>
+                    <input
+                        id="todo-estimate"
+                        v-model="draft.estimate"
+                        class="form-control"
+                        maxlength="40"
+                        :placeholder="t('assistant.todoDialog.estimatePlaceholder')"
+                        :class="{ 'is-invalid': estimate === undefined }"
+                        :aria-invalid="estimate === undefined"
+                        aria-describedby="todo-estimate-hint"
+                    />
+                    <div id="todo-estimate-hint" class="form-text text-xs">{{ estimate === undefined ? t('assistant.todoDialog.estimateInvalid') : t('assistant.todoDialog.estimateHint') }}</div>
+                </div>
+            </div>
+
             <label class="d-flex align-items-center gap-2">
                 <input v-model="draft.pinned" type="checkbox" class="check" :disabled="todo.done" />
                 <span>{{ t('assistant.todoDialog.pinned') }}</span>
@@ -260,6 +308,10 @@ const madeText = computed(() => {
 <style scoped>
 .field {
     flex: 1 1 10rem;
+}
+
+.field-wide {
+    flex-basis: 16rem;
 }
 
 /* At the top of the screen, as the other dialogs. */
