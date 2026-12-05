@@ -37,6 +37,8 @@ export interface CollectionRecord {
     schema: unknown;
     /** A collection kept in the file: the steps to each version, by version. */
     migrations?: Record<string, MigrationStep[]>;
+    /** The caller's own words about the collection (a description, a noun, notes per field): kept, never read by the package. */
+    info?: Record<string, unknown>;
 }
 
 /** One version a change wrote. */
@@ -454,15 +456,17 @@ export function versionsOf(records: Map<number, Map<number, Version[]>>, c: numb
 
 export function toCollection(json: unknown): CollectionRecord | string {
     if (!isPlain(json) || typeof json.name !== 'string' || !json.name) return 'not a collection: no name';
-    const { name, kind, history, load, parent, version, schema, migrations } = json;
+    const { name, kind, history, load, parent, version, schema, migrations, info } = json;
     if (kind !== 'code' && kind !== 'file' && kind !== 'none') return 'not a collection: kind';
     if (history !== 'forever' && history !== 'none') return `not a collection: history rule ${JSON.stringify(history)} isn't known`;
     if (load !== 'start' && load !== 'demand') return 'not a collection: load is start or demand';
     if (parent !== null && !(isPlain(parent) && typeof parent.field === 'string' && typeof parent.collection === 'string')) return 'not a collection: parent';
     if (!Number.isSafeInteger(version) || version < 0 || (kind === 'none') !== (version === 0)) return 'not a collection: version';
     if (migrations !== undefined && !isPlain(migrations)) return 'not a collection: migrations';
+    if (info !== undefined && !isPlain(info)) return 'not a collection: info is a plain object';
     const out: CollectionRecord = { name, kind, history, load, parent: parent === null ? null : { field: parent.field, collection: parent.collection }, version, schema: schema ?? null };
     if (migrations) out.migrations = migrations as CollectionRecord['migrations'];
+    if (info) out.info = info;
     return out;
 }
 

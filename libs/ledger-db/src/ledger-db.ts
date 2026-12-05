@@ -127,6 +127,8 @@ export interface CollectionInfo {
     parent: ParentRule | null;
     version: number;
     schema: unknown;
+    /** The caller's words about it, as given to `createCollection` or `updateCollection`. */
+    info?: Record<string, unknown>;
     documents: number;
 }
 
@@ -136,6 +138,12 @@ export interface CollectionOptions {
     history?: HistoryRule;
     load?: LoadRule;
     parent?: ParentRule | null;
+    /**
+     * The caller's own words about the collection (a description, notes per field), a plain object kept in its record
+     * as typed JSON and never read by the package; `null` removes them. Changed alone, it is a new version of the
+     * collection's record only: its schema version unchanged, no document written, undone like any change.
+     */
+    info?: Record<string, unknown> | null;
 }
 
 export interface FindOptions<T> {
@@ -960,7 +968,8 @@ export class Engine {
                     if (!before) throw new LedgerError('not-undoable', `${col.name} ${record.i} version ${record.v - 1} isn't kept`);
                     if (!isDeleted(before)) value = isCollection ? await this.readStored(before) : await this.read(col, record.i, before);
                 }
-                if (isCollection) this.stageCollectionUndo(tx, changeId, record.i, value as CollectionRecord | null);
+                if (isCollection)
+                    this.stageCollectionUndo(tx, changeId, record.i, value as CollectionRecord | null, new Set(target.records.filter((r) => r.c === record.i && r.v === 1).map((r) => r.i)));
                 else tx.put(col, record.i, value, true);
             }
             if (!tx.ops.size) throw new LedgerError('not-undoable', `Change ${changeId} changed only collections that keep no history`);
@@ -969,11 +978,21 @@ export class Engine {
         });
     }
 
-    private stageCollectionUndo(tx: Tx, changeId: number, n: number, before: CollectionRecord | null): void {
+    private stageCollectionUndo(tx: Tx, changeId: number, n: number, before: CollectionRecord | null, wrote: Set<number>): void {
         const now = this.cols.get(n)?.stored ?? null;
         const name = now?.name ?? before?.name;
         if ((name && this.declared.has(name)) || (before?.name && this.declared.has(before.name))) throw new LedgerError('not-undoable', `Change ${changeId} changed ${name}, which the code declares`);
         if (now && before && (now.kind !== before.kind || now.version !== before.version)) throw new LedgerError('not-undoable', `Change ${changeId} changed ${name}'s schema, which isn't undone`);
+        // Making a collection is undone only while it holds no records but those the change itself wrote (which the undo
+        // takes back): others would be left in a collection that is gone.
+        if (now && !before) {
+            const col = this.cols.get(n);
+            if (col && this.ids(col).some((id) => !wrote.has(id)))
+                throw new LedgerError('not-undoable', `Change ${changeId} made ${name}, which holds records now: it is undone only while it is empty`);
+        }
+        // Brought back (a drop undone) or renamed back: its name must be free.
+        const taken = before ? tx.col(before.name) : undefined;
+        if (before && taken && taken.n !== n) throw new LedgerError('exists', `Change ${changeId} can't be undone: ${before.name} is the name of another collection now`);
         if (before) {
             const col = colOf(n, before, undefined);
             if (now) tx.cols.set(now.name, null);
@@ -1747,6 +1766,7 @@ export class LedgerDB {
                 parent: col.stored.parent,
                 version: col.stored.version,
                 schema: col.stored.schema,
+                ...(col.stored.info ? { info: copy(col.stored.info) } : {}),
                 documents: this.engine.ids(col).length
             }));
     }
@@ -1789,6 +1809,8 @@ export class LedgerDB {
                 version: schema === null ? 0 : 1,
                 schema
             };
+            const info = infoOf(options.info, name);
+            if (info) record.info = info;
             const col = colOf(this.engine.nextCollection(tx), record, undefined);
             tx.cols.set(name, col);
             tx.put(this.engine.system, col.n, record);
@@ -1826,6 +1848,11 @@ export class LedgerDB {
             if (options.history) record.history = options.history;
             if (options.load) record.load = options.load;
             if (options.parent !== undefined) record.parent = options.parent;
+            if (options.info !== undefined) {
+                const info = infoOf(options.info, name);
+                if (info) record.info = info;
+                else delete record.info;
+            }
             const reschema = options.schema !== undefined;
             if (reschema) {
                 const schema = schemaJson(options.schema, name);
@@ -1928,6 +1955,17 @@ function nameOf(engine: Engine, collection: string | CollectionDeclaration): str
     if (typeof collection === 'string') return collection;
     if (engine.declared.get(collection.name) !== collection) throw new LedgerError('not-found', `${collection.name} wasn't declared when the database was opened`);
     return collection.name;
+}
+
+function infoOf(info: CollectionOptions['info'], name: string): Record<string, unknown> | null {
+    if (info === undefined || info === null) return null;
+    if (!isPlain(info)) throw new LedgerError('invalid', `${name}: its info is a plain object`);
+    try {
+        toTyped(info); // what typed JSON can't carry is refused here, not when the change is written
+    } catch (error) {
+        throw new LedgerError('invalid', `${name}: its info: ${message(error)}`, { cause: error });
+    }
+    return copy(info);
 }
 
 function schemaJson(schema: CollectionOptions['schema'], name: string): unknown {

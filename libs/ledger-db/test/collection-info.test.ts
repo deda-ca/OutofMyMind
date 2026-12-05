@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+
+import { MemoryStorage } from '../index.ts';
+import { open, owner } from './helpers.ts';
+
+const schema = { type: 'object', properties: { food: { type: 'string' } }, required: ['food'], additionalProperties: false };
+const latest = async (db: Awaited<ReturnType<typeof open>>): Promise<number> => (await db.listChanges({ limit: 1 }))[0].id;
+
+describe("a collection's info: the caller's words, never read by the package", () => {
+    it('is kept with the collection when made, listed, in its history, and read again at open', async () => {
+        const storage = new MemoryStorage();
+        const db = await open(storage);
+        const info = { description: 'What was eaten', noun: ['meal', 'meals'], fields: { at: { default: 'now' } } };
+        await db.as(owner).createCollection('user.meal', { schema, info });
+        expect(db.listCollections().find((c) => c.name === 'user.meal')).toMatchObject({ kind: 'file', version: 1, info });
+        expect((await db.collectionHistory('user.meal')).map((v) => v.record?.info)).toEqual([info]);
+        expect((await open(storage)).listCollections().find((c) => c.name === 'user.meal')!.info).toEqual(info);
+        await db.compact();
+        expect((await open(storage)).listCollections().find((c) => c.name === 'user.meal')!.info).toEqual(info);
+        await db.as(owner).createCollection('plain');
+        expect(db.listCollections().find((c) => c.name === 'plain')!.info).toBeUndefined();
+    });
+
+    it('changed alone is a new version of the record only: its schema version unchanged, no document written, undone like any', async () => {
+        const storage = new MemoryStorage();
+        const db = await open(storage);
+        await db.as(owner).createCollection('user.meal', { schema, info: { description: 'Meals' } });
+        await db
+            .as(owner)
+            .collection('user.meal')
+            .insertMany([{ food: 'Apple' }, { food: 'Pear' }]);
+        const size = storage.size();
+        await db.as(owner).updateCollection('user.meal', { info: { description: 'What was eaten' } });
+        expect(storage.size() - size).toBeLessThan(600); // the collection's record and the change, no document
+        const change = (await db.listChanges({ limit: 1 }))[0];
+        expect(change.records.map((r) => r.collection)).toEqual(['system.collection']);
+        expect(db.listCollections().find((c) => c.name === 'user.meal')).toMatchObject({ version: 1, info: { description: 'What was eaten' } });
+        await db.as(owner).undo(change.id);
+        expect(db.listCollections().find((c) => c.name === 'user.meal')!.info).toEqual({ description: 'Meals' });
+        expect(await db.collection('user.meal').count()).toBe(2);
+    });
+
+    it('goes with a schema change, and is removed with null', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.meal', { schema, info: { description: 'Meals' } });
+        await db.as(owner).updateCollection('user.meal', {
+            schema: { ...schema, properties: { ...schema.properties, calories: { type: 'number' } } },
+            info: { description: 'Meals', fields: { calories: { unit: 'kcal' } } }
+        });
+        expect(db.listCollections().find((c) => c.name === 'user.meal')).toMatchObject({ version: 2, info: { fields: { calories: { unit: 'kcal' } } } });
+        await db.as(owner).updateCollection('user.meal', { info: null });
+        expect(db.listCollections().find((c) => c.name === 'user.meal')!.info).toBeUndefined();
+    });
+
+    it('stays through a rename', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.car', { schema, info: { description: 'Oil changes' } });
+        await db.as(owner).renameCollection('user.car', 'user.oilChange');
+        expect(db.listCollections().find((c) => c.name === 'user.oilChange')!.info).toEqual({ description: 'Oil changes' });
+    });
+
+    it('is refused when it is not a plain object', async () => {
+        const db = await open(new MemoryStorage());
+        await expect(db.as(owner).createCollection('user.x', { info: ['a'] as never })).rejects.toMatchObject({ code: 'invalid' });
+        await expect(db.as(owner).createCollection('user.x', { info: 'words' as never })).rejects.toMatchObject({ code: 'invalid' });
+        expect(db.listCollections().map((c) => c.name)).not.toContain('user.x');
+    });
+});
+
+describe('undoing a collection made, renamed or dropped', () => {
+    it('undoes making a collection while it is empty', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.meal', { schema });
+        await db.as(owner).undo(await latest(db));
+        expect(db.listCollections().map((c) => c.name)).not.toContain('user.meal');
+    });
+
+    it('refuses to undo making a collection that holds records, naming it', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.meal', { schema });
+        const made = await latest(db);
+        await db.as(owner).collection('user.meal').insertOne({ food: 'Apple' });
+        await expect(db.as(owner).undo(made)).rejects.toMatchObject({ code: 'not-undoable', message: expect.stringContaining('user.meal') });
+        expect(await db.collection('user.meal').count()).toBe(1);
+        // Emptied again, it can be undone.
+        await db.as(owner).collection('user.meal').deleteMany();
+        await db.as(owner).undo(made);
+        expect(db.listCollections().map((c) => c.name)).not.toContain('user.meal');
+    });
+
+    it('undoes a change that made a collection and its first records together: they go with it', async () => {
+        const db = await open(new MemoryStorage());
+        const change = await db.change(owner, async (tx) => {
+            await tx.collection('notes').insertOne({ text: 'a' });
+        });
+        await db.as(owner).undo(change!.id);
+        expect(db.listCollections().map((c) => c.name)).not.toContain('notes');
+    });
+
+    it('refuses to undo a drop when the name is taken again', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.test', { schema });
+        await db.as(owner).collection('user.test').insertOne({ food: 'Old' });
+        await db.as(owner).dropCollection('user.test');
+        const dropped = await latest(db);
+        await db.as(owner).createCollection('user.test', { schema });
+        await db.as(owner).collection('user.test').insertOne({ food: 'New' });
+        await expect(db.as(owner).undo(dropped)).rejects.toMatchObject({ code: 'exists' });
+        expect((await db.collection<{ food: string }>('user.test').find()).map((r) => r.food)).toEqual(['New']);
+        expect(db.listCollections().filter((c) => c.name === 'user.test')).toHaveLength(1);
+    });
+
+    it('refuses to undo a rename when the old name is taken again', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.a', { schema });
+        await db.as(owner).renameCollection('user.a', 'user.b');
+        const renamed = await latest(db);
+        await db.as(owner).createCollection('user.a', { schema });
+        await expect(db.as(owner).undo(renamed)).rejects.toMatchObject({ code: 'exists' });
+        expect(
+            db
+                .listCollections()
+                .filter((c) => c.name.startsWith('user.'))
+                .map((c) => c.name)
+        ).toEqual(['user.b', 'user.a']);
+    });
+
+    it("still refuses to undo a schema's change", async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.meal', { schema });
+        await db.as(owner).updateCollection('user.meal', { schema: { ...schema, properties: { ...schema.properties, calories: { type: 'number' } } } });
+        await expect(db.as(owner).undo(await latest(db))).rejects.toMatchObject({ code: 'not-undoable' });
+    });
+});
