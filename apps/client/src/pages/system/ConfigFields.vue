@@ -137,6 +137,7 @@ function inputId(field: ConfigSetting): string {
                 <label :for="inputId(field)" class="form-label mb-0">
                     <code>{{ field.key }}</code>
                     <span v-if="field.required" class="badge theme-secondary ms-1">{{ t('system.config.required') }}</span>
+                    <span v-if="field.ownerOnly" class="badge theme-secondary ms-1" :title="t('system.config.ownerOnlyTitle')">{{ t('system.config.ownerOnly') }}</span>
                 </label>
                 <div v-if="field.description" class="text-sm fg-2">{{ field.description }}</div>
             </div>

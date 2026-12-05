@@ -734,6 +734,8 @@ export default {
             none: 'Default (none)',
             defaultValue: 'Default ({value})',
             required: 'required',
+            ownerOnly: 'yours only',
+            ownerOnlyTitle: 'Only you set this, here: Jarvis’s settings tools never change it (docs/setup-by-talking.md).',
             fromEnv: '.env',
             reset: 'Reset',
             resetTitle: 'Remove the setting from the file, so its default applies',
