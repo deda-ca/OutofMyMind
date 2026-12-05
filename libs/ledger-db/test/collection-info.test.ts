@@ -163,6 +163,18 @@ describe("a collection's own record", () => {
     });
 });
 
+describe('a change to a collection dropped since', () => {
+    it('names its records by the name the collection had last', async () => {
+        const db = await open(new MemoryStorage());
+        await db.as(owner).createCollection('user.test', { schema });
+        await db.as(owner).collection('user.test').insertOne({ food: 'a' });
+        const added = (await db.listChanges({ limit: 1 }))[0]!.id;
+        await db.as(owner).dropCollection('user.test');
+        expect((await db.getChange(added))!.records.map((r) => r.collection)).toEqual(['user.test']);
+        expect((await db.listChanges({ limit: 1 }))[0]!.records.map((r) => r.collection)).toEqual(['system.collection', 'user.test']);
+    });
+});
+
 describe("a collection's record told to the watchers", () => {
     it('names the collection, before and after, when made, changed, renamed, dropped and purged', async () => {
         const db = await open(new MemoryStorage());

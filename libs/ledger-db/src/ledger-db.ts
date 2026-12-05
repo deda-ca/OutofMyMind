@@ -587,11 +587,29 @@ export class Engine {
         return out;
     }
 
+    /** The name a collection had last, from its record's versions in collection 0: for one dropped since. */
+    private async lastNameOf(n: number): Promise<string | undefined> {
+        const versions = this.records.get(COLLECTIONS)?.get(n) ?? [];
+        for (let k = versions.length - 1; k >= 0; k--) {
+            if (isDeleted(versions[k]!)) continue;
+            try {
+                const record = await this.readStored(versions[k]!);
+                return isPlain(record) && typeof record.name === 'string' ? record.name : undefined;
+            } catch {
+                return undefined;
+            }
+        }
+        return undefined;
+    }
+
     async changeInfo(id: number, keep = true): Promise<ChangeInfo | undefined> {
         const entry = this.changes.get(id);
         const body = await this.changeBody(id, keep);
         if (!entry || !body) return undefined;
-        const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? `(collection ${c})`));
+        // A collection since dropped is named by the last name its record had (read once for the change).
+        const gone = new Map<number, string>();
+        for (const { c } of [...body.records, ...(body.purged ?? [])]) if (c !== COLLECTIONS && !this.cols.has(c) && !gone.has(c)) gone.set(c, (await this.lastNameOf(c)) ?? `(collection ${c})`);
+        const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? gone.get(c)!));
         const info: ChangeInfo = { id, at: this.at(entry.a), records: body.records.map((r) => ({ collection: name(r.c), id: r.i, v: r.v })) };
         if (body.meta !== undefined) info.meta = copy(body.meta) as Meta; // the cache's own stays as written
         if (body.undoes !== undefined) info.undoes = body.undoes;
