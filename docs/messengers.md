@@ -1,6 +1,6 @@
 # Messengers: talking to Jarvis from Telegram, WhatsApp…
 
-> **Status: design (2026-12-05), not built; for the owner's review.** How a message sent to Jarvis on a messaging app is answered there: one contract in `@jarvis/module` that a module implements to move messages, and one core model that runs the reply. ✈️ [Telegram](telegram.md#chatting-design) is the first; WhatsApp and the others follow the same pattern. The open questions are at the end ([Open questions](#open-questions)).
+> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** How a message sent to Jarvis on a messaging app is answered there: one contract in `@jarvis/module` that a module implements to move messages, and one core model that runs the reply. ✈️ [Telegram](telegram.md#chatting-design) is the first; WhatsApp and the others follow the same pattern.
 
 You write to your Telegram bot from your phone, anywhere: "add milk to the shopping list", "what's on tomorrow?". Jarvis answers in the same chat, with the same agent, tools and memory as at home, in the conversation you were already in. A tool that asks first asks there, with buttons. Nobody else can talk to it.
 
@@ -65,7 +65,9 @@ export interface MessengerMessage {
     text: string;
     /** Forwarded from someone else (Telegram's `forward_origin`): their words, not the owner's. */
     forwarded?: { name: string };
-    // Later (seams, not built): voice?: { data: Uint8Array; type: string; seconds: number }; files?: …
+    /** A voice note: its bytes as sent (Ogg Opus on Telegram and WhatsApp), `text` empty. */
+    voice?: { data: Uint8Array; type: string; seconds: number };
+    // Later (a seam, not built): files?: …
 }
 
 /** What the module calls. */
@@ -91,6 +93,8 @@ export interface MessengerAbilities {
     buttons: boolean;
     /** "typing…" can be shown. */
     typing: boolean;
+    /** Voice notes in and out. Without: a voice note is answered "I can only read text here." */
+    voice: boolean;
 }
 
 export interface Messenger {
@@ -103,6 +107,8 @@ export interface Messenger {
     stop(): Promise<void>;
     /** Sends a reply: Jarvis's Markdown, rendered in the messenger's format and split to fit by the module. Throws an `Error` in words. */
     send(chat: string, markdown: string): Promise<string[]>;
+    /** Sends a voice note (Ogg Opus), after the reply's text. Throws an `Error` in words. */
+    sendVoice?(chat: string, audio: Uint8Array, seconds: number): Promise<string>;
     /** Shows "typing…" for a few seconds. Never throws. */
     typing(chat: string): Promise<void>;
     /** Asks a question, with Allow, Deny (and Always) buttons where it has them. Resolves to what it sent. */
@@ -157,17 +163,20 @@ A **forwarded** message's text is someone else's: it goes in as untrusted text (
 
 **Words sent** ("New conversation.", the failure lines, "I was off when…") are English text on the server, `MESSENGER_WORDS`, as the phone's spoken lines are (`DEVICE_WORDS`): they leave Jarvis as text in another app, not on a Jarvis screen, so `en.ts` (the client's) can't hold them. English only, as everywhere.
 
-### Voice notes and files (Later)
+### Voice notes (v1)
 
-Seams only: `voice` and `files` on `MessengerMessage`, `abilities.voice`, and a `sendVoice` on `Messenger`, all added when built.
+Decided 2026-12-05: v1 answers voice notes and replies by voice, as Jarvis v1 did ([v1's Telegram](../../jarvis/docs/telegram.md)). `voice` on `MessengerMessage`, `abilities.voice` and `sendVoice` on `Messenger`. The Ogg Opus decoding and encoding is the core's, shared by every messenger (`ogg-opus-decoder` and `libopus-wasm`, WebAssembly, as v1's `archive/oggOpus.ts`), not Telegram's.
 
 - **A voice note in**: the module downloads it (Telegram: `getFile`, 20 MB at most) and hands its bytes over; the core decodes it (Ogg Opus, which Telegram and WhatsApp both use: `ogg-opus-decoder`, WebAssembly, v1's) to 16 kHz, transcribes it with the dictation model (`EngineModel.transcribe`), keeps it as a dictation recording (`dictations: [id]` on the message, the 🎙 and play button in the transcript, [Dictation](dictation.md)), and answers the words. The reply starts with what was heard (🎙 "…", v1's), so a mishearing shows. Five minutes at most.
-- **A voice reply**: the reply spoken in the conversation's voice ([Voices](voices.md)), encoded as Ogg Opus, sent after the text. v1's setting: only to voice notes (`voice`, the default), always, or never.
+- **A voice reply**: the reply spoken in the conversation's voice ([Voices](voices.md)), encoded as Ogg Opus, sent after the text, about 2 minutes at most (the text has the rest); "recording a voice message…" shows meanwhile. When: a setting of the messenger's module, `voiceReplies`, only to voice notes (`voice`, the default), always, or never (`off`), set on its card.
+
+### Files (Later)
+
 - **Photos and files**: kept as [files in conversations](attachments.md) (not v1's `uploads/` in the workspace), the caption as the message's text; an album as one message.
 
 ## Conversations
 
-- **Which one: the last opened**, the one shared by every screen and device ([The last conversation opened](conversations.md#the-last-conversation-opened)). The conversation at the desk goes on from Telegram, as from the phone; `/new` starts another everywhere. _(Open question 1.)_
+- **Which one: the last opened**, the one shared by every screen and device ([The last conversation opened](conversations.md#the-last-conversation-opened)). The conversation at the desk goes on from Telegram, as from the phone; `/new` starts another everywhere (decided 2026-12-05).
 - **Which agent and model**: the conversation's, as any message's ([Agents → In a conversation](agents.md#in-a-conversation)). A new one: the default agent. No agent of its own.
 - **In the app**: nothing new in the list. The message has a small line under it, "✈️ Telegram", as a phone's has "📱 Pixel 6" (Conversations and the bubble). The reply is an ordinary reply.
 - **On the message**: `messenger: { id: 'telegram', name: 'Telegram', ref }` (`MessageMessengerSchema`). Only the server sets it, as `device`: it is not in the routes' bodies.
@@ -190,18 +199,11 @@ The reply's call waits for the owner as on a screen ([Tools → Asking before ac
 2. **Answered by** the button (`answered`), by writing yes or no in the chat, or on a screen (the reply is shown there live, with its buttons), whichever is first: the core calls `ConversationModel.approve`.
 3. **Settled**: the message is changed to say so ("✓ Allowed", "✕ Denied", "⌛ Not answered in time: nothing was done", "Allowed on a screen"), its buttons removed (`settled`).
 4. A messenger without buttons asks in words ("Send the mail to Bob? Reply yes or no.").
-5. The wait is the screens' 5 minutes (`APPROVAL_WAIT_MS`). _(Open question 4.)_
+5. The wait is the screens' 5 minutes (`APPROVAL_WAIT_MS`, decided 2026-12-05).
 
-### Other people (Later)
+### Other people: not in this release
 
-Seam: `from.owner: false`. v1 ignores them, as today. When built, it follows [Hands-free → Grants](hands-free.md#grants), with one difference that matters:
-
-- **Linking**: on AI → People, a person's page has **Link Telegram**: a code the person sends the bot (the owner's pairing again), so their account is that person. Kept with the person (`messengers: [{ id, account }]`), a change in their history.
-- **Grants as by voice**: once, until revoked, revoked; on their page, or by voice ("Maria can write to you").
-- **Their own conversation**, one per person and messenger ("✈️ Maria"), never the owner's.
-- **Untrusted, and no tools by default.** By voice a guest asks read-only, and hears the answer in the owner's room. On a messenger the answer goes **to them**: read tools would let them read the owner's mail, calendar and memory out of Jarvis. So a guest's conversation replies with a **guest agent** the owner picks (default: no tools, no memory facts), their text wrapped as untrusted. _(Open question 5.)_
-- **A call that asks first asks the owner** (screens, the owner's Telegram), never the guest.
-- The owner is told (a notification) when someone new writes, with **Link** on the card.
+Decided 2026-12-05: **Jarvis on a messenger is private to the owner.** No one else is answered, linked or granted, and there is no guest agent: a message from anyone but the paired chat is ignored and logged, as today. The seam stays (`from.owner: false`), and the pieces it would need are in place ([Hands-free → Grants](hands-free.md#grants), AI → People), so it can be designed when wanted. If it ever is, the one thing to keep in mind: on a messenger the reply goes **to them**, so even read tools could let them read the owner's mail, calendar and memory.
 
 ## Undo and history
 
@@ -234,26 +236,31 @@ Server, then API, then client ([Adding a module](adding-a-module.md)); each step
 2. **The contract and the host.** `apps/module/src/messenger.ts`; `messengers` on `ModuleInstance`; the host adds and removes them on `MessengerModel` as the module starts and stops. Tested with a fake module.
 3. **The core.** `MessageMessengerSchema` on the message and the `<messenger>` block; `MessengerModel` with the queue, the commands, the hour, a message handed twice, the reply followed and published live, the failure lines; forwarded text as untrusted. Tested with a fake messenger and `EchoResponder`, then the engine's responder.
 4. **Asking.** `ask` / `answered` / `settled`, yes and no written, a screen's answer, the timeout. Tested with a fake messenger and a tool that asks.
-5. **Telegram's messenger.** Markdown to Telegram's HTML (with the plain-text fallback), splitting, "typing…", the question's buttons, `/new` and `/stop` in the bot's menu (`setMyCommands`); "I can't chat here yet" removed. Tested over a stubbed `fetch`; then **the owner tries it from their phone**.
-6. **API client and screen.** `messenger?` on `ConversationMessage`; the "✈️ Telegram" line under a message in Conversations and the bubble; its text in `en.ts`. Docs updated: this one, [Telegram](telegram.md), [Conversations](conversations.md), [Modules](modules.md), [Notifications](notifications.md#receiving-long-polling), [v3](v3-plugins.md#what-the-host-must-grow) (a host item: "add a messenger").
+5. **Voice notes.** The Ogg Opus decoding and encoding in the core (tested with a real voice note: text to speech, encoded, decoded, transcribed); `voice` handed over and transcribed with the dictation model, the reply starting with what was heard; the voice reply and `voiceReplies`. Tested with a fake messenger.
+6. **Telegram's messenger.** Markdown to Telegram's HTML (with the plain-text fallback), splitting, "typing…", the question's buttons, voice notes in (`getFile`) and out (`sendVoice`, "recording a voice message…"), `voiceReplies` on its card, `/new` and `/stop` in the bot's menu (`setMyCommands`); "I can't chat here yet" removed. Tested over a stubbed `fetch`; then **the owner tries it from their phone**.
+7. **API client and screen.** `messenger?` on `ConversationMessage`; the "✈️ Telegram" line under a message in Conversations and the bubble; its text in `en.ts`. Docs updated: this one, [Telegram](telegram.md), [Conversations](conversations.md), [Modules](modules.md), [Notifications](notifications.md#receiving-long-polling), [v3](v3-plugins.md#what-the-host-must-grow) (a host item: "add a messenger").
 
 `npm run typecheck`, `npm test`, `npm run build` after each.
 
 ## Later
 
-- Voice notes in and out; photos and files ([above](#voice-notes-and-files-later)).
-- Other people, linked on AI → People, with a guest agent ([above](#other-people-later)).
+- Photos and files ([above](#files-later)).
+- Other people, if ever wanted ([above](#other-people-not-in-this-release)).
 - An **↩ Undo** button under a reply that changed something.
 - Acknowledging a notification by writing "ok" in the chat ([Notifications → Later](notifications.md#later)).
 - A long reply edited in place as it is written; a very long one as a file; tool calls as lines.
 - The webhook for Telegram, once Jarvis is reachable from outside ([Notifications → Webhook](notifications.md#webhook-later)).
 - WhatsApp, as a module.
 
-## Open questions
+## Decided
 
-1. **Which conversation the owner's messages go into**: the last opened, shared with the screens and the phone (proposed: one conversation goes on wherever you are, as v1 and the phone do), or a Telegram conversation of its own?
-2. **Voice notes in v1?** Proposed: **no**, text first, then voice notes as the next step once the owner uses Telegram chat (v1 built them but they were never tried from the phone). Say if you send voice notes now, and they go in v1.
-3. **A switch "Answer my messages"** on Telegram's card, for notifications only? Proposed: **no**: pairing the chat is saying yes; Forget the chat ends both. Added if wanted.
-4. **How long a question waits** on a messenger: the screens' 5 minutes (proposed: the reply can't hang, and "send it" again asks again), or longer, as a phone may sit unread?
-5. **Other people, when built**: a guest agent with no tools by default (proposed, since the reply goes to them), or read-only tools as by voice?
-6. **The name**: `messenger` (proposed), or something else?
+By the owner, 2026-12-05:
+
+1. **One conversation for everything**: a message from Telegram goes into the last conversation opened, shared with the screens and the phone.
+2. **Voice notes in v1**, in and out, as Jarvis v1 did ([Voice notes](#voice-notes-v1)).
+3. **No "Answer my messages" switch**: pairing the chat is the yes; Forget the chat ends both.
+4. **A question waits 5 minutes**, as on the screens.
+5. **The owner only**: no other people and no guest agent in this release ([Other people](#other-people-not-in-this-release)).
+6. **The name is `messenger`.**
+
+None open.
