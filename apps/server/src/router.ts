@@ -429,6 +429,7 @@ export class Routes {
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
+        authed.get('/ai/engine/kinds', this.engine.kinds);
         // Adding and editing engines on the screen (docs/engines.md, Adding and editing engines on the screen).
         authed.post('/ai/engine', this.engine.add);
         authed.post('/ai/engine/test', this.engine.test);
@@ -642,6 +643,11 @@ export class Routes {
         /** GET /ai/engine: the engines file, its problems, and every engine with its status and models. */
         list: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.engine.list());
+        },
+
+        /** GET /ai/engine/kinds: the engine kinds, the core's and the plugins', for the Add engine form (docs/engine-plugins.md). */
+        kinds: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ kinds: this.model.engine.kindList() });
         },
 
         /** POST /ai/engine/reload: reads the engines file again. */

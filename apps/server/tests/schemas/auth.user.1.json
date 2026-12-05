@@ -48,15 +48,5 @@
             ]
         }
     },
-    "required": [
-        "_id",
-        "email",
-        "firstName",
-        "lastName",
-        "passwordSalt",
-        "passwordHash",
-        "createdAt",
-        "passwordChangedAt",
-        "lastLoginAt"
-    ]
+    "required": ["_id", "email", "firstName", "lastName", "passwordSalt", "passwordHash", "createdAt", "passwordChangedAt", "lastLoginAt"]
 }

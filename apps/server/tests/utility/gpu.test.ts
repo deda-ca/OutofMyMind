@@ -61,7 +61,9 @@ describe('pcieGeneration', () => {
 
 describe('parseLspciName', () => {
     it('takes the device name', () => {
-        expect(parseLspciName('0a:00.0 "VGA compatible controller" "Advanced Micro Devices, Inc. [AMD/ATI]" "Navi 48 [Radeon RX 9070/9070 XT]" -rc1 "Sapphire" "Device e475"\n')).toBe('Navi 48 [Radeon RX 9070/9070 XT]');
+        expect(parseLspciName('0a:00.0 "VGA compatible controller" "Advanced Micro Devices, Inc. [AMD/ATI]" "Navi 48 [Radeon RX 9070/9070 XT]" -rc1 "Sapphire" "Device e475"\n')).toBe(
+            'Navi 48 [Radeon RX 9070/9070 XT]'
+        );
         expect(parseLspciName('')).toBeNull();
     });
 });

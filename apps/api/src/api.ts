@@ -57,6 +57,8 @@ import {
     type AudioPresetUpdate,
     type AudioPresetView,
     type LlamaModelToggled,
+    type EngineKindView,
+    type LlamaPresetImported,
     type LlamaPresetSaved,
     type LlamaPresetUpdate,
     type LlamaPresetView,
@@ -816,7 +818,9 @@ export default class ApiClient {
         stop: (id: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('POST', `/ai/engine/${encodeURIComponent(id)}/stop`),
         /** The engine's output from `after` on; without it, its end. */
         log: (id: string, after?: number): Promise<EngineLogView> => this.fetch<EngineLogView>('GET', `/ai/engine/${encodeURIComponent(id)}/log`, undefined, { query: definedOnly({ after }) }),
-        /** A llama.cpp engine's models (its router preset) and the INI they make. `409 api.engine.noPreset` without `"preset": true`. */
+        /** The engine kinds, the core's and the plugins', for the Add engine form. */
+        kinds: (): Promise<{ kinds: EngineKindView[] }> => this.fetch<{ kinds: EngineKindView[] }>('GET', '/ai/engine/kinds'),
+        /** The models set up on AI → Engines (llama.cpp's router preset, or a plugin's kind's) and the file they make. `409 api.engine.noPreset` without `"preset": true`, `409 api.engine.kindOff` while its kind's plugin is off. */
         preset: (id: string): Promise<LlamaPresetView> => this.fetch<LlamaPresetView>('GET', `/ai/engine/${encodeURIComponent(id)}/preset`),
         /** Turns one model of a llama.cpp preset on or off, by name. `409 api.engine.presetInvalid` when it would clash with another model that is on. */
         setModelEnabled: (id: string, name: string, enabled: boolean): Promise<LlamaModelToggled> =>
@@ -826,6 +830,8 @@ export default class ApiClient {
             this.fetch<LlamaModelToggled>('POST', `/ai/engine/${encodeURIComponent(id)}/preset/startup`, { name, loadOnStartup }),
         /** Saves a llama.cpp engine's models and writes the INI. A running engine needs a restart to use them (`restart`). */
         savePreset: (id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> => this.fetch<LlamaPresetSaved>('PUT', `/ai/engine/${encodeURIComponent(id)}/preset`, input),
+        /** Reads the engine's own file (a path on the server: Basalt's basalt_config.json) into models to look at; nothing is saved. `409 api.engine.noImport`, `422 api.engine.importFailed`. */
+        importPreset: (id: string, file: string): Promise<LlamaPresetImported> => this.fetch<LlamaPresetImported>('POST', `/ai/engine/${encodeURIComponent(id)}/preset/import`, { file }),
         /** An audio.cpp engine's models and the JSON file they make. `409 api.engine.noPreset` without `"preset": true`. */
         audioPreset: (id: string): Promise<AudioPresetView> => this.fetch<AudioPresetView>('GET', `/ai/engine/${encodeURIComponent(id)}/audio`),
         /** Saves an audio.cpp engine's models and writes the JSON. A running engine needs a restart to use them (`restart`). */

@@ -765,6 +765,8 @@ describe('engine', () => {
         await api.engine.savePreset('llama', { global: [], models: [] });
         await api.engine.setModelEnabled('llama', 'Qwen/3.6', false);
         await api.engine.setModelStartup('llama', 'Qwen/3.6', true);
+        await api.engine.kinds();
+        await api.engine.importPreset('basalt', '~/basalt/basalt_config.json');
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/ai/engine`, undefined],
             ['POST', `${BASE}/ai/engine/reload`, undefined],
@@ -775,7 +777,9 @@ describe('engine', () => {
             ['GET', `${BASE}/ai/engine/llama/preset`, undefined],
             ['PUT', `${BASE}/ai/engine/llama/preset`, JSON.stringify({ global: [], models: [] })],
             ['POST', `${BASE}/ai/engine/llama/preset/enabled`, JSON.stringify({ name: 'Qwen/3.6', enabled: false })],
-            ['POST', `${BASE}/ai/engine/llama/preset/startup`, JSON.stringify({ name: 'Qwen/3.6', loadOnStartup: true })]
+            ['POST', `${BASE}/ai/engine/llama/preset/startup`, JSON.stringify({ name: 'Qwen/3.6', loadOnStartup: true })],
+            ['GET', `${BASE}/ai/engine/kinds`, undefined],
+            ['POST', `${BASE}/ai/engine/basalt/preset/import`, JSON.stringify({ file: '~/basalt/basalt_config.json' })]
         ]);
     });
 

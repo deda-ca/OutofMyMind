@@ -58,7 +58,8 @@ describe('/ai/engine', () => {
             ['/llama/preset', 'GET'],
             ['/llama/preset', 'PUT'],
             ['/llama/preset/enabled', 'POST'],
-            ['/llama/preset/import', 'POST']
+            ['/llama/preset/import', 'POST'],
+            ['/kinds', 'GET']
         ] as const) {
             expect((await call(route, { method, token: false })).status).toBe(401);
         }
@@ -148,6 +149,21 @@ describe('/ai/engine', () => {
         const noPreset = await call('/fake/preset');
         expect(noPreset.status).toBe(409);
         expect(((await noPreset.json()) as { key: string }).key).toBe('api.engine.noPreset');
+    });
+
+    it('lists the engine kinds: the core’s, and Basalt’s with its plugin, preset and models', async () => {
+        await setup(await freePort());
+        const { kinds } = (await (await call('/kinds')).json()) as { kinds: { kind: string }[] };
+        expect(kinds.map((kind) => kind.kind)).toEqual(['openai', 'llamacpp', 'audiocpp', 'anthropic', 'basalt']);
+        expect(kinds.find((kind) => kind.kind === 'llamacpp')).toEqual({ kind: 'llamacpp', plugin: null, apis: ['openai', 'anthropic'], preset: null, models: true, import: false });
+        expect(kinds.find((kind) => kind.kind === 'basalt')).toEqual({
+            kind: 'basalt',
+            plugin: { id: 'basalt', name: 'Basalt', on: true },
+            apis: ['openai', 'anthropic'],
+            preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] },
+            models: true,
+            import: true
+        });
     });
 
     it('imports from the engine’s own file only for a kind that reads one', async () => {

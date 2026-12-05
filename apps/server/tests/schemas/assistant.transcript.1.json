@@ -9,10 +9,7 @@
         },
         "kind": {
             "type": "string",
-            "enum": [
-                "day",
-                "meeting"
-            ]
+            "enum": ["day", "meeting"]
         },
         "date": {
             "type": "string",
@@ -55,17 +52,10 @@
                         },
                         "by": {
                             "type": "string",
-                            "enum": [
-                                "user",
-                                "jarvis"
-                            ]
+                            "enum": ["user", "jarvis"]
                         }
                     },
-                    "required": [
-                        "text",
-                        "at",
-                        "by"
-                    ]
+                    "required": ["text", "at", "by"]
                 },
                 {
                     "type": "null"
@@ -96,50 +86,22 @@
                     },
                     "action": {
                         "type": "string",
-                        "enum": [
-                            "created",
-                            "renamed",
-                            "deleted",
-                            "restored",
-                            "ended",
-                            "minutes"
-                        ]
+                        "enum": ["created", "renamed", "deleted", "restored", "ended", "minutes"]
                     },
                     "title": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "type": ["string", "null"]
                     },
                     "minutes": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "type": ["string", "null"]
                     },
                     "by": {
                         "type": "string",
-                        "enum": [
-                            "user",
-                            "jarvis"
-                        ]
+                        "enum": ["user", "jarvis"]
                     }
                 },
-                "required": [
-                    "at",
-                    "action",
-                    "by"
-                ]
+                "required": ["at", "action", "by"]
             }
         }
     },
-    "required": [
-        "_id",
-        "kind",
-        "date",
-        "title",
-        "startedAt",
-        "deletedAt",
-        "history"
-    ]
+    "required": ["_id", "kind", "date", "title", "startedAt", "deletedAt", "history"]
 }

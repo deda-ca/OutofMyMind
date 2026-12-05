@@ -42,11 +42,7 @@
         },
         "by": {
             "type": "string",
-            "enum": [
-                "owner",
-                "jarvis",
-                "system"
-            ]
+            "enum": ["owner", "jarvis", "system"]
         },
         "conversationId": {
             "type": "integer",
@@ -54,15 +50,5 @@
             "maximum": 9007199254740991
         }
     },
-    "required": [
-        "_id",
-        "path",
-        "file",
-        "stored",
-        "bytes",
-        "type",
-        "hash",
-        "deletedAt",
-        "by"
-    ]
+    "required": ["_id", "path", "file", "stored", "bytes", "type", "hash", "deletedAt", "by"]
 }

@@ -31,10 +31,7 @@
         },
         "sort": {
             "type": "string",
-            "enum": [
-                "due",
-                "priority"
-            ]
+            "enum": ["due", "priority"]
         },
         "headings": {
             "maxItems": 50,
@@ -53,10 +50,7 @@
                         "maxLength": 80
                     }
                 },
-                "required": [
-                    "_id",
-                    "name"
-                ]
+                "required": ["_id", "name"]
             }
         },
         "order": {
@@ -64,14 +58,5 @@
             "type": "number"
         }
     },
-    "required": [
-        "_id",
-        "createdAt",
-        "updatedAt",
-        "name",
-        "icon",
-        "inMaster",
-        "sort",
-        "headings"
-    ]
+    "required": ["_id", "createdAt", "updatedAt", "name", "icon", "inMaster", "sort", "headings"]
 }

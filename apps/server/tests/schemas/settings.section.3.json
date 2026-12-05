@@ -9,19 +9,7 @@
         },
         "key": {
             "type": "string",
-            "enum": [
-                "ai",
-                "notification",
-                "schedule",
-                "script",
-                "memory",
-                "listen",
-                "tools",
-                "vault",
-                "accounts",
-                "workspace",
-                "todo"
-            ]
+            "enum": ["ai", "notification", "schedule", "script", "memory", "listen", "tools", "vault", "accounts", "workspace", "todo"]
         },
         "value": {
             "type": "object",
@@ -33,11 +21,7 @@
             }
         }
     },
-    "required": [
-        "_id",
-        "key",
-        "value"
-    ],
+    "required": ["_id", "key", "value"],
     "$defs": {
         "__schema0": {
             "anyOf": [

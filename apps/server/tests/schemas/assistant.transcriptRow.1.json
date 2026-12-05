@@ -36,12 +36,7 @@
                             "properties": {
                                 "who": {
                                     "type": "string",
-                                    "enum": [
-                                        "owner",
-                                        "person",
-                                        "jarvis",
-                                        "other"
-                                    ]
+                                    "enum": ["owner", "person", "jarvis", "other"]
                                 },
                                 "person": {
                                     "anyOf": [
@@ -56,21 +51,13 @@
                                     ]
                                 },
                                 "score": {
-                                    "type": [
-                                        "number",
-                                        "null"
-                                    ]
+                                    "type": ["number", "null"]
                                 },
                                 "sure": {
                                     "type": "boolean"
                                 }
                             },
-                            "required": [
-                                "who",
-                                "person",
-                                "score",
-                                "sure"
-                            ]
+                            "required": ["who", "person", "score", "sure"]
                         },
                         "text": {
                             "type": "string",
@@ -90,23 +77,10 @@
                         },
                         "use": {
                             "type": "string",
-                            "enum": [
-                                "request",
-                                "command",
-                                "context",
-                                "reply"
-                            ]
+                            "enum": ["request", "command", "context", "reply"]
                         }
                     },
-                    "required": [
-                        "type",
-                        "line",
-                        "at",
-                        "speaker",
-                        "text",
-                        "recording",
-                        "use"
-                    ]
+                    "required": ["type", "line", "at", "speaker", "text", "recording", "use"]
                 },
                 {
                     "type": "object",
@@ -122,17 +96,10 @@
                         },
                         "mark": {
                             "type": "string",
-                            "enum": [
-                                "off",
-                                "on"
-                            ]
+                            "enum": ["off", "on"]
                         }
                     },
-                    "required": [
-                        "type",
-                        "at",
-                        "mark"
-                    ]
+                    "required": ["type", "at", "mark"]
                 },
                 {
                     "type": "object",
@@ -152,11 +119,7 @@
                             "maximum": 9007199254740991
                         }
                     },
-                    "required": [
-                        "type",
-                        "at",
-                        "meeting"
-                    ]
+                    "required": ["type", "at", "meeting"]
                 },
                 {
                     "type": "object",
@@ -180,12 +143,7 @@
                             "properties": {
                                 "who": {
                                     "type": "string",
-                                    "enum": [
-                                        "owner",
-                                        "person",
-                                        "jarvis",
-                                        "other"
-                                    ]
+                                    "enum": ["owner", "person", "jarvis", "other"]
                                 },
                                 "person": {
                                     "anyOf": [
@@ -200,33 +158,20 @@
                                     ]
                                 },
                                 "score": {
-                                    "type": [
-                                        "number",
-                                        "null"
-                                    ]
+                                    "type": ["number", "null"]
                                 },
                                 "sure": {
                                     "type": "boolean"
                                 }
                             },
-                            "required": [
-                                "who",
-                                "person",
-                                "score",
-                                "sure"
-                            ]
+                            "required": ["who", "person", "score", "sure"]
                         },
                         "to": {
                             "type": "object",
                             "properties": {
                                 "who": {
                                     "type": "string",
-                                    "enum": [
-                                        "owner",
-                                        "person",
-                                        "jarvis",
-                                        "other"
-                                    ]
+                                    "enum": ["owner", "person", "jarvis", "other"]
                                 },
                                 "person": {
                                     "anyOf": [
@@ -241,45 +186,23 @@
                                     ]
                                 },
                                 "score": {
-                                    "type": [
-                                        "number",
-                                        "null"
-                                    ]
+                                    "type": ["number", "null"]
                                 },
                                 "sure": {
                                     "type": "boolean"
                                 }
                             },
-                            "required": [
-                                "who",
-                                "person",
-                                "score",
-                                "sure"
-                            ]
+                            "required": ["who", "person", "score", "sure"]
                         },
                         "by": {
                             "type": "string",
-                            "enum": [
-                                "user",
-                                "jarvis"
-                            ]
+                            "enum": ["user", "jarvis"]
                         }
                     },
-                    "required": [
-                        "type",
-                        "at",
-                        "line",
-                        "from",
-                        "to",
-                        "by"
-                    ]
+                    "required": ["type", "at", "line", "from", "to", "by"]
                 }
             ]
         }
     },
-    "required": [
-        "_id",
-        "transcriptId",
-        "row"
-    ]
+    "required": ["_id", "transcriptId", "row"]
 }

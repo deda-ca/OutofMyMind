@@ -40,10 +40,7 @@
             "minimum": 0
         },
         "similarity": {
-            "type": [
-                "number",
-                "null"
-            ]
+            "type": ["number", "null"]
         },
         "recording": {
             "default": null,
@@ -76,14 +73,5 @@
             ]
         }
     },
-    "required": [
-        "_id",
-        "person",
-        "text",
-        "device",
-        "seconds",
-        "similarity",
-        "createdAt",
-        "deletedAt"
-    ]
+    "required": ["_id", "person", "text", "device", "seconds", "similarity", "createdAt", "deletedAt"]
 }

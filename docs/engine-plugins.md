@@ -1,6 +1,6 @@
 # Engine plugins
 
-> **Status: being built**, branch `engine-plugins`. Steps 1 to 4 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, the Basalt plugin bringing the `basalt` kind, models set up as rows for any kind that says how to write them, on the server, and Basalt's own file (`plugins/basalt/src/models.ts`).
+> **Status: being built**, branch `engine-plugins`. Steps 1 to 5 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, the Basalt plugin bringing the `basalt` kind, models set up as rows for any kind that says how to write them, on the server, and Basalt's own file (`plugins/basalt/src/models.ts`).
 
 An **engine kind** (Basalt, llama.cpp, audio.cpp, …) should be something anyone can write and add, not a branch in Jarvis's core. This doc adds one extension point to [Plugins](plugins.md): **a plugin may bring an engine kind**, and the file its models are written to. **Basalt** is the first, and the only one this work moves: its models are set up on AI → Engines → **Models** in the same dialog as llama.cpp's, without editing `basalt_config.json` by hand.
 
@@ -175,7 +175,7 @@ Each step tested before the next, server → API → client.
 2. ✅ **The Basalt plugin, kind only.** `plugins/basalt/` with its `engine` (no `models` yet), on by default; Basalt leaves the core's kinds. The owner's engine works as before. The Add engine form keeps its Basalt preset in the client until step 6. `--config` coming last: `basalt serve` (`src/program/cli/serve.cpp`) passes every `--config` on in order, made absolute, and the server's `argparse` keeps the last; tried on a real start in step 6.
 3. ✅ **Models for any kind, server side.** `EngineModelsDefinition` in `@jarvis/plugin`; the preset code made kind-neutral (the kind's file, arguments, file settings, served id, rules), with llama.cpp's INI as `LLAMA_MODELS`; the import route. llama.cpp's tests pass unchanged; a test kind writes JSON, and the fake engine serves what its `--config` file says. On the card, a model's `id` and `ref` are the id the engine serves it by, and its `name` is its name in the dialog; `loadOnStartup` is llama.cpp's only (null for others).
 4. ✅ **Basalt's models.** Its `file`, `check` and `import` (`plugins/basalt/src/models.ts`), tested against a copy of the real `basalt_config.json` (import, then write, gives the same file), and through the engine model with the real registry (import, save, listed by alias).
-5. **The API client**: `engine.kinds`, `importPreset`.
+5. ✅ **The API client**: `engine.kinds` (`GET /ai/engine/kinds`: each kind, its plugin and whether it is on, its APIs, its form preset, whether it sets up models and imports) and `importPreset`; `EngineKind` is a `string`.
 6. **The client.** The form's presets and kinds from the server; `EngineModelsDialog.vue` with Import; **Models** and On/Off on every preset engine's card. Then on this machine: import the Basalt config, restart Basalt, and talk to each model.
 7. **Docs**: `docs/basalt.md`, Engines, Plugins (the new extension point and "Adding an engine kind"), the index.
 

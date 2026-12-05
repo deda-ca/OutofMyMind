@@ -79,6 +79,7 @@ import type {
     LlamaModelToggled,
     LlamaPreset,
     LlamaPresetImported,
+    EngineKindView,
     LlamaPresetSaved,
     LlamaPresetUpdate,
     LlamaPresetView,
@@ -1685,6 +1686,18 @@ export class EngineModel {
                 status: this.runtime(engine.id).status,
                 urls: this.gatewayUrls(engine) ?? engineUrls(engine.url, engineApis(engine))
             }));
+    }
+
+    /** The engine kinds, the core's and the plugins', with whether each plugin is on (the Add engine form). */
+    public kindList(): EngineKindView[] {
+        return this.kinds.list().map((kind) => ({
+            kind: kind.kind,
+            plugin: kind.plugin && { ...kind.plugin, on: this.pluginsOn === null || this.pluginsOn.has(kind.plugin.id) },
+            apis: [...kind.apis],
+            preset: kind.preset && { url: kind.preset.url, args: [...(kind.preset.args ?? [])] },
+            models: kind.kind === 'audiocpp' || kind.models !== null,
+            import: kind.kind === 'audiocpp' || kind.models?.import !== undefined
+        }));
     }
 
     /** The plugin an engine's kind needs, when it is off (docs/engine-plugins.md); null when its kind needs none or it is on. */

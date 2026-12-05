@@ -21,11 +21,7 @@
             }
         }
     },
-    "required": [
-        "_id",
-        "plugin",
-        "value"
-    ],
+    "required": ["_id", "plugin", "value"],
     "$defs": {
         "__schema0": {
             "anyOf": [

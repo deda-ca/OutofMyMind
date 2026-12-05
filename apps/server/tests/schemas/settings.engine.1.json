@@ -21,11 +21,7 @@
             }
         }
     },
-    "required": [
-        "_id",
-        "id",
-        "entry"
-    ],
+    "required": ["_id", "id", "entry"],
     "$defs": {
         "__schema0": {
             "anyOf": [

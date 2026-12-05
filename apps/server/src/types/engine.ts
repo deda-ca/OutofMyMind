@@ -346,6 +346,20 @@ export interface EngineView {
     models: EngineModelInfo[];
 }
 
+/** An engine kind, as the Add engine form sees it (`GET /ai/engine/kinds`, docs/engine-plugins.md). */
+export interface EngineKindView {
+    kind: string;
+    /** The plugin that brings it, and whether it is on; null for a kind of the core's. */
+    plugin: { id: string; name: string; on: boolean } | null;
+    apis: EngineApi[];
+    /** What the form fills in for it (a plugin's kind); null for the core's, whose presets are the client's. */
+    preset: { url: string; args: string[] } | null;
+    /** Its models can be set up on AI → Engines → Models, as rows (llama.cpp's, a plugin's kind that says how) or audio.cpp's own. */
+    models: boolean;
+    /** Its Models dialog can import the engine's own file. */
+    import: boolean;
+}
+
 /** The gateway while it listens (docs/engines.md, The gateway). */
 export interface GatewayView {
     /** Its base URL: an engine's is this with `/<engine id>` after it. */

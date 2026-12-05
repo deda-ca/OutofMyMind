@@ -54,16 +54,10 @@
                             ]
                         }
                     },
-                    "required": [
-                        "model",
-                        "voice"
-                    ]
+                    "required": ["model", "voice"]
                 }
             },
-            "required": [
-                "key",
-                "value"
-            ]
+            "required": ["key", "value"]
         },
         {
             "type": "object",
@@ -88,18 +82,10 @@
                             "type": "boolean"
                         }
                     },
-                    "required": [
-                        "read",
-                        "write",
-                        "destructive",
-                        "external"
-                    ]
+                    "required": ["read", "write", "destructive", "external"]
                 }
             },
-            "required": [
-                "key",
-                "value"
-            ]
+            "required": ["key", "value"]
         },
         {
             "type": "object",
@@ -115,10 +101,7 @@
                     }
                 }
             },
-            "required": [
-                "key",
-                "value"
-            ]
+            "required": ["key", "value"]
         },
         {
             "type": "object",
@@ -131,10 +114,7 @@
                     "type": "string"
                 }
             },
-            "required": [
-                "key",
-                "value"
-            ]
+            "required": ["key", "value"]
         },
         {
             "type": "object",
@@ -159,15 +139,10 @@
                             ]
                         }
                     },
-                    "required": [
-                        "offUntil"
-                    ]
+                    "required": ["offUntil"]
                 }
             },
-            "required": [
-                "key",
-                "value"
-            ]
+            "required": ["key", "value"]
         }
     ]
 }

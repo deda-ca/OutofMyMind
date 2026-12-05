@@ -26,10 +26,5 @@
             }
         }
     },
-    "required": [
-        "_id",
-        "lines",
-        "endedAt",
-        "people"
-    ]
+    "required": ["_id", "lines", "endedAt", "people"]
 }
