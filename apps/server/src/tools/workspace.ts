@@ -5,12 +5,15 @@ import z from 'zod';
 import { BuiltInProvider, ToolFailure, defineTool, type Tool } from './tool.ts';
 import { isAppError, StatusCode } from '../utility/error.ts';
 import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FolderPathError, exists, isText, relativeInFolder, resolveInFolder, walkFolder, writeAtomic, type FolderEntry } from '../utility/workspace-folder.ts';
+import type { WorkspaceTrashItem } from '../types/index.ts';
 
 export { FILE_MAX_BYTES };
 /** The most files `list` names. */
 const LIST_MAX = 200;
 /** The most matching lines `search` gives. */
 const SEARCH_MAX = 40;
+/** The most files `trash` names. */
+const TRASH_MAX = 50;
 
 /** A file given in a conversation, as the Workspace tools need it (the attachment model's `content`). */
 export interface AttachmentBackend {
@@ -25,10 +28,12 @@ export interface AttachmentBackend {
 export interface WorkspaceFilesBackend {
     /** Writes a file, by its path in the workspace, as a version; its folder made. */
     write(path: string, data: string | Buffer): Promise<unknown>;
-    /** Deletes a file as a version. */
+    /** Deletes a file as a version; one whose content isn't kept is moved to the trash (docs/workspace.md, Trash). */
     remove(path: string): Promise<unknown>;
-    /** Whether its delete can be undone: its content is kept in its history. */
-    undoable(path: string): Promise<boolean>;
+    /** What is in the trash, newest first. */
+    trash?(): Promise<WorkspaceTrashItem[]>;
+    /** Brings a file back from the trash, at its path or `as`; throws `AppError` 409 when the path is taken. Answers where it is. */
+    restore?(id: number, as?: string): Promise<string>;
 }
 
 /** Straight to disk, no history: the tools' own tests. */
@@ -39,8 +44,7 @@ function diskFiles(dir: string): WorkspaceFilesBackend {
             await fs.mkdir(path.dirname(file), { recursive: true });
             await writeAtomic(file, data);
         },
-        remove: async (name) => fs.rm(path.join(dir, name)),
-        undoable: async () => true
+        remove: async (name) => fs.rm(path.join(dir, name))
     };
 }
 
@@ -59,7 +63,7 @@ export class WorkspaceProvider extends BuiltInProvider {
     readonly icon = '📁';
     readonly description = 'Text files Jarvis keeps for you: lists, notes, plans. In the data folder, under workspace/.';
     readonly instructions =
-        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the workspace: ![Soup](recipes/images/soup.jpg).';
+        'Keep anything {{user}} wants remembered (lists, ideas, plans) in files. Look before you write: list or search, read the file, then write or append. A list item is one line ("- milk"). write and append only write text: to keep an image or another file {{user}} gave you, use save_attachment with the id in its <file> block, then link it from a Markdown file with its path from the top of the workspace: ![Soup](recipes/images/soup.jpg). A deleted file can be brought back: trash lists them, restore puts one back.';
     private readonly dir: string;
     private readonly attachments: (() => AttachmentBackend) | null;
     private readonly onChange: (path: string) => void;
@@ -82,7 +86,66 @@ export class WorkspaceProvider extends BuiltInProvider {
     }
 
     protected makeTools(): Tool[] {
-        return [...this.textTools(), ...(this.attachments ? [this.saveAttachmentTool(this.attachments)] : [])];
+        return [...this.textTools(), ...(this.attachments ? [this.saveAttachmentTool(this.attachments)] : []), ...(this.history ? this.trashTools() : [])];
+    }
+
+    /**
+     * The trash (docs/workspace.md, Trash): `trash` lists what was deleted and can come back, `restore` puts one back.
+     * Emptying it is on the screen only. Only with the files' history (not straight to disk).
+     */
+    private trashTools(): Tool[] {
+        return [
+            defineTool({
+                name: 'trash',
+                effect: 'read',
+                description: 'Lists the deleted files that can be restored (the trash), newest first, with when and by whom each was deleted.',
+                args: z.object({}),
+                run: async () => {
+                    const items = await this.files().trash!();
+                    if (items.length === 0) return 'The trash is empty.';
+                    const who = { owner: 'the user', jarvis: 'Jarvis', system: 'the server' } as const;
+                    const shown = items
+                        .slice(0, TRASH_MAX)
+                        .map((item) => `- ${item.path} (${item.bytes} bytes, deleted ${item.deletedAt.toISOString().slice(0, 16).replace('T', ' ')} by ${who[item.by]})`);
+                    return `${items.length} file${items.length === 1 ? '' : 's'} in the trash:\n${shown.join('\n')}${items.length > TRASH_MAX ? `\n… and ${items.length - TRASH_MAX} more.` : ''}`;
+                }
+            }),
+            defineTool({
+                name: 'restore',
+                effect: 'write',
+                description:
+                    'Brings a deleted file back from the trash, to where it was. If another file has that path now, nothing is restored: ask the user for another name and call it again with as.',
+                args: z.object({
+                    path: z.string().trim().min(1).max(200).describe('The deleted file, as trash lists it: "pics/photo.jpg" (its name alone is fine when only one has it).'),
+                    as: z.string().trim().min(1).max(200).optional().describe('Another path to restore it to, when its own is taken.')
+                }),
+                run: async ({ path: name, as }) => {
+                    const items = await this.files().trash!();
+                    const clean = name.replace(/\\/g, '/').replace(/^\.?\/+/, '');
+                    const found =
+                        items.find((item) => item.path === clean) ??
+                        items.find((item) => item.path === `${clean}.md`) ??
+                        unique(items.filter((item) => path.posix.basename(item.path) === path.posix.basename(clean)));
+                    if (!found) throw new ToolFailure(`"${name}" isn't in the trash. Call trash to see what is.`);
+                    let target: string | undefined;
+                    if (as) {
+                        const given = as.replace(/\\/g, '/');
+                        const withExt = path.extname(given) !== '' ? given : `${given}${path.extname(found.path)}`;
+                        const file = await this.resolve(withExt, { folder: true });
+                        this.checkNotScript(file);
+                        target = this.relative(file);
+                    }
+                    try {
+                        const restored = await this.files().restore!(found.id, target);
+                        return `Restored ${restored}${restored !== found.path ? ` (it was ${found.path})` : ''}.`;
+                    } catch (error) {
+                        if (isAppError(error, StatusCode.Conflict))
+                            throw new ToolFailure(`${target ?? found.path} is taken by another file now, so nothing was restored. Ask the user for another name, then call restore again with as.`);
+                        throw error;
+                    }
+                }
+            })
+        ];
     }
 
     /**
@@ -215,20 +278,9 @@ export class WorkspaceProvider extends BuiltInProvider {
                 name: 'delete',
                 effect: 'destructive',
                 description: this.history
-                    ? 'Deletes a file, only when asked to. A text file’s delete can be undone (its versions are kept); a file whose content isn’t kept (an image, a large file) can’t, and asks first.'
+                    ? 'Deletes a file, only when asked to. It can be brought back: it goes to the trash (see trash and restore).'
                     : 'Deletes a file. It can’t be undone: only when asked to.',
                 args: z.object({ path: FilePath }),
-                // A file whose content its history doesn't keep can't be brought back: the owner says so first.
-                ...(this.history
-                    ? {
-                          asksByRule: true,
-                          ask: async ({ path: name }: { path: string }) => {
-                              const file = await this.resolve(name);
-                              if (await this.files().undoable(this.relative(file))) return null;
-                              return `Delete ${this.relative(file)}: its content isn’t kept in its history (its type or size), so the delete can’t be undone.`;
-                          }
-                      }
-                    : {}),
                 run: async ({ path: name }) => {
                     const file = await this.resolve(name);
                     this.checkNotScript(file);
@@ -237,7 +289,7 @@ export class WorkspaceProvider extends BuiltInProvider {
                     if (!stat.isFile()) throw new ToolFailure(`"${this.relative(file)}" is not a file.`);
                     await this.files().remove(this.relative(file));
                     this.onChange(this.relative(file));
-                    return `Deleted ${this.relative(file)}.`;
+                    return this.history ? `Deleted ${this.relative(file)}: it is in the trash, and restore brings it back.` : `Deleted ${this.relative(file)}.`;
                 }
             })
         ];
@@ -299,6 +351,11 @@ export class WorkspaceProvider extends BuiltInProvider {
     private walk(base: string): Promise<FolderEntry[]> {
         return walkFolder(this.dir, base);
     }
+}
+
+/** The one item of these, if there is just one. */
+function unique<T>(items: T[]): T | undefined {
+    return items.length === 1 ? items[0] : undefined;
 }
 
 function lineCount(text: string): number {

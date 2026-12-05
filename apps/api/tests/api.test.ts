@@ -904,11 +904,19 @@ describe('file', () => {
         await api.workspace.read('recipes/soup & bread.md');
         await api.workspace.image('recipes/images/soup.jpg');
         await api.workspace.save({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' });
+        await api.workspace.trash();
+        await api.workspace.restore(12);
+        await api.workspace.restore(12, 'cat 2.png');
+        await api.workspace.emptyTrash();
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([
             ['GET', `${BASE}/assistant/workspace`, undefined],
             ['GET', `${BASE}/assistant/workspace/content?path=recipes%2Fsoup%20%26%20bread.md`, undefined],
             ['GET', `${BASE}/assistant/workspace/image?path=recipes%2Fimages%2Fsoup.jpg`, undefined],
-            ['PUT', `${BASE}/assistant/workspace/content`, JSON.stringify({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' })]
+            ['PUT', `${BASE}/assistant/workspace/content`, JSON.stringify({ path: 'shopping.md', text: '- milk\n', updatedAt: '2026-12-02T10:00:00.000Z' })],
+            ['GET', `${BASE}/assistant/workspace/trash`, undefined],
+            ['POST', `${BASE}/assistant/workspace/trash/12/restore`, '{}'],
+            ['POST', `${BASE}/assistant/workspace/trash/12/restore`, JSON.stringify({ as: 'cat 2.png' })],
+            ['DELETE', `${BASE}/assistant/workspace/trash`, undefined]
         ]);
     });
 });

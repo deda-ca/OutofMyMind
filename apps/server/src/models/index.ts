@@ -479,7 +479,9 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         logger: log('Workspace'),
         db,
         dir: config.workspaceDir,
+        trashDir: config.trashDir,
         settings: initial.workspace.history,
+        trash: initial.workspace.trash,
         onFileChange: (path) => event.publish({ type: 'workspace', path })
     });
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
@@ -660,7 +662,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     settings.onChange('todo', (value) => todo.applySettings(value));
     // The files' history (docs/ledger-db.md, The workspace's history): what is versioned, and the days its collection keeps.
     settings.onChange('workspace', async (value) => {
-        workspace.applySettings(value.history);
+        workspace.applySettings(value.history, value.trash);
         await db.workspace.setDays(value.history.days);
     });
     settings.onChange('listen', (value) => listen.applySettings(value));

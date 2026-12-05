@@ -391,7 +391,16 @@ const WorkspaceSettingsSchema = z
             })
             .strict()
             .prefault({})
-            .meta({ description: 'The files’ history: each save you mean (Ctrl+S), each change by Jarvis or outside Jarvis, a version that can be undone and restored.' })
+            .meta({ description: 'The files’ history: each save you mean (Ctrl+S), each change by Jarvis or outside Jarvis, a version that can be undone and restored.' }),
+        trash: z
+            .object({
+                days: int(1, 3650)
+                    .default(30)
+                    .meta({ description: 'How long a deleted file its history doesn’t keep (an image, a video) stays in the trash, in days, before it is deleted for good. Checked once a day.' })
+            })
+            .strict()
+            .prefault({})
+            .meta({ description: 'The trash (docs/workspace.md, Trash): deleted files that aren’t versioned are moved there, to be restored.' })
     })
     .strict();
 
@@ -709,7 +718,8 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
         listen: Object.freeze({ ...e.listen }),
         /** The workspace's history (docs/ledger-db.md, The workspace's history): `maxBytes` in bytes. */
         workspace: Object.freeze({
-            history: Object.freeze({ types: Object.freeze([...e.workspace.history.types]), maxBytes: parseSize(e.workspace.history.maxBytes), days: e.workspace.history.days })
+            history: Object.freeze({ types: Object.freeze([...e.workspace.history.types]), maxBytes: parseSize(e.workspace.history.maxBytes), days: e.workspace.history.days }),
+            trash: Object.freeze({ days: e.workspace.trash.days })
         }),
         /** The to-do lists (docs/todos.md): the stages, in the board's order. */
         todo: Object.freeze({ stages: Object.freeze(e.todo.stages.map((stage) => Object.freeze({ ...stage }))) })
@@ -1003,6 +1013,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         modelsDir: path.join(dataDir, DATA_PATHS.models),
         /** The workspace: the user's files, kept with the Workspace tools and shown on Assistant → Workspace (docs/workspace.md). */
         workspaceDir: path.join(dataDir, DATA_PATHS.workspace),
+        /** The trash: deleted files the workspace's history doesn't keep, a folder each (docs/workspace.md, Trash). */
+        trashDir: path.join(dataDir, DATA_PATHS.trash),
         /** The MCP folder (docs/tools.md, The MCP folder). */
         mcpDir: path.join(dataDir, DATA_PATHS.mcp),
         /** The plugins' folders: each plugin's own is `<pluginsDir>/<id>/` (docs/plugins.md). */

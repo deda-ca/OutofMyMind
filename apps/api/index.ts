@@ -273,6 +273,7 @@ export type {
     WorkspaceEntry,
     WorkspaceSave,
     WorkspaceFileInfo,
+    WorkspaceTrashItem,
     WorkspaceVersion,
     FileSaved,
     ReplyAgent,

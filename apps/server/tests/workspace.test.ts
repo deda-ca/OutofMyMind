@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { changesBy } from '../src/db/index.ts';
 import { startTestServer, type TestServer } from './helpers.ts';
 
 // The Workspace screen's routes (docs/workspace.md) on a real server, over the data folder's workspace/.
@@ -104,6 +105,47 @@ describe('/assistant/workspace', () => {
         expect(((await (await call(`/file/${info.id}/version/${latest + 1}`)).json()) as { text: string }).text).toBe('One. Two.');
         expect(await keyOf(await call(`/file/${info.id}/version/99`))).toBe('api.workspace.versionGone');
         expect(await keyOf(await call('/file?path=nothing.md'))).toBe('api.workspace.noHistory');
+    });
+
+    it('lists the trash, restores a file (asking for another name when its path is taken), and empties it', async () => {
+        await setup();
+        type Item = { id: number; path: string; bytes: number; by: string };
+        const trash = async () => (await (await call('/trash')).json()) as Item[];
+        // Deleted by Jarvis: a text file (kept in its history) and an image (moved to the trash folder).
+        const history = t.server.model.workspace.history;
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+        await changesBy({ by: 'jarvis', conversationId: 3 }, async () => {
+            await history.write('shopping.md', fs.readFileSync(path.join(files, 'shopping.md')));
+            await history.write('cat.png', png);
+            await history.remove('shopping.md');
+            await history.remove('cat.png');
+        });
+        expect(fs.existsSync(path.join(files, 'cat.png'))).toBe(false);
+        expect(fs.readdirSync(path.join(t.dir, 'system', 'trash'))).toHaveLength(1);
+        const items = await trash();
+        expect(items.map((item) => item.path).sort()).toEqual(['cat.png', 'shopping.md']);
+        expect(items.find((item) => item.path === 'shopping.md')).toMatchObject({ bytes: 18, by: 'jarvis' });
+        const shopping = items.find((item) => item.path === 'shopping.md')!;
+        const cat = items.find((item) => item.path === 'cat.png')!;
+
+        // Its path taken: 409, then restored under another name.
+        fs.writeFileSync(path.join(files, 'shopping.md'), 'Another list.\n');
+        const taken = await call(`/trash/${shopping.id}/restore`, { method: 'POST', body: {} });
+        expect(taken.status).toBe(409);
+        expect(await taken.json()).toMatchObject({ key: 'api.workspace.pathTaken', params: { name: 'shopping.md' } });
+        expect(await keyOf(await call(`/trash/${shopping.id}/restore`, { method: 'POST', body: { as: '../out.md' } }))).toBe('api.workspace.badPath');
+        expect(await (await call(`/trash/${shopping.id}/restore`, { method: 'POST', body: { as: 'shopping (restored).md' } })).json()).toEqual({
+            success: true,
+            path: 'shopping (restored).md'
+        });
+        expect(fs.readFileSync(path.join(files, 'shopping (restored).md'), 'utf8')).toBe('# Shopping\n- milk\n');
+        expect(await keyOf(await call(`/trash/${shopping.id}/restore`, { method: 'POST', body: {} }))).toBe('api.workspace.notInTrash');
+        expect((await trash()).map((item) => item.id)).toEqual([cat.id]);
+
+        // Empty trash: for good.
+        expect(await (await call('/trash', { method: 'DELETE' })).json()).toEqual({ success: true, removed: 1 });
+        expect(await trash()).toEqual([]);
+        expect(fs.readdirSync(path.join(t.dir, 'system', 'trash'))).toEqual([]);
     });
 
     it('takes a file past the default 100 KB body limit', async () => {

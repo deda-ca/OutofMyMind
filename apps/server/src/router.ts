@@ -97,7 +97,9 @@ import {
     WorkspaceMediaQuerySchema,
     WorkspaceFileQuerySchema,
     WorkspaceReadQuerySchema,
+    WorkspaceRestoreSchema,
     WorkspaceSaveSchema,
+    WorkspaceTrashParamsSchema,
     WorkspaceVersionParamsSchema,
     WorkspaceVersionSchema,
     ReadingUpdateSchema,
@@ -490,6 +492,10 @@ export class Routes {
         authed.post('/assistant/workspace/version', this.workspace.version);
         authed.get('/assistant/workspace/file', this.workspace.file);
         authed.get('/assistant/workspace/file/:id/version/:version', this.workspace.fileVersion);
+        // The trash (docs/workspace.md, Trash): what can be restored, a restore, and Empty trash.
+        authed.get('/assistant/workspace/trash', this.workspace.trash);
+        authed.post('/assistant/workspace/trash/:id/restore', this.workspace.restore);
+        authed.delete('/assistant/workspace/trash', this.workspace.emptyTrash);
 
         return router;
     }
@@ -1521,6 +1527,26 @@ export class Routes {
         fileVersion: async (request: Request, response: Response): Promise<void> => {
             const { id, version } = WorkspaceVersionParamsSchema.parse(request.params);
             response.json(await this.model.workspace.fileVersion(id, version));
+        },
+
+        /** GET /assistant/workspace/trash: what can be restored, newest first: deleted text files and the files moved to the trash. */
+        trash: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.workspace.trash());
+        },
+
+        /**
+         * POST /assistant/workspace/trash/:id/restore: `{ as? }`, a file back at its path or at `as`. `{ path }`;
+         * `409 api.workspace.pathTaken` when another file holds it, `404 api.workspace.notInTrash`.
+         */
+        restore: async (request: Request, response: Response): Promise<void> => {
+            const { id } = WorkspaceTrashParamsSchema.parse(request.params);
+            const { as } = WorkspaceRestoreSchema.parse(request.body ?? {});
+            response.json({ success: true, path: await this.model.workspace.restore(id, as) });
+        },
+
+        /** DELETE /assistant/workspace/trash: Empty trash, everything in it deleted for good. `{ removed }`. */
+        emptyTrash: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ success: true, removed: await this.model.workspace.emptyTrash() });
         }
     };
 

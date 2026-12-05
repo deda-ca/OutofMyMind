@@ -20,6 +20,8 @@ export const DATA_PATHS = {
     voices: 'system/media/voices',
     /** The plugins' own folders: `system/plugins/<id>/data/` (docs/plugins.md). */
     plugins: 'system/plugins',
+    /** The workspace's files deleted that their history doesn't keep (images, media): a folder each until restored or emptied (docs/workspace.md, Trash). */
+    trash: 'system/trash',
     /** Scripts and commands (docs/scripts.md): the runs' output, the scripts' state and versions, and the undo snapshots. */
     scripts: 'system/scripts',
     /** The MCP servers: an MCP server per folder (docs/tools.md, The MCP folder). */

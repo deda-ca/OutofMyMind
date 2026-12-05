@@ -220,9 +220,10 @@ export default {
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
             notMedia: 'That is not an audio or video file Jarvis can play.',
             changed: '“{name}” changed since it was opened (Jarvis may have written to it).',
-            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), so it can’t be put back.',
+            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), and it isn’t in the trash, so it can’t be put back.',
             pathTaken: 'There is another file at “{name}” now: move or rename it first.',
             noHistory: '“{name}” has no history yet.',
+            notInTrash: 'That file isn’t in the trash any more.',
             versionGone: 'That version of the file is no longer kept.'
         },
         voice: {
@@ -460,7 +461,8 @@ export default {
             undid: 'undid: {line}',
             redid: 'redid: {line}',
             via: '{line} ({view})',
-            outside: '{line}, outside Jarvis'
+            outside: '{line}, outside Jarvis',
+            trashed: '{line} (in the trash)'
         },
         by: { owner: 'You', jarvis: 'Jarvis', system: 'Server' },
         toast: {
@@ -1049,7 +1051,7 @@ export default {
             historyTitle: 'The file’s versions: see what changed, and put one back',
             historyLabel: 'The history of {name}',
             historyClose: 'Close the history',
-            historyNotKept: 'This file’s content isn’t kept in its history ({type}, {size}): its changes are listed, but can’t be put back.',
+            historyNotKept: 'This file’s content isn’t kept in its history ({type}, {size}): its changes are listed, but an earlier version can’t be put back. Deleted, it goes to the Trash.',
             compare: 'Show',
             compareTitle: 'Show what this version changed',
             diffTitle: 'Version {version}: what changed',
@@ -1058,7 +1060,26 @@ export default {
             diffNotText: 'This version isn’t text, so what changed can’t be shown line by line ({size}).',
             diffDeleted: 'The file was deleted.',
             diffLoading: 'Loading…',
-            diffFold: '{count} lines the same'
+            diffFold: '{count} lines the same',
+            trash: 'Trash',
+            trashTitle: 'Deleted files: restore one, or empty the trash',
+            trashLabel: 'The trash',
+            trashClose: 'Close the trash',
+            trashEmpty: 'The trash is empty.',
+            trashHint:
+                'Files deleted by Jarvis, from here, or (text files) in your own file manager can be restored. Images and other files whose content isn’t versioned are deleted for good after the days set in workspace.trash; text files go with their history.',
+            trashLoading: 'Loading…',
+            trashDeleted: 'Deleted by {who} · {when} · {size}',
+            trashConversation: 'Conversation',
+            restore: 'Restore',
+            restoreTitle: 'Put {name} back where it was',
+            restoreAs: 'Restore as',
+            restoreAsLabel: 'Another path for {name}',
+            restoreCancel: 'Cancel',
+            emptyTrash: 'Empty trash',
+            emptyTrashTitle: 'Delete everything in the trash for good',
+            emptyTrashConfirm: 'Delete the {count} files in the trash for good? They can’t be restored, and the deleted text files’ history goes with them.',
+            emptyTrashConfirmOne: 'Delete the file in the trash for good? It can’t be restored, and a deleted text file’s history goes with it.'
         },
         conversation: {
             listTitle: 'Conversations',

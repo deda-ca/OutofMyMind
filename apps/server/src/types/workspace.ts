@@ -99,3 +99,43 @@ export interface WorkspaceVersion {
 /** `GET /assistant/workspace/file?path=`, and `GET /assistant/workspace/file/:id/version/:version`. */
 export const WorkspaceFileQuerySchema = z.object({ path: WorkspacePathSchema });
 export const WorkspaceVersionParamsSchema = z.object({ id: z.coerce.number().pipe(IdSchema), version: z.coerce.number().pipe(z.int().positive()) });
+
+// The trash (docs/workspace.md, Trash): a deleted text file comes back from its history; any other file is moved to
+// `system/trash/` with a record here, and moved back on Restore.
+
+/**
+ * A file moved to the trash (`workspace.trash`): where it was, what it was, who deleted it and when. `file` is its record
+ * in `workspace.file` (deleted, in the same change); `stored`, its folder in `system/trash/` (the file keeps its name in it).
+ */
+export const WorkspaceTrashSchema = z.object({
+    _id: IdSchema,
+    /** Its path in the workspace when it was deleted. */
+    path: z.string().min(1).max(1000),
+    file: IdSchema,
+    stored: z.string().regex(/^[a-z0-9-]{1,64}$/),
+    bytes: z.int().nonnegative(),
+    type: z.string().min(1).max(200),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    deletedAt: IsoDate,
+    by: z.enum(['owner', 'jarvis', 'system']),
+    conversationId: IdSchema.optional()
+});
+export type WorkspaceTrash = z.output<typeof WorkspaceTrashSchema>;
+
+/**
+ * A file in the trash, as the Trash list shows it: a deleted text file (from its history) or a moved one (from the trash
+ * folder), the same to the screen. `id` is its file's record, which Restore takes.
+ */
+export interface WorkspaceTrashItem {
+    id: number;
+    path: string;
+    bytes: number;
+    type: string;
+    deletedAt: Date;
+    by: 'owner' | 'jarvis' | 'system';
+    conversationId?: number;
+}
+
+/** `POST /assistant/workspace/trash/:id/restore`: `as`, another path when its own is taken. */
+export const WorkspaceTrashParamsSchema = z.object({ id: z.coerce.number().pipe(IdSchema) });
+export const WorkspaceRestoreSchema = z.object({ as: WorkspacePathSchema.optional() }).strict();

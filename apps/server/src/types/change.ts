@@ -107,6 +107,8 @@ export interface ChangeSummary {
     version?: number;
     /** A change to the workspace's files seen outside Jarvis (your editor, a script, a copy): "outside Jarvis". */
     outside?: true;
+    /** A delete that moved the file to the trash (docs/workspace.md, Trash): "(in the trash)". */
+    trashed?: true;
 }
 
 /** One record of a change, before and after, for the History screen's detail (secret fields masked). */

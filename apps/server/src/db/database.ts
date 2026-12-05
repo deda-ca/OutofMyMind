@@ -57,7 +57,8 @@ import {
     type VaultKeyRecord,
     type VoiceChoice,
     type VoiceClip,
-    type WorkspaceFile
+    type WorkspaceFile,
+    type WorkspaceTrash
 } from '../types/index.ts';
 import { changeAuthor, noteChange, type ChangeMeta } from './change-meta.ts';
 import { RecordInfoSchema, type RecordInfo, type RecordRow } from '../types/index.ts';
@@ -113,7 +114,8 @@ import {
     type TranscriptRecord,
     type TranscriptTally,
     WorkspaceContents,
-    WorkspaceFiles
+    WorkspaceFiles,
+    WorkspaceTrash as WorkspaceTrashCollection
 } from './collections.ts';
 
 /**
@@ -136,8 +138,22 @@ export interface UndoTarget {
 /** Told before an undo or a revert of these records, and may refuse it (an `AppError`): a model brings what it holds into the ledger first. */
 export type UndoPreparer = (targets: UndoTarget[]) => Promise<void>;
 
-/** A file's new version, for `db.workspace.file.write`: its details and its bytes (`null`: not kept), or a delete. With `id`, of that record (one deleted comes back). */
-export type WorkspaceWrite = { id?: Id; file: Omit<WorkspaceFile, '_id' | 'content'>; data: Buffer | null } | { id: Id; deleted: true };
+/** A file moved to the trash, as `db.workspace.file.write` takes it: who deleted it and when are the change's. */
+export type WorkspaceTrashInput = Pick<WorkspaceTrash, 'path' | 'stored' | 'bytes' | 'type' | 'hash'>;
+
+/**
+ * A file's new version, for `db.workspace.file.write`: its details and its bytes (`null`: not kept), or a delete. With `id`,
+ * of that record (one deleted comes back). A delete with `trash` adds the trash's record for it (docs/workspace.md, Trash);
+ * a version with `untrash` drops that trash record (a file restored from the trash), both in the same change.
+ */
+export type WorkspaceWrite = { id?: Id; file: Omit<WorkspaceFile, '_id' | 'content'>; data: Buffer | null; untrash?: Id } | { id: Id; deleted: true; trash?: WorkspaceTrashInput };
+
+/** A deleted file, for the Trash: its last version before the delete, and when and in which change it was deleted. */
+export interface WorkspaceDeletion {
+    record: WorkspaceFile;
+    at: Date | null;
+    change: number;
+}
 
 /** A JSON object, as a settings record holds one. */
 export type JsonObject = Record<string, unknown>;
@@ -1230,15 +1246,28 @@ export class Database {
             },
 
             /** The files deleted, each as its last version before the delete: to bring the record back when a file comes back at its path. */
-            deleted: async (): Promise<WorkspaceFile[]> => {
+            deleted: async (): Promise<WorkspaceFile[]> => (await this.workspace.file.deletions()).map((deletion) => deletion.record),
+
+            /** The files deleted, each its last version before the delete, with when and by which change (the delete's): the Trash's. */
+            deletions: async (): Promise<WorkspaceDeletion[]> => {
                 const files = this.ledger.collection(WorkspaceFiles);
-                const out: WorkspaceFile[] = [];
+                const out: WorkspaceDeletion[] = [];
                 for (const entry of await files.entries({ deleted: true })) {
-                    const last = [...(await files.versions(entry.id))].reverse().find((version) => !version.deleted);
+                    const versions = await files.versions(entry.id);
+                    const last = [...versions].reverse().find((version) => !version.deleted);
                     const record = last ? await files.version(entry.id, last.v) : null;
-                    if (record) out.push(record);
+                    const gone = versions.at(-1);
+                    if (record) out.push({ record, at: gone?.at ?? null, change: gone?.change ?? 0 });
                 }
                 return out;
+            },
+
+            /**
+             * Forgets deleted files for good, every version (Empty trash, docs/workspace.md): a change of its own, which can't
+             * be undone. The contents only they pointed to go at the next compaction.
+             */
+            purge: async (ids: Id[]): Promise<void> => {
+                if (ids.length) await this.ledger.as(this.meta('workspace.purge')).collection(WorkspaceFiles).purge(ids);
             },
 
             /** A file's versions, oldest first, from the index. */
@@ -1255,15 +1284,19 @@ export class Database {
                 const byHash = await this.contentIndex();
                 const added = new Map<string, Id>();
                 const files: (WorkspaceFile | { _id: Id; deleted: true })[] = [];
-                const change = await this.ledger.change({ ...this.meta(action) }, async (tx) => {
+                const meta = this.meta(action);
+                const change = await this.ledger.change({ ...meta }, async (tx) => {
                     const records = tx.collection(WorkspaceFiles);
                     const contents = tx.collection(WorkspaceContents);
+                    const trash = tx.collection(WorkspaceTrashCollection);
                     for (const item of items) {
                         if ('deleted' in item) {
                             await records.deleteOne(item.id);
+                            if (item.trash) await trash.insertOne(this.trashRecord(item.trash, item.id, meta));
                             files.push({ _id: item.id, deleted: true });
                             continue;
                         }
+                        if (item.untrash !== undefined) await trash.deleteOne(item.untrash);
                         let content: Id | null = null;
                         if (item.data) {
                             // Held already (and not let go by a compaction since), or made now.
@@ -1290,6 +1323,31 @@ export class Database {
             get: async (id: Id): Promise<Buffer | null> => {
                 const bytes = await this.ledger.collection(WorkspaceContents).get(id);
                 return bytes ? Buffer.from(bytes) : null;
+            }
+        },
+
+        /**
+         * The files moved to the trash (docs/workspace.md, Trash): a record each while it is in `system/trash/`. Added with
+         * the file's delete (`file.write`), or on its own when an undo moves a file there; no history.
+         */
+        trash: {
+            findAll: async (): Promise<WorkspaceTrash[]> => this.ledger.collection(WorkspaceTrashCollection).find(),
+
+            /** A file moved to the trash by an undo or a redo: who made that change, and when. */
+            add: async (input: WorkspaceTrashInput, file: Id): Promise<void> => {
+                const meta = this.meta('workspace.trash');
+                await this.ledger.change({ ...meta }, async (tx) => {
+                    await tx.collection(WorkspaceTrashCollection).insertOne(this.trashRecord(input, file, meta));
+                });
+            },
+
+            /** The records of files gone from the trash (restored, emptied, or let go by age). */
+            remove: async (ids: Id[]): Promise<void> => {
+                if (!ids.length) return;
+                await this.ledger.change({ ...this.meta('workspace.trash.remove') }, async (tx) => {
+                    const trash = tx.collection(WorkspaceTrashCollection);
+                    for (const id of ids) await trash.deleteOne(id);
+                });
             }
         },
 
@@ -1509,6 +1567,12 @@ export class Database {
     private get ledger(): LedgerDB {
         if (!this.ledgerDb) throw new Error('The database is not open.');
         return this.ledgerDb;
+    }
+
+    /** A trash's record, with who deleted the file (the change's author) and when. */
+    private trashRecord(input: WorkspaceTrashInput, file: Id, meta: ChangeMeta): Omit<WorkspaceTrash, '_id'> {
+        const conversationId = meta.conversationId;
+        return { ...input, file, deletedAt: new Date(), by: meta.by, ...(typeof conversationId === 'number' ? { conversationId } : {}) };
     }
 
     /** The meta of a change made now: who is making it (`change-meta.ts`), and the query. */

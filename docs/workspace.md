@@ -81,6 +81,9 @@ The screen and the Workspace tool share them (`apps/server/src/utility/workspace
 | `POST /assistant/workspace/version`                  | `{ path }`                             | `{ success, versioned }`: what was autosaved since the file's last version made one (the file left, the page closed).                                                                              |
 | `GET /assistant/workspace/file`                      | `?path=notes.md`                       | The file's record in its history: `{ id, path, bytes, type, kept }`; `404 api.workspace.noHistory`.                                                                                                |
 | `GET /assistant/workspace/file/:id/version/:version` |                                        | One version: `{ id, version, path, bytes, type, deleted, text }` (`text` null when not kept, or not text); `404 api.workspace.versionGone`.                                                        |
+| `GET /assistant/workspace/trash`                     |                                        | The [Trash](#trash), newest first: `{ id, path, bytes, type, deletedAt, by, conversationId? }` (`id`: the file's record).                                                                          |
+| `POST /assistant/workspace/trash/:id/restore`        | `{ as? }`                              | `{ success, path }`; `409 api.workspace.pathTaken` (`{ name }`) when another file holds the path, `404 api.workspace.notInTrash`, `400 api.workspace.badPath`.                                     |
+| `DELETE /assistant/workspace/trash`                  |                                        | Empty trash: `{ success, removed }`. Everything in it deleted for good.                                                                                                                            |
 
 The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 
@@ -96,6 +99,7 @@ The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 | `apps/server/src/models/workspace-history.ts`                                        | The files' history (`WorkspaceHistory`): versions, the watcher, the start's comparison, undo written back.                        |
 | `apps/server/src/utility/folder-watcher.ts`                                          | The folder watcher (recursive `fs.watch`, batched), for the history and later Search.                                             |
 | `apps/client/src/pages/assistant/WorkspaceFileHistory.vue`, `common/file-history.ts` | A file's History: its changes, Show (the line diff, `diff`), Undo and Restore.                                                    |
+| `apps/client/src/pages/assistant/WorkspaceTrash.vue`                                 | The [Trash](#trash): the list, Restore (another name when taken: `restoreName`), Empty trash.                                     |
 
 ## Undo
 
@@ -105,8 +109,73 @@ Built 2026-12-05 ([Ledger DB → The workspace's history](ledger-db.md#the-works
 - **Each change by Jarvis** (a Workspace tool's write, append, attachment saved, delete) is a version at once, in a change with its conversation: "undo that" takes it back.
 - **A change outside Jarvis** (your editor, a script, a copy) is seen by the folder watcher and is a version by you, "outside Jarvis"; saves closer than 30 seconds are one. What changed while Jarvis was stopped is found at start.
 - **History** on the toolbar shows the file's changes, newest first, each with Undo, **Show** (what that version changed, line by line) and **Restore**. Undo and Restore write the file back on disk; an undo is refused when the file changed since, even in your editor.
-- **What isn't kept**: only text (by MIME type) up to 1 MB keeps its content, by the settings `workspace.history` (`types`, `maxBytes`, `days`; System → Configuration). An image or a large file gets a record of its details, so its History lists its changes but can't put one back, and a Workspace tool's delete of one asks first. Versions are kept 90 days, the newest of each file always.
+- **What isn't kept**: only text (by MIME type) up to 1 MB keeps its content, by the settings `workspace.history` (`types`, `maxBytes`, `days`; System → Configuration). An image or a large file gets a record of its details, so its History lists its changes but can't put one back; deleted, it is moved to the [Trash](#trash) (a Workspace tool doesn't ask first). Versions are kept 90 days, the newest of each file always.
 - The change check above still keeps an edit here and a write by Jarvis from overwriting each other unseen.
+
+## Trash
+
+> **Status: built (2026-12-05), from the owner's decisions the same day. The choices made building it are in [Choices](#choices-made-building-it); [What to try](#what-to-try-the-trash) is the owner's.**
+
+A deleted file can come back, whatever its kind. Nothing deleted through Jarvis is gone at once.
+
+- **A deleted text file** (any file whose content its history keeps: `workspace.history.types`, up to `maxBytes`) comes back **from its history**: its record's last version before the delete. Nothing new is stored.
+- **Any other file** (an image, a film, a large file: a record of its details only) is **moved** to `system/trash/` instead of deleted, with a small record in the ledger, `workspace.trash`: its original path, who deleted it, when, and the conversation, if any. Restore moves it back.
+- **Outside Jarvis** (your own file manager, a script): a delete there can't be caught. The OS's own trash covers those, and a text file still has its history, so it is in the Trash list all the same; an image deleted there is gone (its History says it was deleted).
+
+### On screen: Assistant → Workspace → Trash
+
+**Trash** (the bin by the tree's title, beside Reload) shows the trash in place of the file: one list for both kinds, newest first, each with its path, when it was deleted, by whom, its size, and **Restore**. The screen doesn't show which kind each is.
+
+- **Restore** puts it back at its path, and opens it. If another file holds that path now, the row asks for another name (the path offered with " (restored)" before the extension) and restores it there.
+- **Empty trash** asks first, naming how many files go, and then deletes them for good: the moved files, and the deleted text files' history (purged from the ledger, as a purge on History is). It is the one permanent delete.
+- The list is read again when a file is deleted or restored meanwhile (the `workspace` event).
+
+### Emptied by age
+
+- **`workspace.trash.days`** (a setting in `SettingsSchema`, System → Configuration, default **30**): a moved file deleted longer ago than that is deleted for good, with its record. The check runs at start and then once a day (a timer in `WorkspaceModel`, so it runs whether or not backups are on).
+- A deleted text file goes with its history, by `workspace.history.days` (90 by default), at compaction: until then it is restorable, so the list shows it.
+
+### By voice
+
+Two Workspace tools, beside `delete`:
+
+- **`workspace__trash`** (read): what is in the trash, newest first, with when and who: "what's in the trash?".
+- **`workspace__restore`** (write, `path`, `as?`): "restore photo.jpg" puts back the newest deleted file at that path. When the path is taken it changes nothing and answers with the clash, so Jarvis asks for another name and calls it again with `as`.
+- **`workspace__delete` no longer asks** for a file whose content isn't kept: every delete can be restored now. Its description says where it goes.
+- Emptying the trash is not a tool: it is on the screen only.
+
+### Undo
+
+- **A delete that moves a file is one change**: the file's record deleted and the trash's record added, by Jarvis with its conversation. History reads "Jarvis deleted the file 'photo.jpg' (in the trash)" (its action `workspace.trash`).
+- **Undo** puts the file's record back; `WorkspaceModel` (which follows the database's undos, [Ledger DB → When a version is made](ledger-db.md#when-a-version-is-made)) moves the file back from the trash and drops the trash's record. Refused (`409 api.workspace.notKept`) once the file left the trash (emptied, by hand or by age).
+- **The other way too**: an undo or a redo that deletes a file without content (undoing Jarvis's `save_attachment`, say) moves it to the trash rather than refusing.
+- **Restore from the Trash** is a change like any ("You restored the file 'photo.jpg'"), undone by moving the file back to the trash.
+
+### Choices (made building it)
+
+- **One key for both kinds**: an item is named by its file's record id (`workspace.file`), the same for a text file and a moved one, so `POST /assistant/workspace/trash/:id/restore` restores either. The trash's records name the file's record (`file`).
+- **`workspace.trash` keeps no history** (`history: 'none'`): undo passes over it, and the file's record carries the undo. Its records are few and small, loaded at open.
+- **A moved file is kept as `system/trash/<key>/<name>`**: a folder each, its own name kept, so the folder reads by hand too. `<key>` is the time and a few random characters.
+- **The order**: the change is written first, then the file is moved, as a delete is. A crash between is put right at start (a file at a trashed record's path with its bytes is moved to the trash), as a delete's is. A folder in `system/trash/` with no record (left by a crash the other way) is deleted with the old ones once it is older than the days.
+- **Restore checks the path first** (`409 api.workspace.pathTaken` with `{name}`), then moves the file back and writes the change; a change that fails moves it back to the trash.
+- **The trash is in the backups**, as the rest of `system/` that isn't left out.
+- **A trashed file's record isn't continued** by a new file at its path (as a deleted text file's is): the new file is a record of its own, so the one in the trash stays in the list, and restoring it there asks for another name.
+- **Restore by voice finds the file** by its path as the list gives it, then with `.md` added, then by its name alone when only one file in the trash has it ("restore photo.jpg" for `pics/photo.jpg`). Its `as` keeps the file's extension when none is given, and can't go into `scripts/` (as the other Workspace tools can't).
+- **A restored file opens** on the screen, and the Trash closes. A file restored keeps its type; a text file restored is versioned by the settings as they are now.
+- **`workspace__trash` lists the 50 newest**, with how many more.
+- **`workspace.trash.days` changed** applies from the next daily check (or the next start), not at once.
+- **Empty trash purges** the deleted text files' records (the ledger's purge: a change of its own, which can't be undone), so the list is empty after it, as it says. Their contents go at the next compaction (`keptBy`).
+- **`workspace__delete` stays `destructive`** (its effect on the Tools screen), though it no longer asks by its own rule: the owner's setting for destructive tools still applies.
+
+### What to try (the trash)
+
+1. **An image, deleted and restored**: "save this photo as pics/cat.jpg", then "delete pics/cat.jpg". Jarvis doesn't ask. The file is gone from the tree, and is in `system/trash/<key>/cat.jpg`. System → History says "Jarvis deleted the file 'pics/cat.jpg' (in the trash)". Open **Trash** (the bin by the tree's title): it is there, with when, by Jarvis, and its size. **Restore**: it is back in the tree, opened.
+2. **Undo**: delete it again ("delete pics/cat.jpg"), then "undo that": it is back, and the Trash is empty. Undo the undo (Redo on History): it is in the trash again.
+3. **A text file**: "delete old-notes.md". It is in the Trash too, beside the image. Restore it: its text is back. Delete a note in your own file manager: it is in the Trash within a second or two, by you.
+4. **A path taken**: delete `pics/cat.jpg`, then save another photo as `pics/cat.jpg`. Restore the first from the Trash: the row says the path is taken and offers `pics/cat (restored).jpg`; **Restore as** puts it there.
+5. **By voice**: "what's in the trash?", then "restore cat.jpg". With its path taken, Jarvis says so and asks for another name.
+6. **Empty trash**: it asks, naming how many files; then the list is empty, `system/trash/` is empty, and those files can't be undone back.
+7. **By age**: on System → Configuration, `workspace.trash.days` (30). Files moved to the trash longer ago than that are deleted at the next start, or the next daily check.
 
 ## Later
 
