@@ -57,7 +57,8 @@ describe('/ai/engine', () => {
             ['/fake/log', 'GET'],
             ['/llama/preset', 'GET'],
             ['/llama/preset', 'PUT'],
-            ['/llama/preset/enabled', 'POST']
+            ['/llama/preset/enabled', 'POST'],
+            ['/llama/preset/import', 'POST']
         ] as const) {
             expect((await call(route, { method, token: false })).status).toBe(401);
         }
@@ -147,6 +148,14 @@ describe('/ai/engine', () => {
         const noPreset = await call('/fake/preset');
         expect(noPreset.status).toBe(409);
         expect(((await noPreset.json()) as { key: string }).key).toBe('api.engine.noPreset');
+    });
+
+    it('imports from the engine’s own file only for a kind that reads one', async () => {
+        await setup(await freePort());
+        const none = await call('/llama/preset/import', { method: 'POST', body: { file: '/x.ini' } });
+        expect(none.status).toBe(409);
+        expect(((await none.json()) as { key: string }).key).toBe('api.engine.noImport');
+        expect((await call('/llama/preset/import', { method: 'POST', body: {} })).status).toBe(400);
     });
 
     it('turns a preset model on and off, and refuses an alias clash with the key of the rule', async () => {

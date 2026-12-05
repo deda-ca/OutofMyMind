@@ -41,7 +41,10 @@ describe('EngineKinds', () => {
         const kinds = new EngineKinds([]);
         expect(kinds.list().map((kind) => kind.kind)).toEqual(Object.keys(CORE_KINDS));
         expect(kinds.get('llamacpp')).toMatchObject({ apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health', plugin: null, preset: null });
-        expect(kinds.get('audiocpp')?.task).toBeNull();
+        expect(kinds.get('audiocpp')).toMatchObject({ task: null, models: null });
+        // llama.cpp's models are set up as rows, written as its INI.
+        expect(kinds.get('llamacpp')?.models).toMatchObject({ extension: 'ini', aliases: 'many' });
+        expect(kinds.get('llamacpp')?.models?.args('/d/llama.ini')).toEqual(['--models-preset', '/d/llama.ini']);
     });
 
     it('adds a plugin’s kind after the core’s, with its plugin and preset', () => {
@@ -52,7 +55,8 @@ describe('EngineKinds', () => {
             task: 'chat',
             healthPath: '/health',
             plugin: { id: 'stone', name: 'Plugin stone' },
-            preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] }
+            preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] },
+            models: null
         });
         expect(kinds.has('rock')).toBe(true);
     });

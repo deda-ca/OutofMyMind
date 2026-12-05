@@ -13,6 +13,25 @@ import type { EngineView } from '../../src/types/index.ts';
 // An engine whose kind a plugin brings (docs/engine-plugins.md), against the fake engine: used only while its plugin is on.
 // The registry is this test's: one plugin, `stone`, bringing the kind `rock`.
 
+interface Row {
+    key: string;
+    value: string;
+    enabled: boolean;
+    header?: boolean;
+}
+interface Model {
+    name: string;
+    alias: string;
+    model: string;
+    enabled: boolean;
+    params: Row[];
+}
+
+/** The settings that are On, as JSON: a flag (no value) is true. Hoisted: the registry's mock uses it. */
+const { rows } = vi.hoisted(() => ({
+    rows: (params: Row[]): Record<string, string | boolean> => Object.fromEntries(params.filter((row) => !row.header && row.enabled).map((row) => [row.key, row.value === '' ? true : row.value]))
+}));
+
 vi.mock('../../src/plugins/registry.ts', async () => {
     const { definePlugin } = await import('@jarvis/plugin');
     const { default: z } = await import('zod');
@@ -23,7 +42,35 @@ vi.mock('../../src/plugins/registry.ts', async () => {
         description: 'Brings the rock kind.',
         enabledByDefault: true,
         settings: z.object({}).strict(),
-        engine: { kind: 'rock', apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health', preset: { url: 'http://127.0.0.1:5554' } },
+        engine: {
+            kind: 'rock',
+            apis: ['openai', 'anthropic'],
+            task: 'chat',
+            healthPath: '/health',
+            preset: { url: 'http://127.0.0.1:5554' },
+            // A JSON file as Basalt's: the models that are On, each by its alias (else its name), with its settings that are On.
+            models: {
+                extension: 'json',
+                file: (data: { global: Row[]; models: Model[] }) =>
+                    JSON.stringify({
+                        engine: rows(data.global),
+                        models: data.models.filter((model) => model.enabled).map((model) => ({ alias: model.alias || model.name, model: model.model, ...rows(model.params) }))
+                    }),
+                args: (file: string) => ['--config', file],
+                fileKeys: ['tokenizer'],
+                aliases: 'one',
+                served: (model: Model) => model.alias || model.name,
+                check: (data: { global: Row[] }) => (data.global.some((row) => row.key === 'port') ? ['port: the engine’s arguments set it'] : []),
+                import: (text: string, file: string) => {
+                    const read = JSON.parse(text) as { models: { alias: string; model: string }[] };
+                    return {
+                        global: [],
+                        models: read.models.map((model) => ({ name: model.alias, alias: '', model: model.model, mmproj: '', notes: `from ${file}`, enabled: true, params: [] })),
+                        warnings: ['read for a test']
+                    };
+                }
+            }
+        },
         create: () => {
             throw new Error('not started in these tests');
         }
@@ -164,5 +211,111 @@ describe('an engine of a plugin’s kind', () => {
         expect(await view(model)).toMatchObject({ plugin: null });
         await model.startEngine('rocky');
         pids.push((await until(model, 'running')).pid!);
+    });
+});
+
+/** A model as the dialog saves it. */
+function setup(name: string, alias: string, fields: Partial<Model> = {}) {
+    return { name, alias, model: `${name}.rock`, mmproj: '', notes: '', enabled: true, params: [], ...fields };
+}
+
+describe('the models of a plugin’s kind', () => {
+    it('are written in its file, read by the engine with its arguments, and listed by the id it serves them by', async () => {
+        const port = await freePort();
+        const models = path.join(dir, 'models');
+        const model = newModel([rock(port, { preset: true, modelDir: models, args: [FAKE, '--port', String(port)] })], ['stone']);
+        await model.start();
+        const saved = await model.savePreset('rocky', {
+            global: [{ key: 'threads', value: '8', enabled: true }],
+            models: [
+                setup('Granite big', 'granite', {
+                    params: [
+                        { key: 'tokenizer', value: './tok.json', enabled: true },
+                        { key: 'kv', value: 'fp8', enabled: false }
+                    ]
+                }),
+                setup('Granite small', 'granite', { enabled: false }),
+                setup('marble', '')
+            ]
+        });
+        expect(saved).toMatchObject({ success: true, restart: false });
+        // Its own file and extension, the models that are On, every path absolute (a file setting's ./ from the model's folder).
+        expect(JSON.parse(saved.text)).toEqual({
+            engine: { threads: '8' },
+            models: [
+                { alias: 'granite', model: path.join(models, 'Granite big.rock'), tokenizer: path.join(models, 'tok.json') },
+                { alias: 'marble', model: path.join(models, 'marble.rock') }
+            ]
+        });
+        expect(fs.readFileSync(path.join(dir, 'engines/rocky.json'), 'utf8')).toBe(saved.text);
+        // Every file named that isn't there, Off models' too: a warning, as llama.cpp's.
+        expect(saved.warnings.map((warning) => warning.path)).toEqual(['models[0].model', 'models[0].params[0].value', 'models[1].model', 'models[2].model']);
+
+        // Stopped: the models set up, by the id the engine will serve them by, with their own names.
+        expect((await view(model)).models.map((item) => [item.ref, item.name, item.enabled, item.loadOnStartup, item.source])).toEqual([
+            ['rocky/granite', 'Granite big', true, null, 'file'],
+            ['rocky/granite', 'Granite small', false, null, 'file'],
+            ['rocky/marble', 'marble', true, null, 'file']
+        ]);
+
+        // Started with --config <file> after its own arguments: it serves what the file says, matched to the models set up.
+        fs.mkdirSync(models);
+        for (const file of ['Granite big.rock', 'marble.rock', 'tok.json']) fs.writeFileSync(path.join(models, file), '');
+        await model.startEngine('rocky');
+        const running = await until(model, 'running');
+        pids.push(running.pid!);
+        expect(running.models.map((item) => [item.ref, item.name, item.source])).toEqual([
+            ['rocky/granite', 'Granite big', 'engine'],
+            ['rocky/granite', 'Granite small', 'file'],
+            ['rocky/marble', 'marble', 'engine']
+        ]);
+        expect(model.problem('rocky/granite')).toBeNull();
+
+        // A change to the file under a running engine: Restart to apply.
+        const changed = await model.savePreset('rocky', { global: [], models: [setup('marble', '')] });
+        expect(changed.restart).toBe(true);
+        expect((await view(model)).outdated).toBe(true);
+    });
+
+    it('are refused what the kind refuses: more than one alias, and its own rules', async () => {
+        const model = newModel([rock(await freePort(), { preset: true })], ['stone']);
+        await model.start();
+        expect(await keyOf(model.savePreset('rocky', { global: [], models: [setup('granite', 'a,b')] }))).toBe('api.engine.presetInvalid');
+        await expect(model.savePreset('rocky', { global: [{ key: 'port', value: '1', enabled: true }], models: [] })).rejects.toMatchObject({
+            params: { name: 'Rocky', reason: 'port: the engine’s arguments set it' }
+        });
+        // The rules every kind has still hold: an alias that is another On model's.
+        await model.savePreset('rocky', { global: [], models: [setup('one', 'same'), setup('two', 'other')] });
+        expect(await keyOf(model.setModelEnabled('rocky', 'two', true))).toBeNull();
+        // llama.cpp's own: load on startup.
+        expect(await keyOf(model.setModelStartup('rocky', 'one', true))).toBe('api.engine.noPreset');
+    });
+
+    it('are imported from the engine’s own file, not saved, with what a save would refuse', async () => {
+        const model = newModel([rock(await freePort(), { preset: true })], ['stone']);
+        await model.start();
+        const file = path.join(dir, 'own.json');
+        fs.writeFileSync(file, JSON.stringify({ models: [{ alias: 'granite', model: '/m/granite.rock' }] }));
+        const read = await model.importPreset('rocky', file);
+        expect(read).toEqual({
+            global: [],
+            models: [{ name: 'granite', alias: '', model: '/m/granite.rock', mmproj: '', notes: `from ${file}`, enabled: true, params: [] }],
+            warnings: ['read for a test']
+        });
+        expect((await model.preset('rocky')).models).toEqual([]);
+        expect(await keyOf(model.importPreset('rocky', path.join(dir, 'none.json')))).toBe('api.engine.importFailed');
+    });
+
+    it('are held back with the kind: its plugin off refuses them', async () => {
+        const model = newModel([rock(await freePort(), { preset: true })], []);
+        await model.start();
+        expect(await keyOf(model.preset('rocky'))).toBe('api.engine.kindOff');
+        expect(await keyOf(model.savePreset('rocky', { global: [], models: [] }))).toBe('api.engine.kindOff');
+    });
+
+    it('a kind that reads no file of its own has no import', async () => {
+        const model = newModel([{ ...rock(await freePort(), { preset: true }), kind: 'llamacpp' }], []);
+        await model.start();
+        expect(await keyOf(model.importPreset('rocky', '/x.ini'))).toBe('api.engine.noImport');
     });
 });

@@ -1,4 +1,5 @@
-import type { EngineKindDefinition, PluginDefinition } from '@jarvis/plugin';
+import type { EngineKindDefinition, EngineModelsDefinition, PluginDefinition } from '@jarvis/plugin';
+import { PRESET_PATH_KEYS, presetEffective, presetIni } from '@jarvis/shared';
 
 import { PLUGINS } from '../plugins/registry.ts';
 
@@ -21,7 +22,22 @@ export interface EngineKindEntry extends EngineKindInfo {
     plugin: { id: string; name: string } | null;
     /** What the Add engine form fills in for it; the core's kinds have theirs in the client for now. */
     preset: EngineKindDefinition['preset'] | null;
+    /** How its models, set up on AI → Engines → Models, become its file; null when they can't be (audio.cpp's are its own). */
+    models: EngineModelsDefinition | null;
 }
+
+/**
+ * llama.cpp's router preset (docs/engines.md, llama.cpp models): an INI, read with `--models-preset`. Its comments (the
+ * notes, the headers, the settings that are Off) aren't what llama.cpp reads, so changing them asks for no restart.
+ */
+export const LLAMA_MODELS: EngineModelsDefinition = {
+    extension: 'ini',
+    file: (models) => presetIni(models),
+    args: (file) => ['--models-preset', file],
+    effective: (text) => presetEffective(text),
+    fileKeys: [...PRESET_PATH_KEYS],
+    aliases: 'many'
+};
 
 /** The kinds in the core: they need no plugin. */
 export const CORE_KINDS: Readonly<Record<string, EngineKindInfo>> = {
@@ -40,7 +56,7 @@ export class EngineKinds {
 
     /** Throws when a plugin's kind is badly named, or taken by the core or another plugin: two engines can't share a kind. */
     constructor(plugins: readonly PluginDefinition[] = PLUGINS) {
-        for (const [kind, info] of Object.entries(CORE_KINDS)) this.kinds.set(kind, { kind, ...info, plugin: null, preset: null });
+        for (const [kind, info] of Object.entries(CORE_KINDS)) this.kinds.set(kind, { kind, ...info, plugin: null, preset: null, models: kind === 'llamacpp' ? LLAMA_MODELS : null });
         for (const plugin of plugins) {
             const definition = plugin.engine;
             if (!definition) continue;
@@ -53,7 +69,8 @@ export class EngineKinds {
                 task: definition.task,
                 healthPath: definition.healthPath,
                 plugin: { id: plugin.id, name: plugin.name },
-                preset: { url: definition.preset.url, ...(definition.preset.args ? { args: [...definition.preset.args] } : {}) }
+                preset: { url: definition.preset.url, ...(definition.preset.args ? { args: [...definition.preset.args] } : {}) },
+                models: definition.models ?? null
             });
         }
     }

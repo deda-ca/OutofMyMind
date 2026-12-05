@@ -228,14 +228,18 @@ export const VoiceSettingsSchema = z
 
 export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;
 
-/** The rules across the `ai` settings: engine ids are unique, and a preset needs a llama.cpp or audio.cpp engine with a command. */
+/** The rules across the `ai` settings: engine ids are unique, and a preset needs an engine whose kind sets up models, with a command. */
 export function checkAiRules(ai: { engines: EngineEntry[] }, context: z.RefinementCtx): void {
     const seen = new Set<string>();
     ai.engines.forEach((engine, index) => {
         if (seen.has(engine.id)) context.addIssue({ code: 'custom', path: ['engines', index, 'id'], message: `Another engine is "${engine.id}" already` });
         seen.add(engine.id);
-        if (engine.preset && engine.kind !== 'llamacpp' && engine.kind !== 'audiocpp')
-            context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'Only a llamacpp or audiocpp engine has a preset' });
+        if (engine.preset && engine.kind !== 'audiocpp' && !ENGINE_KINDS.get(engine.kind)?.models)
+            context.addIssue({
+                code: 'custom',
+                path: ['engines', index, 'preset'],
+                message: 'Only an engine whose kind sets up models has a preset: llamacpp, audiocpp, or a plugin’s kind that does'
+            });
         if (engine.preset && !engine.command) context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'A preset needs a command: Jarvis passes it when it starts the engine' });
     });
 }
@@ -578,6 +582,19 @@ export function normalizePreset(stored: LlamaPresetStored): LlamaPreset {
             return { ...named, mmproj: '', params: has ? named.params : [{ key: 'mmproj', value: named.mmproj.trim(), enabled: true }, ...named.params] };
         })
     };
+}
+
+/** `POST /ai/engine/:id/preset/import`: the engine's own file to read, a path on the machine Jarvis runs on. */
+export const PresetImportSchema = z.object({
+    file: z.string().trim().min(1).max(1000)
+});
+
+/** `POST /ai/engine/:id/preset/import`: what the engine's own file holds, to look at and save in the dialog. Nothing is saved yet. */
+export interface LlamaPresetImported {
+    global: LlamaParam[];
+    models: LlamaModel[];
+    /** What was left out or changed on the way in, and what a save would refuse. */
+    warnings: string[];
 }
 
 /** `GET /ai/engine/:id/preset`: the preset, and the INI it writes. */

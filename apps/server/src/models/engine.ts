@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
-import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
+import { PRESET_PATH_KEYS, aliasList, audioConfigText, parseAudioConfig, type PresetData, type PresetModel } from '@jarvis/shared';
+import type { EngineModelsDefinition } from '@jarvis/plugin';
 
 import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
 import type { Database, JsonObject } from '../db/index.ts';
@@ -45,7 +46,7 @@ import {
 import type { ProcessSpec } from '../utility/index.ts';
 import { AnthropicReply, AnthropicStreamError, anthropicRequest, isAnthropicApi, refusedSetting } from '../utility/anthropic.ts';
 import { ENGINE_FORM_FIELDS, cleanBlock, mergeBlock, type EngineBlock } from '../utility/engine-settings.ts';
-import { ENGINE_KINDS, type EngineKinds } from '../utility/engine-kinds.ts';
+import { ENGINE_KINDS, LLAMA_MODELS, type EngineKinds } from '../utility/engine-kinds.ts';
 import type { ChatTool } from '../tools/toolset.ts';
 import { debugCopy, type DebugExchange, type DebugTap } from './debug.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
@@ -77,6 +78,7 @@ import type {
     GatewayView,
     LlamaModelToggled,
     LlamaPreset,
+    LlamaPresetImported,
     LlamaPresetSaved,
     LlamaPresetUpdate,
     LlamaPresetView,
@@ -1196,25 +1198,28 @@ export class EngineModel {
             const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
             const global = this.presets.get(engine.id)?.global ?? [];
             const presetModels = this.presets.get(engine.id)?.models ?? [];
+            // The id the engine serves a model by: its name on llama.cpp, its alias on Basalt (docs/engine-plugins.md).
+            const served = this.servedId(engine);
             const list: EngineModelInfo[] = presetModels.map((model) => {
-                // The router serves only the models that are on.
-                const live = model.enabled ? reported.get(model.name) : undefined;
+                // The engine serves only the models that are on.
+                const live = model.enabled ? reported.get(served(model)) : undefined;
                 return {
-                    ref: `${engine.id}/${model.name}`,
-                    id: model.name,
+                    ref: `${engine.id}/${served(model)}`,
+                    id: served(model),
                     name: model.name,
-                    aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias),
+                    aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias).filter((alias) => alias !== served(model)),
                     task: live?.task ?? kindTask,
                     state: live?.state ?? null,
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
-                    loadOnStartup: loadsOnStartup(model, global),
+                    // Only llama.cpp's router loads a model when it starts (its `load-on-startup`).
+                    loadOnStartup: engine.kind === 'llamacpp' ? loadsOnStartup(model, global) : null,
                     listens: live?.listens ?? false,
                     effort: model.effort ?? null
                 };
             });
             for (const live of runtime.models ?? []) {
-                if (presetModels.some((model) => model.name === live.id)) continue;
+                if (presetModels.some((model) => served(model) === live.id)) continue;
                 list.push({
                     ref: `${engine.id}/${live.id}`,
                     id: live.id,
@@ -1383,7 +1388,7 @@ export class EngineModel {
 
     /** An engine's preset (the models set up for llama.cpp's router), and the INI it writes. */
     public async preset(id: string): Promise<LlamaPresetView> {
-        const engine = this.presetEngine(id, 'llamacpp');
+        const engine = this.rowsEngine(id);
         const preset = this.presets.get(engine.id);
         const content = { global: preset?.global ?? [], models: preset?.models ?? [] };
         return {
@@ -1402,7 +1407,9 @@ export class EngineModel {
      * model that is Off may wait. Starting the engine refuses them.
      */
     public async savePreset(id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> {
-        const engine = this.presetEngine(id, 'llamacpp');
+        const engine = this.rowsEngine(id);
+        const problem = this.kindProblems(engine, input)[0];
+        if (problem) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.presetInvalid', { params: { name: engine.name, reason: problem } });
         const preset: LlamaPreset = { engine: engine.id, global: input.global, models: input.models, updatedAt: new Date() };
         await this.db.ai.preset.replaceOne(preset);
         this.presets.set(engine.id, structuredClone(preset));
@@ -1414,7 +1421,7 @@ export class EngineModel {
         const restart = this.isUp(engine.id) && runtime?.spec !== this.runHash(engine);
         // Its models are now different: ask again.
         if (runtime) runtime.modelsAt = 0;
-        this.logger.info({ engine: engine.id, models: input.models.length }, 'llama.cpp preset saved.');
+        this.logger.info({ engine: engine.id, kind: engine.kind, models: input.models.length }, 'Models saved.');
         return { success: true, text, warnings, restart };
     }
 
@@ -1430,9 +1437,36 @@ export class EngineModel {
         if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
         const next = { global: preset.global, models: preset.models.map((item) => (item === model ? { ...item, enabled } : item)) };
         const checked = LlamaPresetUpdateSchema.safeParse(next);
-        if (!checked.success) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason: checked.error.issues[0]?.message ?? '' } });
+        const reason = checked.success ? this.kindProblems(engine, checked.data)[0] : (checked.error.issues[0]?.message ?? '');
+        if (!checked.success || reason) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason } });
         const saved = await this.savePreset(id, checked.data);
         return { success: true, restart: saved.restart };
+    }
+
+    /**
+     * Reads the engine's own file (a path on this machine) into models to look at, as its kind reads it (Basalt's
+     * `basalt_config.json`); nothing is saved. What a save wouldn't accept is said as warnings. `api.engine.noImport` for a
+     * kind that reads none, `api.engine.importFailed` when it can't be read.
+     */
+    public async importPreset(id: string, file: string): Promise<LlamaPresetImported> {
+        const engine = this.rowsEngine(id);
+        const reader = this.modelsOf(engine)?.import;
+        if (!reader) throw new AppError(StatusCode.Conflict, 'api.engine.noImport', { params: { name: engine.name } });
+        const where = path.resolve(file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file);
+        let read: ReturnType<typeof reader>;
+        try {
+            read = reader(await fs.promises.readFile(where, 'utf8'), where);
+        } catch (error) {
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.importFailed', { params: { file, reason: (error as Error).message } });
+        }
+        const parsed = { global: read.global, models: read.models };
+        const warnings = [...read.warnings];
+        // What was read must be what a save accepts: say what it wouldn't, rather than fail later.
+        const checked = LlamaPresetUpdateSchema.safeParse(parsed);
+        if (!checked.success) warnings.push(...checked.error.issues.slice(0, 5).map((issue) => `${issue.path.join('.')}: ${issue.message}`));
+        else warnings.push(...this.kindProblems(engine, checked.data));
+        this.logger.info({ engine: engine.id, file: where, models: parsed.models.length }, 'Models read for an import.');
+        return { ...structuredClone(parsed), warnings };
     }
 
     /**
@@ -1527,8 +1561,9 @@ export class EngineModel {
             return audioFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
         }
         const preset = this.presets.get(engine.id);
-        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine));
-        return presetFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
+        const keys = this.fileKeys(engine);
+        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine), keys);
+        return presetFiles(resolved, keys).filter((ref) => !fs.existsSync(ref.file));
     }
 
     /** The file an engine's preset writes: llama.cpp's INI, or audio.cpp's JSON. Every path made absolute (relative ones start from `modelDir`, or the model file's folder). */
@@ -1538,18 +1573,55 @@ export class EngineModel {
             return audioConfigText(resolveAudioPaths({ global: preset?.global ?? [], extras: preset?.extras ?? '', models: preset?.models ?? [] }, presetBase(engine)));
         }
         const preset = this.presets.get(engine.id);
-        return presetIni(resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine)));
+        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine), this.fileKeys(engine));
+        return (this.modelsOf(engine) ?? LLAMA_MODELS).file(resolved);
     }
 
     /** The engine, when it has a preset (and is of `kind`, when one is given); `api.engine.noPreset` otherwise. */
     private presetEngine(id: string, kind?: EngineEntry['kind']): EngineEntry {
         const engine = this.entry(id);
         if (!engine.preset || (kind !== undefined && engine.kind !== kind)) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        const plugin = this.kindOff(engine);
+        if (plugin) throw new AppError(StatusCode.Conflict, 'api.engine.kindOff', { params: { name: engine.name, plugin: plugin.name } });
         return engine;
     }
 
+    /** The engine, when its models are set up as rows (llama.cpp's, or a plugin's kind that does: docs/engine-plugins.md); `api.engine.noPreset` otherwise. */
+    private rowsEngine(id: string): EngineEntry {
+        const engine = this.presetEngine(id);
+        if (!this.modelsOf(engine)) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        return engine;
+    }
+
+    /** How an engine's models become its file: its kind's (llama.cpp's INI, or a plugin's); null for audio.cpp, whose models are its own. */
+    private modelsOf(engine: EngineEntry): EngineModelsDefinition | null {
+        return engine.kind === 'audiocpp' ? null : (this.kinds.get(engine.kind)?.models ?? null);
+    }
+
+    /** The settings whose value is a file, for this engine's kind. */
+    private fileKeys(engine: EngineEntry): ReadonlySet<string> {
+        return new Set(this.modelsOf(engine)?.fileKeys ?? PRESET_PATH_KEYS);
+    }
+
+    /** The id an engine serves each of its models by: its name, unless its kind says otherwise (Basalt: its alias). */
+    private servedId(engine: EngineEntry): (model: PresetModel) => string {
+        const served = this.modelsOf(engine)?.served;
+        return (model) => served?.(model) ?? model.name;
+    }
+
+    /** What the kind refuses in the models, beyond the rules every kind has: one alias only (Basalt), and its own checks. */
+    private kindProblems(engine: EngineEntry, models: PresetData): string[] {
+        const kind = this.modelsOf(engine);
+        if (!kind) return [];
+        const problems: string[] = [];
+        if (kind.aliases === 'one') {
+            for (const model of models.models) if (aliasList(model.alias).length > 1) problems.push(`${model.name}: one alias only`);
+        }
+        return [...problems, ...(kind.check?.(models) ?? [])];
+    }
+
     private presetFile(engine: EngineEntry): string {
-        return path.join(this.config.presetDir, `${engine.id}.${engine.kind === 'audiocpp' ? 'json' : 'ini'}`);
+        return path.join(this.config.presetDir, `${engine.id}.${engine.kind === 'audiocpp' ? 'json' : (this.modelsOf(engine)?.extension ?? 'ini')}`);
     }
 
     private async writePreset(engine: EngineEntry, text: string): Promise<void> {
@@ -1573,7 +1645,9 @@ export class EngineModel {
 
     /** What an engine reads from its file: llama.cpp's INI without its comments, audio.cpp's JSON as it is. */
     private effective(engine: EngineEntry, text: string): string {
-        return engine.kind === 'audiocpp' ? text : presetEffective(text);
+        if (engine.kind === 'audiocpp') return text;
+        const effective = this.modelsOf(engine)?.effective;
+        return effective ? effective(text) : text;
     }
 
     /** The engine in the config, or `api.engine.notFound`. */

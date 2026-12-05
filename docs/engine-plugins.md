@@ -1,6 +1,6 @@
 # Engine plugins
 
-> **Status: being built**, branch `engine-plugins`. Steps 1 and 2 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, and the Basalt plugin bringing the `basalt` kind.
+> **Status: being built**, branch `engine-plugins`. Steps 1 to 3 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, the Basalt plugin bringing the `basalt` kind, and models set up as rows for any kind that says how to write them, on the server.
 
 An **engine kind** (Basalt, llama.cpp, audio.cpp, …) should be something anyone can write and add, not a branch in Jarvis's core. This doc adds one extension point to [Plugins](plugins.md): **a plugin may bring an engine kind**, and the file its models are written to. **Basalt** is the first, and the only one this work moves: its models are set up on AI → Engines → **Models** in the same dialog as llama.cpp's, without editing `basalt_config.json` by hand.
 
@@ -75,24 +75,30 @@ The text the kind needs (its name in the Kind list, its form hint) is the plugin
 llama.cpp's models dialog ([llama.cpp models](engines.md#llamacpp-models-the-router-preset)) already edits a shape that isn't llama.cpp's: **shared settings**, then **models**, each with a **name**, an **alias**, a **model file**, **notes**, **On/Off**, and its **settings** as rows (an argument and a value, each row with its own On/Off, headers to group them, dragged to order, or typed as text). Only the **file** written from it is llama.cpp's (the INI). So that shape becomes core's for every kind, and a kind's plugin says only how its file is written and read:
 
 ```ts
-/** How a kind's models, set up on AI → Engines, become the file its engine reads (docs/engine-plugins.md). */
+/** How a kind's models become the file its engine reads (`apps/plugin/src/engine.ts`). */
 export interface EngineModelsDefinition {
-    /** The file the engine reads, from the models that are On and the shared settings, every path already absolute. Pure. */
-    file(models: EngineModelsData): { extension: string; text: string };
-    /** The arguments that make the engine read it, added after the engine's own: Basalt's `['--config', file]`. */
-    args(file: string): string[];
-    /** The settings whose value is a file (besides `model`): checked to exist, and `./` starts from the model file's folder. */
+    /** The file's extension, without the dot: `json`. */
+    extension: string;
+    /** The file, from the models with every path absolute: only the models and settings that are On. Pure. */
+    file(models: EngineModelsData): string;
+    /** The arguments that make the engine read it, added after the engine's own: `['--config', file]`. */
+    args(file: string): readonly string[];
+    /** What of the file the engine reads, for Restart to apply (llama.cpp's INI without its comments). Default: all of it. */
+    effective?(text: string): string;
+    /** The settings whose value is a file or a folder, besides the model's file. */
     fileKeys: readonly string[];
-    /** How many aliases a model may have: llama.cpp takes several, comma-separated; Basalt one. */
+    /** How many aliases a model may have: several (comma-separated), or one. */
     aliases: 'one' | 'many';
-    /** More rules on a save, in words (Basalt: no `server.host`): each problem names the model and the setting. */
+    /** The id the engine serves a model by, on `/v1/models` and in a request: its name by default (Basalt: its alias, else its name). */
+    served?(model: EngineModelSetup): string;
+    /** More rules on a save, in words. */
     check?(models: EngineModelsData): string[];
-    /** Reads the engine's own file, for Import: Basalt's `basalt_config.json`. Paths made absolute from the file's folder. Throws an `Error` in words. */
-    import?(text: string, file: string): EngineModelsData;
+    /** Reads the engine's own file, for Import, every path absolute: the models and warnings. Throws an `Error` in words. */
+    import?(text: string, file: string): EngineModelsImported;
 }
 ```
 
-`EngineModelsData` is today's `PresetData` (`{ global, models }`, `apps/shared/src/preset.ts`), moved into `@jarvis/plugin` so a plugin can name it; `@jarvis/shared` re-exports it.
+`EngineModelsData` is today's `PresetData` (`{ global, models }`, `apps/shared/src/preset.ts`), re-exported by `@jarvis/plugin` (with `EngineModelSetup` and `EngineModelParam`) so a plugin can name it. llama.cpp's INI is the core's own `EngineModelsDefinition`, `LLAMA_MODELS` in `utility/engine-kinds.ts`.
 
 What the host does with it, the same for every kind, and what it does for llama.cpp now:
 
@@ -116,7 +122,7 @@ A kind whose models don't fit these rows (audio.cpp's, today) needs a screen of 
 
 ### Routes: llama.cpp's, for every kind
 
-The routes llama.cpp's dialog uses now serve every kind that sets up models: `GET` and `PUT /api/v1/ai/engine/:id/preset`, `POST …/preset/enabled` (the card's On/Off), and `POST …/preset/startup` (llama.cpp only). New: `POST /api/v1/ai/engine/:id/preset/import` with `{ file }` → `{ global, models, warnings }`, read by the kind's `import`, **not saved**; `422 api.engine.importFailed` with the plugin's words, `409 api.engine.noImport` for a kind without one. An engine whose kind sets up no models, or whose `preset` is off, answers `409 api.engine.noPreset` as now; one whose plugin is off, `409 api.engine.kindOff`. The API client's `api.engine.preset*` methods are unchanged, and get `importPreset`.
+The routes llama.cpp's dialog uses now serve every kind that sets up models: `GET` and `PUT /api/v1/ai/engine/:id/preset`, `POST …/preset/enabled` (the card's On/Off), and `POST …/preset/startup` (llama.cpp only). New: `POST /api/v1/ai/engine/:id/preset/import` with `{ file }` → `{ global, models, warnings }`, read by the kind's `import`, **not saved**, with what a save would refuse among the warnings; `422 api.engine.importFailed` with the plugin's words, `409 api.engine.noImport` for a kind without one. An engine whose kind sets up no models, or whose `preset` is off, answers `409 api.engine.noPreset` as now; one whose plugin is off, `409 api.engine.kindOff`. The API client's `api.engine.preset*` methods are unchanged, and get `importPreset`.
 
 ### Kinds in core
 
@@ -142,7 +148,7 @@ The dialog is llama.cpp's ([above](#the-screen-llamacpps-dialog-for-every-kind))
 - **The file** is Basalt's `version: 2` JSON: `engine`, `server`, and one entry per model that is On (`model` absolute, `alias`, then its settings that are On, in order). A value is written as JSON reads it: a number as a number, `true` and `false` as booleans, a flag (no value) as `true`, the rest as text. Headers and notes aren't in it, so changing them asks for no restart. It is `system/engines/<id>.json`.
 - **File settings** (`fileKeys`): `tokenizer` and `image-dir`, besides the model file, as Basalt reads them relative to its file.
 - **Starting it.** `run.sh` already passes `--config basalt_config.json`; Jarvis's `--config <file>` comes after it, and Basalt's argument parser keeps the last one. So `run.sh` stays the command (its `PATH` and folder setup stays in one place), and Basalt's own file is left alone. Checked in step 2: `basalt serve` passes each `--config` on in order, and the last one wins.
-- **Import** reads a `basalt_config.json`: each model as a model (its alias as both name and alias, its other keys as rows, On), `engine` as the shared settings, `server` as `server.<name>` rows without `host` and `port` (a warning says they were left out).
+- **Import** reads a `basalt_config.json`: each model as a model (its alias as its name, with no alias of its own, since an alias can't be the model's own name, its other keys as rows, On), `engine` as the shared settings, `server` as `server.<name>` rows without `host` and `port` (a warning says they were left out).
 
 ### Your Basalt now
 
@@ -167,7 +173,7 @@ Each step tested before the next, server → API → client.
 
 1. ✅ **The interface and the registry.** `EngineKindDefinition` in `@jarvis/plugin`; `engine-kinds.ts`; `kindInfo()` in place of `ENGINE_KIND_INFO`; the kind a slug checked against the registry; an engine whose plugin is off is held back (`api.engine.kindOff`). Tests: a fake kind from a test plugin, an unknown kind refused, two plugins with one kind refused, a kind whose plugin is off.
 2. ✅ **The Basalt plugin, kind only.** `plugins/basalt/` with its `engine` (no `models` yet), on by default; Basalt leaves the core's kinds. The owner's engine works as before. The Add engine form keeps its Basalt preset in the client until step 6. `--config` coming last: `basalt serve` (`src/program/cli/serve.cpp`) passes every `--config` on in order, made absolute, and the server's `argparse` keeps the last; tried on a real start in step 6.
-3. **Models for any kind, server side.** `EngineModelsData` in `@jarvis/plugin`; the preset code made kind-neutral, with llama.cpp's INI as core's own `EngineModelsDefinition`; the import route. llama.cpp's tests pass unchanged, then the fake kind's.
+3. ✅ **Models for any kind, server side.** `EngineModelsDefinition` in `@jarvis/plugin`; the preset code made kind-neutral (the kind's file, arguments, file settings, served id, rules), with llama.cpp's INI as `LLAMA_MODELS`; the import route. llama.cpp's tests pass unchanged; a test kind writes JSON, and the fake engine serves what its `--config` file says. On the card, a model's `id` and `ref` are the id the engine serves it by, and its `name` is its name in the dialog; `loadOnStartup` is llama.cpp's only (null for others).
 4. **Basalt's models.** Its `file`, `check` and `import`, tested against a copy of the real `basalt_config.json` (import, then write, gives the same models).
 5. **The API client**: `engine.kinds`, `importPreset`.
 6. **The client.** The form's presets and kinds from the server; `EngineModelsDialog.vue` with Import; **Models** and On/Off on every preset engine's card. Then on this machine: import the Basalt config, restart Basalt, and talk to each model.

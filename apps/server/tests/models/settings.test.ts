@@ -120,7 +120,7 @@ describe('the settings model', () => {
         expect(await refused(settings.setEngine('a', engine('a', { kind: 'vllm' }), 'api.engine.settingsInvalid'))).toMatchObject({ key: 'api.engine.settingsInvalid' });
         expect(await refused(settings.setEngine('a', engine('a', { preset: true }), 'api.engine.settingsInvalid'))).toEqual({
             key: 'api.engine.settingsInvalid',
-            reason: 'ai.engines[0].preset: Only a llamacpp or audiocpp engine has a preset'
+            reason: 'ai.engines[0].preset: Only an engine whose kind sets up models has a preset: llamacpp, audiocpp, or a plugin’s kind that does'
         });
         expect(settings.engines()).toEqual([]);
     });

@@ -86,6 +86,7 @@ import {
     AudioImportSchema,
     AudioPresetUpdateSchema,
     LlamaPresetUpdateSchema,
+    PresetImportSchema,
     LogQuerySchema,
     VoiceChoiceUpdateSchema,
     VoiceCreateSchema,
@@ -441,6 +442,7 @@ export class Routes {
         authed.get('/ai/engine/:id/preset', this.engine.preset);
         authed.put('/ai/engine/:id/preset', this.engine.savePreset);
         authed.post('/ai/engine/:id/preset/enabled', this.engine.setModelEnabled);
+        authed.post('/ai/engine/:id/preset/import', this.engine.importPreset);
         authed.post('/ai/engine/:id/preset/startup', this.engine.setModelStartup);
         authed.get('/ai/engine/:id/audio', this.engine.audioPreset);
         authed.put('/ai/engine/:id/audio', this.engine.saveAudioPreset);
@@ -698,7 +700,7 @@ export class Routes {
             response.json(await this.model.engine.log(EngineIdParamSchema.parse(request.params.id), after));
         },
 
-        /** GET /ai/engine/:id/preset: a llama.cpp engine's models (its router preset), and the INI it writes. */
+        /** GET /ai/engine/:id/preset: the models set up on AI → Engines (llama.cpp's router preset, or a plugin's kind's), and the file they make. */
         preset: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.engine.preset(EngineIdParamSchema.parse(request.params.id)));
         },
@@ -719,6 +721,12 @@ export class Routes {
         savePreset: async (request: Request, response: Response): Promise<void> => {
             const id = EngineIdParamSchema.parse(request.params.id);
             response.json(await this.model.engine.savePreset(id, LlamaPresetUpdateSchema.parse(request.body)));
+        },
+
+        /** POST /ai/engine/:id/preset/import: `{ file }`. Reads the engine's own file (Basalt's basalt_config.json) into models to look at; nothing is saved. */
+        importPreset: async (request: Request, response: Response): Promise<void> => {
+            const { file } = PresetImportSchema.parse(request.body);
+            response.json(await this.model.engine.importPreset(EngineIdParamSchema.parse(request.params.id), file));
         },
 
         /** GET /ai/engine/:id/audio: an audio.cpp engine's models, and the JSON file it is started with. */

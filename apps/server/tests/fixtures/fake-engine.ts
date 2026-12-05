@@ -27,6 +27,7 @@
 // and `chat cancelled` when one is cut off.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const option = (name: string, fallback?: string) => {
@@ -36,7 +37,13 @@ const option = (name: string, fallback?: string) => {
 const flag = (name: string) => args.includes(`--${name}`);
 
 const port = Number(option('port'));
-const models = (option('models', 'fake-model') ?? '').split(',').filter(Boolean);
+// `--config <file>`: a JSON file `{ models: [{ alias }] }`, as a plugin's kind writes it (docs/engine-plugins.md): its models'
+// aliases are the models served, in place of `--models`. The last `--config` wins, as Basalt's does. Another file (audio.cpp's,
+// whose models have no alias) is left to `--models`.
+const configFile = args.lastIndexOf('--config') >= 0 ? args[args.lastIndexOf('--config') + 1] : undefined;
+const configModels = configFile ? (JSON.parse(readFileSync(configFile, 'utf8')) as { models?: { alias?: unknown }[] }).models : undefined;
+const configured = configModels?.length && configModels.every((model) => typeof model.alias === 'string') ? configModels.map((model) => model.alias as string) : null;
+const models = configured ?? (option('models', 'fake-model') ?? '').split(',').filter(Boolean);
 const loaded = option('loaded');
 const healthDelay = Number(option('health-delay', '0'));
 const started = Date.now();
