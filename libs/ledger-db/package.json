@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/ledger-db",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Ledger DB: one file, written a change at a time, every version kept, with MongoDB's calls (README.md). Standalone: zod its one dependency, nothing from Jarvis",
     "main": "index.ts",
     "exports": {

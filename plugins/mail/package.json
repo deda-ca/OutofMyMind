@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-mail",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "📧 Mail: your email accounts through IMAP and SMTP: search, read, draft, send on your yes, and new mail watched and triaged (docs/mail.md)",
     "main": "index.ts",
     "exports": {

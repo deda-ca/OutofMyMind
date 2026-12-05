@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-contacts",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "📇 Contacts: your address books over CardDAV (Google, iCloud, Fastmail, any server), from the Vault's accounts: finding, reading, adding, changing and deleting contacts (docs/contacts.md)",
     "main": "index.ts",
     "exports": {

@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/ledger-viewer",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Ledger Viewer: a read-only viewer of a Ledger DB file (collections, records, versions, changes), its server, API and Vue screens in one package (README.md). Nothing from Jarvis",
     "main": "server/index.ts",
     "exports": {

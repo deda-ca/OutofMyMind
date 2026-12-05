@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-web",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "🌐 Web: searching the web through search APIs taking turns, and reading pages and PDFs as text (docs/web.md)",
     "main": "index.ts",
     "exports": {

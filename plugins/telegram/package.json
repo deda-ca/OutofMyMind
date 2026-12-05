@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-telegram",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "✈️ Telegram: notifications on your phone through your own bot, with ✓ Got it, ⏹ Stop and Snooze buttons (docs/telegram.md)",
     "main": "index.ts",
     "exports": {

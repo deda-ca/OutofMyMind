@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-calendar",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "📅 Calendar: your calendars over CalDAV (Google through a connected account, iCloud, Fastmail, any server), read and changed, with reminders (docs/calendar.md)",
     "main": "index.ts",
     "exports": {

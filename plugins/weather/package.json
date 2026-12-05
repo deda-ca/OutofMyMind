@@ -1,6 +1,6 @@
 {
     "name": "@jarvis/plugin-weather",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "🌤️ Weather: the weather now and the coming days for any place, from Open-Meteo, free and without a key (docs/weather.md)",
     "main": "index.ts",
     "exports": {
