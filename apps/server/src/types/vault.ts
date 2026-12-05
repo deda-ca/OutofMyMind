@@ -1,12 +1,12 @@
 import z from 'zod';
 
-import type { AccountChoice } from '@jarvis/module';
+import type { AccountChoice } from '@jarvis/plugin';
 import { IsoDate } from './common.ts';
 
 // The Vault (docs/vault.md): Jarvis's accounts (mail and calendar: their servers and how they sign in), their secrets
 // encrypted with the vault key, which is kept wrapped (and, with a passphrase, wrapped twice).
 
-/** What an account may be used for. As `VaultUse` in @jarvis/module; also a Google sign-in's scopes. */
+/** What an account may be used for. As `VaultUse` in @jarvis/plugin; also a Google sign-in's scopes. */
 export const VaultUseSchema = z.enum(['mail', 'calendar', 'contacts']);
 export type VaultUse = z.infer<typeof VaultUseSchema>;
 
@@ -14,7 +14,7 @@ export type VaultUse = z.infer<typeof VaultUseSchema>;
 export const VaultProviderSchema = z.enum(['gmail', 'icloud', 'fastmail', 'outlook', 'other']);
 export type VaultProvider = z.infer<typeof VaultProviderSchema>;
 
-/** An account's id: a slug, what the modules' tools and the model call it (`gmail`). */
+/** An account's id: a slug, what the plugins' tools and the model call it (`gmail`). */
 export const VaultIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'Expected an id: lower-case letters, digits and -');
 
 /** A value encrypted with the vault key (`v1.<iv>.<tag>.<data>`), bound to its entry's id and its field. */
@@ -169,10 +169,10 @@ export const SignInIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 /** `POST /system/vault/account/google/:signIn`: the address Google's page went to, pasted from another device. */
 export const VaultGoogleFinishSchema = z.object({ address: z.string().trim().min(1).max(4096) }).strict();
 
-/** `PUT /system/vault/account/:id/choices`: a module's choices for the account. */
+/** `PUT /system/vault/account/:id/choices`: a plugin's choices for the account. */
 export const VaultChoicesSchema = z
     .object({
-        module: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+        plugin: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
         values: z.record(z.string().max(40), z.union([z.boolean(), z.array(z.string().max(300)).max(100)]))
     })
     .strict();
@@ -198,8 +198,8 @@ export const VaultResetSchema = z.object({ confirm: z.literal('reset') }).strict
 
 //////////////// Views ////////////////
 
-/** A module using accounts, as the screen names it. */
-export interface VaultModuleView {
+/** A plugin using accounts, as the screen names it. */
+export interface VaultPluginView {
     id: string;
     name: string;
     icon: string;
@@ -261,16 +261,16 @@ export interface VaultView {
     signIn: VaultSignInView | null;
 }
 
-/** A module's choices for an account, on its page. */
-export interface VaultModuleChoices {
-    module: VaultModuleView;
+/** A plugin's choices for an account, on its page. */
+export interface VaultPluginChoices {
+    plugin: VaultPluginView;
     choices: AccountChoice[];
 }
 
-/** `GET /system/vault/:id`: an account for its page: never its secret, and the modules' choices for it. */
+/** `GET /system/vault/:id`: an account for its page: never its secret, and the plugins' choices for it. */
 export interface VaultAccountPage {
     account: VaultAccountView;
-    choices: VaultModuleChoices[];
+    choices: VaultPluginChoices[];
 }
 
 /** What finding the servers gave (docs/vault.md, Finding the servers). */
@@ -294,9 +294,9 @@ export interface VaultDiscovery {
     askIspdb: boolean;
 }
 
-/** One check of a try, with the module that made it. */
+/** One check of a try, with the plugin that made it. */
 export interface VaultCheck {
-    module: VaultModuleView | null;
+    plugin: VaultPluginView | null;
     server: string;
     ok: boolean;
     key: string;

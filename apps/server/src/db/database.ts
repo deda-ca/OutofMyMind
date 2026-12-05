@@ -66,7 +66,7 @@ import {
     EngineRuns,
     Keys,
     Memories,
-    ModuleValues,
+    PluginValues,
     Notifications,
     People,
     Presets,
@@ -87,12 +87,12 @@ import {
     VaultApiKeys,
     VaultKeys,
     VoiceClips,
-    type ModuleValue,
+    type PluginValue,
     type SettingKey,
     type SettingSection,
     type SettingValue,
     EngineSettings,
-    ModuleSettings,
+    PluginSettings,
     SettingSections,
     Conversations,
     Messages,
@@ -118,12 +118,12 @@ export type JsonObject = Record<string, unknown>;
 
 /**
  * The settings set in the app, as written (docs/settings.md): each section's value, the engines in their order, each
- * module's. What isn't there is its defaults.
+ * plugin's. What isn't there is its defaults.
  */
 export interface StoredSettings {
     sections: Partial<Record<SettingSection, JsonObject>>;
     engines: JsonObject[];
-    modules: Record<string, JsonObject>;
+    plugins: Record<string, JsonObject>;
 }
 
 /** Whether two JSON values are the same. */
@@ -1022,26 +1022,26 @@ export class Database {
         }
     };
 
-    /** Each module's own data (docs/modules.md): values by key, JSON, under the module's id. */
-    readonly modules = {
+    /** Each plugin's own data (docs/plugins.md): values by key, JSON, under the plugin's id. */
+    readonly plugins = {
         /** A copy of the value, or undefined when it was never set. */
-        get: async (module: string, key: string): Promise<unknown> => (await this.ledger.collection(ModuleValues).findOne({ module, key }))?.value,
+        get: async (plugin: string, key: string): Promise<unknown> => (await this.ledger.collection(PluginValues).findOne({ plugin, key }))?.value,
 
         /** Sets the value, as JSON (a `Date` becomes its ISO string); writes nothing when it is the same. `undefined` removes it. */
-        set: async (module: string, key: string, value: unknown): Promise<void> => {
-            const json = value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as ModuleValue['value']);
-            await this.write('modules.set', async (tx) => {
-                const values = tx.collection(ModuleValues);
-                const stored = await values.findOne({ module, key });
+        set: async (plugin: string, key: string, value: unknown): Promise<void> => {
+            const json = value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as PluginValue['value']);
+            await this.write('plugins.set', async (tx) => {
+                const values = tx.collection(PluginValues);
+                const stored = await values.findOne({ plugin, key });
                 if (JSON.stringify(stored?.value) === JSON.stringify(json)) return;
                 if (json === undefined) await values.deleteOne(idOf(stored));
-                else await this.upsertBy(values, { module, key }, { module, key, value: json });
+                else await this.upsertBy(values, { plugin, key }, { plugin, key, value: json });
             });
         }
     };
 
     /**
-     * The settings set in the app (docs/settings.md), as written: a record per section, per engine and per module, each
+     * The settings set in the app (docs/settings.md), as written: a record per section, per engine and per plugin, each
      * change kept with who made it. They are checked by the settings model, not here: this only keeps them.
      */
     readonly settings = {
@@ -1050,9 +1050,9 @@ export class Database {
             const sections: StoredSettings['sections'] = {};
             for (const record of await this.ledger.collection(SettingSections).find()) sections[record.key] = record.value;
             const engines = (await this.ledger.collection(EngineSettings).find({}, { sort: { _id: 1 } })).map((record) => ({ ...record.entry, id: record.id }));
-            const modules: StoredSettings['modules'] = {};
-            for (const record of await this.ledger.collection(ModuleSettings).find()) modules[record.module] = record.value;
-            return { sections, engines, modules };
+            const plugins: StoredSettings['plugins'] = {};
+            for (const record of await this.ledger.collection(PluginSettings).find()) plugins[record.plugin] = record.value;
+            return { sections, engines, plugins };
         },
 
         /** Sets a section; `null` removes it (its defaults then). Writes nothing when it is the same. */
@@ -1073,9 +1073,9 @@ export class Database {
             });
         },
 
-        /** Sets a module's settings; `null` removes them. */
-        setModule: async (module: string, value: JsonObject | null): Promise<void> => {
-            await this.write('settings.setModule', async (tx) => this.putModule(tx, module, value));
+        /** Sets a plugin's settings; `null` removes them. */
+        setPlugin: async (plugin: string, value: JsonObject | null): Promise<void> => {
+            await this.write('settings.setPlugin', async (tx) => this.putPlugin(tx, plugin, value));
         },
 
         /**
@@ -1100,9 +1100,9 @@ export class Database {
                         if (!sameJson(record.entry, wanted[index])) await engines.replaceOne(idOf(record), { id: record.id, entry: wanted[index] } as never);
                 }
 
-                const modules = tx.collection(ModuleSettings);
-                for (const record of await modules.find()) if (!(record.module in settings.modules)) await modules.deleteOne(idOf(record));
-                for (const [module, value] of Object.entries(settings.modules)) await this.putModule(tx, module, value);
+                const plugins = tx.collection(PluginSettings);
+                for (const record of await plugins.find()) if (!(record.plugin in settings.plugins)) await plugins.deleteOne(idOf(record));
+                for (const [plugin, value] of Object.entries(settings.plugins)) await this.putPlugin(tx, plugin, value);
             });
         }
     };
@@ -1339,13 +1339,13 @@ export class Database {
         else if (!sameJson(stored.value, value)) await sections.replaceOne(idOf(stored), { key, value: asJson(value) } as never);
     }
 
-    private async putModule(tx: ChangeScope, module: string, value: JsonObject | null): Promise<void> {
-        const modules = tx.collection(ModuleSettings);
-        const stored = await modules.findOne({ module });
+    private async putPlugin(tx: ChangeScope, plugin: string, value: JsonObject | null): Promise<void> {
+        const plugins = tx.collection(PluginSettings);
+        const stored = await plugins.findOne({ plugin });
         if (value === null) {
-            if (stored) await modules.deleteOne(idOf(stored));
-        } else if (!stored) await modules.insertOne({ module, value: asJson(value) } as never);
-        else if (!sameJson(stored.value, value)) await modules.replaceOne(idOf(stored), { module, value: asJson(value) } as never);
+            if (stored) await plugins.deleteOne(idOf(stored));
+        } else if (!stored) await plugins.insertOne({ plugin, value: asJson(value) } as never);
+        else if (!sameJson(stored.value, value)) await plugins.replaceOne(idOf(stored), { plugin, value: asJson(value) } as never);
     }
 
     /** Writes the parts of a transcript that changed: its record, its tally. `false` when there is no such transcript. */

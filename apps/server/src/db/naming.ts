@@ -9,7 +9,7 @@ import {
     EngineSettings,
     Memories,
     Messages,
-    ModuleSettings,
+    PluginSettings,
     People,
     Presets,
     Readings,
@@ -86,7 +86,7 @@ named(Readings, { noun: 'reading', app: 'reading', title: (reading) => reading.t
 named(Settings, { noun: 'setting', app: 'settings', title: (setting) => setting.key });
 named(SettingSections, { noun: 'setting', app: 'settings', title: (section) => section.key });
 named(EngineSettings, { noun: 'engine', app: 'settings', title: (engine) => engine.id });
-named(ModuleSettings, { noun: 'module', app: 'settings', title: (module) => module.module });
+named(PluginSettings, { noun: 'plugin', app: 'settings', title: (setting) => setting.plugin });
 
 /** The collections that keep their history: only their changes can be undone. */
 export const KEPT_COLLECTIONS: ReadonlySet<string> = new Set(COLLECTIONS.filter((declaration) => (declaration.history ?? 'forever') !== 'none').map((declaration) => declaration.name));

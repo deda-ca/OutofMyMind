@@ -1,15 +1,15 @@
 import z from 'zod';
-import type { ModuleDefinition } from '@jarvis/module';
+import type { PluginDefinition } from '@jarvis/plugin';
 
 import { AiSchema, SettingsSchema, checkAgainst, formatPath, resolveReferences, settingsValues, type Settings, type SettingsData, type SettingsInput } from '../config.ts';
-import { EngineSettings, ModuleSettings, SETTING_SECTIONS, SettingSections, type SettingSection } from '../db/collections.ts';
+import { EngineSettings, PluginSettings, SETTING_SECTIONS, SettingSections, type SettingSection } from '../db/collections.ts';
 import type { Database, JsonObject, StoredSettings } from '../db/index.ts';
 import { EngineEntrySchema } from '../types/engine.ts';
-import { MODULES, modulesSchema } from '../modules/index.ts';
+import { PLUGINS, pluginsSchema } from '../plugins/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { checkConfigValue, type ConfigIssue } from '../utility/config-editor.ts';
 
-/** A part of the settings a model listens to: a section, or the modules. */
+/** A part of the settings a model listens to: a section, or the plugins. */
 export type SettingsPart = keyof Settings;
 
 /** Told the part's new value: at load, then after each change to it. */
@@ -21,12 +21,12 @@ export interface SettingsContext {
     logger: Logger;
     /** The environment the server runs as: `ai.stopOnExit`'s default depends on it. */
     mode: 'development' | 'production' | 'test';
-    /** `safeMode` in the config file: every module off, and no MCP server. */
+    /** `safeMode` in the config file: every plugin off, and no MCP server. */
     safeMode?: boolean;
     /** Where `${NAME}` is read from. */
     env?: NodeJS.ProcessEnv;
-    /** Its own modules instead of the registry's (tests). */
-    modules?: readonly ModuleDefinition[];
+    /** Its own plugins instead of the registry's (tests). */
+    plugins?: readonly PluginDefinition[];
 }
 
 /** What a JSON object is, for the settings' sections. */
@@ -35,13 +35,13 @@ function isObject(value: unknown): value is JsonObject {
 }
 
 /**
- * The settings set in the app (docs/settings.md): the engines, the modules, the voice, hands-free, notifications and the
- * rest, kept in the database (a record per section, per engine and per module) instead of the config file. Read once
+ * The settings set in the app (docs/settings.md): the engines, the plugins, the voice, hands-free, notifications and the
+ * rest, kept in the database (a record per section, per engine and per plugin) instead of the config file. Read once
  * the database is open, before the models start; each change is checked by the settings' schemas, written as one change
  * (with who made it, so it can be undone), and given at once to the models that listen to its part.
  *
- * Nothing here can stop a start: a section, an engine or a module that can't be read is logged, listed in `issues`, and
- * its defaults used (an engine is left out, a module is off).
+ * Nothing here can stop a start: a section, an engine or a plugin that can't be read is logged, listed in `issues`, and
+ * its defaults used (an engine is left out, a plugin is off).
  */
 export class SettingsModel {
     private readonly db: Database;
@@ -49,10 +49,10 @@ export class SettingsModel {
     private readonly mode: SettingsContext['mode'];
     private readonly safeMode: boolean;
     private readonly env: NodeJS.ProcessEnv;
-    private readonly definitions: readonly ModuleDefinition[];
-    /** The settings' schema with these modules. */
+    private readonly definitions: readonly PluginDefinition[];
+    /** The settings' schema with these plugins. */
     private readonly schema: z.ZodType;
-    private stored: StoredSettings = { sections: {}, engines: [], modules: {} };
+    private stored: StoredSettings = { sections: {}, engines: [], plugins: {} };
     private values: Settings;
     private problems: ConfigIssue[] = [];
     private readonly listeners = new Map<SettingsPart, SettingsListener<SettingsPart>[]>();
@@ -65,12 +65,12 @@ export class SettingsModel {
         this.mode = ctx.mode;
         this.safeMode = ctx.safeMode ?? false;
         this.env = ctx.env ?? process.env;
-        this.definitions = ctx.modules ?? MODULES;
-        this.schema = SettingsSchema.extend({ modules: modulesSchema(this.definitions).prefault({}) });
+        this.definitions = ctx.plugins ?? PLUGINS;
+        this.schema = SettingsSchema.extend({ plugins: pluginsSchema(this.definitions).prefault({}) });
         this.values = this.compute(this.stored).values;
         // An undo, a redo or a version put back changes settings records this model didn't write (docs/undo.md, When an
         // undo changes what a model holds): read again, and each part that changed told, as for its own writes.
-        this.db.change.follow([SettingSections.name, EngineSettings.name, ModuleSettings.name], () => this.reload());
+        this.db.change.follow([SettingSections.name, EngineSettings.name, PluginSettings.name], () => this.reload());
     }
 
     /** Reads the settings again from the database, and tells the listeners of the parts that changed. */
@@ -89,7 +89,7 @@ export class SettingsModel {
             this.values = values;
             this.problems = issues;
             for (const issue of issues) this.logger.warn({ ...issue }, 'A setting could not be read; its default is used.');
-            if (this.safeMode) this.logger.warn('Safe mode (safeMode in the config file): every module and MCP server is off.');
+            if (this.safeMode) this.logger.warn('Safe mode (safeMode in the config file): every plugin and MCP server is off.');
             await this.notify(new Set(Object.keys(values) as SettingsPart[]));
         });
     }
@@ -179,17 +179,17 @@ export class SettingsModel {
         );
     }
 
-    /** A module's settings as written; `undefined` when none. */
-    public module(id: string): JsonObject | undefined {
-        const value = this.stored.modules[id];
+    /** A plugin's settings as written; `undefined` when none. */
+    public plugin(id: string): JsonObject | undefined {
+        const value = this.stored.plugins[id];
         return value ? structuredClone(value) : undefined;
     }
 
-    /** Sets a module's settings (`null`: its defaults). Checked first: `422 invalidKey`. */
-    public async setModule(id: string, value: JsonObject | null, invalidKey = 'api.settings.invalid'): Promise<void> {
+    /** Sets a plugin's settings (`null`: its defaults). Checked first: `422 invalidKey`. */
+    public async setPlugin(id: string, value: JsonObject | null, invalidKey = 'api.settings.invalid'): Promise<void> {
         await this.change(
-            (current) => ({ ...current, modules: withEntry(current.modules, id, value) as Record<string, JsonObject> }),
-            (next) => this.db.settings.setModule(id, next.modules[id] ?? null),
+            (current) => ({ ...current, plugins: withEntry(current.plugins, id, value) as Record<string, JsonObject> }),
+            (next) => this.db.settings.setPlugin(id, next.plugins[id] ?? null),
             invalidKey
         );
     }
@@ -255,7 +255,7 @@ export class SettingsModel {
 
     /**
      * The settings as the models use them, from what is stored, and what couldn't be read. Each section is checked on its
-     * own, so one bad section, engine or module doesn't take the others with it.
+     * own, so one bad section, engine or plugin doesn't take the others with it.
      */
     private compute(stored: StoredSettings): { values: Settings; issues: ConfigIssue[] } {
         const issues: ConfigIssue[] = [];
@@ -293,19 +293,19 @@ export class SettingsModel {
         const engines = stored.engines.filter((entry, index) => read(EngineEntrySchema, entry, `ai.engines[${index}]`) !== null);
         data.ai = read(AiSchema, { ...(stored.sections.ai ?? {}), engines }, 'ai') ?? read(AiSchema, { engines }, 'ai') ?? AiSchema.parse({});
 
-        // The modules one by one: one whose settings can't be read is off.
-        const modules = modulesSchema(this.definitions);
-        const moduleShape = modules.shape as Record<string, z.ZodType>;
-        const moduleData: Record<string, Record<string, unknown>> = {};
-        for (const [id, schema] of Object.entries(moduleShape)) {
-            const value = stored.modules[id];
-            const parsed = (read(schema, value ?? {}, `modules.${id}`) ?? schema.safeParse({ enabled: false }).data ?? null) as Record<string, unknown> | null;
-            if (parsed) moduleData[id] = this.safeMode ? { ...parsed, enabled: false } : parsed;
+        // The plugins one by one: one whose settings can't be read is off.
+        const plugins = pluginsSchema(this.definitions);
+        const pluginShape = plugins.shape as Record<string, z.ZodType>;
+        const pluginData: Record<string, Record<string, unknown>> = {};
+        for (const [id, schema] of Object.entries(pluginShape)) {
+            const value = stored.plugins[id];
+            const parsed = (read(schema, value ?? {}, `plugins.${id}`) ?? schema.safeParse({ enabled: false }).data ?? null) as Record<string, unknown> | null;
+            if (parsed) pluginData[id] = this.safeMode ? { ...parsed, enabled: false } : parsed;
         }
-        for (const id of Object.keys(stored.modules)) {
-            if (!(id in moduleShape)) issues.push({ path: `modules.${id}`, message: 'No such module: ignored', level: 'warning' });
+        for (const id of Object.keys(stored.plugins)) {
+            if (!(id in pluginShape)) issues.push({ path: `plugins.${id}`, message: 'No such plugin: ignored', level: 'warning' });
         }
-        data.modules = moduleData;
+        data.plugins = pluginData;
         if (this.safeMode) data.tools = { ...(data.tools as object), mcp: [] };
         return { values: settingsValues(data as SettingsData, this.mode), issues };
     }
@@ -319,13 +319,13 @@ function documentOf(stored: StoredSettings): JsonObject {
             if (stored.sections.ai || stored.engines.length > 0) document.ai = { ...(stored.sections.ai ?? {}), ...(stored.engines.length > 0 ? { engines: stored.engines } : {}) };
         } else if (stored.sections[key]) document[key] = stored.sections[key];
     }
-    if (Object.keys(stored.modules).length > 0) document.modules = stored.modules;
+    if (Object.keys(stored.plugins).length > 0) document.plugins = stored.plugins;
     return document;
 }
 
-/** A document as records: the engines apart from `ai`, the modules apart from the sections. */
+/** A document as records: the engines apart from `ai`, the plugins apart from the sections. */
 function splitDocument(document: JsonObject): StoredSettings {
-    const stored: StoredSettings = { sections: {}, engines: [], modules: {} };
+    const stored: StoredSettings = { sections: {}, engines: [], plugins: {} };
     for (const key of SETTING_SECTIONS) {
         const value = document[key];
         if (!isObject(value)) continue;
@@ -335,7 +335,7 @@ function splitDocument(document: JsonObject): StoredSettings {
             if (Object.keys(rest).length > 0) stored.sections.ai = rest;
         } else if (Object.keys(value).length > 0) stored.sections[key] = value;
     }
-    if (isObject(document.modules)) for (const [id, value] of Object.entries(document.modules)) if (isObject(value) && Object.keys(value).length > 0) stored.modules[id] = value;
+    if (isObject(document.plugins)) for (const [id, value] of Object.entries(document.plugins)) if (isObject(value) && Object.keys(value).length > 0) stored.plugins[id] = value;
     return stored;
 }
 

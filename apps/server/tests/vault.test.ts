@@ -5,18 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { VaultFailure } from '@jarvis/module';
+import { VaultFailure } from '@jarvis/plugin';
 import type { GoogleEndpoints } from '../src/accounts/index.ts';
 import { Database } from '../src/db/index.ts';
 import { SecretBox } from '../src/secrets/secrets.ts';
 import { SecretFilter } from '../src/secrets/filter.ts';
-import { FieldBox, Vault, VaultError, moduleSecretId, newVaultKey, serverHosts, uniqueId, type AccountFields } from '../src/vault/index.ts';
+import { FieldBox, Vault, VaultError, pluginSecretId, newVaultKey, serverHosts, uniqueId, type AccountFields } from '../src/vault/index.ts';
 import { BuiltInProvider, Toolset, defineTool, type Tool } from '../src/tools/index.ts';
 import { createLogger } from '../src/utility/index.ts';
 import z from 'zod';
 
 // The Vault (docs/vault.md): the key and the passphrase, encryption bound to the entry and the field, the history and
-// Restore, the filter, what the modules are lent, the connected accounts moved in, and Google's tokens against a fake
+// Restore, the filter, what the plugins are lent, the connected accounts moved in, and Google's tokens against a fake
 // token endpoint on 127.0.0.1.
 
 const quiet = createLogger({ console: false });
@@ -50,7 +50,7 @@ afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
 });
 
-/** Modules as the Vault scopes them: Mail as it declares itself, one of mail and calendar without tokens, one without a declaration. */
+/** Plugins as the Vault scopes them: Mail as it declares itself, one of mail and calendar without tokens, one without a declaration. */
 const MAIL = { name: 'Mail', vault: { uses: ['mail' as const], scopes: ['mail' as const] } };
 const BOTH = { name: 'Both', vault: { uses: ['mail' as const, 'calendar' as const] } };
 const CALENDAR = { name: 'Calendar', vault: { uses: ['calendar' as const], scopes: ['calendar' as const] } };
@@ -262,7 +262,7 @@ describe('the entries', () => {
         await vault.delete(id);
         expect((await vault.find(id))!.deletedAt).not.toBeNull();
         expect(filter.size).toBe(0);
-        await expect(vault.forModule(MAIL).accounts('mail')).resolves.toEqual([]);
+        await expect(vault.forPlugin(MAIL).accounts('mail')).resolves.toEqual([]);
         await expect(vault.password(id, 'imap.example.com')).rejects.toMatchObject({ reason: 'notFound' });
         await vault.restore(id);
         expect((await vault.find(id))!.deletedAt).toBeNull();
@@ -271,11 +271,11 @@ describe('the entries', () => {
     });
 });
 
-describe('what the modules are lent', () => {
+describe('what the plugins are lent', () => {
     it('lends a password only for the account’s own servers', async () => {
         const id = await vault.add(mail());
         expect(serverHosts(mail().servers)).toEqual(['imap.example.com', 'smtp.example.com', 'dav.example.com']);
-        const lent = vault.forModule(BOTH);
+        const lent = vault.forPlugin(BOTH);
         expect(await lent.password(id, 'IMAP.example.com')).toBe('app-password-1');
         expect(await lent.password(id, 'dav.example.com')).toBe('app-password-1');
         await expect(lent.password(id, 'evil.example.net')).rejects.toMatchObject({ reason: 'badHost' });
@@ -307,7 +307,7 @@ describe('what the modules are lent', () => {
         const id = await vault.add(mail());
         await vault.setPassphrase('correct horse battery');
         await restart();
-        const lent = vault.forModule(MAIL);
+        const lent = vault.forPlugin(MAIL);
         expect(lent.locked()).toBe(true);
         expect((await lent.accounts('mail')).map((account) => account.id)).toEqual([id]);
         const failure = await lent.password(id, 'imap.example.com').catch((error: unknown) => error);
@@ -320,7 +320,7 @@ describe('what the modules are lent', () => {
     });
 });
 
-describe('the Vault scoped per module', () => {
+describe('the Vault scoped per plugin', () => {
     const contacts = (): AccountFields => ({
         ...mail('contacts-password', 'bob@example.com'),
         name: 'Bob',
@@ -329,10 +329,10 @@ describe('the Vault scoped per module', () => {
     });
     const grant = { refreshToken: 'refresh-token-1', accessToken: 'access-token-0', expiresIn: 3599, scopes: ['mail' as const, 'calendar' as const], email: 'ada@gmail.com' };
 
-    it('refuses a module another use: its accounts, and their passwords', async () => {
+    it('refuses a plugin another use: its accounts, and their passwords', async () => {
         const ada = await vault.add(mail());
         const bob = await vault.add(contacts());
-        const lent = vault.forModule(MAIL);
+        const lent = vault.forPlugin(MAIL);
         expect((await lent.accounts('mail')).map((account) => account.id)).toEqual([ada]);
         const refused = await lent.accounts('contacts').catch((error: unknown) => error);
         expect(refused).toBeInstanceOf(VaultFailure);
@@ -344,19 +344,19 @@ describe('the Vault scoped per module', () => {
         await expect(lent.password('nobody', 'imap.example.com')).rejects.toMatchObject({ reason: 'notFound' });
     });
 
-    it('gives a token only for a scope the module declares', async () => {
+    it('gives a token only for a scope the plugin declares', async () => {
         const id = await vault.signedIn(grant, null, ['mail', 'calendar']);
-        expect(await vault.forModule(MAIL).token(id, 'mail')).toBe('access-token-0');
-        await expect(vault.forModule(MAIL).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
+        expect(await vault.forPlugin(MAIL).token(id, 'mail')).toBe('access-token-0');
+        await expect(vault.forPlugin(MAIL).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
         // Calendar accounts but no scopes declared: no token at all.
-        await expect(vault.forModule(BOTH).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
+        await expect(vault.forPlugin(BOTH).token(id, 'calendar')).rejects.toMatchObject({ reason: 'notAllowed' });
         expect(google.posts).toHaveLength(0);
     });
 
-    it('gives a module with no declaration nothing', async () => {
+    it('gives a plugin with no declaration nothing', async () => {
         const id = await vault.add(mail());
         const viaGoogle = await vault.signedIn(grant, null, ['mail']);
-        const lent = vault.forModule(NONE);
+        const lent = vault.forPlugin(NONE);
         for (const use of ['mail', 'calendar', 'contacts'] as const) await expect(lent.accounts(use)).rejects.toMatchObject({ reason: 'notAllowed' });
         await expect(lent.password(id, 'imap.example.com')).rejects.toMatchObject({ reason: 'notAllowed' });
         await expect(lent.token(viaGoogle, 'mail')).rejects.toMatchObject({ reason: 'notAllowed' });
@@ -364,24 +364,24 @@ describe('the Vault scoped per module', () => {
     });
 });
 
-describe('a module’s own secrets', () => {
-    const TELEGRAM = { id: 'telegram', name: 'Telegram', secrets: [{ name: 'bot-token', label: 'module.telegram.botToken' }] };
+describe('a plugin’s own secrets', () => {
+    const TELEGRAM = { id: 'telegram', name: 'Telegram', secrets: [{ name: 'bot-token', label: 'plugin.telegram.botToken' }] };
 
-    it('keeps them as API keys named by the module, and gives each module only the ones it declares', async () => {
-        const lent = vault.forModuleSecrets(TELEGRAM);
+    it('keeps them as API keys named by the plugin, and gives each plugin only the ones it declares', async () => {
+        const lent = vault.forPluginSecrets(TELEGRAM);
         expect(await lent.get('bot-token')).toBeNull();
         await lent.set('bot-token', '123456:telegram-secret-token');
-        expect(await vault.apiKey(moduleSecretId('telegram', 'bot-token'))).toBe('123456:telegram-secret-token');
+        expect(await vault.apiKey(pluginSecretId('telegram', 'bot-token'))).toBe('123456:telegram-secret-token');
         expect(await lent.get('bot-token')).toBe('123456:telegram-secret-token');
         await expect(lent.get('other')).rejects.toMatchObject({ reason: 'notAllowed' });
-        // Another module can't name Telegram's: its own names are its own.
-        await expect(vault.forModuleSecrets({ id: 'web', name: 'Web' }).get('bot-token')).rejects.toMatchObject({ reason: 'notAllowed' });
+        // Another plugin can't name Telegram's: its own names are its own.
+        await expect(vault.forPluginSecrets({ id: 'web', name: 'Web' }).get('bot-token')).rejects.toMatchObject({ reason: 'notAllowed' });
     });
 
     it('throws locked while the Vault is locked, even for one not set', async () => {
         await vault.setPassphrase('correct horse battery');
         vault.lock();
-        await expect(vault.forModuleSecrets(TELEGRAM).get('bot-token')).rejects.toMatchObject({ reason: 'locked' });
+        await expect(vault.forPluginSecrets(TELEGRAM).get('bot-token')).rejects.toMatchObject({ reason: 'locked' });
     });
 });
 

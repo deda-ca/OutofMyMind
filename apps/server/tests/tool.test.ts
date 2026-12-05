@@ -8,7 +8,7 @@ import { WebSocket } from 'ws';
 import { startTestServer, type TestServer } from './helpers.ts';
 import type { ToolCallView, ToolListView } from '../src/types/index.ts';
 
-// Tools through the API (docs/tools.md): the list, on and off, effects, plugins from the config file and the plugins
+// Tools through the API (docs/tools.md): the list, on and off, effects, MCP servers from the config file and the MCP
 // folder, Reload, and a conversation whose model calls a tool (the fake engine's --tool-call), end to end.
 
 const FAKE_ENGINE = path.join(import.meta.dirname, 'fixtures/fake-engine.ts');
@@ -77,7 +77,7 @@ async function events(response: Response): Promise<{ event: string; data: Record
 }
 
 describe('/assistant/tool', () => {
-    it('lists the built-in tools and the plugins with their effects; built in starts on, a plugin off', async () => {
+    it('lists the built-in tools and the MCP servers with their effects; built in starts on, an MCP server off', async () => {
         await setup({ tools: { mcp: [mcpEntry('fake', ['--instructions', 'Use the fake.'])] } });
         const view = await list();
         expect(view.issues).toEqual([]);
@@ -96,19 +96,19 @@ describe('/assistant/tool', () => {
             ['screen', 'builtin', null, 'ready'],
             ['scripts', 'builtin', null, 'ready'],
             ['change', 'builtin', null, 'ready'],
-            ['web', 'module', null, 'ready'],
-            ['browser', 'module', null, 'off'],
-            ['weather', 'module', null, 'ready'],
-            ['mail', 'module', null, 'off'],
-            ['calendar', 'module', null, 'off'],
-            ['contacts', 'module', null, 'off'],
-            ['telegram', 'module', null, 'off'],
-            ['fake', 'plugin', 'settings', 'ready']
+            ['web', 'plugin', null, 'ready'],
+            ['browser', 'plugin', null, 'off'],
+            ['weather', 'plugin', null, 'ready'],
+            ['mail', 'plugin', null, 'off'],
+            ['calendar', 'plugin', null, 'off'],
+            ['contacts', 'plugin', null, 'off'],
+            ['telegram', 'plugin', null, 'off'],
+            ['fake', 'mcp', 'settings', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
         const fake = view.providers.find((provider) => provider.id === 'fake')!;
         expect(fake).toMatchObject({ name: 'Fake fake', icon: '🧪', description: 'The MCP server "fake-mcp".', error: null });
-        // The effects come from the plugin's hints.
+        // The effects come from the MCP server's hints.
         expect(fake.tools.map((tool) => [tool.name, tool.effect, tool.external, tool.enabled])).toEqual([
             ['fake__crash', 'destructive', false, false],
             ['fake__echo', 'read', false, false],
@@ -117,7 +117,7 @@ describe('/assistant/tool', () => {
         ]);
     });
 
-    it('turns tools on and off, changes a plugin tool’s effect (not a built-in one’s), and switches effects', async () => {
+    it('turns tools on and off, changes an MCP tool’s effect (not a built-in one’s), and switches effects', async () => {
         await setup({ tools: { mcp: [mcpEntry('fake')] } });
         expect((await api('/assistant/tool/clock__now', 'PUT', { enabled: false })).status).toBe(200);
         expect((await api('/assistant/tool/fake__echo', 'PUT', { enabled: true })).status).toBe(200);
@@ -142,12 +142,12 @@ describe('/assistant/tool', () => {
         expect((await list()).effects).toEqual({ read: true, write: true, destructive: false, external: false });
     });
 
-    it('lists the modules that are on, and refuses a socket to one that is off or has none', async () => {
+    it('lists the plugins that are on, and refuses a socket to one that is off or has none', async () => {
         await setup({});
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
         const status = (id: string) =>
             new Promise<number>((resolve) => {
-                const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/module/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
+                const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/plugin/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
                 socket.on('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0));
                 socket.on('open', () => {
                     socket.close();
@@ -160,36 +160,61 @@ describe('/assistant/tool', () => {
         expect(await status('web')).toBe(404);
     });
 
-    it('lists a module that is off as a card with no tools, and turns it on and off from its switch, kept in its settings', async () => {
-        await setup({ modules: { weather: { home: 'Paris' } } });
+    it('lists a plugin that is off as a card with no tools, and turns it on and off from its switch, kept in its settings', async () => {
+        await setup({ plugins: { weather: { home: 'Paris' } } });
         const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
-        expect(await weather()).toMatchObject({ source: 'module', status: 'ready', enabled: true });
+        expect(await weather()).toMatchObject({ source: 'plugin', status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
 
         // Off: kept in its settings (the others stay), stopped at once; its card stays, Off, with no tools.
-        expect((await api('/module/weather', 'PUT', { enabled: false })).status).toBe(200);
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web'] });
+        expect((await api('/plugin/weather', 'PUT', { enabled: false })).status).toBe(200);
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web'] });
         expect(await weather()).toMatchObject({ name: 'Weather', icon: expect.any(String), description: expect.any(String), status: 'off', enabled: false, error: null, tools: [] });
-        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: false });
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: false });
 
         // On again: started, its tools back.
-        expect((await api('/module/weather', 'PUT', { enabled: true })).status).toBe(200);
-        expect(await (await api('/module')).json()).toEqual({ modules: ['web', 'weather'] });
+        expect((await api('/plugin/weather', 'PUT', { enabled: true })).status).toBe(200);
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
         expect(await weather()).toMatchObject({ status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
-        expect(t.server.model.settings.module('weather')).toEqual({ home: 'Paris', enabled: true });
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: true });
     });
 
-    it('refuses a module it doesn’t know, a body that isn’t a switch, and the provider switch for a module', async () => {
+    it('shows the settings a plugin puts on its card, and sets one there, checked by its schema and applied at once', async () => {
+        await setup({ plugins: { weather: { home: 'Paris' } } });
+        const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
+        expect((await weather()).settings).toEqual([
+            { key: 'home', label: 'plugin.weather.home', hint: 'plugin.weather.homeHint', value: 'Paris', placeholder: 'Ottawa, Ontario, Canada', options: null },
+            { key: 'units', label: 'plugin.weather.units', hint: 'plugin.weather.unitsHint', value: 'celsius', placeholder: 'celsius', options: ['celsius', 'fahrenheit'] }
+        ]);
+
+        expect((await api('/plugin/weather/setting/home', 'PUT', { value: 'Kingston, Ontario, Canada' })).status).toBe(200);
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Kingston, Ontario, Canada' });
+        expect((await weather()).settings[0].value).toBe('Kingston, Ontario, Canada');
+
+        // A value its schema refuses, a setting not on its card, a plugin it doesn't know.
+        const invalid = await api('/plugin/weather/setting/units', 'PUT', { value: 'kelvin' });
+        expect(invalid.status).toBe(422);
+        expect(((await invalid.json()) as { key: string }).key).toBe('api.plugin.configInvalid');
+        const hidden = await api('/plugin/weather/setting/enabled', 'PUT', { value: 'false' });
+        expect(hidden.status).toBe(404);
+        expect(((await hidden.json()) as { key: string }).key).toBe('api.plugin.settingNotFound');
+        expect((await api('/plugin/nope/setting/home', 'PUT', { value: 'x' })).status).toBe(404);
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Kingston, Ontario, Canada' });
+        // Other plugins show none.
+        expect((await list()).providers.find((provider) => provider.id === 'web')!.settings).toEqual([]);
+    });
+
+    it('refuses a plugin it doesn’t know, a body that isn’t a switch, and the provider switch for a plugin', async () => {
         await setup({});
-        const missing = await api('/module/nope', 'PUT', { enabled: true });
+        const missing = await api('/plugin/nope', 'PUT', { enabled: true });
         expect(missing.status).toBe(404);
-        expect(((await missing.json()) as { key: string }).key).toBe('api.module.notFound');
-        expect((await api('/module/weather', 'PUT', { enabled: 'yes' })).status).toBe(400);
-        expect((await api('/module/Bad!', 'PUT', { enabled: true })).status).toBe(400);
+        expect(((await missing.json()) as { key: string }).key).toBe('api.plugin.notFound');
+        expect((await api('/plugin/weather', 'PUT', { enabled: 'yes' })).status).toBe(400);
+        expect((await api('/plugin/Bad!', 'PUT', { enabled: true })).status).toBe(400);
         const provider = await api('/assistant/tool/provider/weather', 'PUT', { enabled: false });
         expect(provider.status).toBe(400);
-        expect(((await provider.json()) as { key: string }).key).toBe('api.tool.moduleProvider');
+        expect(((await provider.json()) as { key: string }).key).toBe('api.tool.pluginProvider');
         // The other providers keep theirs.
         expect((await api('/assistant/tool/provider/calculator', 'PUT', { enabled: false })).status).toBe(200);
         expect((await list()).providers.find((provider) => provider.id === 'calculator')!.enabled).toBe(false);
@@ -198,7 +223,7 @@ describe('/assistant/tool', () => {
     it('does a provider’s actions only when it offers them', async () => {
         await setup({});
         const view = await list();
-        // No built-in provider has actions (the browser's Open and Close are a module's: modules/browser/tests).
+        // No built-in provider has actions (the browser's Open and Close are a plugin's: plugins/browser/tests).
         expect(view.providers.every((provider) => Array.isArray(provider.actions) && provider.actions.length === 0)).toBe(true);
         const missing = await api('/assistant/tool/provider/calculator/action/open', 'POST');
         expect(missing.status).toBe(404);
@@ -208,21 +233,21 @@ describe('/assistant/tool', () => {
         expect((await api('/assistant/tool/provider/calculator/action/Bad!', 'POST')).status).toBe(400);
     });
 
-    it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the settings', async () => {
+    it('finds MCP servers in the MCP folder on Reload, with the problems by folder, and refuses a built-in id in the settings', async () => {
         await setup({});
-        const plugins = path.join(t.dir, 'system', 'plugins');
-        // A plugin.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
-        fs.mkdirSync(path.join(plugins, 'echoes'), { recursive: true });
-        fs.writeFileSync(path.join(plugins, 'echoes/plugin.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
-        fs.mkdirSync(path.join(plugins, 'empty'));
-        fs.mkdirSync(path.join(plugins, 'Bad_Name'));
-        fs.mkdirSync(path.join(plugins, '.aside'));
-        // A server file run with Node, without a plugin.json.
-        fs.mkdirSync(path.join(plugins, 'bare'));
-        fs.writeFileSync(path.join(plugins, 'bare/server.ts'), `await import(${JSON.stringify(FAKE_MCP)});\n`);
+        const servers = path.join(t.dir, 'system', 'mcp');
+        // An mcp.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
+        fs.mkdirSync(path.join(servers, 'echoes'), { recursive: true });
+        fs.writeFileSync(path.join(servers, 'echoes/mcp.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
+        fs.mkdirSync(path.join(servers, 'empty'));
+        fs.mkdirSync(path.join(servers, 'Bad_Name'));
+        fs.mkdirSync(path.join(servers, '.aside'));
+        // A server file run with Node, without an mcp.json.
+        fs.mkdirSync(path.join(servers, 'bare'));
+        fs.writeFileSync(path.join(servers, 'bare/server.ts'), `await import(${JSON.stringify(FAKE_MCP)});\n`);
 
         const reloaded = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(reloaded.issues.map((issue) => issue.path)).toEqual(['plugins/Bad_Name', 'plugins/empty']);
+        expect(reloaded.issues.map((issue) => issue.path)).toEqual(['mcp/Bad_Name', 'mcp/empty']);
         const view = await list();
         expect(view.providers.map((provider) => [provider.id, provider.name, provider.from, provider.status])).toEqual([
             ['workspace', 'Workspace', null, 'ready'],
@@ -245,18 +270,18 @@ describe('/assistant/tool', () => {
             ['calendar', 'Calendar', null, 'off'],
             ['contacts', 'Contacts', null, 'off'],
             ['telegram', 'Telegram', null, 'off'],
-            ['bare', 'bare', 'plugins/bare', 'ready'],
-            ['echoes', 'Echoes', 'plugins/echoes', 'ready']
+            ['bare', 'bare', 'mcp/bare', 'ready'],
+            ['echoes', 'Echoes', 'mcp/echoes', 'ready']
         ]);
         expect(view.providers.find((provider) => provider.id === 'echoes')!.tools.map((tool) => tool.name)).toEqual(['echoes__crash', 'echoes__echo', 'echoes__fail', 'echoes__slow']);
 
-        // The settings: a built-in id is refused, and a plugin that fails to start says why.
+        // The settings: a built-in id is refused, and an MCP server that fails to start says why.
         const refused = await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('workspace')] } } });
         expect(refused.status).toBe(422);
         expect(await refused.json()).toMatchObject({ key: 'api.settings.invalid', params: { reason: 'tools.mcp[0].id: "workspace" is a built-in provider' } });
         expect((await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } } })).status).toBe(200);
         const clash = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the settings already (tools.mcp): rename the folder.', level: 'error' });
+        expect(clash.issues).toContainEqual({ path: 'mcp/echoes', message: '"echoes" is an MCP server in the settings already (tools.mcp): rename the folder.', level: 'error' });
         const after = (await list()).providers;
         expect(after.find((provider) => provider.id === 'broken')).toMatchObject({ status: 'failed', error: expect.stringContaining('told to exit'), tools: [] });
         expect(after.find((provider) => provider.id === 'echoes')).toMatchObject({ from: 'settings' });

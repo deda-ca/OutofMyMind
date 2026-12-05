@@ -6,13 +6,13 @@ An agent that acts for you will sometimes act wrongly: it ticks the wrong to-do,
 
 ## What it covers
 
-| What                                                                                                       | Undone how                                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Records in the ledger**: to-dos, schedules, memories, agents, skills, people, settings, conversations... | **This design.** Any change by you or Jarvis, whole, with redo.                                                                                                                                                  |
-| The workspace's files                                                                                      | Not yet. [Git in `workspace/`](ledger-db.md#the-workspaces-history-git) is step 10; a change record will note its commits, and undo will take both back. Until then a file save is not undone.                   |
-| A script run's files                                                                                       | The run's own Undo ([Scripts → Undo](scripts.md#undo-and-history)), unchanged. The History screen lists a run's change and links to it.                                                                         |
-| Contacts (CardDAV), mail, the browser                                                                      | Outside Jarvis. Contacts keep the card before for their own undo ([Contacts → Undo](contacts.md#undo)); a sent email or a click on a website can't be undone, which is why those ask first.                   |
-| Collections with history `none` (sessions, keys, notifications, transcript rows...)                        | Never: the ledger skips them ([Ledger DB](ledger-db.md#changes-undo-and-redo)).                                                                                                                                  |
+| What                                                                                                       | Undone how                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Records in the ledger**: to-dos, schedules, memories, agents, skills, people, settings, conversations... | **This design.** Any change by you or Jarvis, whole, with redo.                                                                                                                                |
+| The workspace's files                                                                                      | Not yet. [Git in `workspace/`](ledger-db.md#the-workspaces-history-git) is step 10; a change record will note its commits, and undo will take both back. Until then a file save is not undone. |
+| A script run's files                                                                                       | The run's own Undo ([Scripts → Undo](scripts.md#undo-and-history)), unchanged. The History screen lists a run's change and links to it.                                                        |
+| Contacts (CardDAV), mail, the browser                                                                      | Outside Jarvis. Contacts keep the card before for their own undo ([Contacts → Undo](contacts.md#undo)); a sent email or a click on a website can't be undone, which is why those ask first.    |
+| Collections with history `none` (sessions, keys, notifications, transcript rows...)                        | Never: the ledger skips them ([Ledger DB](ledger-db.md#changes-undo-and-redo)).                                                                                                                |
 
 ## The rules
 
@@ -82,10 +82,10 @@ A built-in provider, 🕘 **History** (`change`), for every agent:
 
 ## When an undo changes what a model holds
 
-The ledger puts the records back, but some models hold state of their own that a record's change must reach: a schedule's timer, the settings each model was told, an engine started, a module turned on, the conversation list's summaries. Today they learn of a change because they made it. An undo is a change no model made.
+The ledger puts the records back, but some models hold state of their own that a record's change must reach: a schedule's timer, the settings each model was told, an engine started, a plugin turned on, the conversation list's summaries. Today they learn of a change because they made it. An undo is a change no model made.
 
 - **The database tells its followers** after an undo or a revert (`db.change.follow(collections, follower)`), and awaits them, so the undo's answer comes once the models are in step. Only undo and revert: a model's own writes it already follows.
-- **A model that holds state for a collection follows it** and brings itself in step: `ScheduleModel` re-arms the timer and stops a schedule ringing that is now gone or off; `SettingsModel` reloads and tells the parts that changed (engines, modules, listening...), as it does for its own writes; `EngineModel` reloads its presets and writes their files again; `PersonModel` rebuilds the voices it knows; the database re-reads a conversation's thread and summary, and the readings' summaries. Most models hold nothing (they read the database each time) and need nothing: tools, voices, agents, memory, to-dos, skills, transcripts, scripts.
+- **A model that holds state for a collection follows it** and brings itself in step: `ScheduleModel` re-arms the timer and stops a schedule ringing that is now gone or off; `SettingsModel` reloads and tells the parts that changed (engines, plugins, listening...), as it does for its own writes; `EngineModel` reloads its presets and writes their files again; `PersonModel` rebuilds the voices it knows; the database re-reads a conversation's thread and summary, and the readings' summaries. Most models hold nothing (they read the database each time) and need nothing: tools, voices, agents, memory, to-dos, skills, transcripts, scripts.
 - **The client hears it on the socket** (a `change` event with the change and its collections; after an undo or a revert also the app's own event, `todo`, `memory`...), so an open screen re-reads what changed: undo from the History screen or by voice updates the to-do list already open.
 - **A test per such model**: change its collection through `db.undo`, not the model, and check the model followed. This is the risky part of the build, and the reason it is one step on its own.
 
@@ -150,7 +150,7 @@ On the screens:
 2. Delete a list with to-dos, then Undo from the toast: the list and all its to-dos come back as one.
 3. Open System → History: today's changes, newest first, by you and Jarvis. Tick **Server** to see the server's own (no Undo on them). Filter by app and by day. Open a change to see its records before and after; **Raw** opens it on System → Database.
 4. Rename a to-do, then rename it again; on History, Undo the first rename: refused, naming the later one, with **Undo both**. Undo both: back to the first name.
-5. Set an alarm a few minutes ahead, then Undo it (the toast, or History): it doesn't ring. Change a setting on System → Configuration, then Undo: the setting is back, and what it drives follows (an engine's model, a module turned on or off).
+5. Set an alarm a few minutes ahead, then Undo it (the toast, or History): it doesn't ring. Change a setting on System → Configuration, then Undo: the setting is back, and what it drives follows (an engine's model, a plugin turned on or off).
 6. Open a memory on AI → Memory: its History lists each change with Undo, and Restore on the older ones.
 
 By voice (or typed) in a conversation:

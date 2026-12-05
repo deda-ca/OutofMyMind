@@ -12,7 +12,7 @@ export function isMainApp(importMetaUrl: string): boolean {
     const currentFile = fileURLToPath(importMetaUrl);
     const entryFile = path.resolve(process.argv[1]);
 
-    // If the current file path is the same as the entry file, then we're in the main module.
+    // If the current file path is the same as the entry file, then we're in the main plugin.
     return currentFile === entryFile;
 }
 
@@ -61,7 +61,7 @@ export function handleShutdownSignals(server: Server, options: { timeoutMs?: num
     };
 }
 
-/* If this is the main module, run the main function. */
+/* If this is the main plugin, run the main function. */
 if (isMainApp(import.meta.url)) {
     Server.create()
         .then((server) => handleShutdownSignals(server))

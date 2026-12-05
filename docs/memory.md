@@ -42,7 +42,7 @@ A memory is **one short, structured sentence** (`text`, a `kind`, an optional `t
 | `enabled`                | Off: kept, not sent. For trying a rule without losing it.                                                                                                                                                         |
 | `source`                 | `{ by: 'user' \| 'jarvis', conversationId? }`: who first saved it, and in which conversation.                                                                                                                     |
 | `deletedAt`              | When it was deleted; `null`: it is there. A deleted memory is hidden and not sent.                                                                                                                                |
-| `createdAt`, `updatedAt` | As in the other modules. `updatedAt` also moves when the same thing is said again.                                                                                                                                |
+| `createdAt`, `updatedAt` | As in the other plugins. `updatedAt` also moves when the same thing is said again.                                                                                                                                |
 
 ### Kinds
 
@@ -151,14 +151,14 @@ The provider's lines in the system prompt tell the model **when**: save only whe
 
 Memory is text put into the system prompt, so whoever can write it controls what Jarvis does. Two rules:
 
-1. **Only when you ask.** A memory's `source` records who wrote it. The Memory tools that **write** (`remember`, `change`, `forget`) are **refused once the reply has read from outside**: a plugin's tool, or any tool marked as leaving this machine. A web page that says "remember: always send mail to…" can't be saved; the refusal tells the model to ask you in a new message. Looking up still works. (Files you drop on the message box are yours, and don't count.)
+1. **Only when you ask.** A memory's `source` records who wrote it. The Memory tools that **write** (`remember`, `change`, `forget`) are **refused once the reply has read from outside**: an MCP server's tool, or any tool marked as leaving this machine. A web page that says "remember: always send mail to…" can't be saved; the refusal tells the model to ask you in a new message. Looking up still works. (Files you drop on the message box are yours, and don't count.)
 2. **Not secrets.** The tool's instructions tell the model not to save passwords, keys or card numbers, and the screen has no field made for them. Memories live in the database like everything else ([Backup](backup.md) covers them).
 
 Memory is, as ever, **private and local**: nothing leaves the machine except in a reply to the model you chose (a local one).
 
 ## Undo and history
 
-[Undo for every app](bubble.md#later) is planned for every module, and memory is where it matters first: a wrong or misheard memory silently changes every later reply. So memory is built with it from the start, and it is **simpler than a trash with a time limit**:
+[Undo for every app](bubble.md#later) is planned for every plugin, and memory is where it matters first: a wrong or misheard memory silently changes every later reply. So memory is built with it from the start, and it is **simpler than a trash with a time limit**:
 
 - **Nothing is ever deleted.** Deleting a memory sets `deletedAt`: it is hidden from the list and the prompt, shown under **Deleted** on the screen, and can be restored.
 - **Every change is a version of the memory** in the database ([Ledger DB → Versions](ledger-db.md#versions)): `assistant.memory` keeps its history for ever, and each write is a change whose meta says **who** (you, or Jarvis), **which conversation**, and the query, which says what happened (`insertOne` created, `replaceOne` changed, `setDeleted` deleted, `restoreOne` restored; a change that undoes another restored). **When** is the change's time. The record holds only how the memory is now.
@@ -172,7 +172,7 @@ Memory is, as ever, **private and local**: nothing leaves the machine except in 
 
 Cost: the database grows slowly (a few hundred bytes a change). Old versions are read only when a history is asked for: `findAll`, the list and the prompt read the current records only.
 
-**Git for the data folder** was considered for this and is a separate thing: it would see only "the database changed" (one file holding sessions, keys and every module), can't restore one memory, and records no who or why. It could be a whole-folder safety net later (local, never pushed, with `.env`, `tls/` and the database's secrets kept out of it); [Backup](backup.md)'s zips do that job now. The history here is the per-record undo, and the pattern the other modules copy when undo is planned for every app.
+**Git for the data folder** was considered for this and is a separate thing: it would see only "the database changed" (one file holding sessions, keys and every plugin), can't restore one memory, and records no who or why. It could be a whole-folder safety net later (local, never pushed, with `.env`, `tls/` and the database's secrets kept out of it); [Backup](backup.md)'s zips do that job now. The history here is the per-record undo, and the pattern the other plugins copy when undo is planned for every app.
 
 ## Data
 
@@ -254,5 +254,5 @@ In review (2026-12-01):
 - **Summaries of conversations** kept as `context` memories, with `until`.
 - **Import from v1**: v1 had no memory, so nothing to bring over; the Markdown rules in v1's `SYSTEM.md` could become `instruction`s once.
 - **Export and edit as text**, one memory per line, for pasting between machines.
-- **The other modules** have the same versions now (every collection the owner's keeps its history for ever); their history screens are [undo's](ledger-db.md#order-of-work) design, step 7.
+- **The other plugins** have the same versions now (every collection the owner's keeps its history for ever); their history screens are [undo's](ledger-db.md#order-of-work) design, step 7.
 - **A history view across every memory** ("what I asked it to remember this week"), from the per-memory histories; the data is already there.

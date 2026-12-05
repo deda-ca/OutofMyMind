@@ -12,21 +12,21 @@ import { useSpeech } from '../speech.ts';
 import MiniMonitor from './system/MiniMonitor.vue';
 import JarvisBubble from './JarvisBubble.vue';
 import { visibleSections } from './sections.ts';
-import { modulesOn, startModules, stopModules } from '../modules.ts';
+import { pluginsOn, startPlugins, stopPlugins } from '../plugins.ts';
 
 // Notifications pop up and ring on this screen while someone is signed in (docs/notifications.md, The Jarvis screen).
 onMounted(startAlerts);
 // A change made on a screen shows the Undo toast (docs/undo.md).
 onMounted(undoToast.start);
-// The modules that are on: their screens in the menu, and a browser handoff opening its panel.
+// The plugins that are on: their screens in the menu, and a browser handoff opening its panel.
 const router = useRouter();
-onMounted(() => startModules(router));
-const sections = computed(() => visibleSections(modulesOn.value));
+onMounted(() => startPlugins(router));
+const sections = computed(() => visibleSections(pluginsOn.value));
 // Reading goes on from page to page, but not past signing out; nor do the alerts.
 onUnmounted(() => {
     useSpeech().reader.stop();
     stopAlerts();
-    stopModules();
+    stopPlugins();
     undoToast.stop();
 });
 </script>

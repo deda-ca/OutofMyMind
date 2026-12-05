@@ -1,6 +1,7 @@
 import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import type { ModuleState, Modules, ModulesSettings } from '../modules/index.ts';
+import type { PluginState, Plugins, PluginsSettings } from '../plugins/index.ts';
+import { describeSettings } from '../config.ts';
 import {
     McpProvider,
     ScreenProvider,
@@ -17,11 +18,11 @@ import {
     type ScriptBackend,
     type ChangeBackend,
     builtInProviders,
-    findPlugins,
+    findMcpServers,
     toolName,
     type ToolProvider,
     type Tool,
-    type FoundPlugin
+    type FoundMcpServer
 } from '../tools/index.ts';
 import {
     ToolsSchema,
@@ -37,19 +38,20 @@ import {
     type ToolIssue,
     type ToolListView,
     type ToolNature,
+    type ProviderSettingView,
     type ToolProviderView,
     type ToolState,
     type ToolUpdate
 } from '../types/index.ts';
 import { SCREEN_ACT_TOOL, type ScreenAction } from '@jarvis/shared';
 
-/** The config file as a module's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
-/** The modules' settings as a module's switch writes them: settings records (docs/settings.md). */
+/** The config file as a plugin's switch writes it: through the Configuration page's own save (checked, a copy kept first). */
+/** The plugins' settings as a plugin's switch writes them: settings records (docs/settings.md). */
 export interface ToolSettingsStore {
-    /** A module's settings as written; undefined when none. */
-    module(id: string): JsonObject | undefined;
-    /** Sets them; `422 invalidKey` when they would be invalid. Resolves once the modules have them. */
-    setModule(id: string, value: JsonObject, invalidKey: string): Promise<void>;
+    /** A plugin's settings as written; undefined when none. */
+    plugin(id: string): JsonObject | undefined;
+    /** Sets them; `422 invalidKey` when they would be invalid. Resolves once the plugins have them. */
+    setPlugin(id: string, value: JsonObject, invalidKey: string): Promise<void>;
 }
 
 /** What the tool model receives. */
@@ -64,13 +66,13 @@ export interface ToolContext {
     attachments?: () => AttachmentBackend;
     /** A file in the workspace was changed by the Workspace tools, by its path there (docs/workspace.md). */
     onFileChange?: (path: string) => void;
-    /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
-    pluginsDir: string;
-    /** The plugins in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
+    /** The MCP folder: an MCP server per folder (docs/tools.md, The MCP folder). */
+    mcpDir: string;
+    /** The MCP servers in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
     mcp: readonly McpEntry[];
-    /** `safeMode` in the config file: no plugin starts, from the settings or the plugins folder (docs/settings.md). */
+    /** `safeMode` in the config file: no MCP server starts, from the settings or the MCP folder (docs/settings.md). */
     safeMode?: boolean;
-    /** Where `${NAME}` in `plugin.json`, and the plugins' base environment, come from. */
+    /** Where `${NAME}` in `mcp.json`, and the MCP servers' base environment, come from. */
     env?: NodeJS.ProcessEnv;
     /** The skills, by id: an agent's are put in its toolset (docs/skills.md). */
     skills: () => Promise<Skill[]>;
@@ -88,16 +90,16 @@ export interface ToolContext {
     people?: () => PeopleBackend;
     /** The transcripts, for the Transcript tools (docs/scribe.md): a getter too. */
     transcript?: () => TranscriptBackend;
-    /** The to-do lists, the conversations and the modules on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
+    /** The to-do lists, the conversations and the plugins on, for the Screen tool (docs/bubble.md, Step 3): a getter too. */
     screen?: () => ScreenBackend;
     /** Scripts and commands, for the Scripts tools (docs/scripts.md): a getter too; and how long a conversation waits for a run. */
     script?: () => ScriptBackend;
     scriptWait?: number | (() => number);
     /** The changes, for the History tools (docs/undo.md): a getter, as the change model is made after the tools. */
     change?: () => ChangeBackend;
-    /** The modules (docs/modules.md): started and stopped with the tools, given their sections again when the config file is saved. */
-    modules?: Modules;
-    /** The settings, for a module's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
+    /** The plugins (docs/plugins.md): started and stopped with the tools, given their sections again when the config file is saved. */
+    plugins?: Plugins;
+    /** The settings, for a plugin's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
     settings?: ToolSettingsStore;
     /** Providers of its own instead of the built-in ones (tests). */
     builtIn?: ToolProvider[];
@@ -111,8 +113,8 @@ export interface ToolsetAgent {
 }
 
 /**
- * Tools (docs/tools.md): the built-in providers and the plugins (the plugins folder, and `tools.mcp` in the config file),
- * what was changed about each tool, the effects' switches, and the tools a reply may call. Plugins start with Jarvis
+ * Tools (docs/tools.md): the built-in providers and the MCP servers (the MCP folder, and `tools.mcp` in the config file),
+ * what was changed about each tool, the effects' switches, and the tools a reply may call. MCP servers start with Jarvis
  * (without holding up its start) and stop with it.
  */
 export class ToolModel {
@@ -122,17 +124,17 @@ export class ToolModel {
     private readonly env: NodeJS.ProcessEnv;
     private readonly workspaceDir: string;
     private readonly filter: ((text: string) => string) | undefined;
-    private readonly pluginsDir: string;
+    private readonly mcpDir: string;
     private readonly skills: () => Promise<Skill[]>;
     private readonly builtIn: ToolProvider[];
-    /** The settings' plugins as they say now. */
+    /** The settings' MCP servers as they say now. */
     private mcpEntries: readonly McpEntry[];
-    private readonly modules: Modules | null;
+    private readonly plugins: Plugins | null;
     private readonly settings: ToolSettingsStore | null;
     private started = false;
-    private plugins: McpProvider[] = [];
+    private servers: McpProvider[] = [];
     private folderIssues: ToolIssue[] = [];
-    /** The plugins being started, from `start()` or a reload. */
+    /** The MCP servers being started, from `start()` or a reload. */
     private launching: Promise<void> = Promise.resolve();
 
     constructor(ctx: ToolContext) {
@@ -142,9 +144,9 @@ export class ToolModel {
         this.env = ctx.env ?? process.env;
         this.workspaceDir = ctx.workspaceDir;
         this.filter = ctx.filter;
-        this.pluginsDir = ctx.pluginsDir;
+        this.mcpDir = ctx.mcpDir;
         this.skills = ctx.skills;
-        this.modules = ctx.modules ?? null;
+        this.plugins = ctx.plugins ?? null;
         this.settings = ctx.settings ?? null;
         this.builtIn =
             ctx.builtIn ??
@@ -167,40 +169,40 @@ export class ToolModel {
         this.mcpEntries = ctx.mcp;
     }
 
-    /** Finds the plugins and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
+    /** Finds the MCP servers and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
     public start(): void {
         this.started = true;
         this.launching = (async () => {
-            await Promise.all([this.modules?.start(), this.apply(this.mcpEntries)]);
+            await Promise.all([this.plugins?.start(), this.apply(this.mcpEntries)]);
         })();
         this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');
     }
 
-    /** Resolves once the plugins being started have started or failed. */
+    /** Resolves once the MCP servers being started have started or failed. */
     public ready(): Promise<void> {
         return this.launching;
     }
 
     public async stop(): Promise<void> {
-        await Promise.all([...this.plugins.map((plugin) => plugin.stop()), this.modules?.stop()]);
+        await Promise.all([...this.servers.map((server) => server.stop()), this.plugins?.stop()]);
     }
 
     /**
-     * Every provider with its tools, as they are now: the built-in ones, every module (on or off: one that is off has no
-     * tools), and the plugins; the effects' switches; and the problems with the plugins.
+     * Every provider with its tools, as they are now: the built-in ones, every plugin (on or off: one that is off has no
+     * tools), and the MCP servers; the effects' switches; and the problems with the MCP servers.
      */
     public async list(): Promise<ToolListView> {
         const states = await this.states();
         const off = new Set(await this.db.assistant.toolProvider.findOff());
-        const running = new Map((this.modules?.providers() ?? []).map((provider) => [provider.id, provider]));
+        const running = new Map((this.plugins?.providers() ?? []).map((provider) => [provider.id, provider]));
         const views = [
             ...this.builtIn.map((provider) => this.view(provider, states, !off.has(provider.id))),
-            // A module's switch is the module on or off: a running one is on.
-            ...(this.modules?.list() ?? []).map((module) => {
-                const provider = running.get(module.definition.id);
-                return provider ? this.view(provider, states, true) : Promise.resolve(moduleView(module));
+            // A plugin's switch is the plugin on or off: a running one is on.
+            ...(this.plugins?.list() ?? []).map((plugin) => {
+                const provider = running.get(plugin.definition.id);
+                return provider ? this.view(provider, states, true) : Promise.resolve(pluginView(plugin, this.cardSettings(plugin.definition.id)));
             }),
-            ...this.plugins.map((provider) => this.view(provider, states, !off.has(provider.id)))
+            ...this.servers.map((provider) => this.view(provider, states, !off.has(provider.id)))
         ];
         return {
             providers: await Promise.all(views),
@@ -210,13 +212,13 @@ export class ToolModel {
     }
 
     /**
-     * Changes a tool: on or off, and a plugin tool's effect or external (`null`: back to what it declares). Throws
+     * Changes a tool: on or off, and an MCP tool's effect or external (`null`: back to what it declares). Throws
      * `api.tool.notFound`, and `api.tool.builtInEffect` for a built-in tool's effect.
      */
     public async update(name: string, change: ToolUpdate): Promise<void> {
         const found = this.find(name);
         if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
-        if (found.provider.source !== 'plugin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
+        if (found.provider.source !== 'mcp' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
         if (change.ask === 'never' && found.tool.alwaysAsks) throw new AppError(StatusCode.BadRequest, 'api.tool.alwaysAsks');
         if (change.ask === 'never' && found.tool.asksByRule) throw new AppError(StatusCode.BadRequest, 'api.tool.asksByRule');
         const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
@@ -233,25 +235,25 @@ export class ToolModel {
 
     /**
      * Turns a whole provider on or off; its tools keep their own switches. Throws `api.tool.providerNotFound`, and
-     * `api.tool.moduleProvider` for a module: its switch turns the module on or off (`setModule`).
+     * `api.tool.pluginProvider` for a plugin: its switch turns the plugin on or off (`setPlugin`).
      */
     public async setProvider(id: string, enabled: boolean): Promise<void> {
-        if (this.modules?.has(id)) throw new AppError(StatusCode.BadRequest, 'api.tool.moduleProvider', { params: { id } });
+        if (this.plugins?.has(id)) throw new AppError(StatusCode.BadRequest, 'api.tool.pluginProvider', { params: { id } });
         if (!this.all().some((provider) => provider.id === id)) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
         await this.db.assistant.toolProvider.setOff(id, !enabled);
         this.logger.info({ provider: id, enabled }, 'Tool provider changed.');
     }
 
     /**
-     * Turns a module on or off (its switch on the Tools screen): its settings record's `enabled` (docs/settings.md), applied
-     * at once: a module turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just
-     * starts, and its card says what is missing. Throws `api.module.notFound`, `api.settings.none`, `api.module.configInvalid`.
+     * Turns a plugin on or off (its switch on the Tools screen): its settings record's `enabled` (docs/settings.md), applied
+     * at once: a plugin turned on is started, one turned off stopped. One that needs setting up (Telegram's token) just
+     * starts, and its card says what is missing. Throws `api.plugin.notFound`, `api.settings.none`, `api.plugin.configInvalid`.
      */
-    public async setModule(id: string, enabled: boolean): Promise<void> {
-        if (!this.modules?.has(id)) throw new AppError(StatusCode.NotFound, 'api.module.notFound', { params: { id } });
+    public async setPlugin(id: string, enabled: boolean): Promise<void> {
+        if (!this.plugins?.has(id)) throw new AppError(StatusCode.NotFound, 'api.plugin.notFound', { params: { id } });
         if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
-        await this.settings.setModule(id, { ...this.settings.module(id), enabled }, 'api.module.configInvalid');
-        this.logger.info({ module: id, enabled }, enabled ? 'A module was turned on on the Tools screen.' : 'A module was turned off on the Tools screen.');
+        await this.settings.setPlugin(id, { ...this.settings.plugin(id), enabled }, 'api.plugin.configInvalid');
+        this.logger.info({ plugin: id, enabled }, enabled ? 'A plugin was turned on on the Tools screen.' : 'A plugin was turned off on the Tools screen.');
     }
 
     /**
@@ -266,16 +268,49 @@ export class ToolModel {
         await provider.act(action);
     }
 
+    /** A plugin's settings shown on its card (`card` on its definition), with what each is now and its choices, from its schema. */
+    private cardSettings(id: string): ProviderSettingView[] {
+        const definition = this.plugins?.plugins.find((item) => item.id === id);
+        if (!definition?.card?.length) return [];
+        const described = describeSettings(definition.settings);
+        const stored = this.settings?.plugin(id) ?? {};
+        return definition.card.map((field) => {
+            const setting = described.find((item) => item.key === field.key);
+            const value = stored[field.key] ?? setting?.default ?? '';
+            return {
+                key: field.key,
+                label: field.label,
+                hint: field.hint ?? null,
+                value: typeof value === 'string' ? value : JSON.stringify(value),
+                placeholder: typeof setting?.example === 'string' ? setting.example : null,
+                options: setting?.options ?? null
+            };
+        });
+    }
+
     /**
-     * Keeps a module's secret typed on its card (Telegram's bot token) in the Vault, or removes it (`null`). Throws
+     * Sets one of the settings on a plugin's card (Weather's home), applied at once as any settings change. Throws
+     * `api.plugin.notFound`, `api.plugin.settingNotFound` for a key its card doesn't show, `api.plugin.configInvalid`.
+     */
+    public async setPluginSetting(id: string, key: string, value: string): Promise<void> {
+        const definition = this.plugins?.plugins.find((item) => item.id === id);
+        if (!definition) throw new AppError(StatusCode.NotFound, 'api.plugin.notFound', { params: { id } });
+        if (!definition.card?.some((field) => field.key === key)) throw new AppError(StatusCode.NotFound, 'api.plugin.settingNotFound', { params: { key } });
+        if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
+        await this.settings.setPlugin(id, { ...this.settings.plugin(id), [key]: value }, 'api.plugin.configInvalid');
+        this.logger.info({ plugin: id, setting: key }, 'A plugin setting was changed on the Tools screen.');
+    }
+
+    /**
+     * Keeps a plugin's secret typed on its card (Telegram's bot token) in the Vault, or removes it (`null`). Throws
      * `api.tool.providerNotFound`, `api.tool.secretNotFound`, `api.tool.secretLocked`.
      */
     public async setSecret(id: string, name: string, value: string | null): Promise<void> {
-        if (!this.all().some((provider) => provider.id === id) || !this.modules) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
-        const result = await this.modules.setSecret(id, name, value);
+        if (!this.all().some((provider) => provider.id === id) || !this.plugins) throw new AppError(StatusCode.NotFound, 'api.tool.providerNotFound', { params: { id } });
+        const result = await this.plugins.setSecret(id, name, value);
         if (!result.done && result.why === 'notFound') throw new AppError(StatusCode.NotFound, 'api.tool.secretNotFound', { params: { name } });
-        if (!result.done) throw new AppError(StatusCode.Locked, 'api.tool.secretLocked', { params: { name: result.module } });
-        this.logger.info({ provider: id, secret: name, removed: value === null }, 'A module’s secret was changed.');
+        if (!result.done) throw new AppError(StatusCode.Locked, 'api.tool.secretLocked', { params: { name: result.plugin } });
+        this.logger.info({ provider: id, secret: name, removed: value === null }, 'A plugin’s secret was changed.');
     }
 
     /** Turns effects on or off for every agent. */
@@ -286,10 +321,10 @@ export class ToolModel {
     }
 
     /**
-     * Finds the plugins again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
-     * plugins folder. A plugin removed or changed is stopped, a new or changed one started, and one that failed is
-     * started again. A config file that isn't valid: its issues are returned and its plugins stay as they were. Waits for
-     * the plugins it starts, and for the start or reload going on before it (one at a time: a module's switch and the
+     * Finds the MCP servers again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
+     * MCP folder. An MCP server removed or changed is stopped, a new or changed one started, and one that failed is
+     * started again. A config file that isn't valid: its issues are returned and its MCP servers stay as they were. Waits for
+     * the MCP servers it starts, and for the start or reload going on before it (one at a time: a plugin's switch and the
      * save it makes both reload).
      */
     public reload(): Promise<ToolIssue[]> {
@@ -303,26 +338,26 @@ export class ToolModel {
 
     private async reloadNow(): Promise<ToolIssue[]> {
         await this.apply(this.mcpEntries);
-        this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
+        this.logger.info({ servers: this.servers.length }, 'Tools reloaded.');
         return this.issues();
     }
 
-    /** The `tools.mcp` settings changed (docs/settings.md), or were read at start: the plugins are started, stopped or kept. */
+    /** The `tools.mcp` settings changed (docs/settings.md), or were read at start: the MCP servers are started, stopped or kept. */
     public async applyMcp(entries: readonly McpEntry[]): Promise<void> {
         this.mcpEntries = entries;
         if (this.started) await this.reload();
     }
 
-    /** The `modules` settings changed, or were read at start: those turned on are started, those turned off stopped. */
-    public async applyModules(settings: ModulesSettings): Promise<void> {
-        if (!this.modules) return;
-        if (this.started) await this.modules.reload(settings);
-        else this.modules.setSettings(settings);
+    /** The `plugins` settings changed, or were read at start: those turned on are started, those turned off stopped. */
+    public async applyPlugins(settings: PluginsSettings): Promise<void> {
+        if (!this.plugins) return;
+        if (this.started) await this.plugins.reload(settings);
+        else this.plugins.setSettings(settings);
     }
 
-    /** Every built-in tool's full name, the modules' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
+    /** Every built-in tool's full name, the plugins' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
     public builtInToolNames(): string[] {
-        return [...this.builtIn, ...(this.modules?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
+        return [...this.builtIn, ...(this.plugins?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
     }
 
     /**
@@ -345,8 +380,8 @@ export class ToolModel {
         const off = new Set(await this.db.assistant.toolProvider.findOff());
         const providers = this.all();
         const offered = providers
-            // A module's tools are offered while it is on: its switch is the module itself.
-            .filter((provider) => provider.source === 'module' || !off.has(provider.id))
+            // A plugin's tools are offered while it is on: its switch is the plugin itself.
+            .filter((provider) => provider.source === 'plugin' || !off.has(provider.id))
             .flatMap((provider) =>
                 provider
                     .tools()
@@ -397,7 +432,7 @@ export class ToolModel {
     }
 
     private all(): ToolProvider[] {
-        return [...this.builtIn, ...(this.modules?.providers() ?? []), ...this.plugins];
+        return [...this.builtIn, ...(this.plugins?.providers() ?? []), ...this.servers];
     }
 
     private issues(): ToolIssue[] {
@@ -413,29 +448,29 @@ export class ToolModel {
         return new Map((await this.db.assistant.toolState.findAll()).map((state) => [state.name, state]));
     }
 
-    /** What a tool does: as it declares it, or as you changed it (a plugin's only). */
+    /** What a tool does: as it declares it, or as you changed it (an MCP server's only). */
     private nature(provider: ToolProvider, tool: Tool, state: ToolState | undefined): ToolNature {
-        if (provider.source !== 'plugin' || !state) return { effect: tool.effect, external: tool.external };
+        if (provider.source !== 'mcp' || !state) return { effect: tool.effect, external: tool.external };
         return { effect: state.effect ?? tool.effect, external: state.external ?? tool.external };
     }
 
-    /** Whether a tool is on (default: built in yes, plugin no) and its effect is on. */
+    /** Whether a tool is on (default: built in yes, MCP server no) and its effect is on. */
     private allowed(provider: ToolProvider, tool: Tool, state: ToolState | undefined, effects: ToolEffects): boolean {
-        const enabled = state?.enabled ?? provider.source !== 'plugin';
+        const enabled = state?.enabled ?? provider.source !== 'mcp';
         const { effect, external } = this.nature(provider, tool, state);
         return enabled && effects[effect] && (!external || effects.external);
     }
 
-    /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
+    /** Runs the MCP servers from these config entries and the MCP folder: keeps the unchanged, stops the gone, starts the new and the failed. */
     private async apply(entries: readonly McpEntry[]): Promise<void> {
         this.mcpEntries = entries;
         const found = this.safeMode
-            ? { plugins: [], issues: [{ path: 'safeMode', message: 'Safe mode is on in the config file: no plugin starts.', level: 'warning' as const }] }
-            : findPlugins(this.pluginsDir, new Set(entries.map((entry) => entry.id)), this.env);
+            ? { servers: [], issues: [{ path: 'safeMode', message: 'Safe mode is on in the config file: no MCP server starts.', level: 'warning' as const }] }
+            : findMcpServers(this.mcpDir, new Set(entries.map((entry) => entry.id)), this.env);
         this.folderIssues = found.issues;
-        if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some plugins in the plugins folder were left out.');
-        const wanted: FoundPlugin[] = [...entries.map((entry) => ({ entry, from: 'settings' })), ...found.plugins];
-        const before = new Map(this.plugins.map((plugin) => [plugin.id, plugin]));
+        if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some MCP servers in the MCP folder were left out.');
+        const wanted: FoundMcpServer[] = [...entries.map((entry) => ({ entry, from: 'settings' })), ...found.servers];
+        const before = new Map(this.servers.map((server) => [server.id, server]));
         const next: McpProvider[] = [];
         const toStart: McpProvider[] = [];
         for (const { entry, from } of wanted) {
@@ -445,14 +480,14 @@ export class ToolModel {
                 before.delete(entry.id);
                 if (old.status().status !== 'ready') toStart.push(old);
             } else {
-                const plugin = new McpProvider(entry, from, this.logger, this.env);
-                next.push(plugin);
-                toStart.push(plugin);
+                const server = new McpProvider(entry, from, this.logger, this.env);
+                next.push(server);
+                toStart.push(server);
             }
         }
-        await Promise.all([...before.values()].map((plugin) => plugin.stop()));
-        this.plugins = next;
-        await Promise.all(toStart.map((plugin) => plugin.start()));
+        await Promise.all([...before.values()].map((server) => server.stop()));
+        this.servers = next;
+        await Promise.all(toStart.map((server) => server.start()));
     }
 
     private async view(provider: ToolProvider, states: Map<string, ToolState>, enabled: boolean): Promise<ToolProviderView> {
@@ -469,7 +504,8 @@ export class ToolModel {
             enabled,
             notices: (await provider.notices?.()) ?? [],
             actions: provider.actions?.() ?? [],
-            secrets: provider.source === 'module' ? ((await this.modules?.secrets(provider.id)) ?? []) : [],
+            secrets: provider.source === 'plugin' ? ((await this.plugins?.secrets(provider.id)) ?? []) : [],
+            settings: provider.source === 'plugin' ? this.cardSettings(provider.id) : [],
             // By name, so a provider's tools are easy to find on the Tools screen and in the pickers.
             tools: [...provider.tools()]
                 .sort((a, b) => a.name.localeCompare(b.name))
@@ -482,7 +518,7 @@ export class ToolModel {
                         description: tool.description,
                         ...this.nature(provider, tool, state),
                         declared: { effect: tool.effect, external: tool.external },
-                        enabled: state?.enabled ?? provider.source !== 'plugin',
+                        enabled: state?.enabled ?? provider.source !== 'mcp',
                         ask: state?.ask ?? null,
                         asksByDefault: tool.ask !== undefined,
                         alwaysAsks: tool.alwaysAsks ?? false,
@@ -493,22 +529,23 @@ export class ToolModel {
     }
 }
 
-/** A module that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
-function moduleView(module: ModuleState): ToolProviderView {
-    const { definition } = module;
+/** A plugin that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
+function pluginView(plugin: PluginState, settings: ProviderSettingView[]): ToolProviderView {
+    const { definition } = plugin;
     return {
         id: definition.id,
         name: definition.name,
         icon: definition.icon,
         description: definition.description,
-        source: 'module',
+        source: 'plugin',
         from: null,
-        status: module.on ? 'failed' : 'off',
-        error: module.on ? module.error : null,
-        enabled: module.on,
+        status: plugin.on ? 'failed' : 'off',
+        error: plugin.on ? plugin.error : null,
+        enabled: plugin.on,
         notices: [],
         actions: [],
         secrets: [],
+        settings,
         tools: []
     };
 }

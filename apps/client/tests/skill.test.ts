@@ -51,6 +51,7 @@ const view: ToolListView = {
             notices: [],
             actions: [],
             secrets: [],
+            settings: [],
             tools: [tool('workspace__read'), tool('workspace__write', { effect: 'write' }), tool('workspace__delete', { effect: 'destructive' })]
         },
         {
@@ -58,14 +59,15 @@ const view: ToolListView = {
             name: 'Weather',
             icon: '🌦️',
             description: '',
-            source: 'plugin',
-            from: 'plugins/weather',
+            source: 'mcp',
+            from: 'mcp/weather',
             status: 'ready',
             error: null,
             enabled: true,
             notices: [],
             actions: [],
             secrets: [],
+            settings: [],
             tools: [tool('weather__forecast', { external: true, enabled: false })]
         }
     ]
@@ -150,11 +152,11 @@ describe('tools', () => {
 });
 
 describe('the tool picker', () => {
-    it('leaves out a module that is off: it has no tools until it is turned on', () => {
-        const off = { ...view.providers[1]!, id: 'mail', name: 'Mail', source: 'module' as const, from: null, status: 'off' as const, enabled: false, tools: [] };
+    it('leaves out a plugin that is off: it has no tools until it is turned on', () => {
+        const off = { ...view.providers[1]!, id: 'mail', name: 'Mail', source: 'plugin' as const, from: null, status: 'off' as const, enabled: false, tools: [] };
         const failed = { ...off, id: 'telegram', status: 'failed' as const, enabled: true, error: 'no token' };
-        const withModules: ToolListView = { ...view, providers: [...view.providers, off, failed] };
-        expect(pickerProviders(withModules).map((provider) => provider.id)).toEqual(['workspace', 'weather', 'telegram']);
+        const withPlugins: ToolListView = { ...view, providers: [...view.providers, off, failed] };
+        expect(pickerProviders(withPlugins).map((provider) => provider.id)).toEqual(['workspace', 'weather', 'telegram']);
         expect(pickerProviders(null)).toEqual([]);
     });
 });

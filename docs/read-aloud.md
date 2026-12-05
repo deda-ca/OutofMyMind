@@ -105,7 +105,7 @@ A word is what is between spaces in one text node, so `**bold**,` is two words, 
 - A double click reads that reply from the word clicked. If the reply is still being written, its text goes on but the stream's sound is ignored: the reader reads it itself, as far as it has been written when it gets there.
 - **Stop**, another ▶, Send, turning the speaker off and opening another conversation stop it. Stop shows while anything is being read.
 - A sentence that can't be said shows as the speech warning by the speaker button, and reading stops.
-- A reply goes on being said when another page is opened, by the bubble: one being written, one said again (▶) or one read from a double click. Coming back shows the reply still being written, with its highlight. The store is made once, in the page's module, not per visit; arriving without an id shows the conversation still open. A new conversation's id goes into the URL only while Conversations is open.
+- A reply goes on being said when another page is opened, by the bubble: one being written, one said again (▶) or one read from a double click. Coming back shows the reply still being written, with its highlight. The store is made once, in the page's plugin, not per visit; arriving without an id shows the conversation still open. A new conversation's id goes into the URL only while Conversations is open.
 
 ## In Read aloud
 

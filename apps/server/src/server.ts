@@ -28,7 +28,7 @@ export const DEFAULT_CLIENT_DIR = path.join(import.meta.dirname, '../client');
 /** Hashed build files: their name changes with their content, so browsers may keep them for a year. */
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
 
-/** The main class for starting the server. This will create and initialize all the different modules. */
+/** The main class for starting the server. This will create and initialize all the different plugins. */
 export class Server {
     /** The validated configuration. */
     config: Config;
@@ -36,7 +36,7 @@ export class Server {
     express: express.Application;
     /** The http or https server. */
     httpServer: http.Server | https.Server | null = null;
-    /** The root logger: only used to make each module's child logger, and to flush the log on shutdown. */
+    /** The root logger: only used to make each plugin's child logger, and to flush the log on shutdown. */
     logger: Logger;
     /** The server's own logger (module `Server`). */
     log: Logger;
@@ -167,9 +167,9 @@ export class Server {
         // Seeds the built-in agent (Jarvis) and the shared instructions in a new database.
         await this.model.agent.start();
         // The Vault: its key made or read, opened when there is no passphrase, the connected accounts moved in. Before the
-        // modules, which read their accounts from it.
+        // plugins, which read their accounts from it.
         await this.model.vault.start();
-        // Finds the plugins and starts them, without waiting for them.
+        // Finds the MCP servers and starts them, without waiting for them.
         this.model.tool.start();
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).

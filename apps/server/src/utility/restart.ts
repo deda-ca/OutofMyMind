@@ -13,7 +13,7 @@ import { DEFAULT_CONFIG_FILE, loadConfigFile, loadEnvFile } from '../config.ts';
 /**
  * The environment as the process was started, before `loadEnvFile` added the .env file's variables to it. A restart
  * starts from it so the new process reads .env again: a variable already in the environment would keep its old value.
- * Taken when this module is first imported, which is before the server reads .env.
+ * Taken when this plugin is first imported, which is before the server reads .env.
  */
 export const START_ENV: Readonly<NodeJS.ProcessEnv> = Object.freeze({ ...process.env });
 

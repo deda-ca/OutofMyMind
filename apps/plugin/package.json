@@ -1,0 +1,26 @@
+{
+    "name": "@jarvis/plugin",
+    "version": "2.0.0",
+    "description": "What a Jarvis plugin sees of Jarvis: defining a plugin and its tools, and the host it is given (docs/plugins.md)",
+    "main": "index.ts",
+    "exports": {
+        ".": "./index.ts"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "tsc -p tsconfig.json"
+    },
+    "dependencies": {
+        "@jarvis/shared": "*",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+        "vitest": "*"
+    }
+}

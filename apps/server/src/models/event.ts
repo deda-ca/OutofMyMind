@@ -22,12 +22,12 @@ export type ScreenEvent =
      * its text has ended. A screen showing that conversation shows it live, and can answer its tool's question.
      */
     | { type: 'reply'; conversation: number; text: string; thinking: string; tools: unknown[]; done: boolean }
-    /** A tool provider's state changed (a module's download, the browser opened or closed): the Tools screen loads again. */
+    /** A tool provider's state changed (a plugin's download, the browser opened or closed): the Tools screen loads again. */
     | { type: 'tool' }
     /** The Vault changed: locked or unlocked, an account added, changed or deleted, or a Google sign-in started or ended (docs/vault.md). */
     | { type: 'vault' }
-    /** A module told the screens something (docs/modules.md): the browser's `handoff`. */
-    | { type: 'module'; module: string; name: string; data: Record<string, unknown> }
+    /** A plugin told the screens something (docs/plugins.md): the browser's `handoff`. */
+    | { type: 'plugin'; plugin: string; name: string; data: Record<string, unknown> }
     /** Jarvis changed a file in the workspace (wrote, added to, deleted it), by its path there. */
     | { type: 'workspace'; path: string }
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */

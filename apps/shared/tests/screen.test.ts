@@ -11,7 +11,7 @@ describe('the menu screens', () => {
         expect(MENU_SCREENS.every((screen) => (MENU_AREAS as readonly string[]).includes(screen.area))).toBe(true);
     });
 
-    it('leave out a module’s screen while it is off', () => {
+    it('leave out a plugin’s screen while it is off', () => {
         expect(menuScreensOn(new Set()).map(menuScreenName)).not.toContain('assistant-browser');
         expect(menuScreensOn(new Set(['browser'])).map(menuScreenName)).toContain('assistant-browser');
     });

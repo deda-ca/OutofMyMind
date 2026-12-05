@@ -9,6 +9,7 @@ import {
     type ToolEffects,
     type ToolListView,
     type ProviderSecretView,
+    type ProviderSettingView,
     type ToolNotice,
     type ToolProviderView,
     type ToolView
@@ -23,10 +24,10 @@ import { EFFECT_HINT, EFFECT_LABEL, EFFECT_THEME, effectAllowed } from './common
 import { onScreenEvent } from '../../alerts.ts';
 
 /**
- * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a module,
- * on or off, or a plugin) with its tools: what each does, who has it, and its On/Off switch. A module's card switch
- * turns the module itself on or off. A plugin tool's effect can be changed. Reload finds
- * the plugins again; Plugin settings opens the configuration at `tools.mcp`.
+ * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a plugin,
+ * on or off, or an MCP server) with its tools: what each does, who has it, and its On/Off switch. A plugin's card switch
+ * turns the plugin itself on or off. An MCP tool's effect can be changed. Reload finds
+ * the MCP servers again; MCP settings opens the configuration at `tools.mcp`.
  */
 const state = reactive({
     view: null as ToolListView | null,
@@ -134,7 +135,7 @@ async function change(action: () => Promise<unknown>): Promise<void> {
     }
 }
 
-/** A module's own secrets (Telegram's bot token): what is typed, and which set ones are being replaced, by `<provider>/<name>`. */
+/** A plugin's own secrets (Telegram's bot token): what is typed, and which set ones are being replaced, by `<provider>/<name>`. */
 const secretInput = reactive<Record<string, string>>({});
 const replacing = reactive<Record<string, boolean>>({});
 const secretKey = (provider: ToolProviderView, secret: ProviderSecretView) => `${provider.id}/${secret.name}`;
@@ -151,16 +152,27 @@ async function saveSecret(provider: ToolProviderView, secret: ProviderSecretView
 }
 const removeSecret = (provider: ToolProviderView, secret: ProviderSecretView) => change(() => api.tool.removeSecret(provider.id, secret.name));
 
+/** A plugin's settings on its card (Weather's home): what is typed, by `<provider>/<key>`; absent, the saved value is shown. */
+const settingInput = reactive<Record<string, string>>({});
+const settingKey = (provider: ToolProviderView, setting: ProviderSettingView) => `${provider.id}/${setting.key}`;
+const settingValue = (provider: ToolProviderView, setting: ProviderSettingView) => settingInput[settingKey(provider, setting)] ?? setting.value;
+/** Saves one of the card's settings, applied at once; the box then shows what was saved. */
+async function saveSetting(provider: ToolProviderView, setting: ProviderSettingView): Promise<void> {
+    const key = settingKey(provider, setting);
+    await change(() => api.plugin.setSetting(provider.id, setting.key, settingValue(provider, setting).trim()));
+    if (!state.error) delete settingInput[key];
+}
+
 /** One of a provider's actions (the browser's Open and Close). */
 const act = (provider: ToolProviderView, action: string) => change(() => api.tool.act(provider.id, action));
 const setEnabled = (tool: ToolView, enabled: boolean) => change(() => api.tool.update(tool.name, { enabled }));
-/** A card's switch: a module's turns the module on or off (saved in the configuration, applied at once); any other's, its tools as a group. */
+/** A card's switch: a plugin's turns the plugin on or off (saved in the configuration, applied at once); any other's, its tools as a group. */
 const setProvider = (provider: ToolProviderView, enabled: boolean) =>
-    change(() => (provider.source === 'module' ? api.module.update(provider.id, { enabled }) : api.tool.setProvider(provider.id, enabled)));
-const isModule = (provider: ToolProviderView) => provider.source === 'module';
-/** The switch's hint: what On and Off mean for a module, or for a group of tools. */
+    change(() => (provider.source === 'plugin' ? api.plugin.update(provider.id, { enabled }) : api.tool.setProvider(provider.id, enabled)));
+const isPlugin = (provider: ToolProviderView) => provider.source === 'plugin';
+/** The switch's hint: what On and Off mean for a plugin, or for a group of tools. */
 function switchHint(provider: ToolProviderView): string {
-    if (isModule(provider)) return t(provider.enabled ? 'assistant.tool.moduleOnHint' : 'assistant.tool.moduleOffHint');
+    if (isPlugin(provider)) return t(provider.enabled ? 'assistant.tool.pluginOnHint' : 'assistant.tool.pluginOffHint');
     return t(provider.enabled ? 'assistant.tool.providerOnHint' : 'assistant.tool.providerOffHint');
 }
 const setAll = (provider: ToolProviderView, enabled: boolean) =>
@@ -283,7 +295,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     <span v-if="provider.status === 'starting'" class="badge theme-info"
                         ><span class="spinner-border spinner-sm me-1" aria-hidden="true"></span>{{ t('assistant.tool.starting') }}</span
                     >
-                    <span v-else-if="provider.status === 'failed'" class="badge theme-danger">{{ t(isModule(provider) ? 'assistant.tool.moduleFailed' : 'assistant.tool.notRunning') }}</span>
+                    <span v-else-if="provider.status === 'failed'" class="badge theme-danger">{{ t(isPlugin(provider) ? 'assistant.tool.pluginFailed' : 'assistant.tool.notRunning') }}</span>
                     <span class="badge" :class="provider.enabled ? 'theme-success' : 'theme-secondary'">{{ provider.enabled ? t('assistant.tool.on') : t('assistant.tool.off') }}</span>
                     <span class="me-auto"></span>
                     <div class="d-flex align-items-center gap-2" :title="switchHint(provider)">
@@ -294,7 +306,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                 role="switch"
                                 :checked="provider.enabled"
                                 :disabled="state.busy"
-                                :aria-label="t(isModule(provider) ? 'assistant.tool.moduleSwitch' : 'assistant.tool.providerSwitch', { name: provider.name })"
+                                :aria-label="t(isPlugin(provider) ? 'assistant.tool.pluginSwitch' : 'assistant.tool.providerSwitch', { name: provider.name })"
                                 @change="setProvider(provider, ($event.target as HTMLInputElement).checked)"
                             />
                         </span>
@@ -321,7 +333,38 @@ function skillsNeeding(tool: ToolView): Skill[] {
                             </button>
                         </template>
                     </div>
-                    <!-- A module's own secrets: typed once, kept in the Vault; afterwards only whether each is set. -->
+                    <!-- A plugin's settings set here (Weather's home): a text box, or a choice; saved one at a time, applied at once. -->
+                    <form v-for="setting in provider.settings" :key="setting.key" class="mb-3" @submit.prevent="saveSetting(provider, setting)">
+                        <label class="form-label text-sm" :for="`setting-${provider.id}-${setting.key}`">{{ has(setting.label) ? t(setting.label) : setting.key }}</label>
+                        <div class="d-flex flex-wrap gap-2">
+                            <select
+                                v-if="setting.options"
+                                :id="`setting-${provider.id}-${setting.key}`"
+                                class="form-control form-control-sm flex-grow-1 w-auto"
+                                :value="settingValue(provider, setting)"
+                                :disabled="state.busy"
+                                @change="settingInput[settingKey(provider, setting)] = ($event.target as HTMLSelectElement).value"
+                            >
+                                <option v-for="option in setting.options" :key="option" :value="option">{{ option }}</option>
+                            </select>
+                            <input
+                                v-else
+                                :id="`setting-${provider.id}-${setting.key}`"
+                                type="text"
+                                class="form-control form-control-sm flex-grow-1 w-auto"
+                                maxlength="1000"
+                                :value="settingValue(provider, setting)"
+                                :placeholder="setting.placeholder ?? undefined"
+                                :disabled="state.busy"
+                                @input="settingInput[settingKey(provider, setting)] = ($event.target as HTMLInputElement).value"
+                            />
+                            <button type="submit" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="state.busy || settingValue(provider, setting).trim() === setting.value">
+                                {{ t('assistant.tool.settingSave') }}
+                            </button>
+                        </div>
+                        <div v-if="setting.hint && has(setting.hint)" class="form-text text-xs">{{ t(setting.hint) }}</div>
+                    </form>
+                    <!-- A plugin's own secrets: typed once, kept in the Vault; afterwards only whether each is set. -->
                     <div v-for="secret in provider.secrets" :key="secret.name" class="mb-3">
                         <label class="form-label text-sm" :for="`secret-${provider.id}-${secret.name}`">{{ has(secret.label) ? t(secret.label) : secret.name }}</label>
                         <div v-if="secret.set && !replacing[secretKey(provider, secret)]" class="d-flex flex-wrap align-items-center gap-2">
@@ -361,7 +404,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                     <div v-if="provider.error" class="alert theme-danger text-sm font-monospace text-break mb-2" role="alert">{{ provider.error }}</div>
                     <div v-for="notice in warnings(provider)" :key="noticeText(notice)" class="alert theme-warning text-sm text-break mb-2" role="status">{{ noticeText(notice) }}</div>
                     <p v-if="infos(provider).length" class="text-sm fg-2 mb-2">{{ infos(provider).map(noticeText).join(' ') }}</p>
-                    <p v-if="provider.status === 'off'" class="text-sm fg-2 mb-0">{{ t('assistant.tool.moduleOff') }}</p>
+                    <p v-if="provider.status === 'off'" class="text-sm fg-2 mb-0">{{ t('assistant.tool.pluginOff') }}</p>
                     <p v-else-if="provider.tools.length === 0" class="text-sm fg-2 mb-0">{{ t('assistant.tool.noTools') }}</p>
                     <ul v-else class="list-group list-group-flush">
                         <li v-for="tool in provider.tools" :key="tool.name" class="list-group-item d-flex align-items-start gap-3 px-0" :class="{ 'tool-off': !tool.enabled }">
@@ -404,7 +447,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                         </option>
                                     </select>
                                 </label>
-                                <details v-if="provider.source === 'plugin'" class="text-xs">
+                                <details v-if="provider.source === 'mcp'" class="text-xs">
                                     <summary class="fg-2">{{ t('assistant.tool.changeEffect') }}</summary>
                                     <p class="fg-2 my-1">
                                         {{
@@ -464,7 +507,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                 </div>
             </section>
         </div>
-        <p class="form-text text-xs mt-3">{{ t('assistant.tool.pluginsHint') }}</p>
+        <p class="form-text text-xs mt-3">{{ t('assistant.tool.mcpHint') }}</p>
     </template>
 </template>
 

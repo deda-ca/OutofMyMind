@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Messenger, MessengerHandlers, MessengerMessage, MessengerOutcome, MessengerQuestion, VoiceReplies } from '@jarvis/module';
+import type { Messenger, MessengerHandlers, MessengerMessage, MessengerOutcome, MessengerQuestion, VoiceReplies } from '@jarvis/plugin';
 import { Database } from '../../src/db/index.ts';
 import { ConversationModel, EchoResponder, withScreen, type ConversationResponder, type ReplyOptions, type ReplyPiece } from '../../src/models/conversation.ts';
 import { MESSENGER_STALE_MS, MESSENGER_WORDS, MessengerModel, type MessengerVoice } from '../../src/models/messenger.ts';
@@ -39,7 +39,7 @@ type Sent =
     | { kind: 'ask'; chat: string; question: MessengerQuestion }
     | { kind: 'settled'; refs: string[]; outcome: MessengerOutcome };
 
-/** A messenger that records what it sends; `hand` gives the core a message as a module would. */
+/** A messenger that records what it sends; `hand` gives the core a message as a plugin would. */
 class FakeMessenger implements Messenger {
     readonly id = 'fake';
     readonly name = 'Fake';
@@ -203,7 +203,7 @@ describe('MessengerModel', () => {
         await first.messenger.hand('Hello');
         await first.messenger.wait(1);
         await first.model.stop();
-        // Jarvis restarted before the module confirmed it: handed again to a new model.
+        // Jarvis restarted before the plugin confirmed it: handed again to a new model.
         const again = setup();
         await again.messenger.handlers!.received({ ref: '42:1', chat: '42', from: { id: '42', name: 'Ana', owner: true }, at: new Date(), text: 'Hello' });
         await new Promise((resolve) => setTimeout(resolve, 100));

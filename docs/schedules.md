@@ -28,9 +28,9 @@ flowchart LR
 
 ## One component, or timers apart?
 
-Timers behave differently enough that it's worth asking whether they are their own module. They are kept in this one, as a kind, because:
+Timers behave differently enough that it's worth asking whether they are their own plugin. They are kept in this one, as a kind, because:
 
-- **What they share is the hard part**: one clock that wakes for the next thing due, catching up after Jarvis was off, kept in the database, a notification that rings until stopped, the tools the model uses to set, list and cancel. A separate timer module would repeat all of it.
+- **What they share is the hard part**: one clock that wakes for the next thing due, catching up after Jarvis was off, kept in the database, a notification that rings until stopped, the tools the model uses to set, list and cancel. A separate timer plugin would repeat all of it.
 - **What is theirs is small**: a duration instead of a time, **pause**, **resume** and **add time**, and being shown counting down. Those are a few fields and three operations on the same record (`duration`, `pausedLeft`), and a section of the screen.
 - A finished timer and a ringing alarm are the same thing to stop ("stop", ⏹ Stop, the screen's button), so they should be one thing underneath.
 
@@ -202,7 +202,7 @@ A built-in provider, **⏰ Schedule** (`schedule`):
 | Piece                                                       | Where                                                                                                                           |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Types                                                       | `apps/server/src/types/schedule.ts`: `ScheduleSchema`, `RepeatSchema`, `ScheduleSetSchema`, `ScheduleChangeSchema`              |
-| When: parsing what was said, the next time, saying it       | `apps/shared/src/when.ts`: v1's `when.ts`, ported (pure functions, the clock passed in); modules: `@jarvis/module`              |
+| When: parsing what was said, the next time, saying it       | `apps/shared/src/when.ts`: v1's `when.ts`, ported (pure functions, the clock passed in); plugins: `@jarvis/plugin`              |
 | The rules: the clock, going off, missed runs, pause, timers | `apps/server/src/models/schedule.ts`: `ScheduleModel`                                                                           |
 | Ringing                                                     | `ring` on a notification (`types/notification.ts`); the Telegram channel's ⏹ Stop                                               |
 | A task's run                                                | `ConversationModel.runTask(conversationId, text, { fresh, tools })`: a reply with no stream, made with the conversation's agent |
@@ -235,7 +235,7 @@ Making and changing schedules is the tools'; the API has what the screen needs.
 
 ## Decided
 
-- **Four kinds in one module**: timers and alarms ring; reminders and tasks are said once unless asked otherwise. Timers are a kind, not a module of their own ([above](#one-component-or-timers-apart)).
+- **Four kinds in one plugin**: timers and alarms ring; reminders and tasks are said once unless asked otherwise. Timers are a kind, not a plugin of their own ([above](#one-component-or-timers-apart)).
 - **A task's runs** go in one conversation per task, each run fresh.
 - **Telegram and the Jarvis screen**, sent on together. The screen pops up and beeps; Telegram buzzes the phone each minute.
 - **Snooze** now: 5 minutes by default, set per schedule.

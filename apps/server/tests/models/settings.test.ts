@@ -66,7 +66,7 @@ describe('the settings model', () => {
         expect(settings.current.ai.engines).toEqual([]);
         expect(settings.current.ai.stopOnExit).toBe(true);
         expect(settings.current.notification.screen.enabled).toBe(true);
-        expect(settings.current.modules.weather?.enabled).toBe(true);
+        expect(settings.current.plugins.weather?.enabled).toBe(true);
     });
 
     it('keeps a section as written, applies it as checked, tells its listeners, and reads it back after a reopen', async () => {
@@ -132,36 +132,36 @@ describe('the settings model', () => {
         expect(settings.current.ai.engines[0]!.apiKey).toBe('secret');
     });
 
-    it('never stops a start: a section, an engine or a module that can’t be read is its defaults, and listed', async () => {
+    it('never stops a start: a section, an engine or a plugin that can’t be read is its defaults, and listed', async () => {
         // Written as a hand edit or an older Jarvis could: past the model's checks.
         await db.settings.setSection('listen', { pause: 'soon' });
         await db.settings.setEngine('good', engine('good'));
         await db.settings.setEngine('bad', engine('bad', { kind: 'vllm' }));
         await db.settings.setEngine('missing', engine('missing', { apiKey: '${NOT_SET}' }));
-        await db.settings.setModule('weather', { enabled: 'perhaps' });
-        await db.settings.setModule('nothing', { enabled: true });
+        await db.settings.setPlugin('weather', { enabled: 'perhaps' });
+        await db.settings.setPlugin('nothing', { enabled: true });
         const settings = await make();
         expect(settings.current.listen.pause).toBe(700);
         expect(settings.current.ai.engines.map((item) => item.id)).toEqual(['good']);
-        expect(settings.current.modules.weather?.enabled).toBe(false);
+        expect(settings.current.plugins.weather?.enabled).toBe(false);
         expect([...new Set(settings.issues.map((issue) => `${issue.path} ${issue.level}`))]).toEqual([
             'listen.pause error',
             'listen.pauseMid error',
             'ai.engines[1].kind error',
             'ai.engines[2].apiKey: NOT_SET error',
-            'modules.weather.enabled error',
-            'modules.nothing warning'
+            'plugins.weather.enabled error',
+            'plugins.nothing warning'
         ]);
         // A setting already unreadable doesn't block a change to another.
         await settings.setSection('schedule', { snooze: '10min' });
         expect(settings.current.schedule.snooze).toBe(600_000);
     });
 
-    it('in safe mode, starts no module and no MCP server, whatever the settings say', async () => {
-        await db.settings.setModule('weather', { enabled: true });
+    it('in safe mode, starts no plugin and no MCP server, whatever the settings say', async () => {
+        await db.settings.setPlugin('weather', { enabled: true });
         await db.settings.setSection('tools', { mcp: [{ id: 'stocks', command: 'node' }] });
         const settings = await make({ safeMode: true });
-        expect(Object.values(settings.current.modules).some((module) => module.enabled)).toBe(false);
+        expect(Object.values(settings.current.plugins).some((plugin) => plugin.enabled)).toBe(false);
         expect(settings.current.tools.mcp).toEqual([]);
         expect(settings.safe).toBe(true);
     });
@@ -169,7 +169,7 @@ describe('the settings model', () => {
     it('checks a document by the same rules: errors by path, an unknown key a warning, a ${NAME} not checked', async () => {
         const settings = await make();
         expect(settings.check([])).toEqual([{ path: '', message: 'The settings must be a JSON object: { ... }', level: 'error' }]);
-        expect(settings.check({ ai: { engines: [engine('a'), engine('a', { name: 'Again' })] }, modules: { weather: { home: 'Paris' } } })).toEqual([
+        expect(settings.check({ ai: { engines: [engine('a'), engine('a', { name: 'Again' })] }, plugins: { weather: { home: 'Paris' } } })).toEqual([
             { path: 'ai.engines[1].id', message: 'Another engine is "a" already', level: 'error' }
         ]);
         expect(settings.check({ ai: { gateway: { port: '${PORT}' } }, listen: { nope: true } })).toEqual([
@@ -180,15 +180,15 @@ describe('the settings model', () => {
     it('replaces every setting with a document in one change, by the owner, dropping unknown keys', async () => {
         const settings = await make();
         await settings.setSection('memory', { budget: 900 });
-        await settings.setModule('weather', { home: 'Paris' });
+        await settings.setPlugin('weather', { home: 'Paris' });
         const warnings = await changesBy({ by: 'owner' }, () =>
-            settings.replace({ ai: { defaultModel: 'b/model', engines: [engine('b'), engine('a')] }, listen: { pause: '1s', extra: 1 }, modules: { browser: { enabled: false } } })
+            settings.replace({ ai: { defaultModel: 'b/model', engines: [engine('b'), engine('a')] }, listen: { pause: '1s', extra: 1 }, plugins: { browser: { enabled: false } } })
         );
         expect(warnings.map((issue) => issue.path)).toEqual(['listen.extra']);
         expect(settings.document()).toEqual({
             ai: { defaultModel: 'b/model', engines: [engine('b'), engine('a')] },
             listen: { pause: '1s' },
-            modules: { browser: { enabled: false } }
+            plugins: { browser: { enabled: false } }
         });
         expect(settings.current.memory.budget).toBe(3000);
         const metas = await changes();
@@ -200,14 +200,14 @@ describe('the settings model', () => {
         expect(settings.document().listen).toEqual({ pause: '1s' });
     });
 
-    it('sets a module’s settings, and tells the modules’ listeners', async () => {
+    it('sets a plugin’s settings, and tells the plugins’ listeners', async () => {
         const settings = await make();
         const told: boolean[] = [];
-        settings.onChange('modules', (modules) => void told.push(modules.weather!.enabled));
-        await settings.setModule('weather', { ...settings.module('weather'), enabled: false });
-        expect(settings.module('weather')).toEqual({ enabled: false });
+        settings.onChange('plugins', (plugins) => void told.push(plugins.weather!.enabled));
+        await settings.setPlugin('weather', { ...settings.plugin('weather'), enabled: false });
+        expect(settings.plugin('weather')).toEqual({ enabled: false });
         expect(told).toEqual([false]);
-        expect(await refused(settings.setModule('weather', { enabled: 'no way' }, 'api.module.configInvalid'))).toMatchObject({ key: 'api.module.configInvalid' });
+        expect(await refused(settings.setPlugin('weather', { enabled: 'no way' }, 'api.plugin.configInvalid'))).toMatchObject({ key: 'api.plugin.configInvalid' });
     });
 
     it('logs a listener that fails, and still tells the others', async () => {

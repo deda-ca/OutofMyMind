@@ -100,7 +100,7 @@ type Mermaid = typeof import('mermaid').default;
 let loading: Promise<Mermaid> | null = null;
 /** Mermaid, loaded once: its own chunks, fetched from this server the first time a diagram shows. */
 function load(): Promise<Mermaid> {
-    return (loading ??= import('mermaid').then((module) => module.default));
+    return (loading ??= import('mermaid').then((plugin) => plugin.default));
 }
 
 /** Each source's drawing, by theme (`dark\0source`), newest last. */

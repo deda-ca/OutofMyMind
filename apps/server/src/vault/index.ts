@@ -1,4 +1,4 @@
-import { VaultFailure, type HostEventName, type ModuleSecretDefinition, type ModuleSecrets, type ModuleVault, type ModuleVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/module';
+import { VaultFailure, type HostEventName, type PluginSecretDefinition, type PluginSecrets, type PluginVault, type PluginVaultAccess, type VaultAccount, type VaultSecrets } from '@jarvis/plugin';
 
 import type { Database } from '../db/index.ts';
 import { AuthLockout } from '../models/auth-lockout.ts';
@@ -14,7 +14,7 @@ export * from './discover.ts';
 export * from './keys.ts';
 
 // The Vault (docs/vault.md): the accounts (mail and calendar) and their secrets, encrypted with the vault key; the lock
-// (an optional passphrase, asked after each start); the secrets lent to the modules only for their accounts' own servers;
+// (an optional passphrase, asked after each start); the secrets lent to the plugins only for their accounts' own servers;
 // Sign in with Google's tokens (refreshed in memory); the filter that keeps every secret out of tool results and the log.
 // Nothing is deleted for real: a delete marks, every change keeps the version before in the account's history.
 
@@ -22,7 +22,7 @@ export * from './keys.ts';
 const EARLY_MS = 60_000;
 /** `usedAt` is written at most this often, so the file isn't rewritten on every use. */
 const USED_AT_EVERY_MS = 60 * 60_000;
-/** What the model and the modules are told while the Vault is locked. */
+/** What the model and the plugins are told while the Vault is locked. */
 export const LOCKED_MESSAGE = 'The Vault is locked: ask the user to unlock it on System → Vault (Jarvis can’t use its accounts until then).';
 
 /** What the Vault is made of. */
@@ -203,7 +203,7 @@ export class Vault {
         return count;
     }
 
-    // The host's events (docs/modules.md, Events).
+    // The host's events (docs/plugins.md, Events).
 
     /** Listens to one of the Vault's events; returns what stops it. */
     public on(name: HostEventName, listener: () => void): () => void {
@@ -342,40 +342,40 @@ export class Vault {
         };
     }
 
-    // What the modules get (docs/vault.md, What the Browser and the modules get).
+    // What the plugins get (docs/vault.md, What the Browser and the plugins get).
 
     /**
-     * `host.vault` for one module: the accounts of the uses it declares, and their secrets only for their own servers, a
+     * `host.vault` for one plugin: the accounts of the uses it declares, and their secrets only for their own servers, a
      * token only for a scope it declares. Anything else is refused (`notAllowed`); without `vault`, everything is.
      */
-    public forModule(module: VaultModule): ModuleVault {
+    public forPlugin(plugin: VaultPlugin): PluginVault {
         return {
             accounts: async (use) => {
-                this.allowUse(module, use);
-                return (await this.all()).filter((account) => !account.deletedAt && account.uses.includes(use)).map(toModuleAccount);
+                this.allowUse(plugin, use);
+                return (await this.all()).filter((account) => !account.deletedAt && account.uses.includes(use)).map(toPluginAccount);
             },
             locked: () => this.locked,
             password: async (account, host) => {
-                await this.allowAccount(module, account);
+                await this.allowAccount(plugin, account);
                 return this.password(account, host);
             },
             token: async (account, scope, options) => {
-                this.allowScope(module, scope);
-                await this.allowAccount(module, account);
+                this.allowScope(plugin, scope);
+                await this.allowAccount(plugin, account);
                 return this.token(account, scope, options);
             }
         };
     }
 
     /**
-     * `host.secrets` for one module: its own secrets, kept as API keys (`module-<id>-<name>`), only the names it declares.
+     * `host.secrets` for one plugin: its own secrets, kept as API keys (`module-<id>-<name>`), only the names it declares.
      * Another name is refused (`notAllowed`); a locked Vault throws `locked`.
      */
-    public forModuleSecrets(module: VaultSecretsModule): ModuleSecrets {
+    public forPluginSecrets(plugin: VaultSecretsPlugin): PluginSecrets {
         const allow = (name: string): string => {
-            if (module.secrets?.some((secret) => secret.name === name)) return moduleSecretId(module.id, name);
-            this.logger.warn({ module: module.name, secret: name }, 'A module asked for a secret it didn’t declare: refused.');
-            throw new VaultFailure('notAllowed', `${module.name} has no secret "${name}" in the Vault: a module gets only the secrets it declares.`);
+            if (plugin.secrets?.some((secret) => secret.name === name)) return pluginSecretId(plugin.id, name);
+            this.logger.warn({ plugin: plugin.name, secret: name }, 'A plugin asked for a secret it didn’t declare: refused.');
+            throw new VaultFailure('notAllowed', `${plugin.name} has no secret "${name}" in the Vault: a plugin gets only the secrets it declares.`);
         };
         return {
             get: async (name) => {
@@ -392,20 +392,20 @@ export class Vault {
     }
 
     /**
-     * Secrets for an account not saved yet, as typed (a try by `module`): its password only for its own servers, or, for
-     * one saved that signs in with Google, its token. Scoped as `forModule`, the typed account by its uses as typed.
+     * Secrets for an account not saved yet, as typed (a try by `plugin`): its password only for its own servers, or, for
+     * one saved that signs in with Google, its token. Scoped as `forPlugin`, the typed account by its uses as typed.
      */
-    public secretsFor(account: VaultAccount, password: string | null, module: VaultModule): VaultSecrets {
+    public secretsFor(account: VaultAccount, password: string | null, plugin: VaultPlugin): VaultSecrets {
         return {
             password: async (id, host) => {
-                await this.allowAccount(module, id, account);
+                await this.allowAccount(plugin, id, account);
                 if (id !== account.id || password === null) return this.password(id, host);
                 if (!serverHosts(account.servers).includes(host.toLowerCase())) throw badHost(account.name, host);
                 return password;
             },
             token: async (id, scope, options) => {
-                this.allowScope(module, scope);
-                await this.allowAccount(module, id, account);
+                this.allowScope(plugin, scope);
+                await this.allowAccount(plugin, id, account);
                 return this.token(id, scope, options);
             }
         };
@@ -529,7 +529,7 @@ export class Vault {
         return this.ctx.scrypt ?? SCRYPT_PARAMS;
     }
 
-    /** Unlocked with this key: the filter told the secrets, the connected accounts moved in, the modules told. */
+    /** Unlocked with this key: the filter told the secrets, the connected accounts moved in, the plugins told. */
     private async open(key: Buffer): Promise<void> {
         this.box = new FieldBox(key);
         key.fill(0);
@@ -592,7 +592,7 @@ export class Vault {
         return this.box;
     }
 
-    /** For what the modules ask: a `VaultFailure` while locked, the owner told once. */
+    /** For what the plugins ask: a `VaultFailure` while locked, the owner told once. */
     private requireBox(): FieldBox {
         if (this.box) {
             this.touch();
@@ -602,7 +602,7 @@ export class Vault {
             this.toldLocked = true;
             this.logger.info('Something needed the Vault while it was locked: the owner is told once.');
             void this.ctx
-                .notify('Jarvis needs the Vault (your accounts, and the modules’ secrets), which is locked: unlock it on System → Vault.', 'The Vault is locked')
+                .notify('Jarvis needs the Vault (your accounts, and the plugins’ secrets), which is locked: unlock it on System → Vault.', 'The Vault is locked')
                 .catch((error: unknown) => this.logger.warn({ error }, 'The notification couldn’t be sent.'));
         }
         throw new VaultFailure('locked', LOCKED_MESSAGE);
@@ -614,31 +614,31 @@ export class Vault {
         return account;
     }
 
-    /** An account a module may use now. */
-    /** A use the module declared, else `notAllowed`. */
-    private allowUse(module: VaultModule, use: VaultUse): void {
-        if (module.vault?.uses.includes(use)) return;
-        this.logger.warn({ module: module.name, use }, 'A module asked for the accounts of a use it didn’t declare: refused.');
-        throw notAllowed(module.name, `${USE_NAMES[use]} accounts`);
+    /** An account a plugin may use now. */
+    /** A use the plugin declared, else `notAllowed`. */
+    private allowUse(plugin: VaultPlugin, use: VaultUse): void {
+        if (plugin.vault?.uses.includes(use)) return;
+        this.logger.warn({ plugin: plugin.name, use }, 'A plugin asked for the accounts of a use it didn’t declare: refused.');
+        throw notAllowed(plugin.name, `${USE_NAMES[use]} accounts`);
     }
 
-    /** A Google scope the module declared, else `notAllowed`. */
-    private allowScope(module: VaultModule, scope: VaultUse): void {
-        if (module.vault?.scopes?.includes(scope)) return;
-        this.logger.warn({ module: module.name, scope }, 'A module asked for a Google token of a scope it didn’t declare: refused.');
-        throw notAllowed(module.name, `a Google token for ${USE_NAMES[scope]}`);
+    /** A Google scope the plugin declared, else `notAllowed`. */
+    private allowScope(plugin: VaultPlugin, scope: VaultUse): void {
+        if (plugin.vault?.scopes?.includes(scope)) return;
+        this.logger.warn({ plugin: plugin.name, scope }, 'A plugin asked for a Google token of a scope it didn’t declare: refused.');
+        throw notAllowed(plugin.name, `a Google token for ${USE_NAMES[scope]}`);
     }
 
     /**
-     * An account of one of the module's uses (`typed`: the account being tried, by its uses as typed), else `notAllowed`.
+     * An account of one of the plugin's uses (`typed`: the account being tried, by its uses as typed), else `notAllowed`.
      * One not in the Vault is left to fail as `notFound`.
      */
-    private async allowAccount(module: VaultModule, id: string, typed?: VaultAccount): Promise<void> {
-        const declared = module.vault?.uses ?? [];
+    private async allowAccount(plugin: VaultPlugin, id: string, typed?: VaultAccount): Promise<void> {
+        const declared = plugin.vault?.uses ?? [];
         const uses = typed && typed.id === id ? typed.uses : ((await this.find(id))?.uses ?? null);
         if (declared.length > 0 && (uses === null || uses.some((use) => declared.includes(use)))) return;
-        this.logger.warn({ module: module.name, account: id }, 'A module asked for the secret of an account of a use it didn’t declare: refused.');
-        throw notAllowed(module.name, `the account "${id}"`);
+        this.logger.warn({ plugin: plugin.name, account: id }, 'A plugin asked for the secret of an account of a use it didn’t declare: refused.');
+        throw notAllowed(plugin.name, `the account "${id}"`);
     }
 
     private async usable(id: string): Promise<VaultAccountRecord> {
@@ -788,22 +788,25 @@ function apiKeyFilterId(id: string): string {
     return `apiKey:${id}`;
 }
 
-/** A module as the Vault scopes it: its name (for the refusals) and what it declares (`vault` on its definition). */
-export interface VaultModule {
+/** A plugin as the Vault scopes it: its name (for the refusals) and what it declares (`vault` on its definition). */
+export interface VaultPlugin {
     name: string;
-    vault?: ModuleVaultAccess;
+    vault?: PluginVaultAccess;
 }
 
-/** A module, as the Vault keeps its own secrets: its id names them, its definition says which it has. */
-export interface VaultSecretsModule {
+/** A plugin, as the Vault keeps its own secrets: its id names them, its definition says which it has. */
+export interface VaultSecretsPlugin {
     id: string;
     name: string;
-    secrets?: readonly ModuleSecretDefinition[];
+    secrets?: readonly PluginSecretDefinition[];
 }
 
-/** Where a module's secret is kept among the API keys: `module-telegram-bot-token`. */
-export function moduleSecretId(module: string, name: string): string {
-    return `module-${module}-${name}`;
+/**
+ * Where a plugin's secret is kept among the API keys: `module-telegram-bot-token`. The prefix stays `module-` from when
+ * plugins were called modules: the id is sealed with the secret, so it can't be renamed without the passphrase.
+ */
+export function pluginSecretId(plugin: string, name: string): string {
+    return `module-${plugin}-${name}`;
 }
 
 /** An expected failure of the Vault, as its i18n key's leaf (`api.vault.<leaf>`): the model turns it into an `AppError`. */
@@ -833,9 +836,9 @@ export function serverHosts(servers: VaultServers): string[] {
     return hosts.filter((host): host is string => Boolean(host)).map((host) => host.toLowerCase());
 }
 
-/** A module asked for what it didn't declare (docs/vault.md, What the Browser and the modules get). */
-function notAllowed(module: string, what: string): VaultFailure {
-    return new VaultFailure('notAllowed', `${module} isn't allowed ${what} in the Vault: a module gets only the accounts of the uses it declares.`);
+/** A plugin asked for what it didn't declare (docs/vault.md, What the Browser and the plugins get). */
+function notAllowed(plugin: string, what: string): VaultFailure {
+    return new VaultFailure('notAllowed', `${plugin} isn't allowed ${what} in the Vault: a plugin gets only the accounts of the uses it declares.`);
 }
 
 function badHost(name: string, host: string): VaultFailure {
@@ -856,7 +859,7 @@ function publicFields(fields: Omit<AccountFields, 'signIn'> | VaultAccountRecord
     };
 }
 
-export function toModuleAccount(account: VaultAccountRecord): VaultAccount {
+export function toPluginAccount(account: VaultAccountRecord): VaultAccount {
     return {
         id: account.id,
         name: account.name,

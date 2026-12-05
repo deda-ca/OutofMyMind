@@ -1,6 +1,6 @@
 # Contacts: your address books, through CardDAV
 
-> **Status: built (2026-12-03), not yet tried on a real account.** 📇 Contacts, a [module](modules.md) (`modules/contacts/`). Any number of accounts from the [Vault](vault.md) with Contacts ticked, each with its address books, read and written: find, read, add, change, delete, each write asked first. Tested against a fake CardDAV server (finding the address books from an address book, a server's root or a principal; listings with ETags, multiget and its absence; writes with ETags and a `412`; a read-only book; a `401` said with the server's own words; a fresh Google token after a `401`). **Not tried**: Google's CardDAV with an app password (the owner's first try, [below](#trying-it-on-google)), iCloud, Fastmail, a Nextcloud.
+> **Status: built (2026-12-03), not yet tried on a real account.** 📇 Contacts, a [plugin](plugins.md) (`plugins/contacts/`). Any number of accounts from the [Vault](vault.md) with Contacts ticked, each with its address books, read and written: find, read, add, change, delete, each write asked first. Tested against a fake CardDAV server (finding the address books from an address book, a server's root or a principal; listings with ETags, multiget and its absence; writes with ETags and a `412`; a read-only book; a `401` said with the server's own words; a fresh Google token after a `401`). **Not tried**: Google's CardDAV with an app password (the owner's first try, [below](#trying-it-on-google)), iCloud, Fastmail, a Nextcloud.
 
 "What's Maria's number?", "who is 613-555-0123?", "add Ann Lee, ann@example.com", "Maria's new address is…", "delete the old dentist". Jarvis reads and changes **any CardDAV address book**: Google Contacts, iCloud, Fastmail, Nextcloud, your own server. The address books stay where they are; Jarvis keeps no copy on disk.
 
@@ -39,13 +39,13 @@ From that address, Contacts **finds the address books** itself (`src/carddav.ts`
 
 - **Which address books to use** are Contacts' choice for each account, on the account's page in the Vault (the address books found are offered), kept in Contacts' store by the account's id (`choices`). None ticked: all.
 - **The Vault locked**: the accounts wait (their lookups and tools fail saying so; the card says "waiting for the Vault to be unlocked"). Contacts listens to `vault.unlocked` and `vault.changed` and looks the address books up again, without a restart.
-- `default` stays in the config (`modules.contacts.default`, `<account>/<book>`; empty: the first address book that can be written), as Calendar's: it isn't about one account.
+- `default` stays in the config (`plugins.contacts.default`, `<account>/<book>`; empty: the first address book that can be written), as Calendar's: it isn't about one account.
 
 ## Trying it on Google
 
 The owner's first try, made easy, with a clear failure. Google documents its CardDAV API for OAuth only; whether it also takes an **app password** (as Google's older CalDAV address does for Calendar) is what this tries.
 
-1. Turn Contacts on: System → Configuration, `modules` → `contacts` → `enabled` (applied on save, no restart).
+1. Turn Contacts on: System → Configuration, `plugins` → `contacts` → `enabled` (applied on save, no restart).
 2. System → Vault → the Gmail account → tick **Contacts** → **Try it** (or **Save**). The CardDAV address may stay empty: for a Gmail, iCloud or Fastmail account Jarvis fills it in from its list (`https://www.googleapis.com/carddav/v1/principals/<your address>/lists/default/` for Gmail); a new account has it from Find its servers. Success: "📇 Contacts: 1 address books found: My Contacts (412 contacts)". Failure: the server's own words, e.g. "Contacts: gmail: the contacts server refused the sign-in (HTTP 401: “Request had invalid authentication credentials. Expected OAuth 2 access token…”). Google's CardDAV may take only Sign in with Google, not an app password…". **Save anyway** keeps the tick so the rest can be tried later.
 3. Or ask Jarvis: "check my contacts" (`contacts__books`): each address book with its count, or `Failed:` with the same status and message. The Tools screen's 📇 Contacts card shows the same, with **Check now**.
 4. The log has it too: `Contacts` module, `The contacts server refused the sign-in.` with `status`, `url` and `said` (never a password or a token).
@@ -54,7 +54,7 @@ If Google refuses the app password, the next step is the owner's: Sign in with G
 
 ## The tools
 
-Provider `contacts`, 📇 Contacts. Every tool is **external**. What the tools return of a contact is wrapped as **untrusted** text (`<contact book="…">`, `wrapUntrusted` from `@jarvis/module`), as Mail's and Calendar's are: a shared address book or a card Google made from an email is someone else's text.
+Provider `contacts`, 📇 Contacts. Every tool is **external**. What the tools return of a contact is wrapped as **untrusted** text (`<contact book="…">`, `wrapUntrusted` from `@jarvis/plugin`), as Mail's and Calendar's are: a shared address book or a card Google made from an email is someone else's text.
 
 | Tool               | Effect      | Arguments                                                                                                                   | Returns                                                                                                                                                        |
 | ------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -95,7 +95,7 @@ A small reader and writer of its own (`src/vcard.ts`, about 400 lines with comme
 ## Data and caching
 
 - **In memory only**, per address book: its cards (the text and what Jarvis read of it), its change tag. A question reads a book again at most once a minute: its change tag first (`getctag`, or `sync-token`; nothing more when it didn't move), then its listing (`PROPFIND` depth 1, ETags only), then **only the cards new or with another ETag** (multiget, 100 at a time; one by one on a server without multiget). Hundreds of contacts cost one small request a minute while asked. The address books found are kept for an hour (a failure tried again after a minute), and looked up again on a Vault change or Check now.
-- **Kept** (in the database's `modules.value`, through `host.store`): `choices` (the address books per account) and `history` (below). No contact is written to disk.
+- **Kept** (in the database's `plugin.value`, through `host.store`): `choices` (the address books per account) and `history` (below). No contact is written to disk.
 - **Backup**: the settings and the store.
 
 ## Safety
@@ -117,7 +117,7 @@ By hand today (the store has all it needs); with a `contacts__undo` tool or [Led
 ## Pieces
 
 ```
-modules/contacts/
+plugins/contacts/
   index.ts              its definition, settings schema; the Vault's events; the account hooks (try, choices, choose)
   src/types.ts          the settings, the choices, accounts, address books, contacts
   src/accounts.ts       ContactsAccounts: the Vault's accounts for contacts with a CardDAV address, and the address books chosen
@@ -132,7 +132,7 @@ modules/contacts/
   tests/                against a fake CardDAV server (in memory, as a fetch); vCard and search on their own
 ```
 
-The host's side: `apps/module/src/vault.ts` (`contacts` use, `carddav` server), `apps/server/src/vault/discover.ts` (`googleCarddav`, `davOf` for SRV and `.well-known`), `apps/server/src/accounts/google.ts` (the `carddav` scope), the Vault form (Contacts and the CardDAV address). `ContactsBackend` is the seam for an address book that isn't CardDAV (Microsoft's, Google's People API).
+The host's side: `apps/plugin/src/vault.ts` (`contacts` use, `carddav` server), `apps/server/src/vault/discover.ts` (`googleCarddav`, `davOf` for SRV and `.well-known`), `apps/server/src/accounts/google.ts` (the `carddav` scope), the Vault form (Contacts and the CardDAV address). `ContactsBackend` is the seam for an address book that isn't CardDAV (Microsoft's, Google's People API).
 
 ## Order of work
 
@@ -154,7 +154,7 @@ The host's side: `apps/module/src/vault.ts` (`contacts` use, `carddav` server), 
 ## Later
 
 - **Undo**: `contacts__undo` (or Ledger DB's undo) from the history kept ([Undo](#undo)).
-- **Mail's recipients**: "email Maria" finding her address through Contacts. The seam: `AddressBooks.read` and `search` (a host service another module could call once modules can use each other, [v3](v3-plugins.md)).
+- **Mail's recipients**: "email Maria" finding her address through Contacts. The seam: `AddressBooks.read` and `search` (a host service another plugin could call once plugins can use each other, [v3](v3-plugins.md)).
 - **People**: a contact linked to a voice on AI → People (who is speaking, by name), and the phone's caller names (v1's "not yet").
 - **Suggestions from email** (v1's): new addresses offered as contacts, on the owner's yes.
 - **Groups** (vCard 4.0 `KIND:group`, Apple's and Google's group cards), **photos**, several labelled addresses, custom labels on new values.

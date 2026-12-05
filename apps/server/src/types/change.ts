@@ -34,7 +34,7 @@ export const CHANGE_NOUNS = [
     'reading',
     'setting',
     'engine',
-    'module',
+    'plugin',
     'record'
 ] as const;
 export type ChangeNoun = (typeof CHANGE_NOUNS)[number];

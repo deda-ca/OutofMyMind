@@ -96,7 +96,7 @@ export const SkillSchema = z.object({
 
 - **Stored in the database** (`assistant.skill`), as `db.assistant.skill.*` queries (`findAll`, `findOne`, `insertOne`, `update`, `deleteOne`), like the agents: few and small, edited on a screen.
 - **Deleting a skill** takes it off every agent that has it.
-- A tool a skill lists that is gone (a plugin removed) stays on its list, shown as missing.
+- A tool a skill lists that is gone (an MCP server removed) stays on its list, shown as missing.
 
 ## Server
 
@@ -164,6 +164,6 @@ Jarvis helps write skills: you say what the task is, it asks what it needs to, s
 
 - **Undo and a history of changes** to skills, for Jarvis's and your own: today a `skills__change` that replaces the instructions, or a delete, can't be taken back (the model is asked to prefer `edits`, and to ask before deleting). Planned for every app with the change history ([Bubble → Later](bubble.md#later)).
 - **Testing a skill**: running a task with it and showing what the model did, to tune the wording.
-- **Import and export as `SKILL.md`** (frontmatter and Markdown), so skills can be shared and dropped in like plugins.
+- **Import and export as `SKILL.md`** (frontmatter and Markdown), so skills can be shared and dropped in like MCP servers.
 - **Asking before a destructive tool** comes with tools ([Tools → Later](tools.md#later)); a skill can't override it.
 ````

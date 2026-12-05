@@ -36,7 +36,7 @@ v1's scripts were the **scripts plugin** (`plugins/scripts/`, an MCP server): th
 
 | v1                                                                                                                                                                                                    | v2                                                                                                                                                                                   |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An MCP plugin, a Node process of its own.                                                                                                                                                             | A **built-in provider and model** in the server ([Built in, not a module](#built-in-not-a-module)). Each run is still its own process, in the sandbox.                               |
+| An MCP plugin, a Node process of its own.                                                                                                                                                             | A **built-in provider and model** in the server ([Built in, not a plugin](#built-in-not-a-plugin)). Each run is still its own process, in the sandbox.                               |
 | `run_script` (code or a saved name) and `list_scripts`.                                                                                                                                               | A tool per job; **commands** beside scripts (`scripts__command`), on the same runner.                                                                                                |
 | Read the whole workspace; wrote only `scripts/out/`.                                                                                                                                                  | **Reads and writes one folder, `workspace/sandbox/`**, and sees nothing else of yours. Your notes (which may hold secrets) aren't in it.                                             |
 | Never network, never programs.                                                                                                                                                                        | **Network and the machine's programs, once you allow them**, by rules you give once ("Always allow ffmpeg") and see on the screen.                                                   |
@@ -278,7 +278,7 @@ The parser is a small hand-written bash tokenizer (quotes, escapes, `$( )`, back
 
 ## Untrusted input
 
-Memory's rule ([Memory → Safety](memory.md#safety)) is that once a reply has read from outside (a plugin, a tool that leaves the machine, a run with the network), its writing tools are refused. Scripts and commands are code, so the same web page could plant a program or a destructive line. Once the reply has read from outside:
+Memory's rule ([Memory → Safety](memory.md#safety)) is that once a reply has read from outside (an MCP server, a tool that leaves the machine, a run with the network), its writing tools are refused. Scripts and commands are code, so the same web page could plant a program or a destructive line. Once the reply has read from outside:
 
 | Tool                                | After reading from outside                                                                                                  |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -291,7 +291,7 @@ Memory's rule ([Memory → Safety](memory.md#safety)) is that once a reply has r
 
 In a scheduled task (no one to ask), what would ask isn't done: the toolset tells the tool `unattended: true` in its `ToolContext`, and `scripts__command` is refused outright there.
 
-This needs small additions to the tool contract (`@jarvis/module`'s `tool.ts`), the general form of what the `Toolset` does for Memory alone today:
+This needs small additions to the tool contract (`@jarvis/plugin`'s `tool.ts`), the general form of what the `Toolset` does for Memory alone today:
 
 - **`readOutside` in `ToolContext`, and passed to `ask`**: whether the reply has read from outside so far. A tool decides what that means for it. Memory's check can move into its own tools the same way.
 - **`outside: true` on a `ToolOutcome`**: this result carries outside text, so the reply is tainted from here on (a run with the network, though the tool isn't `external` itself).
@@ -543,12 +543,12 @@ The Schedules screen shows a script schedule under **Reminders and tasks** with 
 - **Allowed**: the folders (one, in this version; adding is [Later](#later)) and the rules, each with where and when you gave it and its use; **Remove** takes it back. This is the one place trust is given and taken back.
 - It reloads on a `script` event (a run queued, started or ended, a script saved, a rule changed).
 
-## Built in, not a module
+## Built in, not a plugin
 
-[Modules](modules.md) are for a feature you may turn off or that has packages of its own. Scripts has none (bubblewrap is a program on the machine), and is turned off by its provider's switch. It is built into the server because:
+[Plugins](plugins.md) are for a feature you may turn off or that has packages of its own. Scripts has none (bubblewrap is a program on the machine), and is turned off by its provider's switch. It is built into the server because:
 
 - **It is part of the trust boundary.** The sandbox, the rules kept out of the workspace, the taint rule and the switches are Jarvis's own safety, like the Vault and Memory's rule.
-- **It needs what the module host doesn't give**: routes, a schedule kind, the Workspace tools' refusal of `scripts/`, the toolset's taint and "Always".
+- **It needs what the plugin host doesn't give**: routes, a schedule kind, the Workspace tools' refusal of `scripts/`, the toolset's taint and "Always".
 - **It lifts out later**: `ScriptModel` gets everything through one backend interface built in `models/index.ts` (the workspace, the store, the notifier, the Vault filter, the switches, an event publisher), and the sandbox and the classifier are utilities of their own ([v3 notes](v3-plugins.md#building-v2-features-so-they-lift-out)).
 
 ## Code
@@ -562,7 +562,7 @@ The Schedules screen shows a script schedule under **Reminders and tasks** with 
 | Types                                                                                                | `apps/server/src/types/script.ts`: `ScriptRecordSchema`, `ScriptRunSchema`, `ScriptRuleSchema`, `ScriptFolderSchema`, `ScriptNeedsSchema`, the tools' inputs                                                                                                                                    |
 | The rules: list, save, versions, run, command, queue, approvals, stop, undo, runs, pruning           | `apps/server/src/models/script.ts`: `ScriptModel`; `Model.script`                                                                                                                                                                                                                               |
 | The tools                                                                                            | `apps/server/src/tools/scripts.ts`: `ScriptsProvider`; `'scripts'` in `BUILTIN_PROVIDER_IDS`                                                                                                                                                                                                    |
-| The tool contract's additions                                                                        | `apps/module/src/tool.ts`: `ToolContext.readOutside`, `ask(args, context)` with `always`, `ToolOutcome.outside`; `tools/toolset.ts`; the approval route's `always`                                                                                                                              |
+| The tool contract's additions                                                                        | `apps/plugin/src/tool.ts`: `ToolContext.readOutside`, `ask(args, context)` with `always`, `ToolOutcome.outside`; `tools/toolset.ts`; the approval route's `always`                                                                                                                              |
 | Workspace: `scripts/` refused, `sandbox/` and `scripts/` made at start, a file shown that isn't text | `apps/server/src/tools/workspace.ts` (`checkNotScript`); `ScriptModel.start`; `WorkspacePage.vue`, `common/workspace.ts` (`state.other`, `fileType`, `workspaceScreen`)                                                                                                                         |
 | The schedule kind                                                                                    | `types/schedule.ts`, `models/schedule.ts`, `tools/schedule.ts`; `'script'` in `NotificationSourceSchema`                                                                                                                                                                                        |
 | Data                                                                                                 | `db.assistant.script.*`, `scriptRun.*`, `scriptRule.*`, `scriptFolder.*` in `Database`; `<dataDir>/system/scripts/` (`runs/`, `state/`, `versions/`, `undo/`), backed up but for `runs/` and `undo/`                                                                                            |
@@ -617,7 +617,7 @@ Server, then the API, then the client; each step tested before the next.
 3. ✅ **The header** (`script-header.ts`) with tests.
 4. ✅ **Types, data, `ScriptModel`** with a fake sandbox and clock: save (checks, versions), run and command (rules, asking, queue, one per script, limits, the background hand-off, the end's notification), rules (Always, remove), stop, runs and pruning, the Vault filter.
 5. ✅ **The undo snapshot** (`run-snapshot.ts`): link, compare (created, changed, deleted, in place), undo, prune; tests on a real folder.
-6. ✅ **The tool contract**: `readOutside`, `outside` and "Always" in `@jarvis/module`, the `Toolset` and the approval route; the transcript and bubble's third button; Memory's rule unchanged.
+6. ✅ **The tool contract**: `readOutside`, `outside` and "Always" in `@jarvis/plugin`, the `Toolset` and the approval route; the transcript and bubble's third button; Memory's rule unchanged.
 7. ✅ **The tools** (`tools/scripts.ts`), the Workspace tools' refusal of `scripts/`, `sandbox/` created at start; tests for the permissions table, the untrusted-input table and the switches.
 8. ✅ **Schedules**: the `script` kind, `notifyOn`, overlap, refused without rules, five failures pause; tests with the fake clock.
 9. ✅ **Routes, error keys, `en.ts`, the API client.**
@@ -689,7 +689,7 @@ None left: both are settled above.
 - **Programs outside `/usr`** (snaps, `~/.local/bin`) as folders you add read-only.
 - **Live output** on the screen while a run goes on; **editing and test runs** on the Scripts screen.
 - **Scripts that talk back** (a notification or a question from inside a run).
-- **Triggers other than time**: a file dropped in `sandbox/inbox/`, new mail; with the [module host's events](modules.md#the-host).
+- **Triggers other than time**: a file dropped in `sandbox/inbox/`, new mail; with the [plugin host's events](plugins.md#the-host).
 - **Cron's other forms** ("the last Friday of the month"), and a script after another.
 - **Long-running scripts** (watchers): v1's services, a design of their own if ever needed.
-- **A module** in v3, when Schedules is one and the host has routes.
+- **A plugin** in v3, when Schedules is one and the host has routes.

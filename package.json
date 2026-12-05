@@ -27,10 +27,10 @@
     "private": true,
     "workspaces": [
         "apps/shared",
-        "apps/module",
+        "apps/plugin",
         "libs/ledger-db",
         "libs/ledger-viewer",
-        "modules/*",
+        "plugins/*",
         "apps/api",
         "apps/server",
         "apps/client"

@@ -65,7 +65,7 @@ Three layers, each with its own screen ([Tools](tools.md), [Skills](skills.md)):
 - A **skill** says **how** to do a task: instructions (with any templates), and the tools it needs.
 - An **agent** says **who** replies, and **which tools and skills** it has.
 
-An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new plugin gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)). The one exception to "exactly the tools it lists" is the 🧠 [Memory](memory.md) tools: remembering is every agent's, so they are offered to every agent without being listed.
+An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new MCP server gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)). The one exception to "exactly the tools it lists" is the 🧠 [Memory](memory.md) tools: remembering is every agent's, so they are offered to every agent without being listed.
 
 An agent's **skills** (`skills`) get only the agent's tools: a skill never adds one. A skill that needs a tool the agent doesn't have is still offered, and the model is told which tools it can't use ([Skills → Tools](skills.md#tools)).
 
@@ -149,7 +149,7 @@ All text goes in `en.ts` under `assistant.agent.*`, errors under `api.agent.*`.
 
 ## Order of work
 
-In the order of [Adding a module](adding-a-module.md), each step tested before the next:
+In the order of [Adding a feature](adding-a-feature.md), each step tested before the next:
 
 1. ✅ **Server.** Types, the `db.assistant.agent` and `sharedPrompt` queries and the seeding, `AgentModel`, routes, error keys. Then the conversation side: `agent` on conversations and replies, the system message in `EngineResponder`, the model order. Tests: the seed, the rules (built-in, default, names), placeholders, the system message the fake engine receives, the model order, a deleted agent.
 2. ✅ **API client.** `api.agent.*`, and `agent` in the conversation types.

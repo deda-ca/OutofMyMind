@@ -98,13 +98,13 @@ export function onReplyEvent(listener: ReplyListener): () => void {
     return () => replyListeners.delete(listener);
 }
 
-type ModuleListener = (module: string, name: string, data: Record<string, unknown>) => void;
-const moduleListeners = new Set<ModuleListener>();
+type PluginListener = (plugin: string, name: string, data: Record<string, unknown>) => void;
+const pluginListeners = new Set<PluginListener>();
 
-/** Calls `listener` when a module tells the screens something (the browser's `handoff`); returns how to stop. */
-export function onModuleEvent(listener: ModuleListener): () => void {
-    moduleListeners.add(listener);
-    return () => moduleListeners.delete(listener);
+/** Calls `listener` when a plugin tells the screens something (the browser's `handoff`); returns how to stop. */
+export function onPluginEvent(listener: PluginListener): () => void {
+    pluginListeners.add(listener);
+    return () => pluginListeners.delete(listener);
 }
 
 /** Calls `listener` when notifications (or schedules, or to-dos) change; returns how to stop. For pages that list them. */
@@ -391,8 +391,8 @@ export function startAlerts(): void {
                         vault: () => {
                             for (const listener of listeners.vault) listener();
                         },
-                        module: (module, name, data) => {
-                            for (const listener of moduleListeners) listener(module, name, data);
+                        plugin: (plugin, name, data) => {
+                            for (const listener of pluginListeners) listener(plugin, name, data);
                         },
                         workspace: (path) => {
                             for (const listener of workspaceListeners) listener(path);

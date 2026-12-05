@@ -102,14 +102,14 @@ describe('NotificationModel', () => {
         expect(channel.sent).toHaveLength(1);
     });
 
-    it('takes a module’s channel as it starts and stops: started, sent on, counted in the repeats, then stopped', async () => {
-        const added = new FakeChannel('module');
+    it('takes a plugin’s channel as it starts and stops: started, sent on, counted in the repeats, then stopped', async () => {
+        const added = new FakeChannel('plugin');
         model.addChannel(added);
         expect(added.stopped).toBe(false);
         // Started with the others, so its buttons work.
-        expect(await added.acknowledge(1, 'module')).toBe(false);
+        expect(await added.acknowledge(1, 'plugin')).toBe(false);
         const sent = await model.send({ text: 'Hi', untilAcknowledged: true }, { kind: 'system' });
-        expect(sent.sends.map((send) => send.channel)).toEqual(['fake', 'module']);
+        expect(sent.sends.map((send) => send.channel)).toEqual(['fake', 'plugin']);
         await model.removeChannel(added);
         expect(added.stopped).toBe(true);
         await minutes(5);

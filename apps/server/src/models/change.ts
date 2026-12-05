@@ -82,7 +82,7 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     reading: ['text', 'texts'],
     setting: ['setting', 'settings'],
     engine: ['engine', 'engines'],
-    module: ['module', 'modules'],
+    plugin: ['plugin', 'plugins'],
     record: ['record', 'records']
 };
 
