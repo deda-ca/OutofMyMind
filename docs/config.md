@@ -123,6 +123,7 @@ system/
 ├── media/       attachments/, dictations/, people/, voices/
 ├── plugins/     one folder per plugin: browser/, calendar/, contacts/, mail/, weather/, web/
 ├── scripts/     runs/, state/, undo/ (the snapshots), versions/
+├── trash/       deleted workspace files that aren't versioned: a folder each
 ├── mcp/         the MCP servers: one per folder
 ├── models/      model files Jarvis runs itself (the voiceprint model)
 ├── engines/     files generated for the engines (llama.cpp presets, audio.cpp's config)
@@ -155,6 +156,7 @@ The paths are `DATA_PATHS` in `apps/server/src/utility/data-layout.ts`; the conf
 | `system/logs/restart.log`                              | The relaunch helper's output and the relaunched server's console, after a restart under plain `node` ([Restart](restart.md#the-relaunch-helper)).                                                                                     |
 | `system/backups/`                                      | The backup zips and `status.json`, unless `backup.dir` is set. See [Backup](backup.md).                                                                                                                                               |
 | `system/scripts/`                                      | [Scripts and commands](scripts.md): `runs/` (each run's whole output), `state/` (a script's `JARVIS_STATE`), `versions/` (scripts' earlier versions), `undo/` (the hard-link snapshots). `runs/` and `undo/` are left out of backups. |
+| `system/trash/`                                        | The workspace's [trash](workspace.md#trash): a file deleted through Jarvis whose content its history doesn't keep (an image, a film), in a folder of its own, until restored or emptied (`workspace.trash.days`).                     |
 | `system/android/`                                      | The Android app phones download, `jarvis.apk`, and its version, `jarvis.json` ([Devices → The APK](devices.md#the-apk)). Put there by the release.                                                                                    |
 | `system/plugins/<id>/data/`                            | A [plugin](plugins.md)'s own folder.                                                                                                                                                                                                  |
 | `system/mcp/<id>/`, `system/models/`                   | The [MCP servers](tools.md#the-mcp-folder); the model files Jarvis runs itself (`npm run fetch-models`).                                                                                                                              |

@@ -587,7 +587,7 @@ The workspace is for every kind of file (images, media, a photo library later), 
 | `workspace.history.maxBytes` | 1 MB                                                                                  | Larger files keep no content, whatever their type           |
 
 - **Any other file has a record without content**: its path, size, type and hash, so History still says when it changed, was renamed or deleted, and can't go back. This is the seam for images: their details (a photo's date, its size, later what is in it) are records, and the photo stays a file.
-- **A file that isn't versioned can't be brought back once deleted**, so a Workspace tool's delete of one **asks first**, naming that it can't be undone.
+- **A file that isn't versioned can't be brought back from its history**, so a delete through Jarvis **moves it to the trash** (`system/trash/`, [Workspace → Trash](workspace.md#trash), built 2026-12-05) instead: a Workspace tool's delete of one no longer asks. (Until the trash was built, it asked first.)
 - **A setting changed applies from then on**: a type added is versioned from its next save; one taken out keeps the versions it has until they are let go.
 - **What Search leaves out** is left out here too: dot names (hidden in the workspace already), and folders of what can be made again (`node_modules`, `.venv`).
 - **The cache** (`system/cache/`) has no history: it can be made again ([What lives where](#what-lives-where)).
@@ -622,7 +622,7 @@ Nothing else: bytes bodies, demand loading, purge and the undo rule are built.
 1. **The `{ days }` rule** in Ledger DB, with its tests.
 2. **The collections and the versions**: `workspace.file` and `workspace.content`, the `workspace.history` settings (types, size, days), `WorkspaceModel` writing a version as a change (temporary file, change, rename), the Workspace tools through it, the same bytes stored once, what isn't kept. Tests: a version with its meta; a write and a record in one change, undone whole; an unchanged save stores nothing; a file of another type or too large has a record without content; a crash between the change and the rename put right at start.
 3. **When a version is made**: autosave without a version, Ctrl+S and the Save button, leaving the file, the 10-minute safety net; outside changes, 30 seconds apart at least; the start's comparison; deletes and renames. Tests with a fixed clock.
-4. **Undo and Restore**: the file written back, refused when changed since, the screens told; naming for History; a delete of a file without content asking first.
+4. **Undo and Restore**: the file written back, refused when changed since, the screens told; naming for History; a delete of a file without content asking first (replaced by the [trash](workspace.md#trash), 2026-12-05).
 5. **The API client and the screen**: Ctrl+S on Assistant → Workspace, a file's History, the line diff, Restore; Jarvis's "as it was this morning" through 🕘 History.
 6. **Tried by the owner**: writing with autosave and Ctrl+S, edits by Jarvis and in an editor, each undone; a file restored; a deleted file brought back; an image saved and not versioned.
 
@@ -654,7 +654,7 @@ Built 2026-12-05, steps 1 to 5. The choices made where the design left them open
 - **Before any write or undo, the disk is made a version first** (`flushPath`). If a tool writes a file you were typing in, your text is kept as a version before Jarvis's. After an edit in your editor, an undo of an earlier change is refused by the undo rule (`changedSince`), naming that edit, since the edit is now a version. The database got a hook for this, `db.change.prepare(collections, fn)`, run before an undo or a revert, beside `follow`, run after.
 - **Refused before they are made**:
     - A Restore to, or an undo back to, a version whose content isn't kept (`409 api.workspace.notKept`). A rename alone is still undone, by moving the file.
-    - An undo of a delete of such a file.
+    - An undo of a delete of such a file, once it is no longer in the [trash](workspace.md#trash) (emptied). While it is there, the undo moves it back; and an undo that deletes such a file moves it to the trash, where before it was refused.
     - Anything that would put a file at a path another file holds now (`409 api.workspace.pathTaken`).
 - **Written back**: after an undo, a redo or a restore, the file is written at its record's path from its content. The file at the old path (a rename undone, a delete) is removed only if it still has the bytes its record said, so nothing changed outside is lost. The open screens are told (`workspace` event).
 - **Each Jarvis tool call is its own change**, with its conversation: "write the list and add the to-do" is two changes, as it is two tool calls. Grouping a reply's calls into one change wasn't built.
@@ -689,7 +689,7 @@ Built 2026-12-05, steps 1 to 5. The choices made where the design left them open
 3. **Your editor's edit, undone**: change the file in another editor and save. Within a couple of seconds History shows "You changed the file … outside Jarvis". Save it several times in a few seconds: one version (two at most). Undo it from History: the file on disk is back. Then try to undo Jarvis's earlier change: it is refused, naming your later change, with Undo both.
 4. **A file restored**: on a file with three or four versions, Show an older one, then **Restore** it. The file has that text again, and the Restore is itself a change you can undo.
 5. **A deleted file brought back**: "delete old-notes.md" (it doesn't ask, since it can be undone), then "undo that": it is back with its text. Delete one in your file manager: System → History shows the delete, and Undo brings it back.
-6. **An image, not versioned**: save a photo into the workspace ("save this photo as pics/cat.jpg"). Its History says its content isn't kept, and has no Show or Restore. "Delete pics/cat.jpg": Jarvis asks first, saying it can't be undone.
+6. **An image, not versioned**: save a photo into the workspace ("save this photo as pics/cat.jpg"). Its History says its content isn't kept, and has no Show or Restore. "Delete pics/cat.jpg": Jarvis doesn't ask; the file goes to the [trash](workspace.md#trash), and "undo that" brings it back (it asked first until the trash was built).
 7. **The settings**: on System → Configuration, `workspace.history`.
     - Lower `maxBytes` (say to 1 KB) and save a longer note: its new version keeps no content, and History says so. Put it back.
     - Set `days` to 30: System → Database shows `workspace.file` with "history kept 30 days".
