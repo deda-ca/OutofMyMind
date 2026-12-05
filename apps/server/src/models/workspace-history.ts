@@ -1,13 +1,14 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ChangeInfo } from '@jarvis/ledger-db';
 
-import { changesBy, type ChangeAuthor, type Database, type UndoTarget, type WorkspaceWrite } from '../db/index.ts';
+import { changesBy, type ChangeAuthor, type Database, type UndoTarget, type WorkspaceTrashInput, type WorkspaceWrite } from '../db/index.ts';
 import { WorkspaceFiles } from '../db/collections.ts';
 import { FolderWatcher } from '../utility/folder-watcher.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
-import { fileType, hashFile, isIgnoredInWorkspace, relativeInFolder, sha256, typeMatches, walkFolder } from '../utility/workspace-folder.ts';
-import type { Id, WorkspaceFile, WorkspaceFileInfo } from '../types/index.ts';
+import { exists, fileType, hashFile, isIgnoredInWorkspace, relativeInFolder, sha256, typeMatches, walkFolder } from '../utility/workspace-folder.ts';
+import type { Id, WorkspaceFile, WorkspaceFileInfo, WorkspaceTrash, WorkspaceTrashItem } from '../types/index.ts';
 
 /** Saves outside Jarvis closer together than this are one version (docs/ledger-db.md, When a version is made). */
 export const OUTSIDE_GAP_MS = 30_000;
@@ -15,6 +16,7 @@ export const OUTSIDE_GAP_MS = 30_000;
 export const SAFETY_NET_MS = 10 * 60_000;
 /** A file whose time is within this of its version's is taken as unchanged at start without reading it (a version's time is in whole seconds). */
 const SAME_TIME_MS = 2000;
+const DAY_MS = 24 * 60 * 60_000;
 
 /** The actions a file's change is written with (the meta's `action`): History reads `workspace.outside` as "outside Jarvis". */
 export const WORKSPACE_ACTIONS = {
@@ -27,7 +29,11 @@ export const WORKSPACE_ACTIONS = {
     /** A Workspace tool's write, append, attachment saved. */
     write: 'workspace.write',
     /** A Workspace tool's delete. */
-    delete: 'workspace.delete'
+    delete: 'workspace.delete',
+    /** A delete that moved the file to the trash (docs/workspace.md, Trash): History reads "(in the trash)". */
+    trash: 'workspace.trash',
+    /** A file brought back from the Trash. */
+    restore: 'workspace.restore'
 } as const;
 
 /** What the history keeps (the settings' `workspace.history`, docs/ledger-db.md, What isn't kept). */
@@ -42,6 +48,8 @@ export interface WorkspaceHistoryContext {
     db: Database;
     /** The workspace: `<data>/workspace/`. */
     dir: string;
+    /** The trash (docs/workspace.md, Trash): `<data>/system/trash/`, by default beside the workspace's `system/`. */
+    trashDir?: string;
     settings?: WorkspaceHistorySettings;
     /**
      * A file changed other than by the screen that saved it: an undo or a restore wrote it back, or a change outside
@@ -62,11 +70,17 @@ interface DiskState {
     mtime: Date;
 }
 
-/** A file's new state, for one change: `null` for gone; `from`, the path it had (a rename). */
+/**
+ * A file's new state, for one change: `null` for gone; `from`, the path it had (a rename); `id`, the record it is (a file
+ * restored, by its record); `trash`, a delete that moves it to the trash; `untrash`, the trash's record it came back from.
+ */
 interface Item {
     path: string;
     state: DiskState | null;
     from?: string;
+    id?: Id;
+    trash?: WorkspaceTrashInput;
+    untrash?: Id;
 }
 
 /** The screen's autosaves of a file since its last version: the text it saved last, and the safety net's timer. */
@@ -94,6 +108,8 @@ const OWNER: ChangeAuthor = { by: 'owner' };
  * - **An undo or a restore** of a file's record writes its content back to disk (`follow`), once what is on disk and
  *   not yet a version is made one (`prepare`), so the undo rule (refused when changed since) holds for the disk too. One
  *   that can't be written (its content isn't kept) is refused before it is made.
+ * - **The trash** (docs/workspace.md, Trash): a file whose content isn't kept is moved to `system/trash/` when deleted
+ *   (by a tool, an undo or a redo), with a `workspace.trash` record, and moved back by an undo or a restore.
  *
  * One operation at a time (`serial`), so a write, the watcher and an undo never cross.
  */
@@ -101,6 +117,7 @@ export class WorkspaceHistory {
     private readonly logger: Logger;
     private readonly db: Database;
     private readonly dir: string;
+    private readonly trashDir: string;
     private readonly onChange: (path: string) => void;
     private readonly watching: boolean;
     private settings: WorkspaceHistorySettings;
@@ -122,6 +139,7 @@ export class WorkspaceHistory {
         this.logger = ctx.logger;
         this.db = ctx.db;
         this.dir = path.resolve(ctx.dir);
+        this.trashDir = path.resolve(ctx.trashDir ?? path.join(path.dirname(this.dir), 'system', 'trash'));
         this.onChange = ctx.onChange ?? (() => undefined);
         this.watching = ctx.watch ?? true;
         this.settings = ctx.settings ?? { types: ['text/*'], maxBytes: 1024 * 1024 };
@@ -196,10 +214,22 @@ export class WorkspaceHistory {
         });
     }
 
-    /** Deletes a file as a version (a Workspace tool's delete): what was on disk first made a version, so the undo brings it back. */
+    /**
+     * Deletes a file as a version (a Workspace tool's delete): what was on disk first made a version, so the undo brings it
+     * back. A file whose content isn't kept is moved to the trash instead (docs/workspace.md, Trash), in the same change.
+     */
     public remove(name: string, action: string = WORKSPACE_ACTIONS.delete): Promise<ChangeInfo | null> {
         return this.serial(async () => {
             await this.flushPath(name);
+            const record = this.byPath.get(name);
+            if (record && record.content === null) {
+                const stored = trashKey();
+                const change = await this.commit([{ path: name, state: null, trash: { path: name, stored, bytes: record.bytes, type: record.type, hash: record.hash } }], WORKSPACE_ACTIONS.trash);
+                this.forgetDeleted(record._id);
+                await this.moveToTrash(name, stored);
+                this.clearAutosave(name);
+                return change;
+            }
             const change = await this.commit([{ path: name, state: null }], action);
             await fs.rm(this.fileOf(name), { force: true });
             this.clearAutosave(name);
@@ -267,17 +297,131 @@ export class WorkspaceHistory {
         return record ? { id: record._id, path: record.path, bytes: record.bytes, type: record.type, kept: record.content !== null } : null;
     }
 
+    // ── The trash (docs/workspace.md, Trash)
+
     /**
-     * Whether a file's delete can be undone: its content is kept, by its record, or (one not recorded yet) by the
-     * settings. A Workspace tool asks first when it can't.
+     * What is in the trash, newest first: the files moved there, and the deleted files whose content their history keeps.
+     * Each named by its file's record, which `restore` takes.
      */
-    public async undoable(name: string): Promise<boolean> {
-        const record = this.byPath.get(name);
-        if (record) return record.content !== null;
-        const stat = await fs.stat(this.fileOf(name)).catch(() => null);
-        if (!stat?.isFile()) return true;
-        const head = stat.size > 0 ? await readHead(this.fileOf(name)) : Buffer.alloc(0);
-        return this.keeps(fileType(name, head), stat.size);
+    public async trash(): Promise<WorkspaceTrashItem[]> {
+        const live = new Set([...this.byPath.values()].map((record) => record._id));
+        const items: WorkspaceTrashItem[] = [];
+        const moved = new Set<Id>();
+        for (const entry of await this.db.workspace.trash.findAll()) {
+            if (live.has(entry.file)) continue;
+            moved.add(entry.file);
+            const { file: id, path: name, bytes, type, deletedAt, by, conversationId } = entry;
+            items.push({ id, path: name, bytes, type, deletedAt, by, ...(conversationId !== undefined ? { conversationId } : {}) });
+        }
+        for (const { record, at, change } of await this.db.workspace.file.deletions()) {
+            if (moved.has(record._id) || record.content === null || live.has(record._id)) continue;
+            const info = change ? await this.db.change.findOne(change) : null;
+            const by = info?.meta?.by;
+            const conversationId = info?.meta?.conversationId;
+            items.push({
+                id: record._id,
+                path: record.path,
+                bytes: record.bytes,
+                type: record.type,
+                deletedAt: at ?? info?.at ?? new Date(0),
+                by: by === 'owner' || by === 'jarvis' ? by : 'system',
+                ...(typeof conversationId === 'number' ? { conversationId } : {})
+            });
+        }
+        return items.sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime() || b.id - a.id);
+    }
+
+    /**
+     * Brings a deleted file back, by its record, at its path or at `as`: a text file from its history, a moved one from
+     * the trash. A change by whoever asks ("restored"). `404 api.workspace.notInTrash` when it isn't in the trash;
+     * `409 api.workspace.pathTaken` when another file holds the path (the screen asks for another name, a tool answers
+     * with the clash). Answers the path it is at now.
+     */
+    public restore(id: Id, as?: string): Promise<string> {
+        return this.serial(async () => {
+            const live = [...this.byPath.values()].some((record) => record._id === id);
+            const trashed = live ? undefined : (await this.db.workspace.trash.findAll()).filter((entry) => entry.file === id).sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime())[0];
+            const last = live || trashed ? null : await this.lastVersion(id);
+            if (live || (!trashed && !last?.content)) throw new AppError(StatusCode.NotFound, 'api.workspace.notInTrash');
+            const name = as ?? (trashed ?? last!).path;
+            if (this.byPath.has(name) || (await fs.lstat(this.fileOf(name)).catch(() => null))) throw new AppError(StatusCode.Conflict, 'api.workspace.pathTaken', { params: { name } });
+            const file = this.fileOf(name);
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            if (trashed) {
+                const from = this.trashFile(trashed);
+                if (!(await exists(from))) throw new AppError(StatusCode.NotFound, 'api.workspace.notInTrash');
+                await move(from, file);
+                const state: DiskState = { path: name, bytes: trashed.bytes, type: trashed.type, hash: trashed.hash, data: null, mtime: new Date() };
+                try {
+                    await this.commit([{ path: name, state, id, untrash: trashed._id }], WORKSPACE_ACTIONS.restore);
+                } catch (error) {
+                    await move(file, from);
+                    throw error;
+                }
+                await fs.rm(path.join(this.trashDir, trashed.stored), { recursive: true, force: true });
+            } else {
+                const bytes = await this.db.workspace.content.get(last!.content!);
+                if (!bytes) throw new AppError(StatusCode.Conflict, 'api.workspace.notKept', { params: { name: last!.path } });
+                const temporary = temporaryOf(file);
+                await fs.writeFile(temporary, bytes);
+                try {
+                    await this.commit([{ path: name, state: this.stateOf(name, bytes, new Date()), id }], WORKSPACE_ACTIONS.restore);
+                } catch (error) {
+                    await fs.rm(temporary, { force: true });
+                    throw error;
+                }
+                await fs.rename(temporary, file);
+            }
+            this.onChange(name);
+            return name;
+        });
+    }
+
+    /**
+     * Empty trash, on the screen only: every file moved there deleted for good, and every deleted text file's history
+     * purged (docs/workspace.md, Trash). The one permanent delete. Answers how many files went.
+     */
+    public emptyTrash(): Promise<number> {
+        return this.serial(async () => {
+            const trashed = await this.db.workspace.trash.findAll();
+            const moved = new Set(trashed.map((entry) => entry.file));
+            const live = new Set([...this.byPath.values()].map((record) => record._id));
+            const texts = (await this.db.workspace.file.deletions()).filter(({ record }) => !moved.has(record._id) && !live.has(record._id) && record.content !== null).map(({ record }) => record._id);
+            await this.db.workspace.trash.remove(trashed.map((entry) => entry._id));
+            await this.db.workspace.file.purge(texts);
+            const purged = new Set(texts);
+            for (const [name, record] of this.deletedByPath) if (purged.has(record._id)) this.deletedByPath.delete(name);
+            // Everything in the folder goes, a folder left by a crash too.
+            for (const entry of await fs.readdir(this.trashDir).catch(() => [])) await fs.rm(path.join(this.trashDir, entry), { recursive: true, force: true });
+            const count = trashed.filter((entry) => !live.has(entry.file)).length + texts.length;
+            this.logger.info({ moved: trashed.length, texts: texts.length }, 'The trash was emptied.');
+            return count;
+        });
+    }
+
+    /**
+     * The files moved to the trash longer ago than `days`, deleted for good with their records; and a folder there with
+     * no record (a crash between a move and its change) once it is that old. Run once a day. Answers how many went.
+     */
+    public emptyOld(days: number, now: Date = new Date()): Promise<number> {
+        return this.serial(async () => {
+            const before = now.getTime() - days * DAY_MS;
+            const trashed = await this.db.workspace.trash.findAll();
+            const old = trashed.filter((entry) => entry.deletedAt.getTime() < before);
+            for (const entry of old) await fs.rm(path.join(this.trashDir, entry.stored), { recursive: true, force: true });
+            await this.db.workspace.trash.remove(old.map((entry) => entry._id));
+            const known = new Set(trashed.map((entry) => entry.stored));
+            let orphans = 0;
+            for (const entry of await fs.readdir(this.trashDir).catch(() => [])) {
+                if (known.has(entry)) continue;
+                const stat = await fs.lstat(path.join(this.trashDir, entry)).catch(() => null);
+                if (!stat || stat.mtime.getTime() >= before) continue;
+                await fs.rm(path.join(this.trashDir, entry), { recursive: true, force: true });
+                orphans++;
+            }
+            if (old.length || orphans) this.logger.info({ files: old.length, orphans, days }, 'Files in the trash longer than its days were deleted for good.');
+            return old.length;
+        });
     }
 
     /** One version of a file, with its bytes when they are kept: for its History. `null` when there is no such version. */
@@ -335,7 +479,16 @@ export class WorkspaceHistory {
             if (this.byPath.has(record.path)) this.logger.warn({ path: record.path, ids: [this.byPath.get(record.path)!._id, record._id] }, 'Two records have the same path: the newer is used.');
             this.byPath.set(record.path, record);
         }
-        for (const record of await this.db.workspace.file.deleted()) if (!this.byPath.has(record.path)) this.deletedByPath.set(record.path, record);
+        const trashed = new Set((await this.db.workspace.trash.findAll()).map((entry) => entry.file));
+        for (const record of await this.db.workspace.file.deleted()) if (!this.byPath.has(record.path) && !trashed.has(record._id)) this.deletedByPath.set(record.path, record);
+    }
+
+    /**
+     * A deleted record no longer continued by a file made at its path: one in the trash, which is restored from there (a
+     * new file at its path is a new record, so the one in the trash stays in the list).
+     */
+    private forgetDeleted(id: Id): void {
+        for (const [name, record] of this.deletedByPath) if (record._id === id) this.deletedByPath.delete(name);
     }
 
     /**
@@ -347,13 +500,13 @@ export class WorkspaceHistory {
         for (const item of items) {
             const now = this.byPath.get(item.from ?? item.path);
             if (!item.state) {
-                if (now) writes.push({ id: now._id, deleted: true });
+                if (now) writes.push({ id: now._id, deleted: true, ...(item.trash ? { trash: item.trash } : {}) });
                 continue;
             }
             if (now && now.hash === item.state.hash && now.path === item.state.path && now.type === item.state.type) continue;
-            const id = now?._id ?? this.deletedByPath.get(item.path)?._id;
+            const id = item.id ?? now?._id ?? this.deletedByPath.get(item.path)?._id;
             const { path: name, bytes, type, hash, data } = item.state;
-            writes.push({ ...(id !== undefined ? { id } : {}), file: { path: name, bytes, type, hash }, data });
+            writes.push({ ...(id !== undefined ? { id } : {}), file: { path: name, bytes, type, hash }, data, ...(item.untrash !== undefined ? { untrash: item.untrash } : {}) });
         }
         if (!writes.length) return null;
         const write = () => this.db.workspace.file.write(action, writes);
@@ -530,15 +683,19 @@ export class WorkspaceHistory {
 
     /**
      * A crash between a delete's change and the file's removal: a file at a deleted record's path, with the bytes of its
-     * last version, which are kept (so it can be brought back). Removed; true when it was.
+     * last version, which are kept (so it can be brought back). Removed; true when it was. A file without content whose
+     * move to the trash was stopped (its trash record there, its file not) is moved there now.
      */
     private async finishDelete(state: DiskState): Promise<boolean> {
-        const deleted = this.deletedByPath.get(state.path);
-        if (!deleted || deleted.hash !== state.hash || deleted.content === null) return false;
+        const trashed = (await this.db.workspace.trash.findAll()).find((entry) => entry.path === state.path && entry.hash === state.hash);
+        const deleted = trashed ? await this.lastVersion(trashed.file) : this.deletedByPath.get(state.path);
+        if (!deleted || deleted.hash !== state.hash) return false;
+        if (trashed ? await exists(this.trashFile(trashed)) : deleted.content === null) return false;
         const versions = await this.db.workspace.file.versions(deleted._id);
-        const at = versions.at(-1)?.at;
-        if (!at || state.mtime.getTime() > at.getTime() + SAME_TIME_MS) return false;
-        await fs.rm(this.fileOf(state.path), { force: true });
+        const last = versions.at(-1);
+        if (!last?.deleted || !last.at || state.mtime.getTime() > last.at.getTime() + SAME_TIME_MS) return false;
+        if (trashed) await this.moveToTrash(state.path, trashed.stored);
+        else await fs.rm(this.fileOf(state.path), { force: true });
         this.logger.warn({ path: state.path }, 'A file deleted as Jarvis stopped was removed: its delete was written, its removal was not.');
         return true;
     }
@@ -560,8 +717,9 @@ export class WorkspaceHistory {
             const back = target.to > 0 ? await this.db.workspace.file.version(target.id, target.to) : null;
             if (back === undefined) continue; // not kept: the ledger refuses it
             const now = await this.db.workspace.file.findOne(target.id);
-            if (back && back.content === null && !(now && now.hash === back.hash)) throw new AppError(StatusCode.Conflict, 'api.workspace.notKept', { params: { name: back.path } });
-            if (!back && now && now.content === null) throw new AppError(StatusCode.Conflict, 'api.workspace.notKept', { params: { name: now.path } });
+            // A file without content comes back only by a rename, or from the trash; one taken away goes to the trash (`putBack`).
+            if (back && back.content === null && !(now && now.hash === back.hash) && !(!now && (await this.inTrash(target.id, back.hash))))
+                throw new AppError(StatusCode.Conflict, 'api.workspace.notKept', { params: { name: back.path } });
             const holder = back ? this.byPath.get(back.path) : undefined;
             if (back && holder && holder._id !== target.id) throw new AppError(StatusCode.Conflict, 'api.workspace.pathTaken', { params: { name: back.path } });
         }
@@ -604,6 +762,8 @@ export class WorkspaceHistory {
             } else if (moved && before.hash === now.hash) {
                 await fs.rename(this.fileOf(before.path), file);
                 return;
+            } else if (!before && (await this.fromTrash(now))) {
+                return;
             } else {
                 this.logger.warn({ path: now.path }, "A file's content isn't kept, so it couldn't be written back.");
                 return;
@@ -612,8 +772,72 @@ export class WorkspaceHistory {
         if (!moved) return;
         // The file as it was before goes, only if it still is what its record said (nothing outside is lost).
         const old = await this.diskState(before.path);
-        if (old && old.hash === before.hash) await fs.rm(this.fileOf(before.path), { force: true });
+        if (old && old.hash === before.hash && !now && before.content === null) {
+            // A file without content, deleted by an undo or a redo: to the trash, so it can come back.
+            const stored = trashKey();
+            await this.moveToTrash(before.path, stored);
+            this.forgetDeleted(before._id);
+            await this.db.workspace.trash.add({ path: before.path, stored, bytes: before.bytes, type: before.type, hash: before.hash }, before._id);
+        } else if (old && old.hash === before.hash) await fs.rm(this.fileOf(before.path), { force: true });
         else if (old) this.logger.warn({ path: before.path }, 'A file was left where it was: it changed since its version.');
+    }
+
+    /** A file's last version before its delete; `null` when it has none. */
+    private async lastVersion(id: Id): Promise<WorkspaceFile | null> {
+        const versions = await this.db.workspace.file.versions(id);
+        const last = [...versions].reverse().find((version) => !version.deleted);
+        return last ? ((await this.db.workspace.file.version(id, last.v)) ?? null) : null;
+    }
+
+    /** The trash's newest record of a file with these bytes. */
+    private async trashedOf(id: Id, hash: string): Promise<WorkspaceTrash | undefined> {
+        return (await this.db.workspace.trash.findAll()).filter((entry) => entry.file === id && entry.hash === hash).sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime())[0];
+    }
+
+    /** Whether the trash holds a file with these bytes, its file there. */
+    private async inTrash(id: Id, hash: string): Promise<boolean> {
+        const trashed = await this.trashedOf(id, hash);
+        return !!trashed && (await exists(this.trashFile(trashed)));
+    }
+
+    /** Where a file in the trash is: its folder, its own name in it. */
+    private trashFile(entry: Pick<WorkspaceTrash, 'stored' | 'path'>): string {
+        return path.join(this.trashDir, entry.stored, path.basename(entry.path));
+    }
+
+    /** Moves a file from the workspace to the trash, in a folder of its own. */
+    private async moveToTrash(name: string, stored: string): Promise<void> {
+        const target = this.trashFile({ stored, path: name });
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await move(this.fileOf(name), target);
+    }
+
+    /** A file brought back from the trash by an undo or a restore of its record: moved to its path, the trash's record dropped. False when it isn't there. */
+    private async fromTrash(record: WorkspaceFile): Promise<boolean> {
+        const trashed = await this.trashedOf(record._id, record.hash);
+        if (!trashed || !(await exists(this.trashFile(trashed)))) return false;
+        const file = this.fileOf(record.path);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await move(this.trashFile(trashed), file);
+        await fs.rm(path.join(this.trashDir, trashed.stored), { recursive: true, force: true });
+        await this.db.workspace.trash.remove([trashed._id]);
+        return true;
+    }
+}
+
+/** A folder's name in the trash: the time and a few random characters. */
+function trashKey(): string {
+    return `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+/** Moves a file, across file systems too (the data folder's parts may be mounted apart). */
+async function move(from: string, to: string): Promise<void> {
+    try {
+        await fs.rename(from, to);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+        await fs.copyFile(from, to);
+        await fs.rm(from, { force: true });
     }
 }
 
@@ -638,18 +862,6 @@ async function temporaryFiles(dir: string): Promise<string[]> {
     };
     await visit(dir, 0);
     return found;
-}
-
-/** A file's first bytes, to tell its type. */
-async function readHead(file: string): Promise<Buffer> {
-    const handle = await fs.open(file, 'r');
-    try {
-        const buffer = Buffer.alloc(8192);
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        return buffer.subarray(0, bytesRead);
-    } finally {
-        await handle.close();
-    }
 }
 
 /** Files added and gone, as items: an added one with a gone one's bytes is that one renamed. */

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Database, changesBy, type ChangeAuthor } from '../../src/db/index.ts';
 import { ChangeModel } from '../../src/models/change.ts';
 import { OUTSIDE_GAP_MS, SAFETY_NET_MS, WORKSPACE_ACTIONS, WorkspaceHistory } from '../../src/models/workspace-history.ts';
+import { WorkspaceModel } from '../../src/models/workspace.ts';
 import { WorkspaceProvider } from '../../src/tools/workspace.ts';
 import { AppError, createLogger } from '../../src/utility/index.ts';
 
@@ -153,12 +154,6 @@ describe('versions', () => {
         history.applySettings({ types: ['text/*'], maxBytes: 10 });
         await as(jarvis, () => history.write('long.md', 'More than ten bytes.'));
         expect(history.info('long.md')).toMatchObject({ kept: false });
-        expect(await history.undoable('long.md')).toBe(false);
-        // Not recorded yet: by the settings.
-        put('new.md', 'Short.');
-        expect(await history.undoable('new.md')).toBe(true);
-        put('new.png', PNG);
-        expect(await history.undoable('new.png')).toBe(false);
     });
 
     it('makes no version for an autosave; Ctrl+S, leaving the file and the safety net do', async () => {
@@ -273,8 +268,9 @@ describe('versions', () => {
         await as(jarvis, () => history.write('cat.png', Buffer.concat([PNG, Buffer.from([1])])));
         const id = history.info('cat.png')!.id;
         expect(await key(as(owner, () => changes.revert('workspace.file', id, 1)))).toBe('api.workspace.notKept');
-        // Nor its delete undone.
+        // Nor its delete undone once the trash was emptied.
         const gone = await as(jarvis, () => history.remove('cat.png'));
+        await history.emptyTrash();
         expect(await key(as(owner, () => changes.undo(gone!.id)))).toBe('api.workspace.notKept');
 
         // A path another file holds now.
@@ -286,13 +282,16 @@ describe('versions', () => {
         expect(await key(as(owner, () => changes.revert('workspace.file', xId, 1)))).toBe('api.workspace.pathTaken');
     });
 
-    it('asks before a tool deletes a file whose content isn’t kept', async () => {
+    it('no longer asks before a tool deletes a file whose content isn’t kept: it goes to the trash', async () => {
         const provider = new WorkspaceProvider(workspace, undefined, undefined, () => history);
         const del = provider.tools().find((tool) => tool.name === 'delete')!;
-        put('a.md', 'Text.');
+        expect(del.ask).toBeUndefined();
+        expect(del.asksByRule).toBeFalsy();
+        expect(del.description).toContain('trash');
         put('cat.png', PNG);
-        expect(await del.ask!({ path: 'a.md' })).toBeNull();
-        expect(await del.ask!({ path: 'cat.png' })).toContain('can’t be undone');
+        expect((await as(jarvis, () => del.run({ path: 'cat.png' }, { signal: new AbortController().signal }))).text).toContain('in the trash');
+        expect(text('cat.png')).toBeNull();
+        expect((await history.trash()).map((item) => item.path)).toEqual(['cat.png']);
     });
 });
 
@@ -343,5 +342,217 @@ describe('the settings', () => {
         expect(info!.history).toEqual({ days: 30 });
         // Again with the same: nothing new.
         await db.workspace.setDays(30);
+    });
+
+    it('empty the trash by its days, from the settings', async () => {
+        const model = new WorkspaceModel({ logger, db, dir: workspace, trash: { days: 30 }, settings: { types: ['text/*'], maxBytes: 1024 * 1024 }, watch: false });
+        await model.start();
+        try {
+            await as(jarvis, () => model.history.write('cat.png', PNG));
+            await as(jarvis, () => model.history.remove('cat.png'));
+            const later = new Date(Date.now() + 10 * 24 * 60 * 60_000);
+            expect(await model.emptyOldTrash(later)).toBe(0);
+            model.applySettings({ types: ['text/*'], maxBytes: 1024 * 1024 }, { days: 7 });
+            expect(await model.emptyOldTrash(later)).toBe(1);
+            expect(await model.trash()).toEqual([]);
+        } finally {
+            await model.stop();
+        }
+    });
+});
+
+// The trash (docs/workspace.md, Trash): a deleted text file comes back from its history; any other file is moved to
+// `system/trash/` with a record, and moved back.
+describe('the trash', () => {
+    const trashDir = () => path.join(dir, 'system', 'trash');
+    const inTrash = () => (fs.existsSync(trashDir()) ? fs.readdirSync(trashDir()) : []);
+    const fileChangesOf = async (id: number) => (await changes.list({ collection: 'workspace.file', id, limit: 50 })).changes;
+    /** Runs a Workspace tool, as Jarvis in conversation 7 would. */
+    const tool = (name: string, args: Record<string, unknown>) =>
+        as(jarvis, () =>
+            new WorkspaceProvider(workspace, undefined, undefined, () => history)
+                .tools()
+                .find((item) => item.name === name)!
+                .run(args, { signal: new AbortController().signal })
+        );
+
+    beforeEach(async () => {
+        history = newHistory();
+        await history.start();
+    });
+
+    it('moves a file whose content isn’t kept to the trash, and back', async () => {
+        await as(jarvis, () => history.write('pics/cat.png', PNG));
+        const id = history.info('pics/cat.png')!.id;
+        const removed = await as(jarvis, () => history.remove('pics/cat.png'));
+        expect(text('pics/cat.png')).toBeNull();
+        const [stored] = inTrash();
+        expect(fs.readFileSync(path.join(trashDir(), stored!, 'cat.png'))).toEqual(PNG);
+        const [record] = await db.workspace.trash.findAll();
+        expect(record).toMatchObject({ path: 'pics/cat.png', file: id, by: 'jarvis', conversationId: 7, bytes: PNG.length, stored });
+
+        // One change, named for History.
+        const [deleted] = await fileChangesOf(id);
+        expect(deleted!.id).toBe(removed!.id);
+        expect(deleted).toMatchObject({ by: 'jarvis', trashed: true, line: { verb: 'deleted', noun: 'file', title: 'pics/cat.png', more: [] } });
+        expect(changes.sentence(deleted!)).toContain('deleted the file "pics/cat.png" (in the trash)');
+
+        // Restored: at its path, the trash empty, a change "restored".
+        expect(await as(owner, () => history.restore(id))).toBe('pics/cat.png');
+        expect(fs.readFileSync(fileAt('pics/cat.png'))).toEqual(PNG);
+        expect(inTrash()).toEqual([]);
+        expect(await db.workspace.trash.findAll()).toEqual([]);
+        expect(history.info('pics/cat.png')!.id).toBe(id);
+        const [restored] = await fileChangesOf(id);
+        expect(restored).toMatchObject({ by: 'owner', line: { verb: 'restored' } });
+        expect(told).toContain('pics/cat.png');
+
+        // The restore undone: back to the trash.
+        await as(owner, () => changes.undo(restored!.id));
+        expect(text('pics/cat.png')).toBeNull();
+        expect(inTrash()).toHaveLength(1);
+        expect((await history.trash()).map((item) => item.id)).toEqual([id]);
+    });
+
+    it('asks for another name when the path is taken, and a tool answers with the clash', async () => {
+        await as(jarvis, () => history.write('cat.png', PNG));
+        const id = history.info('cat.png')!.id;
+        await as(jarvis, () => history.remove('cat.png'));
+        const other = Buffer.concat([PNG, Buffer.from([9])]);
+        put('cat.png', other);
+        await history.changed(['cat.png']);
+
+        expect(await key(as(owner, () => history.restore(id)))).toBe('api.workspace.pathTaken');
+        expect(fs.readFileSync(fileAt('cat.png'))).toEqual(other);
+        expect(inTrash()).toHaveLength(1);
+
+        // By voice: nothing restored, the clash said; then with another name.
+        expect(await tool('restore', { path: 'cat.png' })).toMatchObject({ isError: true, text: expect.stringMatching(/taken by another file/) });
+        expect((await tool('restore', { path: 'cat.png', as: 'cat 2' })).text).toContain('Restored cat 2.png');
+        expect(fs.readFileSync(fileAt('cat 2.png'))).toEqual(PNG);
+        expect(fs.readFileSync(fileAt('cat.png'))).toEqual(other);
+        expect(await history.trash()).toEqual([]);
+    });
+
+    it('lists both kinds as one, newest first: deleted text files from their history and moved files', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+        await as(jarvis, () => history.write('notes.md', 'Notes.\n'));
+        await as(jarvis, () => history.write('cat.png', PNG));
+        const notes = history.info('notes.md')!.id;
+        const cat = history.info('cat.png')!.id;
+        await as(jarvis, () => history.remove('notes.md'));
+        vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+        await as(owner, () => history.remove('cat.png'));
+        // Deleted in a file manager: a text file is in the trash all the same, by you.
+        vi.setSystemTime(new Date('2026-12-03T10:00:00Z'));
+        await as(jarvis, () => history.write('old.md', 'Old.\n'));
+        fs.rmSync(fileAt('old.md'));
+        await history.changed(['old.md']);
+        vi.useRealTimers();
+
+        const items = await history.trash();
+        expect(items.map((item) => item.path)).toEqual(['old.md', 'cat.png', 'notes.md']);
+        expect(items[0]).toMatchObject({ by: 'owner', bytes: 5, type: 'text/markdown' });
+        expect(items[1]).toMatchObject({ id: cat, by: 'owner', bytes: PNG.length, type: 'image/png' });
+        expect(items[2]).toMatchObject({ id: notes, by: 'jarvis', conversationId: 7, bytes: 7 });
+        expect(items[2]!.deletedAt.toISOString().slice(0, 10)).toBe('2026-12-01');
+
+        // A text file comes back from its history, nothing stored for it in the folder.
+        expect(await as(owner, () => history.restore(notes))).toBe('notes.md');
+        expect(text('notes.md')).toBe('Notes.\n');
+        expect((await history.trash()).map((item) => item.path)).toEqual(['old.md', 'cat.png']);
+        // And by voice: "what's in the trash?"
+        expect((await tool('trash', {})).text).toMatch(/2 files in the trash:\n- old\.md .*by the user\)\n- cat\.png/);
+    });
+
+    it('deletes the moved files older than its days for good (a fixed clock)', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-11-01T10:00:00Z'));
+        await as(jarvis, () => history.write('old.png', PNG));
+        const oldId = history.info('old.png')!.id;
+        const first = await as(jarvis, () => history.remove('old.png'));
+        vi.setSystemTime(new Date('2026-11-25T10:00:00Z'));
+        await as(jarvis, () => history.write('new.png', Buffer.concat([PNG, Buffer.from([1])])));
+        const id = history.info('new.png')!.id;
+        const removed = await as(jarvis, () => history.remove('new.png'));
+        vi.useRealTimers();
+        // A folder no record names (a crash between a move and its change), old.
+        fs.mkdirSync(path.join(trashDir(), 'left'), { recursive: true });
+        const old = new Date('2026-10-01T10:00:00Z');
+        fs.utimesSync(path.join(trashDir(), 'left'), old, old);
+        expect(inTrash()).toHaveLength(3);
+
+        // 30 days on 2026-12-05: the first went 34 days ago, the second 10.
+        expect(await history.emptyOld(30, new Date('2026-12-05T10:00:00Z'))).toBe(1);
+        expect(inTrash()).toHaveLength(1);
+        expect((await history.trash()).map((item) => item.path)).toEqual(['new.png']);
+        expect(await history.emptyOld(30, new Date('2026-12-05T10:00:00Z'))).toBe(0);
+        // An undo of the first delete is refused now; of the second it still works.
+        expect(await key(as(owner, () => changes.undo(first!.id)))).toBe('api.workspace.notKept');
+        expect(history.info('old.png')).toBeNull();
+        expect(oldId).not.toBe(id);
+        await as(owner, () => changes.undo(removed!.id));
+        expect(history.info('new.png')!.id).toBe(id);
+        expect(fs.existsSync(fileAt('new.png'))).toBe(true);
+    });
+
+    it('empties the trash by hand: moved files deleted, deleted text files purged', async () => {
+        await as(jarvis, () => history.write('cat.png', PNG));
+        await as(jarvis, () => history.write('notes.md', 'Notes.\n'));
+        const notes = history.info('notes.md')!.id;
+        await as(jarvis, () => history.remove('cat.png'));
+        await as(jarvis, () => history.remove('notes.md'));
+        await as(jarvis, () => history.write('kept.md', 'Kept.\n'));
+        expect(await history.trash()).toHaveLength(2);
+
+        expect(await as(owner, () => history.emptyTrash())).toBe(2);
+        expect(await history.trash()).toEqual([]);
+        expect(inTrash()).toEqual([]);
+        expect(await db.workspace.trash.findAll()).toEqual([]);
+        expect(await db.workspace.file.versions(notes)).toEqual([]);
+        expect(text('kept.md')).toBe('Kept.\n');
+        expect(await key(as(owner, () => history.restore(notes)))).toBe('api.workspace.notInTrash');
+    });
+
+    it('undoes a delete that moved a file like any change, and redoes it', async () => {
+        await as(jarvis, () => history.write('clip.mp4', Buffer.from('not really a film')));
+        const id = history.info('clip.mp4')!.id;
+        const removed = await as(jarvis, () => history.remove('clip.mp4'));
+        expect(text('clip.mp4')).toBeNull();
+
+        const undo = await as(owner, () => changes.undo(removed!.id));
+        expect(text('clip.mp4')).toBe('not really a film');
+        expect(history.info('clip.mp4')!.id).toBe(id);
+        expect(inTrash()).toEqual([]);
+        expect(await db.workspace.trash.findAll()).toEqual([]);
+        expect(told).toContain('clip.mp4');
+
+        // Redone: to the trash again, by whoever redid it.
+        await as(owner, () => changes.undo(undo.id));
+        expect(text('clip.mp4')).toBeNull();
+        expect(inTrash()).toHaveLength(1);
+        expect(await db.workspace.trash.findAll()).toMatchObject([{ path: 'clip.mp4', file: id, by: 'owner' }]);
+
+        // An undo that deletes a file without content (Jarvis's save undone) moves it to the trash too.
+        const saved = await as(jarvis, () => history.write('dog.png', PNG));
+        await as(owner, () => changes.undo(saved!.id));
+        expect(text('dog.png')).toBeNull();
+        expect((await history.trash()).map((item) => item.path).sort()).toEqual(['clip.mp4', 'dog.png']);
+    });
+
+    it('finishes at start a move to the trash that a crash stopped', async () => {
+        await as(jarvis, () => history.write('cat.png', PNG));
+        await as(jarvis, () => history.remove('cat.png'));
+        await history.stop();
+        // As if the move never happened: the file still in the workspace, its change and record written.
+        const [stored] = inTrash();
+        fs.renameSync(path.join(trashDir(), stored!, 'cat.png'), fileAt('cat.png'));
+        const count = (await changes.list({ limit: 50 })).changes.length;
+        history = newHistory();
+        await history.start();
+        expect(text('cat.png')).toBeNull();
+        expect(fs.existsSync(path.join(trashDir(), stored!, 'cat.png'))).toBe(true);
+        expect((await changes.list({ limit: 50 })).changes).toHaveLength(count);
     });
 });

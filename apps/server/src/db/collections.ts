@@ -37,7 +37,8 @@ import {
     VaultKeySchema,
     VoiceChoiceSchema,
     VoiceClipSchema,
-    WorkspaceFileSchema
+    WorkspaceFileSchema,
+    WorkspaceTrashSchema
 } from '../types/index.ts';
 
 /**
@@ -181,6 +182,11 @@ export const Readings = defineCollection({ name: 'app.reading', schema: ReadingR
  */
 export const WorkspaceFiles = defineCollection({ name: 'workspace.file', schema: WorkspaceFileSchema, history: { days: 90 }, load: 'demand' });
 export const WorkspaceContents = defineCollection<Uint8Array>({ name: 'workspace.content', history: 'none', load: 'demand', keptBy: { collection: 'workspace.file', field: 'content' } });
+/**
+ * The files moved to the trash (docs/workspace.md, Trash): one record each, while it is in `system/trash/`. No history:
+ * the file's record (deleted in the same change) carries the undo.
+ */
+export const WorkspaceTrash = defineCollection({ name: 'workspace.trash', schema: WorkspaceTrashSchema, history: 'none' });
 
 export const VaultKeys = defineCollection({ name: 'vault.key', schema: VaultKeySchema, history: 'none', strict: true });
 export const VaultAccounts = defineCollection({ name: 'vault.account', schema: VaultAccountSchema, history: 'none', strict: true });
@@ -226,6 +232,7 @@ export const COLLECTIONS = [
     Readings,
     WorkspaceFiles,
     WorkspaceContents,
+    WorkspaceTrash,
     VaultKeys,
     VaultAccounts,
     VaultApiKeys,

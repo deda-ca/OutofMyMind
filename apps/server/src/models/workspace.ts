@@ -3,11 +3,18 @@ import path from 'node:path';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { FILE_IMAGE_TYPES, FILE_MAX_BYTES, FILE_MEDIA_TYPES, FolderPathError, isText, relativeInFolder, resolveInFolder, walkFolder } from '../utility/workspace-folder.ts';
 import type { Database } from '../db/index.ts';
-import type { Id, WorkspaceContent, WorkspaceEntry, WorkspaceFileInfo, WorkspaceSave, WorkspaceVersion } from '../types/index.ts';
+import type { Id, WorkspaceContent, WorkspaceEntry, WorkspaceFileInfo, WorkspaceSave, WorkspaceTrashItem, WorkspaceVersion } from '../types/index.ts';
 import { WORKSPACE_ACTIONS, WorkspaceHistory, type WorkspaceHistorySettings } from './workspace-history.ts';
 
 /** The largest image, in bytes: a photo straight from a phone. */
 export const FILE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** How often the trash is checked for files older than its days. */
+const TRASH_CHECK_MS = 24 * 60 * 60_000;
+
+/** The trash's settings (`workspace.trash`, docs/workspace.md, Trash). */
+export interface WorkspaceTrashSettings {
+    days: number;
+}
 
 /** What the file model receives. */
 export interface WorkspaceContext {
@@ -15,6 +22,10 @@ export interface WorkspaceContext {
     db: Database;
     /** The workspace: `<data>/workspace/`, the Workspace tool's (docs/tools.md, Built-in tools). */
     dir: string;
+    /** The trash: `<data>/system/trash/` (docs/workspace.md, Trash). By default beside the workspace's `system/`. */
+    trashDir?: string;
+    /** How long a moved file stays in the trash (the settings' `workspace.trash`). */
+    trash?: WorkspaceTrashSettings;
     /** What the files' history keeps (the settings' `workspace.history`); applied again on each change. */
     settings?: WorkspaceHistorySettings;
     /** A file changed other than by the screen that saved it (an undo, a change outside Jarvis): the screens read it again. */
@@ -37,34 +48,81 @@ export class WorkspaceModel {
      * it, and so does a save from the screen.
      */
     readonly history: WorkspaceHistory;
+    private trashDays: number;
+    private trashTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor(ctx: WorkspaceContext) {
         this.logger = ctx.logger;
         this.dir = path.resolve(ctx.dir);
+        this.trashDays = ctx.trash?.days ?? 30;
         this.history = new WorkspaceHistory({
             logger: ctx.logger,
             db: ctx.db,
             dir: this.dir,
+            ...(ctx.trashDir ? { trashDir: ctx.trashDir } : {}),
             ...(ctx.settings ? { settings: ctx.settings } : {}),
             ...(ctx.onFileChange ? { onChange: ctx.onFileChange } : {}),
             ...(ctx.watch !== undefined ? { watch: ctx.watch } : {})
         });
     }
 
-    /** Compares the files with their records (the first start records them), and watches the folder. */
+    /**
+     * Compares the files with their records (the first start records them), and watches the folder. The trash is checked
+     * for files older than its days now, then once a day.
+     */
     public async start(): Promise<void> {
         await this.history.start();
+        await this.emptyOldTrash();
+        this.trashTimer = setInterval(() => void this.emptyOldTrash(), TRASH_CHECK_MS);
+        this.trashTimer.unref?.();
         this.logger.debug('File model started.');
     }
 
     /** Stops watching; what waits to be made a version is made one. */
     public async stop(): Promise<void> {
+        if (this.trashTimer) clearInterval(this.trashTimer);
+        this.trashTimer = null;
         await this.history.stop();
     }
 
-    /** What the history keeps, from the settings. */
-    public applySettings(settings: WorkspaceHistorySettings): void {
+    /** What the history keeps, and how long the trash keeps a file, from the settings. */
+    public applySettings(settings: WorkspaceHistorySettings, trash?: WorkspaceTrashSettings): void {
         this.history.applySettings(settings);
+        if (trash) this.trashDays = trash.days;
+    }
+
+    // ── The trash (docs/workspace.md, Trash)
+
+    /** What is in the trash, newest first: deleted text files from their history, and the files moved to the trash. */
+    public trash(): Promise<WorkspaceTrashItem[]> {
+        return this.history.trash();
+    }
+
+    /**
+     * Brings a file back from the trash, by its record, at its path or at `as` (a path in the workspace,
+     * `400 api.workspace.badPath`). `409 api.workspace.pathTaken` when another file holds it; `404 api.workspace.notInTrash`.
+     */
+    public async restore(id: Id, as?: string): Promise<string> {
+        const name = as === undefined ? undefined : this.nameOf(await this.resolve(as));
+        if (name === '') throw new AppError(StatusCode.BadRequest, 'api.workspace.badPath', { params: { name: as ?? '' } });
+        const restored = await this.history.restore(id, name);
+        this.logger.info({ id, path: restored }, 'A file was restored from the trash.');
+        return restored;
+    }
+
+    /** Empty trash: everything in it deleted for good. How many files went. */
+    public emptyTrash(): Promise<number> {
+        return this.history.emptyTrash();
+    }
+
+    /** The files moved to the trash longer ago than its days, deleted for good (a fixed `now` in tests). */
+    public async emptyOldTrash(now?: Date): Promise<number> {
+        try {
+            return await this.history.emptyOld(this.trashDays, now);
+        } catch (error) {
+            this.logger.warn({ err: error }, 'The trash could not be checked for old files.');
+            return 0;
+        }
     }
 
     /** Every file and folder, by path (a folder before what is in it). */

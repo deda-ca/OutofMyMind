@@ -93,6 +93,8 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
 
 /** A change to the workspace's files seen outside Jarvis (docs/ledger-db.md, When a version is made): its action. */
 const OUTSIDE_ACTION = 'workspace.outside';
+/** A delete that moved a workspace file to the trash (docs/workspace.md, Trash): its action. */
+const TRASH_ACTION = 'workspace.trash';
 
 /** Who made a change, from its meta: the server when it says nothing. */
 function byOf(change: ChangeInfo): ChangeByName {
@@ -400,7 +402,8 @@ export class ChangeModel {
             ...(undoneBy ? { undoneBy: { id: undoneBy.id, at: undoneBy.at, by: byOf(undoneBy) } } : {}),
             undoable: by !== 'system' && !purge && kept && !undoneBy,
             purge,
-            ...(change.meta?.action === OUTSIDE_ACTION ? { outside: true as const } : {})
+            ...(change.meta?.action === OUTSIDE_ACTION ? { outside: true as const } : {}),
+            ...(change.meta?.action === TRASH_ACTION ? { trashed: true as const } : {})
         };
     }
 
@@ -453,7 +456,8 @@ export class ChangeModel {
         const undone = summary.undoneBy ? ` [undone by change ${summary.undoneBy.id}]` : '';
         const via = summary.via ? ` (${summary.via.name || `view ${summary.via.view}`})` : '';
         const outside = summary.outside ? ', outside Jarvis' : '';
-        return `${who} ${undo}${what}${fields}${more}${via}${outside}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
+        const trashed = summary.trashed ? ' (in the trash)' : '';
+        return `${who} ${undo}${what}${fields}${more}${via}${outside}${trashed}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
     }
 
     // Internals.

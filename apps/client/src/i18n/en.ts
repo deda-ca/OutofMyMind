@@ -214,9 +214,10 @@ export default {
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
             notMedia: 'That is not an audio or video file Jarvis can play.',
             changed: '“{name}” changed since it was opened (Jarvis may have written to it).',
-            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), so it can’t be put back.',
+            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), and it isn’t in the trash, so it can’t be put back.',
             pathTaken: 'There is another file at “{name}” now: move or rename it first.',
             noHistory: '“{name}” has no history yet.',
+            notInTrash: 'That file isn’t in the trash any more.',
             versionGone: 'That version of the file is no longer kept.'
         },
         voice: {
@@ -451,7 +452,8 @@ export default {
             undid: 'undid: {line}',
             redid: 'redid: {line}',
             via: '{line} ({view})',
-            outside: '{line}, outside Jarvis'
+            outside: '{line}, outside Jarvis',
+            trashed: '{line} (in the trash)'
         },
         by: { owner: 'You', jarvis: 'Jarvis', system: 'Server' },
         toast: {
