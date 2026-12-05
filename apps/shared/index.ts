@@ -66,7 +66,8 @@ export const LOG_MODULES = [
     'Telegram',
     'Messenger',
     'Debug',
-    'Change'
+    'Change',
+    'Record'
 ] as const;
 
 /** One of `LOG_MODULES`. */
