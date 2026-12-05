@@ -133,6 +133,36 @@ describe('undoing a collection made, renamed or dropped', () => {
     });
 });
 
+describe("a collection's own record", () => {
+    it('is the change each collection call answers with', async () => {
+        const db = await open(new MemoryStorage());
+        const made = await db.as(owner).createCollection('user.a', { schema });
+        expect(made!.records).toEqual([{ collection: 'system.collection', id: expect.any(Number), v: 1 }]);
+        expect(made!.meta).toEqual(owner);
+        expect((await db.as(owner).updateCollection('user.a', { info: { description: 'A' } }))!.records[0]!.v).toBe(2);
+        expect(await db.as(owner).updateCollection('user.a', { info: { description: 'A' } })).toBeNull(); // nothing changed
+        expect((await db.as(owner).renameCollection('user.a', 'user.b'))!.records[0]!.v).toBe(3);
+        expect((await db.as(owner).dropCollection('user.b'))!.records[0]!.v).toBe(4);
+        await db.as(owner).createCollection('user.c');
+        expect((await db.as(owner).purgeCollection('user.c'))!.purged).toHaveLength(1);
+    });
+
+    it("is read by its number from collection 0: its versions and each version's record, a dropped one's too, never written", async () => {
+        const db = await open(new MemoryStorage());
+        const made = await db.as(owner).createCollection('user.a', { schema, info: { description: 'A' } });
+        const n = made!.records[0]!.id;
+        await db.as(owner).dropCollection('user.a');
+        const system = db.collection('system.collection');
+        expect((await system.versions(n)).map((v) => [v.v, v.deleted])).toEqual([
+            [1, false],
+            [2, true]
+        ]);
+        expect(await system.version(n, 1)).toMatchObject({ name: 'user.a', info: { description: 'A' } });
+        expect(await system.version(n, 2)).toBeNull();
+        await expect(db.as(owner).collection('system.collection').insertOne({ name: 'x' })).rejects.toMatchObject({ code: 'invalid' });
+    });
+});
+
 describe("a collection's record told to the watchers", () => {
     it('names the collection, before and after, when made, changed, renamed, dropped and purged', async () => {
         const db = await open(new MemoryStorage());

@@ -359,6 +359,8 @@ Every call is async. MongoDB's names, kept small; MongoDB's equivalents are in t
 
 **Collections**
 
+`createCollection`, `renameCollection`, `updateCollection`, `dropCollection` and `purgeCollection` resolve with the change they wrote (`null` when nothing changed). Collection 0's records can be read as `collection('system.collection')`, by a collection's number: `versions(n)` and `version(n, v)` (a dropped collection's too); never written.
+
 | Call                                                                                            | Does                                                                                                           |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `defineCollection({ name, schema?, version?, migrations?, history?, load?, parent?, strict? })` | A collection declared by the code, typed by its zod schema. Passed to `open`.                                  |

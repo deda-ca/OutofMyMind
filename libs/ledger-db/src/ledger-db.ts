@@ -1308,6 +1308,11 @@ export class Collection<T = Document> {
         return (tx ?? this.tx)?.col(this.name) ?? this.engine.byName.get(this.name);
     }
 
+    /** For a read: collection 0 is read as any (its records are the collections', by number: their versions and history), never written. */
+    private readCol(): Col | undefined {
+        return this.name === SYSTEM.name ? this.engine.system : this.col();
+    }
+
     /** The collection for a write: made with no schema by its first write, when it isn't there. */
     private writable(tx: Tx): Col {
         const col = tx.col(this.name);
@@ -1368,7 +1373,7 @@ export class Collection<T = Document> {
     /** The document, or `undefined`. A copy. */
     get(id: number): Promise<T | undefined> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             return col ? this.getIn(this.tx, col, id) : undefined;
         });
     }
@@ -1376,7 +1381,7 @@ export class Collection<T = Document> {
     /** The documents that match, as copies. */
     find(filter?: Filter<T>, options: FindOptions<T> = {}): Promise<T[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             let found = (await this.allIn(this.tx, col)).map(([, doc]) => doc).filter((doc) => matches(doc, filter));
             if (options.sort) found = found.sort(sorter(options.sort));
@@ -1396,7 +1401,7 @@ export class Collection<T = Document> {
     /** The current documents' ids, in the order they were first written. */
     ids(): Promise<number[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             if (!this.tx) return this.engine.ids(col);
             return (await this.allIn(this.tx, col)).map(([id]) => id);
@@ -1407,7 +1412,7 @@ export class Collection<T = Document> {
     childIds(parentId: number): Promise<number[]> {
         if (this.tx) return this.children(parentId).then((docs) => docs.map((doc) => (doc as { _id: number })._id));
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             return [...(this.engine.family.get(col.n)?.get(parentId) ?? [])];
         });
@@ -1416,7 +1421,7 @@ export class Collection<T = Document> {
     /** The documents whose parent is `parentId` (a conversation's messages), found by the index. */
     children(parentId: number): Promise<T[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             const ids = new Set(this.engine.family.get(col.n)?.get(parentId) ?? []);
             for (const op of this.tx?.ops.values() ?? []) if (op.col.n === col.n) ids.add(op.id);
@@ -1432,7 +1437,7 @@ export class Collection<T = Document> {
     /** Every version, oldest first, with the change that wrote it and when. Versions that can't be read are left out. */
     history(id: number): Promise<HistoryEntry<T>[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             const out: HistoryEntry<T>[] = [];
             for (const version of this.engine.records.get(col.n)?.get(id) ?? []) {
@@ -1448,7 +1453,7 @@ export class Collection<T = Document> {
     /** One version: the document, `null` when it was a delete, `undefined` when it isn't kept. */
     version(id: number, v: number): Promise<T | null | undefined> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             const version =
                 col &&
                 this.engine.records
@@ -1466,7 +1471,7 @@ export class Collection<T = Document> {
      */
     entries(options: EntriesOptions = {}): Promise<VersionEntry[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             const byId = col && this.engine.records.get(col.n);
             if (!col || !byId) return [];
             const { after, before } = options;
@@ -1488,7 +1493,7 @@ export class Collection<T = Document> {
     /** Every version's index entry, oldest first: no body read. Empty when there is no such record (or it was purged). */
     versions(id: number): Promise<VersionEntry[]> {
         return this.reads(async () => {
-            const col = this.col();
+            const col = this.readCol();
             if (!col) return [];
             return (this.engine.records.get(col.n)?.get(id) ?? []).map((version) => this.engine.entryOf(id, version));
         });
@@ -1811,8 +1816,8 @@ export class LedgerDB {
     }
 
     /** Makes a collection while running; its schema (zod or JSON Schema) kept in the file as JSON Schema. */
-    async createCollection(name: string, options: CollectionOptions = {}): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async createCollection(name: string, options: CollectionOptions = {}): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             if (!name || name.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(name)}`);
             if (tx.col(name) || this.engine.declared.has(name)) throw new LedgerError('exists', `${name} is already there`);
             const schema = schemaJson(options.schema, name);
@@ -1831,11 +1836,12 @@ export class LedgerDB {
             tx.cols.set(name, col);
             tx.put(this.engine.system, col.n, record);
         });
+        return change;
     }
 
     /** A new version of its record: its number stays, so no block is touched. */
-    async renameCollection(from: string, to: string): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async renameCollection(from: string, to: string): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, from);
             if (!to || to.startsWith('system.')) throw new LedgerError('invalid', `A collection can't be named ${JSON.stringify(to)}`);
             if (tx.col(to) || this.engine.declared.has(to)) throw new LedgerError('exists', `${to} is already there`);
@@ -1850,6 +1856,7 @@ export class LedgerDB {
                 tx.put(this.engine.system, child.n, childRecord);
             }
         });
+        return change;
     }
 
     /**
@@ -1857,8 +1864,8 @@ export class LedgerDB {
      * data), removed (`schema: null`), or its history, load or parent. The current documents are carried to a new
      * schema in the same change, and checked by it.
      */
-    async updateCollection(name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async updateCollection(name: string, options: CollectionOptions & { migrate?: MigrationStep[] }): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, name);
             const record: CollectionRecord = { ...col.stored };
             if (options.history) record.history = options.history;
@@ -1904,24 +1911,26 @@ export class LedgerDB {
                 tx.put(next, id, value, true);
             }
         });
+        return change;
     }
 
     /** Every document deleted, and the collection with them, in one change: undone like any. */
-    async dropCollection(name: string): Promise<void> {
-        await this.engine.run(this.meta, async (tx) => {
+    async dropCollection(name: string): Promise<ChangeInfo | null> {
+        const { change } = await this.engine.run(this.meta, async (tx) => {
             const col = this.undeclared(tx, name);
             for (const id of this.engine.ids(col)) await deleteWithChildren(this.engine, tx, col, id);
             tx.cols.set(name, null);
             tx.put(this.engine.system, col.n, null);
         });
+        return change;
     }
 
     /** The collection and every version of every document gone from the file. */
-    async purgeCollection(name: string): Promise<void> {
+    async purgeCollection(name: string): Promise<ChangeInfo | null> {
         const col = this.engine.byName.get(name);
         if (!col) throw new LedgerError('not-found', `There is no collection ${name}`);
         if (col.declared) throw new LedgerError('declared', `${name} is declared by the code: change its declaration instead`);
-        await this.engine.purge(this.meta, [{ c: COLLECTIONS, i: col.n }]);
+        return this.engine.purge(this.meta, [{ c: COLLECTIONS, i: col.n }]);
     }
 
     private undeclared(tx: Tx, name: string): Col {
