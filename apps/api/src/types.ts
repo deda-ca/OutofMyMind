@@ -245,6 +245,10 @@ export interface ConfigSetting {
     required?: boolean;
     /** For `section`: its settings. For `list`: the fields of one item. */
     fields?: ConfigSetting[];
+    /** Only the owner sets it, on a screen: Jarvis's settings tools never write it (docs/setup-by-talking.md). */
+    ownerOnly?: boolean;
+    /** How the part is set up, for the model (docs/setup-by-talking.md, Setup notes). */
+    setup?: string;
 }
 
 /** One problem with a config file, by the setting's path (`''`: the whole file). */
