@@ -2619,8 +2619,8 @@ export interface PersonMatches {
 // Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
 
 /** The apps History filters by: each collection belongs to one. */
-export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings';
-export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings'];
+export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'person' | 'engine' | 'tool' | 'script' | 'conversation' | 'transcript' | 'reading' | 'settings' | 'record';
+export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'];
 
 /** What happened to a record. */
 export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged';
@@ -2647,7 +2647,8 @@ export type ChangeNoun =
     | 'setting'
     | 'engine'
     | 'plugin'
-    | 'record';
+    | 'record'
+    | 'collection';
 
 /** Who made a change: you, Jarvis, or the server on its own (hidden by default, never undone). */
 export type ChangeBy = 'owner' | 'jarvis' | 'system';
@@ -2658,7 +2659,9 @@ export interface ChangeLine {
     noun: ChangeNoun;
     title: string;
     fields: string[];
-    more: { noun: ChangeNoun; count: number }[];
+    more: { noun: ChangeNoun; nounText?: [string, string]; count: number }[];
+    /** A `user.*` collection's own noun, one and many ("oil change", "oil changes"), in place of `noun`'s words (docs/records.md). */
+    nounText?: [string, string];
     /** The change is an undo (or a redo) of the one described. */
     undo?: 'undid' | 'redid';
 }

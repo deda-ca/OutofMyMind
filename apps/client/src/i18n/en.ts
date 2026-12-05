@@ -38,7 +38,10 @@ export default {
             changedSince: '“{title}” was changed since. Undo the later change first, or undo both.',
             nothingToUndo: 'There is nothing to undo.',
             nothingToRedo: 'There is nothing to redo.',
-            alreadyThat: 'It is already as it was then.'
+            alreadyThat: 'It is already as it was then.',
+            schemaChange: 'A change of a collection’s fields can’t be undone: ask Jarvis to change them back.',
+            collectionNotEmpty: 'That collection holds records now: making it is undone only while it is empty. Delete it instead.',
+            nameTaken: 'Its old name is taken by another collection now: rename that one first.'
         },
         log: {
             streamBusy: 'Too many live log views are open. Close one and try again.',
@@ -360,7 +363,8 @@ export default {
             setting: 'setting',
             engine: 'engine',
             plugin: 'plugin',
-            record: 'record'
+            record: 'record',
+            collection: 'collection'
         },
         nouns: {
             todo: 'to-dos',
@@ -383,7 +387,11 @@ export default {
             setting: 'settings',
             engine: 'engines',
             plugin: 'plugins',
-            record: 'records'
+            record: 'records',
+            collection: 'collections'
+        },
+        app: {
+            record: 'Records'
         },
         verb: {
             added: 'added',

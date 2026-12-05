@@ -6,7 +6,7 @@ import { IdSchema } from './common.ts';
 // interfaces of the same shapes are in `apps/api`.
 
 /** The apps the History screen filters by: each collection belongs to one. */
-export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings'] as const;
+export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'] as const;
 export type ChangeApp = (typeof CHANGE_APPS)[number];
 
 /** What happened to a record: from its versions, and the field that changed when it has a verb of its own. */
@@ -35,7 +35,8 @@ export const CHANGE_NOUNS = [
     'setting',
     'engine',
     'plugin',
-    'record'
+    'record',
+    'collection'
 ] as const;
 export type ChangeNoun = (typeof CHANGE_NOUNS)[number];
 
@@ -50,10 +51,15 @@ export type ChangeByName = (typeof CHANGE_BY)[number];
 export interface ChangeLine {
     verb: ChangeVerb;
     noun: ChangeNoun;
+    /**
+     * The noun as data, not an i18n key: a `user.*` collection's own words (`["meal", "meals"]`, docs/records.md, Naming
+     * for Undo), put in the sentence as written. `noun` is then `record`, the screens' fallback.
+     */
+    nounText?: [string, string];
     title: string;
     /** The fields that changed, for `changed`. */
     fields: string[];
-    more: { noun: ChangeNoun; count: number }[];
+    more: { noun: ChangeNoun; nounText?: [string, string]; count: number }[];
     undo?: 'undid' | 'redid';
 }
 

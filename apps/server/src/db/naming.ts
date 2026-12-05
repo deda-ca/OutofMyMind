@@ -1,6 +1,6 @@
 import type { CollectionDeclaration } from '@jarvis/ledger-db';
 
-import type { ChangeApp, ChangeNoun, ChangeVerb } from '../types/index.ts';
+import { USER_COLLECTION_PREFIX, type ChangeApp, type ChangeNoun, type ChangeVerb } from '../types/index.ts';
 import {
     Agents,
     AudioPresets,
@@ -37,6 +37,8 @@ import {
 /** How one collection's records are named. */
 export interface CollectionNaming<T = unknown> {
     noun: ChangeNoun;
+    /** The noun as words of the collection's own (`["meal", "meals"]`): a `user.*` collection's, from its info. */
+    nounText?: [string, string];
     app: ChangeApp;
     /** The record's title, as a person knows it: a to-do's title, a setting's key. */
     title: (record: T) => string;
@@ -88,15 +90,44 @@ named(SettingSections, { noun: 'setting', app: 'settings', title: (section) => s
 named(EngineSettings, { noun: 'engine', app: 'settings', title: (engine) => engine.id });
 named(PluginSettings, { noun: 'plugin', app: 'settings', title: (setting) => setting.plugin });
 
-/** The collections that keep their history: only their changes can be undone. */
+/**
+ * Collection 0's records: each collection's own (the ledger's name for them). A `user.*` collection made, changed or
+ * deleted is a change of one (docs/records.md, Naming for Undo): "Jarvis made the collection 'meal'".
+ */
+export const SYSTEM_COLLECTION = 'system.collection';
+
+naming.set(SYSTEM_COLLECTION, { noun: 'collection', app: 'record', title: (record) => String((record as { name?: unknown }).name ?? '').replace(/^user\./, '') });
+
+/** Whether a collection is one Records keeps (docs/records.md): `user.<name>`, made while running. */
+export function isUserCollection(collection: string): boolean {
+    return collection.startsWith(USER_COLLECTION_PREFIX);
+}
+
+/** The collections the code declares that keep their history. */
 export const KEPT_COLLECTIONS: ReadonlySet<string> = new Set(COLLECTIONS.filter((declaration) => (declaration.history ?? 'forever') !== 'none').map((declaration) => declaration.name));
+
+/**
+ * Whether a collection keeps its history, so its changes are listed and can be undone: the code's that do, every
+ * `user.*` collection (kept for ever), and collection 0's records, so making and deleting a collection are too.
+ */
+export function isKept(collection: string): boolean {
+    return KEPT_COLLECTIONS.has(collection) || isUserCollection(collection) || collection === SYSTEM_COLLECTION;
+}
 
 /** The collections whose records have a parent (a to-do's list): a change reads as its parent first. */
 export const CHILD_COLLECTIONS: ReadonlySet<string> = new Set(COLLECTIONS.filter((declaration) => declaration.parent).map((declaration) => declaration.name));
 
+/** How a `user.*` collection's records are named: from its info, read from the ledger each time (set by the database). */
+let userNaming: (collection: string) => CollectionNaming | undefined = () => undefined;
+
+/** Sets how `user.*` collections are named: the database holding them does, when it opens. */
+export function nameUserCollections(resolve: (collection: string) => CollectionNaming | undefined): void {
+    userNaming = resolve;
+}
+
 /** How a collection's records are named; `undefined` for one with none (the server's own, history `none`). */
 export function namingOf(collection: string): CollectionNaming | undefined {
-    return naming.get(collection);
+    return naming.get(collection) ?? (isUserCollection(collection) ? userNaming(collection) : undefined);
 }
 
 /** The toggles of a collection: its own, then the common ones. */
@@ -104,12 +135,7 @@ export function togglesOf(collection: string): Record<string, readonly [ChangeVe
     return { ...COMMON_TOGGLES, ...(naming.get(collection)?.toggles ?? {}) };
 }
 
-/** The collections of an app. */
-export function collectionsOf(app: ChangeApp): string[] {
-    return [...naming].filter(([, entry]) => entry.app === app).map(([name]) => name);
-}
-
 /** Whether "undo" with nothing named may mean a change of these records: not when every one is a conversation record. */
 export function undoableByLatest(collections: readonly string[]): boolean {
-    return collections.some((name) => KEPT_COLLECTIONS.has(name) && naming.get(name)?.undoLatest !== false);
+    return collections.some((name) => isKept(name) && namingOf(name)?.undoLatest !== false);
 }
