@@ -2,36 +2,47 @@ import { defineModule } from '@jarvis/module';
 
 import { TelegramSettingsSchema } from './src/types.ts';
 
-// ✈️ Telegram (docs/telegram.md), a module (docs/modules.md): a notification channel. This file stays light: the rest is
-// imported when it is on.
+// ✈️ Telegram (docs/telegram.md), a module (docs/modules.md): the owner talks to Jarvis through their own bot (a
+// messenger, docs/messengers.md), and notifications reach them there (a notification channel). This file stays light:
+// the rest is imported when it is on.
 
 export default defineModule({
     id: 'telegram',
     name: 'Telegram',
     icon: '✈️',
-    description: 'Notifications on your phone through your own Telegram bot (made with @BotFather), with ✓ Got it, ⏹ Stop and Snooze buttons; their text goes through Telegram (docs/telegram.md).',
+    description:
+        'Talk to Jarvis from your phone through your own Telegram bot (made with @BotFather), by text or voice note; notifications come there too, with ✓ Got it, ⏹ Stop and Snooze buttons. Their text goes through Telegram (docs/telegram.md).',
     // It needs a bot first.
     enabledByDefault: false,
     settings: TelegramSettingsSchema,
     // The bot's token: typed on its card on the Tools screen, kept in the Vault.
     secrets: [{ name: 'bot-token', label: 'module.telegram.botToken', hint: 'module.telegram.botTokenHint' }],
     async create(host) {
+        const { TelegramBot } = await import('./src/bot.ts');
         const { TelegramChannel } = await import('./src/channel.ts');
+        const { TelegramMessenger } = await import('./src/messenger.ts');
         const { TelegramProvider } = await import('./src/provider.ts');
         const { TelegramSetup } = await import('./src/setup.ts');
         // Not set up until its token is read from the Vault, just below, and its chat from its store.
         let setup: InstanceType<typeof TelegramSetup> | null = null;
-        const channel = new TelegramChannel({
-            token: '',
-            chatId: '',
-            logger: host.logger,
-            onPaired: (chatId) => setup!.paired(chatId),
-            onChange: () => host.changed()
-        });
-        setup = new TelegramSetup(host, channel);
+        const bot = new TelegramBot({ token: '', chatId: '', logger: host.logger, onPaired: (chatId) => setup!.paired(chatId), onChange: () => host.changed() });
+        const channel = new TelegramChannel(bot);
+        const voiceReplies = () => host.settings().voiceReplies;
+        const messenger = new TelegramMessenger(bot, voiceReplies);
+        setup = new TelegramSetup(host, bot);
         await setup.load();
-        // A token typed or removed, and the Vault unlocked or locked: read again. A saved config file too (the old fields).
+        // A token typed or removed, and the Vault unlocked or locked: read again.
         for (const name of ['vault.changed', 'vault.unlocked', 'vault.locked'] as const) host.events.on(name, () => void setup.load());
-        return { provider: new TelegramProvider(channel, setup), channels: [channel], reload: () => setup.load() };
+        const provider = new TelegramProvider({
+            bot,
+            channel,
+            setup,
+            voiceReplies,
+            setVoiceReplies: async (value) => {
+                if (!host.saveSettings) throw new Error('Settings can’t be saved here.');
+                await host.saveSettings({ voiceReplies: value });
+            }
+        });
+        return { provider, channels: [channel], messengers: [messenger], reload: () => setup.load() };
     }
 });
