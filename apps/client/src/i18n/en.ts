@@ -167,7 +167,7 @@ export default {
             versionNotFound: 'That version of the script no longer exists.'
         },
         notification: {
-            noChannel: 'No notification channel is set up: turn Telegram on on Assistant → Tools.',
+            noChannel: 'No notification channel is set up: turn Telegram on on AI → Tools.',
             tooMany: 'Too many notifications from conversations this hour (at most {count}).',
             notFound: 'That notification no longer exists.'
         },
@@ -1269,7 +1269,7 @@ export default {
             deleteConfirm: 'Delete the agent “{name}”? Conversations that used it will reply as the default agent.',
             discard: 'Discard the changes to this agent?',
             tools: 'Tools',
-            toolsHint: 'Exactly these tools, while each is on and its effect is on (Assistant → Tools).',
+            toolsHint: 'Exactly these tools, while each is on and its effect is on (AI → Tools).',
             toolsEmpty: 'No tools: it only talks.',
             toolsCount: '{count} tools',
             oneTool: '1 tool',
@@ -1606,11 +1606,11 @@ export default {
             loading: 'Loading…',
             empty: 'No notifications yet.',
             channels: 'Channels',
-            noChannel: 'No channel is set up. To add Telegram: turn it on, make a bot with @BotFather, then paste its token and pair your chat on Assistant → Tools → Telegram.',
+            noChannel: 'No channel is set up. To add Telegram: turn it on, make a bot with @BotFather, then paste its token and pair your chat on AI → Tools → Telegram.',
             ready: 'Ready',
             failed: 'Failed',
             off: 'Off',
-            stranger: '{name} (chat {chatId}) wrote to the bot at {at}, and was ignored: only the chat paired on Assistant → Tools → Telegram is answered.',
+            stranger: '{name} (chat {chatId}) wrote to the bot at {at}, and was ignored: only the chat paired on AI → Tools → Telegram is answered.',
             copy: 'Copy',
             history: 'Sent',
             acknowledge: 'Got it',

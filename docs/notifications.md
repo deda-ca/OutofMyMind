@@ -67,7 +67,7 @@ interface Notification {
 
 ## Telegram
 
-The owner's own bot, made with @BotFather: the ✈️ [Telegram plugin](telegram.md) (`plugins/telegram/`), turned on in `plugins.telegram`, its token pasted and its chat paired on Assistant → Tools → Telegram ([Telegram → Setting it up](telegram.md#setting-it-up)). Jarvis talks to Telegram's Bot API with `fetch` (no library).
+The owner's own bot, made with @BotFather: the ✈️ [Telegram plugin](telegram.md) (`plugins/telegram/`), turned on in `plugins.telegram`, its token pasted and its chat paired on AI → Tools → Telegram ([Telegram → Setting it up](telegram.md#setting-it-up)). Jarvis talks to Telegram's Bot API with `fetch` (no library).
 
 ### Sending
 

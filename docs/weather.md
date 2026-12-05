@@ -55,7 +55,7 @@ Each is a failed result in words the model can pass on: no place given and no ho
 
 ## Settings
 
-**Home** and **Units** are on Weather's card on Assistant → Tools, set there and applied at once (its `card`, [Plugins](plugins.md)); all of them are also on System → Configuration:
+**Home** and **Units** are on Weather's card on AI → Tools, set there and applied at once (its `card`, [Plugins](plugins.md)); all of them are also on System → Configuration:
 
 ```jsonc
 "plugins": {

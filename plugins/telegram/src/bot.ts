@@ -63,7 +63,7 @@ export interface TelegramReceiver {
 }
 
 /** What the bot says while it has no token. */
-const NO_TOKEN = 'Not set up: paste your bot’s token (from @BotFather) on Assistant → Tools → Telegram.';
+const NO_TOKEN = 'Not set up: paste your bot’s token (from @BotFather) on AI → Tools → Telegram.';
 /** What it says while the Vault, which keeps the token, is locked. */
 const LOCKED = 'Waiting for the Vault to be unlocked (System → Vault): the bot’s token is kept there.';
 
@@ -236,7 +236,7 @@ export class TelegramBot {
         let reason = (error as Error).message;
         if (code === 401 || code === 404) reason = 'Telegram refused the bot’s token.';
         else if (code === 403) reason = 'The bot can’t write to you: you blocked it, or never sent it /start.';
-        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: Forget the chat on Assistant → Tools → Telegram, and pair it again.';
+        else if (code === 400 && /chat not found/i.test(reason)) reason = 'Telegram has no such chat: Forget the chat on AI → Tools → Telegram, and pair it again.';
         if (code === 401 || code === 403 || code === 404 || (code === 400 && /chat not found/i.test((error as Error).message))) this.errorNow = reason;
         return reason;
     }
@@ -314,7 +314,7 @@ export class TelegramBot {
                 if (signal.aborted) break;
                 const code = error instanceof TelegramError ? error.code : 0;
                 if (code === 409) this.errorNow = 'Another program is receiving this bot’s updates (only one can): stop it, or give Jarvis a bot of its own.';
-                else if (code === 401 || code === 404) this.errorNow = 'Telegram refused the bot’s token: replace it on Assistant → Tools → Telegram.';
+                else if (code === 401 || code === 404) this.errorNow = 'Telegram refused the bot’s token: replace it on AI → Tools → Telegram.';
                 const level = code === 0 ? 'debug' : 'warn';
                 this.logger[level]({ code, message: (error as Error).message, retryInMs: wait }, 'Telegram: receiving failed.');
                 await this.sleep(wait, signal).catch(() => undefined);

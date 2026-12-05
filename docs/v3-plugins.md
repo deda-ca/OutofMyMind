@@ -154,7 +154,7 @@ So removing a plugin is the host's code, a few lines, and the same for every plu
 
 **Three ways to stop using one**, on the Plugins screen:
 
-- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on Assistant → Tools: every plugin has a card, on or off, and its switch writes `plugins.<id>.enabled` and starts or stops it at once ([Plugins → Settings](plugins.md#settings)). The Plugins screen takes the switch over, and it becomes a write of the plugin's settings record ([Ledger DB → Settings](ledger-db.md#settings)).
+- **Turn off**: it stops; everything stays (what `enabled` does today). **Built 2026-12-04, ahead of the Plugins screen**, on AI → Tools: every plugin has a card, on or off, and its switch writes `plugins.<id>.enabled` and starts or stops it at once ([Plugins → Settings](plugins.md#settings)). The Plugins screen takes the switch over, and it becomes a write of the plugin's settings record ([Ledger DB → Settings](ledger-db.md#settings)).
 - **Remove**: its code goes, its data stays; installing it again brings everything back. The default.
 - **Remove and delete its data**: a choice of its own, confirmed, saying what goes ("Mail's watch choices and its triage history") and that the backups still hold it.
 
