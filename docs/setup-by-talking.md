@@ -1,6 +1,6 @@
 # Setting Jarvis up by talking
 
-> **Status: design (2026-12-05), not built; for the owner's review.** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any module's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. The open questions are at the end ([Open questions](#open-questions)). Its password box and one-form setups will be built on [A2UI surfaces](a2ui.md#secrets).
+> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any module's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. Its password box and one-form setups will be built on [A2UI surfaces](a2ui.md#secrets).
 
 Today every setting is set on a screen: a module's switch and secrets on Assistant → Tools, an account on System → Vault, everything else on System → Configuration ([Settings](settings.md)). Nothing needs a file any more, but you still have to know which screen and which field. This design lets you say what you want and have Jarvis find the field.
 
@@ -142,10 +142,10 @@ The list is two things: a short hard-coded list in the provider for the dangerou
 
 ## Secrets: the password box
 
-**A secret goes from your screen to the Vault, never through the model or the conversation.** The ask already stops a call and shows a box in the transcript and the bubble; this adds a password field to it.
+**A secret goes from your screen to the Vault, never through the model or the conversation.** The ask already stops a call and shows a box in the transcript and the bubble; the box is an [A2UI](a2ui.md#secrets) form **built by the tool's code**, with a `SecretField` in it (decided 2026-12-05: one form, not a string of questions).
 
-- **The tool's `ask` may answer `{ summary, secret: { label, hint?, link? } }`** (`ToolAskAnswer` in `@jarvis/module`). The waiting call's stream event carries `approval.secret` (the label, the hint, the link), and the screens show a password box with **Save** and **Cancel** in place of Allow and Deny.
-- **The answer's route takes it**: `POST /assistant/conversation/:id/tool/:callId/approval { allow, secret }`. The secret is handed to the tool's `run` in `ToolContext.secret`, and to nothing else: not the arguments, not the call's record (`approval` gets `secret: true`, no value), not the result, not the model, not Debug. The route's body is never logged (as the config editor's).
+- **The tool's `ask` may answer a form** (`ToolAskAnswer.form`, built with `@jarvis/a2ui`'s builders): `vault__add_account`'s holds the address (filled from the model's arguments, and changeable), what it's for (mail, calendar, contacts), the provider's note and link, the `SecretField`, and **Save** and **Cancel** in place of Allow and Deny. A model's own form can never hold a `SecretField` ([A2UI → Profiles](a2ui.md#profiles-who-may-use-what)).
+- **The answer's route takes it**: `POST /assistant/conversation/:id/tool/:callId/approval { allow, action, secrets }`, the secret only for a slot the form declared. The secret is handed to the tool's `run` in `ToolContext.secret`, and to nothing else: not the arguments, not the call's record (`approval` gets `secret: true`, no value), not the result, not the model, not Debug. The route's body is never logged (as the config editor's).
 - **The filter learns it at once**, before `run`, so even a tool's error that quotes it is cleaned ([Vault → Never to the model](vault.md#never-to-the-model)).
 - **It waits 10 minutes**, not 5: making an app password takes a while.
 - **On a phone** (voice only), the ask says "I need the password on a Jarvis screen", and the box waits there; a secret is never said aloud, as it would be in the transcript. The same over Telegram.
@@ -165,10 +165,10 @@ No client IDs, no config editing, things added on a screen and found by themselv
 
 1. **"Set up my email."** The model reads `modules.mail` (`settings__read`): off, no account, its setup notes. It asks the address, and whether calendar and contacts too (Gmail, iCloud and Fastmail have both: the notes say so).
 2. **Turn the modules on**: `settings__set` `modules.mail.enabled: true` (and Calendar, Contacts). Asks: "Turn on Mail, Calendar and Contacts". They start; Mail answers "no account yet". First, because an account's uses are tried through their modules, and a module that is off isn't tried.
-3. **Add the account**: `vault__add_account { email, uses: ['mail', 'calendar', 'contacts'] }`. Its `ask`, from the address alone (Jarvis's list of providers, no network):
+3. **Add the account**: `vault__add_account { email, uses: ['mail', 'calendar', 'contacts'] }`. Its `ask` is **one form**: the address, the uses ticked, and the password box, with what the address alone says (Jarvis's list of providers, no network):
     - Gmail: "App password for alex.brox42@gmail.com", the link to Google's app-password page, "needs 2-Step Verification on".
     - A domain not in the list: "Password for alex@example.com", and "its servers may be looked up in Thunderbird's list: only example.com is sent to Mozilla" (the consent the screen asks for, given by Save).
-4. **You type it**, on the screen, and press **Save**. `run` finds the servers (the Vault's discovery), tries each through its module (Mail counts the inbox, Calendar lists the calendars), and saves only if it works, as the screen does. What failed comes back in words: "Google refused the password: is it an app password?"; the model says so, and can call it again for a new box.
+4. **You check the form, type the password**, and press **Save**. `run` finds the servers (the Vault's discovery), tries each through its module (Mail counts the inbox, Calendar lists the calendars), and saves only if it works, as the screen does. What failed comes back in words: "Google refused the password: is it an app password?"; the model says so, and can call it again for a new box.
 5. **Can't be done here** (Google Workspace refusing app passwords, servers to type): the answer says so, and the model opens System → Vault with the address (`screen__open`; with the bubble) to finish there.
 6. **Choices**: Mail's watch is on by default, Calendar's reminders as its defaults; the model says so. Changing them is the account's page for now ([Later](#later)).
 7. **Check**: `settings__check modules.mail` (last: it reads from outside). "Inbox: 1,204 emails. Mail is watching for new mail."
@@ -194,7 +194,7 @@ What made it possible, per module: `vault: { uses }` and `accounts.try` (already
 | ⚙️ Settings               | `apps/server/src/tools/settings.ts`: `SettingsProvider` over a `SettingsBackend` (the settings model, `ToolModel.setModule`, the modules' status and secrets, the engines' test), in `builtInProviders`. |
 | 🔐 Vault                  | `apps/server/src/tools/vault.ts`: `VaultProvider` over a `VaultBackend` (`VaultModel.add`, the providers list for the ask).                                                                              |
 | The writes, as one change | `SettingsModel.apply(changes)`; the owner-only list and `meta({ ownerOnly })`; the diff summary (pure, `utility/settings-diff.ts`, tested).                                                              |
-| The password box          | `ToolAskAnswer.secret`, `ToolContext.secret` (`@jarvis/module`); `Toolset`, `runToolLoop`, the approval route; `ToolCallList.vue` and the bubble's box.                                                  |
+| The password box          | `ToolAskAnswer.form` with a `SecretField` (`@jarvis/a2ui`), `ToolContext.secret` (`@jarvis/module`); `Toolset`, `runToolLoop`, the approval route; `ToolCallList.vue` and the bubble's box.              |
 | Setup notes               | `ModuleDefinition.setup`; `meta({ setup })` on the core sections that need it.                                                                                                                           |
 | Text                      | The new error keys (`api.settings.ownerOnly`…) and the box's labels in `apps/client/src/i18n/en.ts`.                                                                                                     |
 
@@ -219,18 +219,22 @@ Not in v1, with the seam left for each:
 1. **Reading**: `settings__list`, `settings__read` (the fields from `describeSettings`, references unresolved, owner-only marked, the module's secrets as set or not, its accounts without secrets). Tests.
 2. **Writing**: `SettingsModel.apply`, the paths, the diff summary, the never-list and `ownerOnly`, the refusals (`${`, after reading from outside, unattended), a module on or off through `ToolModel.setModule`. Tests: a change `by: 'jarvis'` with its conversation, one change for several paths, each refusal.
 3. **Checking**: `settings__check`: status and notices, the accounts tried, an engine's test.
-4. **The password box**: the ask's `secret`, the route, `ToolContext.secret`, the filter first, the 10-minute wait, the box in the transcript and the bubble, the phone's words. Tests that the secret is in no record, history, log line or request to the model.
+4. **The password box**, on [A2UI's code-built forms](a2ui.md#order-of-work) (its step 4, built there): the ask's form, the route, `ToolContext.secret`, the filter first, the 10-minute wait, the box in the transcript and the bubble, the phone's words. Tests that the secret is in no record, history, log line or request to the model.
 5. **`settings__secret` and `vault__add_account`**, over the box.
 6. **Setup notes** for Mail, Calendar, Contacts, Weather, Telegram, and `listen`; the tools ticked for the Jarvis agent (by you, on AI → Agents).
 7. **Tried by the owner**, by voice with the local model: a second email account, the weather's home, Telegram's token, the hands-free pause; and each undone.
 
-## Open questions
+## Decided
 
-1. **Ask before every settings change, or let you set it to Never?** Recommended: ask every time by default, with the diff; Never allowed on the Tools screen, since the refusals (outside input, the never-list) are in code and the change can be undone. The alternative, `asksByRule`, would make every change ask forever.
-2. **The password box in the conversation, or always the Vault screen?** Recommended: the box (v1), for declared secrets and account passwords only; the screen for what a box can't do (Sign in with Google, typed servers). Only opening the screen is smaller to build, but you leave the conversation, fill a form, and come back to tell Jarvis it's done.
-3. **Which agents get the tools?** Recommended: only those that list them (you tick them for Jarvis), not every agent as Memory's are: changing Jarvis is not every agent's business.
-4. **Writable unless marked, or only what is marked writable?** Recommended: writable unless marked, with the hard-coded never-list for the dangerous sections, so a new module is set up by talking with nothing written for it. The other way is safer by default, but every new setting would need a mark to be reachable.
-5. **Adding engines by talking in v1?** Recommended: Later. You add engines rarely, on AI → Engines, and a wrong one runs programs.
+By the owner, 2026-12-05:
+
+1. **Every settings change asks first**, with the diff; Never may be set on the Tools screen, since the refusals and the never-list are in code and every change can be undone.
+2. **The password box is in the conversation**, as an A2UI form built by the tool's code with a `SecretField` ([Secrets](#secrets-the-password-box)); System → Vault stays for Sign in with Google and typed servers.
+3. **Only agents that list the tools get them**: you tick them for Jarvis.
+4. **Writable unless marked**, with the hard-coded never-list.
+5. **Adding engines by talking is Later.**
+
+It is built after A2UI's steps 1 to 4 (its forms, and the code-built form with the `SecretField`).
 
 ## Later
 
