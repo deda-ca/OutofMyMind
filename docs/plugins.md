@@ -1,6 +1,6 @@
 # Plugins
 
-> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new plugin, 🌤️ [Weather](weather.md), 📧 [Mail](mail.md), 📅 [Calendar](calendar.md), 📇 [Contacts](contacts.md) and ✈️ [Telegram](telegram.md) (moved out of the core 2026-12-04, with notification channels on the host). Called modules until 2026-12-05 ([v3 → The rename](v3-plugins.md#the-rename)). Where this is going: [v3: Plugins](v3-plugins.md).
+> **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new plugin, 🌤️ [Weather](weather.md), 📧 [Mail](mail.md), 📅 [Calendar](calendar.md), 📇 [Contacts](contacts.md) and ✈️ [Telegram](telegram.md) (moved out of the core 2026-12-04, with notification channels on the host). Engine kinds (2026-12-05): 🪨 [Basalt](basalt.md), the first ([Its engine kind](#its-engine-kind)). Called modules until 2026-12-05 ([v3 → The rename](v3-plugins.md#the-rename)). Where this is going: [v3: Plugins](v3-plugins.md).
 
 A **plugin** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off with its switch on Assistant → Tools (kept in its settings, [Settings](settings.md)). It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#mcp-servers)).
 
@@ -24,6 +24,7 @@ apps/plugin/              @jarvis/plugin: the contract, what a plugin sees of Ja
   src/address.ts            isPrivateAddress, isLocalName: what the Web and the browser refuse to reach
   src/vault.ts              PluginVault, PluginVaultAccess, VaultAccount, VaultFailure, the account hooks: the Vault's accounts a plugin is lent (docs/vault.md)
   src/when.ts               what was said about a time, to a time and back: @jarvis/shared's when.ts, as Schedules reads it (docs/schedules.md)
+  src/engine.ts             EngineKindDefinition, EngineModelsDefinition: an engine kind a plugin brings, and how its models become its file (docs/engine-plugins.md)
 plugins/web/              @jarvis/plugin-web: the first plugin
 plugins/browser/          @jarvis/plugin-browser: Jarvis's own Chromium (docs/browser.md)
 plugins/weather/          @jarvis/plugin-weather: the weather, from Open-Meteo (docs/weather.md)
@@ -31,6 +32,7 @@ plugins/mail/             @jarvis/plugin-mail: your email accounts over IMAP and
 plugins/calendar/         @jarvis/plugin-calendar: your calendars over CalDAV, with reminders (docs/calendar.md)
 plugins/contacts/         @jarvis/plugin-contacts: your address books over CardDAV (docs/contacts.md)
 plugins/telegram/         @jarvis/plugin-telegram: your own Telegram bot, to talk to Jarvis and get notifications (docs/telegram.md)
+plugins/basalt/           @jarvis/plugin-basalt: the Basalt engine kind, its models written as Basalt's JSON (docs/basalt.md)
   index.ts                  its definition (light: the rest is imported when it is on)
   src/                      its code
   i18n/en.ts                its text
@@ -71,6 +73,7 @@ export default definePlugin({
 - **`secrets`**: its own secrets, `[{ name, label, hint? }]` (Telegram's `bot-token`): typed on its card on the Tools screen, kept in the Vault, read with `host.secrets` ([Vault → A plugin's secrets](vault.md#a-plugins-secrets)). Declaring one also lets it hear the Vault's events.
 - **`setup`**: how it is set up, for the model, in a few lines of English (what to ask, in what order, how to see it works): read by `settings__read` ([Setting up by talking](setup-by-talking.md#setup-notes)). Optional: its settings' descriptions are often enough. A setting only the owner may set is marked `meta({ ownerOnly: true })` in its schema (the Web's search keys).
 - **`card`**: the settings shown on its card on the Tools screen, to set there without System → Configuration, `[{ key, label, hint? }]` (Weather's `home` and `units`): each a top-level key of its `settings`, drawn as a text box (its schema's example as the placeholder) or a choice (an enum's values), saved one at a time with `PUT /api/v1/plugin/:id/setting/:key { value }`, checked by its schema (`422 api.plugin.configInvalid`), applied at once. A key not in `card` is refused (`404 api.plugin.settingNotFound`).
+- **`engine`**: an [engine kind](#its-engine-kind) it brings, on the definition because the settings check an engine's kind before any plugin starts.
 - **`backupExclude`**: what in its data folder the backups leave out (`['chromium', 'profile']`, from `system/plugins/<id>/data/`), on the definition so the `npm run backup` command knows it too.
 
 ## The host
@@ -117,6 +120,32 @@ A plugin's screen is a menu item with `plugin: '<id>'` in `apps/client/src/pages
 
 Not yet: a cache folder, routes of its own, loading a plugin's screen without building the client again (v3). Added when a plugin uses them.
 
+## Its engine kind
+
+A plugin may bring **one engine kind** ([Engine plugins](engine-plugins.md)): `engine` on its definition, an `EngineKindDefinition` from `@jarvis/plugin`. The kind is then known to the settings (an engine of `kind: "<its kind>"` is read), offered on Add engine while the plugin is on, and run, listed and talked to like the core's. It is plain data and a few small functions, read before the plugin starts, so it imports nothing heavy:
+
+```ts
+engine: {
+    kind: 'basalt', // a slug no other kind has
+    apis: ['openai', 'anthropic'], // the dialects it serves
+    task: 'chat', // what its models are for, unless the engine says
+    healthPath: '/health', // what answers 200 once it is up
+    preset: { url: 'http://127.0.0.1:5554', args: ['--port', '5554'] }, // what Add engine fills in
+    models: BASALT_MODELS // optional: its models set up on AI → Engines
+}
+```
+
+**`models`** (`EngineModelsDefinition`) lets its models be set up on AI → Engines → **Models**, in the dialog llama.cpp's use: the core keeps them (records, with undo), checks them, makes their paths absolute, writes the file and passes it to the engine; the plugin says only how the file is written and read:
+
+- `extension` and `file(models)`: the file, from the models and settings that are On, every path absolute. Pure.
+- `args(file)`: the arguments that make the engine read it (`['--config', file]`), after the engine's own.
+- `fileKeys`: the settings that are files, made absolute like the model file. `aliases`: `'one'` or `'many'` per model.
+- Optional: `served(model)` (the id the engine serves a model by, if not its name), `check(models)` (more rules, in words, refused on save), `effective(text)` (what of the file the engine reads, for **Restart to apply**), `import(text, file)` (reads the engine's own file for **Import**).
+
+The dialog's words are the core's (`ai.models.*`); a word of the kind's own goes in the plugin's `i18n/en.ts` under the same name (`model: 'Model file (.basalt)'`), and is used for its kind.
+
+While the plugin is off, its kind's engines are kept and listed but held back, as an engine turned off is, and their cards say which plugin to turn on.
+
 ## Settings
 
 `plugins.<id>` in the settings ([Settings](settings.md)): the plugin's own settings and `enabled`, one `settings.plugin` record per plugin. They are checked by the plugin's schema with `enabled` added, so System → Configuration knows them like any other section. **Applied on save**: a plugin turned on is started, one turned off is stopped, and a running one reads its new settings. A plugin whose settings can't be read at start is off, and System → Configuration says why; with `safeMode` in the config file, every plugin is off ([Settings → Safe mode](settings.md#safe-mode)).
@@ -155,6 +184,18 @@ Every plugin has a card with a **Plugin** badge, on or off. One that is **off** 
 6. `LOCAL_PACKAGES` in the deploy script.
 7. `npm install`, then `npm run config-example`; `npm run typecheck`, `npm test`, `npm run build`.
 8. A doc, `docs/<id>.md`.
+
+## Adding an engine kind
+
+A plugin as above (steps 1 to 8), with:
+
+1. **`engine`** on its definition: `kind`, `apis`, `task`, `healthPath` and `preset`. Its provider can have no tools (Basalt's has none).
+2. **Its models**, if they are set up on the screen: an `EngineModelsDefinition` in `src/models.ts`, with `file` and `args`, and `import` when the engine has a config file of its own to read. Test that a real config imported, then written, gives the same file.
+3. **Its words** in the models dialog, in its `i18n/en.ts`, named as the `ai.models.*` keys they replace: at least `model` and `modelPlaceholder`, `settingsHint` and `keyPlaceholder` with the engine's own settings, `importFile` and `importPlaceholder` with its config file.
+4. The server's text: its `i18n/en.ts` in `TEXT`, `apps/server/src/plugins/text.ts`; and the client's dependencies get `@jarvis/plugin-<id>`.
+5. A doc saying what the engine is, how Jarvis starts it, and how its file is written ([Basalt](basalt.md) as the example).
+
+Nothing else in the core or the client changes: the kind, its preset on Add engine, the Models dialog and Import come from the plugin.
 
 ## Not yet (v3)
 

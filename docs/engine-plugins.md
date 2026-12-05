@@ -1,6 +1,6 @@
 # Engine plugins
 
-> **Status: being built**, branch `engine-plugins`. Steps 1 to 5 of the [order of work](#order-of-work) are built: the interface, the registry of kinds, an engine held back while its kind's plugin is off, the Basalt plugin bringing the `basalt` kind, models set up as rows for any kind that says how to write them, on the server, and Basalt's own file (`plugins/basalt/src/models.ts`).
+> **Status: built (2026-12-05)**, branch `engine-plugins`, for the owner to try on a real Basalt. Every step of the [order of work](#order-of-work): the interface, the registry of kinds, an engine held back while its kind's plugin is off, the Basalt plugin bringing the `basalt` kind, models set up as rows for any kind that says how to write them, Basalt's own file, the API client, and one models dialog for every kind, with Import. How to use it: [Basalt](basalt.md); how to write one: [Plugins → Adding an engine kind](plugins.md#adding-an-engine-kind).
 
 An **engine kind** (Basalt, llama.cpp, audio.cpp, …) should be something anyone can write and add, not a branch in Jarvis's core. This doc adds one extension point to [Plugins](plugins.md): **a plugin may bring an engine kind**, and the file its models are written to. **Basalt** is the first, and the only one this work moves: its models are set up on AI → Engines → **Models** in the same dialog as llama.cpp's, without editing `basalt_config.json` by hand.
 
@@ -68,7 +68,7 @@ export interface EngineKindDefinition {
 }
 ```
 
-The text the kind needs (its name in the Kind list, its form hint) is the plugin's own `i18n/en.ts`, under `plugin.<id>.engine.*`, like any plugin text.
+The kind needs no text of its own: the Kind list and the Add engine preset are labelled with the plugin's name (`basalt: Basalt`). Its words in the models dialog are the plugin's own `i18n/en.ts` ([below](#the-screen-llamacpps-dialog-for-every-kind)).
 
 ### Its models: the same dialog, its own file
 
@@ -131,7 +131,7 @@ The routes llama.cpp's dialog uses now serve every kind that sets up models: `GE
 - **`EngineKindSchema`** becomes a slug (`z.string().regex(…)`), not an enum. A kind is **known** when it is core's (`openai`, `anthropic`, `llamacpp`, `audiocpp` for now) or a plugin's `engine.kind` in the registry. `EngineKindSchema` refuses an unknown kind, so the settings model leaves out only that engine (as any engine it can't read), and two plugins naming the same kind, or a plugin naming a core kind, is an error at start-up. A plugin's kind is known while the plugin is in the registry, on or off: off only holds the engine back.
 - **`ENGINE_KIND_INFO`** becomes the registry, `EngineKinds` (`ENGINE_KINDS.info(kind)`, `kindInfo(kind)`), over the core's rows and the plugins' definitions. Everything that reads it now (`engineApis`, health checks, the model task) calls it instead.
 - **`preset: true`** is allowed for llama.cpp, audio.cpp, and a kind with `models`.
-- **The Add engine form** gets its presets and the Kind list from the server (`GET /api/v1/ai/engine/kinds`: each kind's id, label key, `apis`, `preset`, whether it sets up models), so a new kind needs no client change.
+- **The Add engine form** gets its presets and the Kind list from the server (`GET /api/v1/ai/engine/kinds`: each kind's id, its plugin (`{ id, name, on }`), `apis`, `preset`, whether it sets up models and imports), so a new kind needs no client change.
 
 ### When the plugin is off
 
@@ -139,7 +139,7 @@ The engine model is told which plugins are on with the plugins' settings (`apply
 
 ## Basalt
 
-The plugin `plugins/basalt/` (`@jarvis/plugin-basalt`). It has no tools: its provider is only its card on the Tools screen, as Telegram's is. Its own doc, `docs/basalt.md`, takes the [Basalt section of Engines](engines.md#basalt).
+The plugin `plugins/basalt/` (`@jarvis/plugin-basalt`). It has no tools: its provider is only its card on the Tools screen, as Telegram's is. Its own doc is [Basalt](basalt.md), which took the Basalt section of Engines.
 
 ### Its models
 
@@ -163,9 +163,9 @@ Your engine `basalt` is `kind: "basalt"` with `preset` off: it keeps working as 
 | `types/engine.ts`                                | `basalt` leaves the enum (which becomes a slug); `checkAiRules` asks the kinds.          |
 | `utility/engine.ts`                              | Basalt's row in `ENGINE_KIND_INFO`, which becomes `kindInfo()`.                          |
 | `apps/client/src/pages/ai/common/engine-form.ts` | The Basalt preset and kind row; the presets and kinds come from `GET /ai/engine/kinds`.  |
-| `apps/client/src/i18n/en.ts`                     | `ai.engine.presetBasalt`, `kindBasalt`: to `plugins/basalt/i18n/en.ts`.                  |
+| `apps/client/src/i18n/en.ts`                     | `ai.engine.presetBasalt`, `kindBasalt`: gone, the plugin's name labels them.             |
 | `apps/api/src/types.ts`                          | `EngineKind` becomes `string`.                                                           |
-| `docs/engines.md`                                | The Basalt section moves to `docs/basalt.md`; the Kinds table says which kinds are core. |
+| `docs/engines.md`                                | The Basalt section moved to `docs/basalt.md`; the Kinds table says which kinds are core. |
 
 New in core: `utility/engine-kinds.ts` (the registry of kinds: core's and the plugins'), `GET /ai/engine/kinds`, the import route, and `EngineModelsDialog.vue` (llama.cpp's dialog, renamed and made kind-neutral). In `EngineModel`, the preset code asks the kind for the file, its arguments and its file settings instead of assuming llama.cpp's INI; llama.cpp's own answers stay in core for now.
 
@@ -180,7 +180,7 @@ Each step tested before the next, server → API → client.
 5. ✅ **The API client**: `engine.kinds` (`GET /ai/engine/kinds`: each kind, its plugin and whether it is on, its APIs, its form preset, whether it sets up models and imports) and `importPreset`; `EngineKind` is a `string`.
 6. ✅ **The client.** The form's presets and kinds from the server; `EngineModelsDialog.vue` with Import; **Models** and On/Off on every preset engine's card.
     - Then on this machine: import the Basalt config, restart Basalt, and talk to each model (not yet: it starts the real engine).
-7. **Docs**: `docs/basalt.md`, Engines, Plugins (the new extension point and "Adding an engine kind"), the index.
+7. ✅ **Docs**: [Basalt](basalt.md), [Engines](engines.md#kinds) (the Kinds table, kinds in code, the routes), [Plugins](plugins.md#its-engine-kind) (the new extension point and [Adding an engine kind](plugins.md#adding-an-engine-kind)), the index.
 
 ## Later
 
