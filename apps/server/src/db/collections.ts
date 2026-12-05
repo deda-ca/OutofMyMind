@@ -31,6 +31,7 @@ import {
     TranscriptRowSchema,
     TranscriptSchema,
     UserSchema,
+    ViewSchema,
     VaultAccountSchema,
     VaultApiKeySchema,
     VaultKeySchema,
@@ -168,6 +169,8 @@ export const TranscriptRows = defineCollection({
     load: 'demand',
     parent: { field: 'transcriptId', collection: 'assistant.transcript' }
 });
+/** Saved views (docs/a2ui.md, Saved views): few and small, kept for ever, so each edit is a version undone like any. */
+export const Views = defineCollection({ name: 'assistant.view', schema: ViewSchema });
 export const Readings = defineCollection({ name: 'app.reading', schema: ReadingRecordSchema, load: 'demand' });
 
 /**
@@ -219,6 +222,7 @@ export const COLLECTIONS = [
     Transcripts,
     TranscriptTallies,
     TranscriptRows,
+    Views,
     Readings,
     WorkspaceFiles,
     WorkspaceContents,

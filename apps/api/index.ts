@@ -252,6 +252,10 @@ export type {
     Gpu,
     LogView,
     MaintenanceView,
+    MemoryUsageCollection,
+    MemoryUsageProcess,
+    MemoryUsageSample,
+    MemoryUsageView,
     MonitorView,
     ModelTask,
     PasswordChange,
@@ -287,5 +291,13 @@ export type {
     VoiceListView,
     VoiceWait,
     VoiceWaitStages,
-    VoiceSpoken
+    VoiceSpoken,
+    View,
+    ViewCallAnswer,
+    ViewDetail,
+    ViewListView,
+    ViewOpen,
+    ViewProblem,
+    ViewSummary,
+    ViewUpdate
 } from './src/types.ts';

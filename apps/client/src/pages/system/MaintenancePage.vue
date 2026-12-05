@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { MaintenanceView, RestartMode, Size } from '@jarvis/api';
+import type { MaintenanceView, MemoryUsageView, RestartMode, Size } from '@jarvis/api';
 import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import PageHeader from '../../components/PageHeader.vue';
 import { ICONS } from '../../icons.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
+import MemoryCard from './MemoryCard.vue';
 import RestartStatus from './RestartStatus.vue';
 import { useRestart } from './common/restart.ts';
 import { backupState, dateRange, diskUsedPercent, formatBytes, formatWhen, lastError, sizeText, uptimeParts, type BackupState } from './common/maintenance.ts';
 
-// Admin → Maintenance (docs/backup.md, Maintenance page): the backups, the server and the storage, "Back up now", and
-// "Restart server" (docs/restart.md).
+// Admin → Maintenance (docs/backup.md, Maintenance page): the backups, the server, the storage and the memory, "Back up
+// now", and "Restart server" (docs/restart.md).
 
 const view = ref<MaintenanceView | null>(null);
+/** The memory, read beside the page's data: its failure shows on its own and leaves the rest of the page. */
+const memory = ref<MemoryUsageView | null>(null);
+const memoryError = ref('');
 const loading = ref(false);
 const error = ref('');
 const backing = ref(false);
@@ -66,12 +70,27 @@ const disk = computed(() => {
 async function load() {
     loading.value = true;
     try {
+        await Promise.all([loadPage(), loadMemory()]);
+    } finally {
+        loading.value = false;
+    }
+}
+
+async function loadPage() {
+    try {
         view.value = await api.maintenance.get();
         error.value = '';
     } catch (e) {
         error.value = errorMessage(e);
-    } finally {
-        loading.value = false;
+    }
+}
+
+async function loadMemory() {
+    try {
+        memory.value = await api.maintenance.memory();
+        memoryError.value = '';
+    } catch (e) {
+        memoryError.value = errorMessage(e);
     }
 }
 
@@ -274,5 +293,8 @@ onMounted(load);
                 <p class="text-sm fg-2 mt-2 mb-0">{{ t('system.maintenance.storageNote') }}</p>
             </div>
         </section>
+        <!-- Memory -->
+        <MemoryCard v-if="memory" :view="memory" />
+        <div v-else-if="memoryError" class="alert theme-danger" role="alert">{{ memoryError }}</div>
     </div>
 </template>

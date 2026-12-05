@@ -269,7 +269,7 @@ Changed user.car: renamed km to odometer (3 records). The view Car log uses km (
 
 - **The failures are words the model can fix**: "user.meal 2240: calories must be a number (got 'about 95')"; "user.meal has no field 'calroies' (fields: …)"; "No collection user.meals: did you mean user.meal?"
 - **A page of rows says what is left**: "20 of 46; the next with skip 20". A result is cut at the tool loop's 8,000 characters like any other ([Tools → The loop](tools.md#the-loop-runtoolloop)).
-- **A change that breaks a view or names a skill's collection says so** in its answer (the field or collection, the views and skills that use it), at the moment the model can fix it ([A2UI → When a collection's fields change](a2ui.md#when-a-collections-fields-change)). Until views and skills' `collections` are built, nothing uses a collection and the line is left out.
+- **A change that breaks a view or names a skill's collection says so** in its answer (the field or collection, the views and skills that use it), at the moment the model can fix it ([A2UI → When a collection's fields change](a2ui.md#when-a-collections-fields-change)). Since A2UI's step 6 the views are named ("Views: Meals (view 12)", from `RecordModel.usedBy`); until skills have `collections` (A2UI's step 9) no skill is, and with nothing using a collection the line is left out.
 
 ## The domain through every layer
 
@@ -319,7 +319,7 @@ interface RecordCollectionView {
     fields: RecordField[];
     count: number;
     last: string | null; // when the newest record was added (ISO)
-    views: { id: number; name: string }[]; // empty until Views are built
+    views: { id: number; name: string }[]; // the views that may change it or read it (A2UI step 6)
     skills: { id: number; name: string }[]; // empty until skills have `collections`
 }
 
@@ -465,7 +465,7 @@ Server, then API, then client, each step tested before the next. This is A2UI's 
 1. **Ledger DB's three changes** ([Changes to Ledger DB](#changes-to-ledger-db)): `info`, the empty-collection rule for undoing a create, a taken name for undoing a delete. Tests first.
 2. **The fields and the query, pure**: `types/record.ts`, `record-fields.ts` (every kind and option to `schema` and `info` and back; defaults, empty values, the one-item choice), `record-query.ts` (each operator by kind, each relative date with a fixed clock in a zone with daylight saving, a `date` field by day, sort with empties last, paging, each figure, the refusals' words).
 3. **`db.records` and the naming**: the queries over the ledger's collection calls, each write one change with its meta; `namingOf` and `isKept` for `user.*` and their records in collection 0; `ChangeLine.nounText`; `api.change.schemaChange`. Tests: a collection made, changed (each step, records carried, refused when a record wouldn't pass), renamed, deleted and its undo, purged and gone from the file's bytes; History's lines; undo of a record's add; undo of a field change refused in words; no declared collection named `user.`.
-4. **`RecordModel`**: the rules and the limits, dates as said, the answers; `usedBy(name)` returning no views or skills until they exist (the seam A2UI fills).
+4. **`RecordModel`**: the rules and the limits, dates as said, the answers; `usedBy(name)` returning no views or skills until they exist (the seam A2UI fills). **Filled by A2UI's step 6**: `usedBy` is async and returns the views that list the collection in their `collections` or read it in a source, by name (`ViewModel.usedBy`, given to `RecordModel` as `views`); skills stay empty until A2UI's step 9.
 5. **🗂️ Records**: the eight tools, their descriptions and words, `Tool.describe`, the asks and the refusals. Tests through the tool loop with the echo responder: add with "yesterday 7pm", find with a sum, a field renamed after Allow, a delete of two that asks, writes after reading from outside asking, collection tools refused.
 6. **Routes, error keys, the API client**, with `Jarvis-Change`.
 7. **Tried by the owner** by voice, with the local models: "keep track of my oil changes", logging, "how much this year", a field added and renamed, a record deleted and each undone, History's lines. Before Views.

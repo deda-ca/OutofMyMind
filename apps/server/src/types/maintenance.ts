@@ -60,3 +60,82 @@ export const RestartStartedSchema = z.object({
 });
 
 export type RestartStarted = z.infer<typeof RestartStartedSchema>;
+
+/** One of Jarvis's processes, or a group of them, by resident memory (Linux). */
+const MemoryUsageProcessSchema = z.object({
+    /** An engine (its whole process group), or Jarvis's other children by command name (MCP servers, scripts, a browser). */
+    kind: z.enum(['engine', 'other']),
+    /** The engine's id; null for the others. */
+    id: z.string().nullable(),
+    name: z.string(),
+    /** How many processes it is. */
+    count: z.number().int().positive(),
+    /** VmRSS, summed: pages shared between them are counted in each. */
+    rssBytes: z.number().int().nonnegative(),
+    /** The part of it that is files mapped in (RssFile): a model loaded with mmap. */
+    fileBytes: z.number().int().nonnegative()
+});
+
+/** One collection's share of the database in memory. */
+const MemoryUsageCollectionSchema = z.object({
+    name: z.string(),
+    load: z.enum(['start', 'demand']),
+    records: z.number().int().nonnegative(),
+    /** Held decoded in memory (a collection loaded at start); 0 for one read when asked for. */
+    held: z.number().int().nonnegative(),
+    /** Those held records' size in the file, exactly; decoded they take about 2–3 times that. */
+    heldBodyBytes: z.number().int().nonnegative()
+});
+
+/** A sample of the memory over time, held in the server's memory only. */
+export const MemoryUsageSampleSchema = z.object({
+    at: z.iso.datetime(),
+    /** The machine's memory in use (total less available). */
+    machineUsedBytes: z.number().int().nonnegative(),
+    /** Jarvis's server and its processes (resident). */
+    jarvisBytes: z.number().int().nonnegative()
+});
+
+export type MemoryUsageSample = z.infer<typeof MemoryUsageSampleSchema>;
+
+/** What `GET /system/maintenance/memory` returns: the machine's memory, Jarvis's share, and the database's estimate. */
+export const MemoryUsageViewSchema = z.object({
+    machine: z.object({
+        totalBytes: z.number().int().nonnegative(),
+        availableBytes: z.number().int().nonnegative(),
+        /** Total less available. */
+        usedBytes: z.number().int().nonnegative(),
+        /** True: the kernel's `MemAvailable` (Linux); false: only the free memory, which counts the page cache as used. */
+        availableExact: z.boolean(),
+        swap: z.object({ totalBytes: z.number().int().nonnegative(), usedBytes: z.number().int().nonnegative() }).nullable()
+    }),
+    /** The server's own process (`process.memoryUsage()`). */
+    server: z.object({
+        pid: z.number().int(),
+        rssBytes: z.number().int().nonnegative(),
+        heapUsedBytes: z.number().int().nonnegative(),
+        heapTotalBytes: z.number().int().nonnegative(),
+        externalBytes: z.number().int().nonnegative(),
+        arrayBuffersBytes: z.number().int().nonnegative()
+    }),
+    /** The engines and the other processes Jarvis started; null where the host has no `/proc` (not Linux). */
+    processes: z.array(MemoryUsageProcessSchema).nullable(),
+    /** The server and its processes, resident: the sum of their RSS. */
+    jarvisBytes: z.number().int().nonnegative(),
+    /** The Ledger DB's share of the server's heap (docs/ledger-db.md, In memory). */
+    database: z.object({
+        fileBytes: z.number().int().nonnegative(),
+        records: z.number().int().nonnegative(),
+        versions: z.number().int().nonnegative(),
+        changes: z.number().int().nonnegative(),
+        changeBodies: z.number().int().nonnegative(),
+        /** An estimate: the index's entries times a per-entry figure measured once. */
+        indexBytes: z.number().int().nonnegative(),
+        collections: z.array(MemoryUsageCollectionSchema)
+    }),
+    /** Samples, oldest first, one every `sampleSeconds`, for as long as the server has run (up to an hour). */
+    history: z.array(MemoryUsageSampleSchema),
+    sampleSeconds: z.number().int().positive()
+});
+
+export type MemoryUsageView = z.infer<typeof MemoryUsageViewSchema>;

@@ -29,6 +29,8 @@ export const CHANGE_APP_SCREENS: Record<ChangeApp, { label: TranslationKey; rout
     settings: { label: 'menu.item.config', route: 'system-config' },
     // Records has no screen yet (docs/records.md, step 8): its records are seen in Database.
     record: { label: 'undo.app.record', route: 'system-database' },
+    // Views has no screen yet (docs/a2ui.md, step 7): a view is seen in Database.
+    view: { label: 'undo.app.view', route: 'system-database' },
     workspace: { label: 'menu.item.workspace', route: 'assistant-workspace' }
 };
 
@@ -38,7 +40,7 @@ function cut(text: string, max: number): string {
 }
 
 /** What a change did, as a sentence starting with a capital: "Ticked the to-do “Buy milk”", "Undid: deleted the to-do list “Groceries” and 12 to-dos". */
-export function changeText(change: Pick<ChangeSummary, 'line' | 'records' | 'outside'>): string {
+export function changeText(change: Pick<ChangeSummary, 'line' | 'records'> & Partial<Pick<ChangeSummary, 'via' | 'outside'>>): string {
     const line = change.line;
     let text: string;
     if (line.verb === 'purged') {
@@ -51,6 +53,8 @@ export function changeText(change: Pick<ChangeSummary, 'line' | 'records' | 'out
         if (line.verb === 'changed' && line.fields.length) text = t('undo.line.fields', { line: text, fields: line.fields.join(', ') });
         if (line.more.length) text = t('undo.line.more', { line: text, more: line.more.map((item) => t('undo.line.count', { count: item.count, nouns: nounText(item, item.count) })).join(', ') });
     }
+    // A view's button made it: "added the meal “Apple” (Meals)" (docs/a2ui.md, Its buttons).
+    if (change.via?.name) text = t('undo.line.via', { line: text, view: change.via.name });
     if (change.outside) text = t('undo.line.outside', { line: text });
     if (line.undo) text = t(line.undo === 'undid' ? 'undo.line.undid' : 'undo.line.redid', { line: text });
     return text.charAt(0).toUpperCase() + text.slice(1);

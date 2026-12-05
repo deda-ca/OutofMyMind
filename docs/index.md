@@ -59,7 +59,7 @@ Design notes for the Jarvis monorepo: how it is laid out, and how to add to it. 
 - [Logger](logger.md): usage, levels, modules, rotation.
 - [Debug](debug.md): System → Debug: each request to a model and its answer, exactly as sent and received, live while the page is open with Capture on; nothing kept.
 - [v3: Plugins](v3-plugins.md) (plan, for review): the core is data, plugins reach the outside; modules are plugins now (renamed 2026-12-05), and MCP servers may join them later; what moves out, what the host must grow, adding plugins from a screen, trust, and the order of the work.
-- [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page, and restoring.
+- [Backup](backup.md): the scheduled zips of the data folder, retention, the command line, the Maintenance page (with its Memory card: the machine's RAM, Jarvis's by process, the Ledger DB's estimate), and restoring.
 - [API client](api-client.md): `@jarvis/api`, the typed client the web client uses.
 - [Deployment](deployment.md): `scripts/release.sh` (version, changelog, tag) and `scripts/deploy.sh` (uat and prod targets over SSH).
 - [Client](client.md): the Vue app, its layout, Bootstrap 6 conventions, i18n, and adding a screen.

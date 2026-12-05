@@ -24,6 +24,7 @@ import {
     Todos,
     ToolStates,
     Transcripts,
+    Views,
     VoiceClips,
     WorkspaceFiles
 } from './collections.ts';
@@ -89,6 +90,7 @@ named(ScriptFolders, { noun: 'folder', app: 'script', title: (folder) => folder.
 named(Conversations, { noun: 'conversation', app: 'conversation', title: (conversation) => conversation.title, undoLatest: false });
 named(Messages, { noun: 'message', app: 'conversation', title: (message) => message.text, undoLatest: false });
 named(Transcripts, { noun: 'transcript', app: 'transcript', title: (transcript) => transcript.title ?? transcript.date, undoLatest: false });
+named(Views, { noun: 'view', app: 'view', title: (view) => view.name });
 named(Readings, { noun: 'reading', app: 'reading', title: (reading) => reading.title });
 named(Settings, { noun: 'setting', app: 'settings', title: (setting) => setting.key });
 named(SettingSections, { noun: 'setting', app: 'settings', title: (section) => section.key });

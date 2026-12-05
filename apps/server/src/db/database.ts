@@ -5,6 +5,7 @@ import {
     type ChangeScope,
     type Collection,
     type CollectionDeclaration,
+    type LedgerMemoryStats,
     type LedgerReader,
     type ListChangesOptions,
     type UndoableTest,
@@ -43,6 +44,7 @@ import {
     type ScriptRun,
     type Session,
     type Skill,
+    type View,
     type Todo,
     type TodoList,
     type ToolEffects,
@@ -82,6 +84,7 @@ import {
     Sessions,
     Settings,
     Skills,
+    Views,
     States,
     TodoLists,
     Todos,
@@ -322,6 +325,11 @@ export class Database {
     stats(): { size: number; wanted: number } {
         const { size, wanted } = this.ledger.stats();
         return { size, wanted };
+    }
+
+    /** What the ledger holds in memory, from its index (Maintenance → Memory): counts, and an estimate of the index's bytes. */
+    memoryStats(): LedgerMemoryStats {
+        return this.ledger.memoryStats();
     }
 
     /** Compacts the file when over a third of it is no longer wanted (old versions let go, deleted records): each night. `true` when it did. */
@@ -593,6 +601,23 @@ export class Database {
                     for (const agent of await agents.find((item) => item.skills.includes(id))) await agents.updateOne(agent._id, { skills: agent.skills.filter((item) => item !== id) });
                     return true;
                 })
+        },
+
+        /** Saved views (docs/a2ui.md, Saved views): held in memory, each write a version kept for ever. */
+        view: {
+            /** Every view, in no order. */
+            findAll: async (): Promise<View[]> => (await this.ledger.collection(Views).find()) as View[],
+
+            findOne: async (id: Id): Promise<View | null> => ((await this.ledger.collection(Views).get(id)) as View | undefined) ?? null,
+
+            insertOne: async (view: View): Promise<Id> => this.insertNew('assistant.view.insertOne', Views, view as never, `There is a view ${view._id} already.`),
+
+            /** Changes a view's fields. `false` when there is no such view. */
+            update: async (id: Id, change: Partial<Omit<View, '_id'>>): Promise<boolean> =>
+                this.write('assistant.view.update', (tx) => tx.collection(Views).updateOne(id, (view) => Object.assign(view, structuredClone(change)))),
+
+            /** Deletes a view (a version with no body, undone like any). `false` when there is no such view. */
+            deleteOne: async (id: Id): Promise<boolean> => this.write('assistant.view.deleteOne', (tx) => tx.collection(Views).deleteOne(id))
         },
 
         /**
@@ -1468,7 +1493,8 @@ export class Database {
 
     /** The meta of a change made now: who is making it (`change-meta.ts`), and the query. */
     private meta(action: string): ChangeMeta & Record<string, unknown> {
-        return { ...changeAuthor(), action };
+        const author = changeAuthor();
+        return { ...author, action: author.action ?? action };
     }
 
     /**

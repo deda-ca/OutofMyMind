@@ -6,7 +6,24 @@ import { IdSchema } from './common.ts';
 // interfaces of the same shapes are in `apps/api`.
 
 /** The apps the History screen filters by: each collection belongs to one. */
-export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record', 'workspace'] as const;
+export const CHANGE_APPS = [
+    'todo',
+    'schedule',
+    'memory',
+    'agent',
+    'skill',
+    'person',
+    'engine',
+    'tool',
+    'script',
+    'conversation',
+    'transcript',
+    'reading',
+    'settings',
+    'record',
+    'view',
+    'workspace'
+] as const;
 export type ChangeApp = (typeof CHANGE_APPS)[number];
 
 /** What happened to a record: from its versions, and the field that changed when it has a verb of its own. */
@@ -37,6 +54,7 @@ export const CHANGE_NOUNS = [
     'plugin',
     'record',
     'collection',
+    'view',
     'file'
 ] as const;
 export type ChangeNoun = (typeof CHANGE_NOUNS)[number];
@@ -70,6 +88,8 @@ export interface ChangeSummary {
     at: Date;
     by: ChangeByName;
     conversationId?: number;
+    /** Made by a view's button (docs/a2ui.md, Its buttons): the view, by its name now (or its last), so History says "(Meals)". */
+    via?: { view: number; name: string };
     line: ChangeLine;
     /** How many records it wrote (or forgot, for a purge). */
     records: number;

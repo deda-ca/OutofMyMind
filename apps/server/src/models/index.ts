@@ -32,6 +32,7 @@ import { ScriptModel } from './script.ts';
 import { EventModel } from './event.ts';
 import { DebugModel } from './debug.ts';
 import { RecordModel } from './record.ts';
+import { ViewModel } from './view.ts';
 import { TodoModel } from './todo.ts';
 import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
@@ -82,6 +83,7 @@ export * from './script.ts';
 export * from './event.ts';
 export * from './todo.ts';
 export * from './record.ts';
+export * from './view.ts';
 export * from './transcript.ts';
 export * from './vault.ts';
 export * from './device.ts';
@@ -147,6 +149,8 @@ export interface Model {
     todo: TodoModel;
     /** Records: the collections the owner keeps by talking, user.* in the ledger (docs/records.md). */
     record: RecordModel;
+    /** Saved views over the records: built once by talking, opened at once, their buttons acting with no model (docs/a2ui.md). */
+    view: ViewModel;
     /** Transcripts: everything hands-free hears, a day at a time, with who said it (docs/scribe.md). */
     transcript: TranscriptModel;
     /** The messaging apps the owner talks to Jarvis through (Telegram): their messages answered there (docs/messengers.md). */
@@ -579,7 +583,10 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     // Every change is told to the open screens, which reload.
     const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
     // Records keeps no state: the change events name its collections, and the screens reload (docs/records.md).
-    const record = new RecordModel({ logger: log('Record'), db });
+    // The views a collection is used by, told by the view model (made just after: it runs its sources through this one).
+    const record: RecordModel = new RecordModel({ logger: log('Record'), db, views: (collection) => view.usedBy(collection) });
+    // Saved views keep no state either: a view's change, or its collections', is a change event the open view follows.
+    const view = new ViewModel({ logger: log('View'), db, record });
     const schedule = new ScheduleModel({
         logger: log('Schedule'),
         db,
@@ -681,7 +688,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         log: new LogModel({ logger: rootLogger, log: config.log }),
         debug,
         backup,
-        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
+        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system, engines: () => engine.processes(), database: db }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: configModel,
         conversation,
@@ -704,6 +711,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         event,
         todo,
         record,
+        view,
         transcript,
         vault: vaultModel,
         device,

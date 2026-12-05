@@ -4,6 +4,7 @@ import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit'
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
 
+import { CallAgentFunctionMessageSchema, type CallAgentFunctionMessage } from '@jarvis/a2ui';
 import type { PluginSocket } from '@jarvis/plugin';
 import type { ViewerErrorCode, ViewerHandler } from '@jarvis/ledger-viewer';
 
@@ -24,6 +25,7 @@ import {
     type MemoryHistoryView,
     SkillCreateSchema,
     SkillUpdateSchema,
+    ViewUpdateSchema,
     NotificationSendSchema,
     NotificationSnoozeSchema,
     ScheduleUpdateSchema,
@@ -256,6 +258,8 @@ export class Routes {
         authed.post('/system/maintenance/backup', this.maintenance.backup);
         // Restart server (docs/restart.md).
         authed.post('/system/maintenance/restart', this.maintenance.restart);
+        // Its Memory card: the machine's, Jarvis's processes', and the database's estimate (docs/backup.md, Memory).
+        authed.get('/system/maintenance/memory', this.maintenance.memory);
         // The Maintenance page's machine cards: CPU, memory, disk and graphics cards.
         authed.get('/system/monitor', this.monitor.get);
         // The config editor (docs/config-editor.md): the server's own config file, checked and saved.
@@ -380,6 +384,14 @@ export class Routes {
         authed.post('/assistant/record/:collection', this.record.add);
         authed.patch('/assistant/record/:collection', this.record.change);
         authed.delete('/assistant/record/:collection', this.record.deleteCollection);
+        // Saved views (docs/a2ui.md, Saved views): made and changed by talking; here listed, opened, their buttons called,
+        // renamed and deleted. Each write answers with Jarvis-Change, for the Undo toast.
+        authed.get('/assistant/view', this.view.list);
+        authed.get('/assistant/view/:id', this.view.get);
+        authed.get('/assistant/view/:id/open', this.view.open);
+        authed.post('/assistant/view/:id/call', this.view.call);
+        authed.put('/assistant/view/:id', this.view.update);
+        authed.delete('/assistant/view/:id', this.view.delete);
         // Skills (docs/skills.md).
         authed.get('/assistant/skill', this.skill.list);
         authed.post('/assistant/skill', this.skill.create);
@@ -1122,6 +1134,45 @@ export class Routes {
         }
     };
 
+    /** Saved views' handlers (docs/a2ui.md, Saved views). A change made here is the owner's. */
+    private readonly view = {
+        /** GET /assistant/view: `{ views }`, by name, each with its problems. */
+        list: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.view.list());
+        },
+
+        /** GET /assistant/view/:id: the view as stored, and its problems. `404 api.view.notFound`. */
+        get: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.view.detail(IdParamSchema.parse(request.params.id)));
+        },
+
+        /** GET /assistant/view/:id/open: `{ messages, problems, totals }`: one `createSurface`, its data from the sources. */
+        open: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.view.open(IdParamSchema.parse(request.params.id)));
+        },
+
+        /**
+         * POST /assistant/view/:id/call: a `callAgentFunction` → `{ messages }`: `agentFunctionResponse` (its error an i18n
+         * key when refused), then the data that changed. The record's change in Jarvis-Change.
+         */
+        call: async (request: Request, response: Response): Promise<void> => {
+            const id = IdParamSchema.parse(request.params.id);
+            response.json(await this.model.view.call(id, CallAgentFunctionMessageSchema.parse(request.body) as CallAgentFunctionMessage));
+        },
+
+        /** PUT /assistant/view/:id: `{ name?, icon?, description? }`. `409 api.view.nameTaken`. */
+        update: async (request: Request, response: Response): Promise<void> => {
+            await this.model.view.update(IdParamSchema.parse(request.params.id), ViewUpdateSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/view/:id: no confirm, the Undo toast is there (docs/a2ui.md, Decided 9). */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            await this.model.view.delete(IdParamSchema.parse(request.params.id));
+            response.json({ success: true });
+        }
+    };
+
     /** A Records route's collection: `user.*`, or 404 as one that isn't there. */
     private recordCollection(request: Request): string {
         const parsed = RecordCollectionParamsSchema.safeParse(request.params);
@@ -1763,6 +1814,11 @@ export class Routes {
         /** POST /system/maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
         restart: (_request: Request, response: Response): void => {
             response.json(this.model.maintenance.restart());
+        },
+
+        /** GET /system/maintenance/memory: the machine's memory, the server's, the engines' and the database's estimate. */
+        memory: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.maintenance.memory());
         }
     };
 

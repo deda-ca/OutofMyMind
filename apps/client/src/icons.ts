@@ -29,5 +29,6 @@ export const ICONS = {
     server: 'fa-solid fa-server',
     backups: 'fa-solid fa-box-archive',
     storage: 'fa-solid fa-hard-drive',
+    ram: 'fa-solid fa-microchip',
     system: 'fa-solid fa-computer'
 } as const;
