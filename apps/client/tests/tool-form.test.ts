@@ -37,7 +37,8 @@ function mount(props: Record<string, unknown>) {
     const answers: A2uiAction[] = [];
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(ToolForm, { ...props, onAnswer: (action: A2uiAction) => answers.push(action) }) });
+    const all = { ...props, onAnswer: (action: A2uiAction) => void answers.push(action) } as unknown as InstanceType<typeof ToolForm>['$props'];
+    app = createApp({ render: () => h(ToolForm, all) });
     app.mount(host);
     return { root: host, answers };
 }
