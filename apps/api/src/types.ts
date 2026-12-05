@@ -2626,6 +2626,8 @@ export interface ChangeSummary {
     /** Undo (or, for an undo, Redo) is offered. */
     undoable: boolean;
     purge: boolean;
+    /** Listed for one record (`collection` and `id`): the version of it this change wrote, which Restore goes back to. */
+    version?: number;
 }
 
 /** One record of a change, before and after (secret fields masked). `null`: there was none, or it was deleted. */

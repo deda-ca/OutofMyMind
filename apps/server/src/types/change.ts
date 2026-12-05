@@ -74,6 +74,8 @@ export interface ChangeSummary {
     /** Undo (or, for an undo, Redo) is offered: by you or Jarvis, not a purge, not undone already. */
     undoable: boolean;
     purge: boolean;
+    /** Listed for one record (`collection` and `id`): the version of it this change wrote, which Restore goes back to. */
+    version?: number;
 }
 
 /** One record of a change, before and after, for the History screen's detail (secret fields masked). */

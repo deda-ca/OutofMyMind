@@ -219,7 +219,16 @@ export class ChangeModel {
                 break;
             }
         }
-        return { changes: await Promise.all(found.map((change) => this.summary(change))), next: end ? null : (cursor ?? null) };
+        // One record's history: the version each change wrote of it, for Restore.
+        const record = query.collection && query.id !== undefined ? { collection: query.collection, id: query.id } : null;
+        const changes = await Promise.all(
+            found.map(async (change) => {
+                const summary = await this.summary(change);
+                const wrote = record && change.records.find((item) => item.collection === record.collection && item.id === record.id);
+                return wrote ? { ...summary, version: wrote.v } : summary;
+            })
+        );
+        return { changes, next: end ? null : (cursor ?? null) };
     }
 
     /** One change, with each record before and after. `404 api.change.notFound`. */

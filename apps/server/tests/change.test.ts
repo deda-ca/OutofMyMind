@@ -83,6 +83,10 @@ describe('System → History', () => {
         detail = (await (await fetch(`${t.url}/assistant/todo/list/${list._id}`, { headers })).json()) as TodoListDetail;
         expect(detail.todos[0]).toMatchObject({ title: 'Buy milk', done: true });
 
+        // A record's history: each change with the version of it that it wrote.
+        const history = (await (await fetch(`${t.url}/system/change?collection=assistant.todo&id=${todo._id}`, { headers })).json()) as ChangeListView;
+        expect(history.changes.map((change) => change.version)).toEqual([6, 5, 4, 3, 2, 1]);
+
         const reverted = await fetch(`${t.url}/system/change/revert`, { method: 'POST', headers, body: JSON.stringify({ collection: 'assistant.todo', id: todo._id, version: 1 }) });
         expect(reverted.status).toBe(200);
         detail = (await (await fetch(`${t.url}/assistant/todo/list/${list._id}`, { headers })).json()) as TodoListDetail;
