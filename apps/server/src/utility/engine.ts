@@ -374,7 +374,10 @@ export function parseModels(json: unknown): ReportedModel[] {
         // A voice may take audio in too (a reference to clone): it still doesn't listen.
         const listens = task !== 'tts' && ((task === 'stt' && entry.mode !== 'offline') || hearsAudio(entry.architecture));
         const name = typeof entry.display_name === 'string' && entry.display_name.trim() ? entry.display_name.trim() : undefined;
-        const size = [entry.max_input_tokens, entry.context_length, entry.context_window].find((value) => typeof value === 'number' && Number.isInteger(value) && value > 0) as number | undefined;
+        // The context window: Anthropic's and OpenRouter's names, or llama.cpp-style `meta.n_ctx` (Basalt's, docs/basalt.md).
+        const size = [entry.max_input_tokens, entry.context_length, entry.context_window, (entry.meta as { n_ctx?: unknown } | undefined)?.n_ctx].find(
+            (value) => typeof value === 'number' && Number.isInteger(value) && value > 0
+        ) as number | undefined;
         models.push({ id, aliases, state, task, listens, ...(name ? { name } : {}), ...(size ? { contextSize: size } : {}) });
     }
     return models;
