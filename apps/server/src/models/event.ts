@@ -32,7 +32,9 @@ export type ScreenEvent =
     | { type: 'workspace'; path: string }
     /** A transcript changed: a line or a mark added to it (`item`), or something else (null: reload); `transcript` null: the list, or the record. */
     | { type: 'transcript'; transcript: number | null; item: unknown }
-    | { type: 'away'; notifications: unknown[] };
+    | { type: 'away'; notifications: unknown[] }
+    /** A change was written (docs/undo.md): its id and the collections of its records. System → History reloads. */
+    | { type: 'change'; change: number; collections: string[] };
 
 /** Sends one event to one screen. */
 export type ScreenSend = (event: ScreenEvent) => void;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, type Memory, type MemoryListView, type MemoryVersion } from '@jarvis/api';
+import { ApiError, type Memory, type MemoryListView } from '@jarvis/api';
 import {
     budgetPercent,
     createMemoryStore,
@@ -170,30 +170,6 @@ describe('memory store', () => {
 
         const refused = createMemoryStore(fakeApi({ create: vi.fn(async () => Promise.reject(new ApiError(400, 'api.memory.agentNotFound'))) }));
         expect(await refused.save(null, { ...memoryDraft(), text: 'x' })).toBe('One of the agents no longer exists. Open the memory again and save.');
-    });
-
-    it('reads a memory’s history when asked, newest first, and says when it could not be read', async () => {
-        const version = (n: number, action: MemoryVersion['action']): MemoryVersion => ({
-            ...memory(1),
-            version: n,
-            at: `2026-12-0${n}T10:00:00.000Z`,
-            action,
-            by: 'user',
-            deleted: false
-        });
-        const api = fakeApi({ history: vi.fn(async () => ({ versions: [version(1, 'created'), version(2, 'changed')] })) });
-        const store = createMemoryStore(api);
-        const read = await store.history(1);
-        expect(read.versions.map((item) => [item.version, item.action])).toEqual([
-            [2, 'changed'],
-            [1, 'created']
-        ]);
-        expect(read.error).toBe('');
-        expect(api.history).toHaveBeenCalledWith(1);
-        const broken = createMemoryStore(fakeApi({ history: vi.fn(async () => Promise.reject(new ApiError(404, 'api.memory.notFound'))) }));
-        const failed = await broken.history(1);
-        expect(failed.versions).toEqual([]);
-        expect(failed.error).not.toBe('');
     });
 
     it('keeps the deleted ones and says when the list could not be read', async () => {

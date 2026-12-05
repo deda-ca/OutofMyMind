@@ -1,27 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import { MEMORY_TEXT_MAX, MEMORY_TOPIC_MAX } from '@jarvis/shared';
-import type { Agent, Memory, MemoryVersion } from '@jarvis/api';
+import type { Agent, Memory } from '@jarvis/api';
 import { t } from '../../i18n/index.ts';
-import {
-    ACTION_LABEL,
-    KIND_HINT,
-    KIND_LABEL,
-    MEMORY_KINDS,
-    MEMORY_KIND_MODE,
-    draftMode,
-    memoryDraft,
-    syncEditor,
-    topicsOf,
-    versionTime,
-    type MemoryDraft,
-    type MemoryEditorView,
-    type MemoryStore
-} from './common/memory.ts';
+import ChangeHistory from '../../components/ChangeHistory.vue';
+import { KIND_HINT, KIND_LABEL, MEMORY_KINDS, MEMORY_KIND_MODE, draftMode, memoryDraft, syncEditor, topicsOf, type MemoryDraft, type MemoryEditorView, type MemoryStore } from './common/memory.ts';
 
 /**
  * Adds or edits a memory (docs/memory.md, Client): its text, kind, topic, how it is sent, the agents it is for, until when, and
- * whether it is on; with its history under it, each version with Restore. Delete is here too (it only hides the memory). While
+ * whether it is on; with its history under it (System → History's list for this memory: Undo on each change, Restore on each
+ * version, docs/undo.md). Delete is here too (it only hides the memory). While
  * it is open it follows the list: a memory changed meanwhile (by Jarvis, say) is shown as saved, or, when the form has changes
  * of its own, flagged.
  */
@@ -42,8 +30,6 @@ let knownIds: number[] = [];
 const outdated = ref(false);
 /** What happened to the memory while the dialog was open, in words. */
 const notice = ref('');
-/** The memory's history, newest first: read from the server when the dialog shows a memory, and again when it changes. */
-const versions = ref<MemoryVersion[]>([]);
 
 const changed = computed(() => JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => draft.value.text.trim() !== '' && changed.value && !busy.value);
@@ -61,23 +47,8 @@ function open(memory: Memory | null): void {
     outdated.value = false;
     notice.value = '';
     knownIds = props.store.state.memories.map((item) => item._id);
-    versions.value = [];
-    void loadHistory();
     isOpen.value = true;
     dialog.value?.showModal();
-}
-
-/** Reads the history of the memory being edited (none for a new one). An answer for a memory no longer shown is dropped. */
-async function loadHistory(): Promise<void> {
-    const id = editing.value?._id;
-    if (id === undefined) {
-        versions.value = [];
-        return;
-    }
-    const read = await props.store.history(id);
-    if (editing.value?._id !== id) return;
-    versions.value = read.versions;
-    if (read.error) error.value = read.error;
 }
 
 /** Shows `memory` as it is saved, dropping what the form held. */
@@ -87,7 +58,6 @@ function take(memory: Memory, words: string): void {
     baseline.value = JSON.stringify(draft.value);
     outdated.value = false;
     notice.value = words;
-    void loadHistory();
 }
 
 /** The saved version, in place of what the form holds. */
@@ -133,35 +103,26 @@ async function remove(): Promise<void> {
     if (!error.value) dialog.value?.close();
 }
 
-/** Goes back to a version of the history (its `version`). The memory is shown as it is then. */
-async function restore(version: number): Promise<void> {
+/** Goes back to a version of the history (its `version`), Memory's way (its rules: the agents, the limit). The memory is shown as it is then. The error, or ''. */
+async function restore(version: number): Promise<string> {
     const memory = editing.value;
-    if (!memory) return;
-    if (changed.value && !window.confirm(t('assistant.memory.discard'))) return;
+    if (!memory) return '';
+    if (changed.value && !window.confirm(t('assistant.memory.discard'))) return '';
     busy.value = true;
-    error.value = await props.store.restore(memory._id, version);
+    const failed = await props.store.restore(memory._id, version);
     busy.value = false;
     const saved = props.store.state.memories.find((item) => item._id === memory._id);
-    if (!error.value && saved) {
+    if (!failed && saved) {
         knownIds = props.store.state.memories.map((item) => item._id);
         take(saved, '');
     }
+    return failed;
 }
 
 /** Ticks or unticks an agent. */
 function setAgent(id: number, on: boolean): void {
     const rest = draft.value.agents.filter((item) => item !== id);
     draft.value.agents = on ? [...rest, id] : rest;
-}
-
-/** What a history entry changed the memory to, in a line: the kind, topic and so on when they matter. */
-function versionLine(version: MemoryVersion): string {
-    const parts = [t(KIND_LABEL[version.kind])];
-    if (version.topic) parts.push(version.topic);
-    if (version.until) parts.push(t('assistant.memory.untilOn', { day: version.until }));
-    if (!version.enabled) parts.push(t('assistant.memory.switchOff'));
-    if (version.deleted) parts.push(t('assistant.memory.historyDeleted'));
-    return parts.join(' · ');
 }
 
 defineExpose({ open, editor });
@@ -254,28 +215,7 @@ defineExpose({ open, editor });
         <section v-if="editing" class="dialog-body border-top pt-3" aria-labelledby="memory-history-title">
             <h3 id="memory-history-title" class="h6 mb-1">{{ t('assistant.memory.history') }}</h3>
             <p class="text-xs fg-2">{{ t('assistant.memory.historyHint') }}</p>
-            <ol class="list-unstyled d-grid gap-2 mb-0">
-                <li v-for="(entry, position) in versions" :key="entry.version" class="d-flex align-items-start gap-2 text-sm">
-                    <div class="flex-grow-1 min-w-0">
-                        <div class="text-xs fg-2">
-                            {{
-                                t('assistant.memory.historyBy', {
-                                    action: t(ACTION_LABEL[entry.action]),
-                                    by: entry.by === 'jarvis' ? t('assistant.memory.byJarvis') : t('assistant.memory.byUser')
-                                })
-                            }}
-                            · {{ versionTime(entry.at) }}
-                            <span v-if="entry.conversationId"> · {{ t('assistant.memory.historyConversation') }}</span>
-                            <span v-if="position === 0" class="badge theme-secondary ms-1">{{ t('assistant.memory.historyNow') }}</span>
-                        </div>
-                        <div class="text-break" :class="{ 'text-decoration-line-through': entry.deleted }">{{ entry.text }}</div>
-                        <div class="text-xs fg-2">{{ versionLine(entry) }}</div>
-                    </div>
-                    <button v-if="position > 0" type="button" class="btn-outline theme-secondary btn-sm text-nowrap" :disabled="busy" @click="restore(entry.version)">
-                        <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>{{ t('assistant.memory.restore') }}
-                    </button>
-                </li>
-            </ol>
+            <ChangeHistory collection="assistant.memory" :id="editing._id" :restore="restore" />
         </section>
 
         <div class="dialog-footer flex-wrap">

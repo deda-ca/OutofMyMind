@@ -26,6 +26,7 @@ export {
     type ListChangesOptions,
     type Meta,
     type NewDocument,
+    type UndoableTest,
     type VersionEntry
 } from './src/ledger-db.ts';
 export type { CollectionRecord, Damage, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './src/log.ts';

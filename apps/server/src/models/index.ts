@@ -36,6 +36,7 @@ import { TranscriptModel } from './transcript.ts';
 import { VaultModel } from './vault.ts';
 import { DeviceModel } from './device.ts';
 import { MessengerModel } from './messenger.ts';
+import { ChangeModel } from './change.ts';
 import { ListenPhrases } from '../utility/wake.ts';
 import { Vault, pluginSecretId } from '../vault/index.ts';
 import type { SecretFilter } from '../secrets/filter.ts';
@@ -44,6 +45,8 @@ import { AndroidChannel } from '../channels/android.ts';
 import type { NotificationChannel } from '../channels/channel.ts';
 import { hostAddress } from '../utility/backup.ts';
 import { VOICEPRINT_MODEL } from '../utility/voiceprint.ts';
+import { loadMask } from '@jarvis/ledger-viewer';
+import type { ScreenEvent } from './event.ts';
 
 export * from './system.ts';
 export * from './auth.ts';
@@ -80,6 +83,7 @@ export * from './transcript.ts';
 export * from './vault.ts';
 export * from './device.ts';
 export * from './messenger.ts';
+export * from './change.ts';
 
 /** Every model. Add each new one here and in `createModels`. */
 export interface Model {
@@ -148,7 +152,33 @@ export interface Model {
     settings: SettingsModel;
     /** System → Vault: the accounts Mail and Calendar use, their passwords encrypted, the lock and Sign in with Google (docs/vault.md). */
     vault: VaultModel;
+    /** System → History: every change by you or Jarvis, named, undone and redone (docs/undo.md). */
+    change: ChangeModel;
 }
+
+/** The secret fields a change's detail leaves out: the ledger viewer's mask (docs/ledger-viewer.md, Masking). */
+const CHANGE_MASK = path.join(import.meta.dirname, '../db/ledger-viewer.mask.json');
+
+/**
+ * The screen events that make a screen read its records again, by collection: after an undo, a redo or a version put
+ * back, which no model made, so no model told the screens (docs/undo.md, When an undo changes what a model holds).
+ */
+const SCREEN_EVENTS: Record<string, ScreenEvent> = {
+    'assistant.todo': { type: 'todo' },
+    'assistant.todoList': { type: 'todo' },
+    'assistant.schedule': { type: 'schedule' },
+    'assistant.memory': { type: 'memory' },
+    'assistant.skill': { type: 'skill' },
+    'ai.person': { type: 'person' },
+    'ai.voiceClip': { type: 'person' },
+    'assistant.toolState': { type: 'tool' },
+    'settings.plugin': { type: 'tool' },
+    settings: { type: 'tool' },
+    'assistant.script': { type: 'script' },
+    'assistant.scriptRule': { type: 'script' },
+    'assistant.scriptFolder': { type: 'script' },
+    'assistant.transcript': { type: 'transcript', transcript: null, item: null }
+};
 
 /** Creates every model. Call `start()` on each when the server starts. */
 export function createModels(config: Config, rootLogger: Logger, db: Database, version: string, filter?: SecretFilter): Model {
@@ -344,6 +374,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         // The Scripts tools (docs/scripts.md): the script model, made below.
         script: () => script,
         scriptWait: () => settings.current.script.wait,
+        // The History tools (docs/undo.md): the change model, made below.
+        change: () => change,
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),
@@ -489,6 +521,25 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     const configModel: ConfigModel = new ConfigModel({ file: config.file, dir: config.backup.configDir, logger: log('Config') });
     const gateway = new GatewayModel({ config: initial.ai.gateway, engines: engine, logger: log('Gateway') });
 
+    // System → History (docs/undo.md): each change told to the screens (History reloads), and after an undo, a redo or a
+    // version put back, the screens showing its records read them again.
+    const change = new ChangeModel({
+        logger: log('Change'),
+        db,
+        mask: loadMask(CHANGE_MASK),
+        onChange: ({ id, collections, followed }) => {
+            event.publish({ type: 'change', change: id, collections });
+            if (!followed) return;
+            const told = new Set<string>();
+            for (const collection of collections) {
+                const screen = SCREEN_EVENTS[collection];
+                if (!screen || told.has(screen.type)) continue;
+                told.add(screen.type);
+                event.publish(screen);
+            }
+        }
+    });
+
     // Each part of the settings to the models that use it: at load, then at once on each change (docs/settings.md).
     settings.onChange('ai', async (ai) => {
         await engine.applySettings(ai);
@@ -552,6 +603,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         transcript,
         vault: vaultModel,
         device,
-        messenger
+        messenger,
+        change
     };
 }

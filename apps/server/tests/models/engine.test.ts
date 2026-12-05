@@ -439,6 +439,21 @@ describe('EngineModel', () => {
         });
     });
 
+    it('follows a preset change undone through the database (docs/undo.md): the preset read again, its INI written again', async () => {
+        writeEngines([fake('llama', await freePort(), [], { preset: true })]);
+        const model = newModel();
+        await model.start();
+        const qwen = { name: 'Qwen', alias: '', model: FAKE, mmproj: '', notes: '', enabled: true, params: [{ key: 'ctx-size', value: '8192', enabled: true }] };
+        await model.savePreset('llama', { global: [], models: [qwen] });
+        const before = fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8');
+        await model.savePreset('llama', { global: [], models: [{ ...qwen, params: [{ key: 'ctx-size', value: '4096', enabled: true }] }] });
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toContain('4096');
+        const [record] = await db.change.list({ collection: 'ai.preset', limit: 1 });
+        await db.change.undo(record!.id);
+        expect((await model.preset('llama')).models[0]!.params).toEqual(qwen.params);
+        expect(fs.readFileSync(path.join(dir, 'engines/llama.ini'), 'utf8')).toBe(before);
+    });
+
     it("saves a llama.cpp preset, writes its INI, lists its models, starts with it, and flags a running engine's change", async () => {
         const port = await freePort();
         writeEngines([fake('llama', port, ['--models', 'Qwen3.6'], { preset: true }), fake('plain', await freePort())]);

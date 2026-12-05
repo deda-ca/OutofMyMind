@@ -17,7 +17,8 @@ async function setup(): Promise<{ t: TestServer; provider: SkillsProvider; event
     const model = t.server.model;
     const events: string[] = [];
     model.event.connect(
-        (event) => events.push(event.type),
+        // A change told to System → History (docs/undo.md) isn't the Skills screen's.
+        (event) => event.type !== 'change' && events.push(event.type),
         () => {}
     );
     const provider = new SkillsProvider(() => ({

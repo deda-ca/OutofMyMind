@@ -369,3 +369,41 @@ describe('script schedules (docs/scripts.md, On a schedule)', () => {
         expect((await scripted.get(schedule._id)).last).toMatchObject({ result: 'skipped', note: 'Scripts are off.' });
     });
 });
+
+describe('following an undo (docs/undo.md, When an undo changes what a model holds)', () => {
+    /** The change that wrote the newest version of a schedule. */
+    const lastChange = async (id: number) => (await db.change.versions('assistant.schedule', id)).at(-1)!.change;
+
+    it('a deleted timer brought back by an undo through the database is set again, and rings on time', async () => {
+        const timer = await set({ kind: 'timer', title: 'Tea', in: '1m' });
+        await vi.advanceTimersByTimeAsync(30_000);
+        await model.delete(timer._id);
+        // The clock now sleeps its longest (a minute from the delete), past the timer's end: only following the undo sets it again.
+        await db.change.undo(await lastChange(timer._id));
+        await model.settled();
+        expect((await model.get(timer._id)).next).toEqual(new Date(2026, 10, 30, 20, 1));
+        await vi.advanceTimersByTimeAsync(31_000);
+        await model.settled();
+        expect(notifier.sent.map((item) => item.input.title)).toEqual(['⏲ Tea']);
+    });
+
+    it('an alarm turned off and turned back on by an undo rings at its time', async () => {
+        const alarm = await set({ kind: 'alarm', title: 'Wake', time: '20:01' } as ScheduleSet);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await model.change(alarm._id, { enabled: false });
+        await db.change.undo(await lastChange(alarm._id));
+        await model.settled();
+        await vi.advanceTimersByTimeAsync(31_000);
+        await model.settled();
+        expect(notifier.sent.map((item) => item.input.title)).toEqual(['⏰ Wake']);
+    });
+
+    it('a timer taken away by an undo before it ends never rings', async () => {
+        const timer = await set({ kind: 'timer', title: 'Eggs', in: '1m' });
+        await db.change.undo(await lastChange(timer._id));
+        await model.settled();
+        expect((await model.list()).schedules).toEqual([]);
+        await minutes(3);
+        expect(notifier.sent).toHaveLength(0);
+    });
+});

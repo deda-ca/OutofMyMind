@@ -1,7 +1,8 @@
-export { default, default as ApiClient, Events } from './src/api.ts';
+export { default, default as ApiClient, CHANGE_HEADER, Events } from './src/api.ts';
 export {
     ApiMethod,
     ApiError,
+    CHANGE_APPS,
     ATTACHMENT_MAX_BYTES,
     DICTATION_SAMPLE_RATE,
     DEVICE_SPEECH_RATE,
@@ -118,6 +119,18 @@ export type {
     ApiConfig,
     ApiErrorBody,
     AuthEvents,
+    ChangeApp,
+    ChangeBy,
+    ChangeDetail,
+    ChangeLine,
+    ChangeListener,
+    ChangeListQuery,
+    ChangeListView,
+    ChangeNoun,
+    ChangeRecordView,
+    ChangeRefusal,
+    ChangeSummary,
+    ChangeVerb,
     BackupKeep,
     BackupLastRun,
     BackupRun,

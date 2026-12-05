@@ -195,6 +195,7 @@ export class Server {
         await this.model.script.start();
         await this.model.schedule.start();
         this.model.todo.start();
+        this.model.change.start();
 
         // Log the server start.
         this.log.info(`Starting server on port ${this.config.port}...`);

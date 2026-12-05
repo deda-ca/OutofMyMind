@@ -359,3 +359,34 @@ describe('voiceprints of kept phrases (Find matches, docs/scribe.md)', () => {
         expect(people.speakerThreshold()).toBe(0.43);
     });
 });
+
+describe('following an undo (docs/undo.md, When an undo changes what a model holds)', () => {
+    /** The change that wrote a record's newest version. */
+    const lastChange = async (collection: string, id: number) => (await db.change.versions(collection, id)).at(-1)!.change;
+
+    it('a clip removed, brought back by an undo through the database, is matched against again', async () => {
+        const people = model();
+        await people.start();
+        dictation(1, 2000, 3);
+        const result = await people.train({ dictation: 1, text: '', device: null });
+        if (!result.kept) throw new Error('not kept');
+        await people.removeClip(result.clip._id);
+        expect(await people.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'unknown' });
+        await db.change.undo(await lastChange('ai.voiceClip', result.clip._id));
+        expect(await people.identify(voice(2000, 2), 2000)).toMatchObject({ who: 'owner' });
+    });
+
+    it('a merge undone through the database: the person is themselves again', async () => {
+        const people = model();
+        await people.start();
+        dictation(1, 2000, 3);
+        await people.train({ dictation: 1, text: '', device: null });
+        const zoe = (await people.identify(voice(4000, 3), 3000, { recording: 20, text: 'Hi.' })).person!;
+        const two = (await people.identify(voice(6000, 3), 3000, { recording: 21, text: 'Hey.' })).person!;
+        await people.merge(two._id, zoe._id, 'user');
+        expect(people.whois(two._id)).toMatchObject({ _id: zoe._id });
+        await db.change.undo(await lastChange('ai.person', two._id));
+        expect(people.whois(two._id)).toMatchObject({ who: 'person', _id: two._id });
+        expect(await people.identify(voice(6000, 2), 2000, { recording: 22, text: 'Yo.' })).toMatchObject({ person: { _id: two._id } });
+    });
+});

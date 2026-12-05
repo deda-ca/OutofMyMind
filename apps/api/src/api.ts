@@ -17,6 +17,11 @@ import {
     type VaultView,
     type AccessToken,
     type AuthEvents,
+    type ChangeDetail,
+    type ChangeListener,
+    type ChangeListQuery,
+    type ChangeListView,
+    type ChangeSummary,
     type BackupRun,
     type ConfigIssue,
     type ConfigSaved,
@@ -137,6 +142,9 @@ import {
     type FileSaved
 } from './types.ts';
 
+/** The header a call that changed something answers with: the changes it made (docs/undo.md). */
+export const CHANGE_HEADER = 'Jarvis-Change';
+
 /** How long before an access token expires to get a new one. */
 const REFRESH_BUFFER_MS = 60_000;
 
@@ -227,6 +235,7 @@ export default class ApiClient {
     private refreshing: Promise<string> | null = null;
     private readonly authenticated = new Set<(profile: UserProfile) => void>();
     private readonly loggedOut = new Set<() => void>();
+    private readonly changed = new Set<ChangeListener>();
 
     constructor(config: ApiConfig) {
         this.options = { baseUrl: config.baseUrl.replace(/\/$/, '') };
@@ -234,9 +243,17 @@ export default class ApiClient {
 
     on(name: 'auth.authenticated', listener: (profile: UserProfile) => void): void;
     on(name: 'auth.loggedOut', listener: () => void): void;
-    on(name: keyof AuthEvents, listener: ((profile: UserProfile) => void) | (() => void)): void {
+    /** A call changed something: the changes from its `Jarvis-Change` header (docs/undo.md), for the Undo toast. */
+    on(name: 'change', listener: ChangeListener): void;
+    on(name: keyof AuthEvents | 'change', listener: ((profile: UserProfile) => void) | (() => void) | ChangeListener): void {
         if (name === 'auth.authenticated') this.authenticated.add(listener as (profile: UserProfile) => void);
+        else if (name === 'change') this.changed.add(listener as ChangeListener);
         else this.loggedOut.add(listener as () => void);
+    }
+
+    /** Stops telling a `change` listener. */
+    off(name: 'change', listener: ChangeListener): void {
+        if (name === 'change') this.changed.delete(listener);
     }
 
     private emit(name: 'auth.authenticated', profile: UserProfile): void;
@@ -364,8 +381,33 @@ export default class ApiClient {
                 else if (name === 'workspace') handlers.workspace?.(json.path as string);
                 else if (name === 'transcript') handlers.transcript?.((json.transcript as Id | null) ?? null, (json.item as TranscriptItem | null) ?? null);
                 else if (name === 'away') handlers.away?.(json.notifications as Notification[]);
+                else if (name === 'change') handlers.change?.(json.change as number, (json.collections as string[]) ?? []);
             });
         }
+    };
+
+    /**
+     * System → History (docs/undo.md): every change by you or Jarvis, named, and taken back whole. Undo of an undo is
+     * Redo. A refused undo is `409 api.change.changedSince` with the later change in `data.later` ({@link ChangeRefusal}).
+     */
+    change = {
+        /** A page of changes, newest first. */
+        list: (query: ChangeListQuery = {}, signal?: AbortSignal): Promise<ChangeListView> => {
+            const { by, ...rest } = query;
+            const params: Record<string, string | number> = {};
+            for (const [key, value] of Object.entries(rest)) if (value != null) params[key] = value as string | number;
+            if (by != null && by.length > 0) params.by = by.join(',');
+            return this.fetch<ChangeListView>('GET', '/system/change', undefined, { query: params, signal });
+        },
+        /** One change, with each record before and after. `404 api.change.notFound`. */
+        get: (id: number): Promise<ChangeDetail> => this.fetch<ChangeDetail>('GET', `/system/change/${id}`),
+        /**
+         * Undoes a change (Redo: undoes its undo); the answer is the undo, itself a change. `409 api.change.changedSince`
+         * (a record changed since), `409 api.change.undone`, `410 api.change.purged`, `400 api.change.notUndoable`.
+         */
+        undo: (id: number): Promise<ChangeSummary> => this.fetch<ChangeSummary>('POST', `/system/change/${id}/undo`),
+        /** Puts a record back as it was in one of its versions (a new change). `409 api.change.alreadyThat`. */
+        revert: (collection: string, id: Id, version: number): Promise<ChangeSummary> => this.fetch<ChangeSummary>('POST', '/system/change/revert', { collection, id, version })
     };
 
     /** System → Vault (docs/vault.md): the lock, the accounts and their servers, trying, Sign in with Google. */
@@ -1031,7 +1073,11 @@ export default class ApiClient {
             throw new ApiError(0, 'api.error.network');
         }
 
-        if (response.ok) return (options.binary ? await response.arrayBuffer() : await response.json()) as T;
+        if (response.ok) {
+            const result = (options.binary ? await response.arrayBuffer() : await response.json()) as T;
+            this.tellChanged(response.headers.get(CHANGE_HEADER));
+            return result;
+        }
 
         // The token was refused (the server restarted, or the session ended): get a new one once. If the session is gone,
         // getting it fails with 401, which ends the session and tells the listeners.
@@ -1043,5 +1089,15 @@ export default class ApiClient {
         const error = (await response.json().catch(() => null)) as Partial<ApiErrorBody> | null;
         const key = error?.key ?? (response.status >= 500 ? 'api.error.network' : 'api.error.unknown');
         throw new ApiError(error?.statusCode ?? response.status, key, error ?? {});
+    }
+
+    /** Tells the `change` listeners of the changes a call made, from its `Jarvis-Change` header (ids, comma separated). */
+    private tellChanged(header: string | null): void {
+        if (!header || this.changed.size === 0) return;
+        const changes = header
+            .split(',')
+            .map(Number)
+            .filter((id) => Number.isInteger(id) && id > 0);
+        if (changes.length > 0) for (const listener of this.changed) listener(changes);
     }
 }

@@ -165,8 +165,8 @@ Memory is, as ever, **private and local**: nothing leaves the machine except in 
 - **The history is read from the versions** (`db.assistant.memory.history(id)`, then `MemoryModel.history(id)`), oldest first, each the memory's fields, whether it was deleted, and its `version`. A version that changes none of the fields nor deleted-or-not (the same thing said again, which only moves the memory to the top; a schema migration) is written but not shown, so saying the same thing again, or a change that changes nothing, adds no entry.
 - **Restore** goes back to any version (`POST …/restore`, `{ version }`, the version's number from 1), or without one to the version before the latest change as shown (for a deleted memory, the last one before it was deleted). A restore is itself a new version, so nothing is lost by undoing either. It writes the fields again, not the old record: agents deleted since are dropped from a restored memory, and one left for none stays switched off rather than widening to every agent.
 - **Deleting an agent** is one change: the agent, and a new version of each memory it was on.
-- The dialog reads the history when it opens a memory (`GET …/history`) and shows it under the form, newest first, each version with **Restore**; with every memory's history it is also the record of **everything you ever asked Jarvis to remember**.
-- **Undo** ([Ledger DB step 7](ledger-db.md#order-of-work)) needs nothing of its own here: a memory's changes are ordinary changes of one record each (two or more only for an agent deleted), with who made them.
+- The dialog shows the memory's history under the form with [Undo's](undo.md#per-record-history) one component for a record's history (`ChangeHistory.vue`, since 2026-12-05): its changes newest first, from `GET /system/change?collection=assistant.memory&id=`, each in words ("Changed the memory “…” (text)"), by you or Jarvis, with **Undo** (Redo for an undo) and **Restore** on each version before the newest. Restore goes through Memory's own restore (`POST …/restore`), for its rules. With every memory's history it is also the record of **everything you ever asked Jarvis to remember**.
+- **Undo** ([Undo](undo.md)) needs nothing of its own here: a memory's changes are ordinary changes of one record each (two or more only for an agent deleted), with who made them. Undo them on the dialog, on System → History, or by saying "undo that".
 
 **Why delete stays `deletedAt`**, not a delete version of the ledger: a record whose latest version is a delete is gone from every query, so **Deleted** would have to be found by reading the changes, and a restore would be the ledger's `revert` of a whole old record (with agents deleted since). Kept as a field, a delete is a version like any change: listed by a plain query, restored by writing the fields again, undone like the rest. Forgetting for real is the ledger's purge, not a delete.
 
@@ -208,14 +208,14 @@ export const MemorySchema = z.object({
 
 **Routes** (area `assistant`, domain `memory`, on the `authed` router; a change made here is by `user`):
 
-| Method & path                        | Body                                                       | Answer                                                                             |
-| ------------------------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `GET /assistant/memory`              |                                                            | `{ memories, deleted, budget: { used, limit, facts, notSent, leftOut, expired } }` |
-| `POST /assistant/memory`             | `{ text, kind, topic?, mode?, agents?, until?, enabled? }` | `201 { success, _id }`: the new one, or the memory it was merged into.             |
-| `PUT /assistant/memory/:id`          | any of the above                                           | `{ success }`. `404 api.memory.notFound`.                                          |
-| `DELETE /assistant/memory/:id`       |                                                            | `{ success }`: hidden, kept.                                                       |
-| `GET /assistant/memory/:id/history`  |                                                            | `{ versions }`: every version shown, oldest first, a deleted memory's too.         |
-| `POST /assistant/memory/:id/restore` | `{ version? }`                                             | `{ success }`. `404 api.memory.versionNotFound`.                                   |
+| Method & path                        | Body                                                       | Answer                                                                                                                                             |
+| ------------------------------------ | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /assistant/memory`              |                                                            | `{ memories, deleted, budget: { used, limit, facts, notSent, leftOut, expired } }`                                                                 |
+| `POST /assistant/memory`             | `{ text, kind, topic?, mode?, agents?, until?, enabled? }` | `201 { success, _id }`: the new one, or the memory it was merged into.                                                                             |
+| `PUT /assistant/memory/:id`          | any of the above                                           | `{ success }`. `404 api.memory.notFound`.                                                                                                          |
+| `DELETE /assistant/memory/:id`       |                                                            | `{ success }`: hidden, kept.                                                                                                                       |
+| `GET /assistant/memory/:id/history`  |                                                            | `{ versions }`: every version shown, oldest first, a deleted memory's too. The screen reads System → History's list instead; this is Memory's own. |
+| `POST /assistant/memory/:id/restore` | `{ version? }`                                             | `{ success }`. `404 api.memory.versionNotFound`.                                                                                                   |
 
 **Settings** (`memory` in the [settings](settings.md), applied on save): `facts` (`inject` or `recall`) and `budget`.
 
@@ -223,7 +223,7 @@ export const MemorySchema = z.object({
 
 **AI → Memory** (`MemoryPage.vue`, with the logic in `common/memory.ts`): the budget bar and, in red, the rules that aren't sent; a search and a kind filter; the memories **grouped by topic** (none first), each row with its kind icon and name, "In every reply" for an always-on one, Expired or its `until`, the agents it is for, a switch (on or off) and Edit; and **Deleted (n)** below, with Restore. A click selects a row, a double click or Edit opens it. The page reloads on `{ type: 'memory' }`, so a memory Jarvis saves appears as it is said.
 
-**The dialog** (`MemoryDialog.vue`): add and edit are one dialog: the text (with its character count), the kind (with a hint), the topic (suggesting those there are), how it is sent (the kind's own, always, or when it matters), the agents, until, switched on; Delete (hides it, after asking); and **History** under the form, newest first, each version with **Restore**, read from the server when the dialog opens a memory and again when the memory changes (`store.history(id)`; the list doesn't carry it). While it is open it follows the list: a memory changed meanwhile (by Jarvis, say) is shown as saved, or flagged when the form has changes of its own. The page and dialog tell the [bubble](bubble.md#selecting) what is selected or open, with an unsaved draft in full.
+**The dialog** (`MemoryDialog.vue`): add and edit are one dialog: the text (with its character count), the kind (with a hint), the topic (suggesting those there are), how it is sent (the kind's own, always, or when it matters), the agents, until, switched on; Delete (hides it, after asking); and **History** under the form (`ChangeHistory.vue`: each change with Undo, each older version with **Restore**), read when the dialog opens a memory and again when a memory changes. While it is open it follows the list: a memory changed meanwhile (by Jarvis, say) is shown as saved, or flagged when the form has changes of its own. The page and dialog tell the [bubble](bubble.md#selecting) what is selected or open, with an unsaved draft in full.
 
 ## Where memory meets the rest
 
@@ -235,7 +235,7 @@ export const MemorySchema = z.object({
 
 ## Trying it with the model
 
-"Remember my wife is Lisa." · "Always capitalize the first letter of every word." · "Never send an email without asking me." · "For JustWash we decided on MongoDB." · "I'm away until Friday." · "What do you know about JustWash?" · "Forget that I live in Beirut." · "Actually her name is Liza." Then ask for an email, and check that it asks first, in a new conversation, and as another agent. On the screen: change a memory, then restore its first version from History; delete one and restore it under Deleted. To try recall, set `memory.facts` to `recall` in System → Configuration and ask about a topic.
+"Remember my wife is Lisa." · "Always capitalize the first letter of every word." · "Never send an email without asking me." · "For JustWash we decided on MongoDB." · "I'm away until Friday." · "What do you know about JustWash?" · "Forget that I live in Beirut." · "Actually her name is Liza." Then ask for an email, and check that it asks first, in a new conversation, and as another agent. On the screen: change a memory, then restore its first version from History, and undo that; delete one and restore it under Deleted. To try recall, set `memory.facts` to `recall` in System → Configuration and ask about a topic.
 
 ## Decided
 

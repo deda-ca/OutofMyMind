@@ -1,4 +1,15 @@
-import { LedgerDB, type ChangeScope, type Collection, type CollectionDeclaration, type LedgerReader } from '@jarvis/ledger-db';
+import {
+    LedgerDB,
+    type ChangeEvent,
+    type ChangeInfo,
+    type ChangeScope,
+    type Collection,
+    type CollectionDeclaration,
+    type LedgerReader,
+    type ListChangesOptions,
+    type UndoableTest,
+    type VersionEntry
+} from '@jarvis/ledger-db';
 import type { MemoryAction } from '@jarvis/shared';
 
 import { generateId, initIdGenerator, type Logger } from '../utility/index.ts';
@@ -45,7 +56,8 @@ import {
     type VoiceChoice,
     type VoiceClip
 } from '../types/index.ts';
-import { changeAuthor, type ChangeMeta } from './change-meta.ts';
+import { changeAuthor, noteChange, type ChangeMeta } from './change-meta.ts';
+import { KEPT_COLLECTIONS } from './naming.ts';
 import {
     Agents,
     AudioPresets,
@@ -94,6 +106,12 @@ import {
     type TranscriptRecord,
     type TranscriptTally
 } from './collections.ts';
+
+/**
+ * Told after a change no model made (an undo, a redo, a version put back: docs/undo.md, When an undo changes what a
+ * model holds), once it is written: a model holding state for these records brings itself in step.
+ */
+export type ChangeFollower = (change: ChangeInfo) => void | Promise<void>;
 
 /** A JSON object, as a settings record holds one. */
 export type JsonObject = Record<string, unknown>;
@@ -201,6 +219,10 @@ export class Database {
     private readonly readingSummaries = new Map<Id, ReadingSummary>();
     private readonly logger: Logger;
     private ledgerDb: LedgerDB | null = null;
+    /** Told of every record written, as the ledger tells it (`change.watch`). */
+    private readonly watchers = new Set<(event: ChangeEvent) => void>();
+    /** The models following changes they didn't make, by the collections they hold state for. */
+    private readonly followers: { collections: ReadonlySet<string>; follow: ChangeFollower }[] = [];
 
     constructor(file: string, logger: Logger) {
         this.file = file;
@@ -231,6 +253,9 @@ export class Database {
             throw new Error(`The database ${this.file} could not be opened: ${(error as Error).message}. It was left as is.`, { cause: error });
         }
         logger.debug({ file: this.file }, 'Database opened.');
+        this.ledgerDb.watch((event) => {
+            for (const watcher of this.watchers) watcher(event);
+        });
         // Ids continue after the largest stored one, so a clock set back can't reissue one.
         const ledgerIds = await Promise.all(COLLECTIONS.map(async (declaration) => Math.max(0, ...(await this.ledger.collection(declaration as CollectionDeclaration).ids()))));
         initIdGenerator(Math.max(...ledgerIds));
@@ -954,6 +979,49 @@ export class Database {
         }
     };
 
+    /**
+     * The changes themselves (docs/undo.md): read, undone, redone (an undo undone) and a record put back to a version.
+     * Undo and revert are changes no model made: the database's own lists, and then the models that follow these
+     * records (`follow`), are brought in step before they resolve.
+     */
+    readonly change = {
+        /** The changes, newest first (`before`: the next page's cursor). */
+        list: async (options: ListChangesOptions): Promise<ChangeInfo[]> => this.ledger.listChanges(options),
+
+        findOne: async (id: Id): Promise<ChangeInfo | null> => (await this.ledger.getChange(id)) ?? null,
+
+        /** A record's versions, oldest first, from the index (no body read): empty when there is none. */
+        versions: async (collection: string, id: Id): Promise<VersionEntry[]> => this.ledger.collection(collection).versions(id),
+
+        /** One version of a record: `null` a delete, `undefined` not kept. */
+        version: async (collection: string, id: Id, v: number): Promise<unknown> => this.ledger.collection(collection).version(id, v),
+
+        /** The latest change still in effect that passes `test` (its meta, and the records it wrote). */
+        latestUndoable: async (test: UndoableTest): Promise<ChangeInfo | null> => this.ledger.latestUndoable(test),
+
+        /** Takes a change back, whole, as a new change (redo: an undo's undo). Throws the ledger's refusals (`conflict`, `not-undoable`, `not-found`). */
+        undo: async (id: Id): Promise<ChangeInfo> => this.followed(await this.ledger.as(this.meta('system.change.undo')).undo(id)),
+
+        /** Writes version `v` of a record again as its newest (a delete, if it was one). `null` when there is no such version, or it is what the record is now. */
+        revert: async (collection: string, id: Id, v: number): Promise<ChangeInfo | null> => {
+            let found = false;
+            const change = await this.ledger.change({ ...this.meta('system.change.revert') }, async (tx) => {
+                found = await tx.collection(collection).revert(id, v);
+            });
+            return found && change ? this.followed(change) : null;
+        },
+
+        /** Calls `listener` after each change, for each record it wrote (the ledger's `watch`), on this file and any opened after. */
+        watch: (listener: (event: ChangeEvent) => void): void => {
+            this.watchers.add(listener);
+        },
+
+        /** Calls `follow` after each undo, redo or revert that wrote a record of these collections. */
+        follow: (collections: readonly string[], follow: ChangeFollower): void => {
+            this.followers.push({ collections: new Set(collections), follow });
+        }
+    };
+
     /** Each plugin's own data (docs/plugins.md): values by key, JSON, under the plugin's id. */
     readonly plugins = {
         /** A copy of the value, or undefined when it was never set. */
@@ -1177,10 +1245,48 @@ export class Database {
      */
     private async write<R>(action: string, build: (tx: ChangeScope) => Promise<R>): Promise<R> {
         let result!: R;
-        await this.ledger.change({ ...this.meta(action) }, async (tx) => {
+        const change = await this.ledger.change({ ...this.meta(action) }, async (tx) => {
             result = await build(tx);
         });
+        if (change) this.noted(change);
         return result;
+    }
+
+    /** A change that can be undone is noted in the context that made it: a request answers with it (`Jarvis-Change`). */
+    private noted(change: ChangeInfo): void {
+        if (change.records.some((record) => KEPT_COLLECTIONS.has(record.collection))) noteChange(change.id);
+    }
+
+    /**
+     * A change no model made, written: the lists kept here (the conversations', the texts') read again for its records,
+     * then each model following them told, in turn. One that fails is logged; the others are still told.
+     */
+    private async followed(change: ChangeInfo): Promise<ChangeInfo> {
+        this.noted(change);
+        const conversations = new Set<Id>();
+        for (const record of change.records) {
+            if (record.collection === Conversations.name) conversations.add(record.id);
+            else if (record.collection === Messages.name) {
+                const message = ((await this.ledger.collection(Messages).version(record.id, record.v)) ?? (await this.ledger.collection(Messages).version(record.id, record.v - 1))) as
+                    MessageRecord | null | undefined;
+                if (message) conversations.add(message.conversationId);
+            } else if (record.collection === Readings.name) {
+                const reading = await this.ledger.collection(Readings).get(record.id);
+                if (reading) this.readingSummaries.set(reading._id, summarizeReading(reading));
+                else this.readingSummaries.delete(record.id);
+            }
+        }
+        for (const id of conversations) await this.loadThread(id);
+        const touched = new Set(change.records.map((record) => record.collection));
+        for (const follower of this.followers) {
+            if (![...follower.collections].some((name) => touched.has(name))) continue;
+            try {
+                await follower.follow(change);
+            } catch (error) {
+                this.logger.warn({ err: error, change: change.id }, 'A model could not follow a change it didn’t make.');
+            }
+        }
+        return change;
     }
 
     /** Adds a record whose `_id` must be new; throws `exists` when it isn't. */

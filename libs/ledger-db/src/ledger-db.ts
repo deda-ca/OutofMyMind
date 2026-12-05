@@ -157,6 +157,9 @@ export interface ListChangesOptions {
     purges?: boolean;
 }
 
+/** `latestUndoable`'s test: a change's meta, and the records it wrote (collection 0's left out). */
+export type UndoableTest = (meta: Meta | undefined, records: { collection: string; id: number }[]) => boolean;
+
 /** A version as the index has it: where it is, what wrote it, its size. No body is read to give it. */
 export interface VersionEntry {
     id: number;
@@ -942,8 +945,9 @@ export class Engine {
                 const now = versions?.at(-1);
                 if (!versions || !now) throw new LedgerError('not-undoable', `${col.name} ${record.i} was purged`);
                 // A schema migration since isn't a change of the record's: it is looked past, and the version from
-                // before is read through the migrations to today's shape.
-                if (now.v !== record.v && !(!isCollection && now.v > record.v && (await this.migratedSince(col, versions, record.v)))) {
+                // before is read through the migrations to today's shape. Nor are later changes that were undone,
+                // leaving the record as this change wrote it, byte for byte ("undo both": the later one first).
+                if (now.v !== record.v && !(!isCollection && now.v > record.v && ((await this.migratedSince(col, versions, record.v)) || (await this.backTo(versions, record.v))))) {
                     const since = now.ch ? await this.changeInfo(now.ch) : undefined;
                     throw new LedgerError(
                         'conflict',
@@ -994,7 +998,17 @@ export class Engine {
         return true;
     }
 
-    async latestUndoable(test?: (meta: Meta | undefined) => boolean): Promise<ChangeInfo | null> {
+    /** Whether a record's newest version is the same as version `v`: both deletes, or the same bytes at the same schema version. */
+    private async backTo(versions: Version[], v: number): Promise<boolean> {
+        const now = versions.at(-1);
+        const then = versions.find((version) => version.v === v);
+        if (!now || !then) return false;
+        if (isDeleted(now) || isDeleted(then)) return isDeleted(now) && isDeleted(then);
+        if (now.t !== then.t || now.s !== then.s || now.n !== then.n || now.b !== then.b) return false;
+        return (await this.readBody(now)).equals(await this.readBody(then));
+    }
+
+    async latestUndoable(test?: UndoableTest): Promise<ChangeInfo | null> {
         const undone = new Set<number>();
         for (let k = this.order.length - 1; k >= 0; k--) {
             const id = this.order[k];
@@ -1003,7 +1017,14 @@ export class Engine {
             if (!body) continue;
             if (body.undoes !== undefined) undone.add(body.undoes);
             if (entry.x || undone.has(id)) continue;
-            if (test && !test(body.meta as Meta | undefined)) continue;
+            if (
+                test &&
+                !test(
+                    body.meta as Meta | undefined,
+                    body.records.flatMap((r) => (r.c === COLLECTIONS || !this.cols.get(r.c) ? [] : [{ collection: this.cols.get(r.c)!.name, id: r.i }]))
+                )
+            )
+                continue;
             if (!body.records.some((r) => r.c !== COLLECTIONS && this.cols.get(r.c) && this.cols.get(r.c)!.history !== 'none')) continue; // nothing in it to undo
             if (body.records.some((r) => r.c === COLLECTIONS && this.cols.get(r.i)?.declared)) continue; // a declared collection's schema change: not undone
             let depth = 0;
@@ -1653,8 +1674,11 @@ export class LedgerDB {
         return this.engine.undo(this.meta, changeId);
     }
 
-    /** The latest change still in effect whose meta passes `test` (Jarvis: not the server's). */
-    latestUndoable(test?: (meta: Meta | undefined) => boolean): Promise<ChangeInfo | null> {
+    /**
+     * The latest change still in effect that passes `test`, given its meta and the records it wrote (Jarvis: not the
+     * server's, and not one of conversation records only).
+     */
+    latestUndoable(test?: UndoableTest): Promise<ChangeInfo | null> {
         return this.engine.reads(() => this.engine.latestUndoable(test));
     }
 

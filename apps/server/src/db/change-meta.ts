@@ -19,17 +19,30 @@ export interface ChangeMeta {
 
 export type ChangeAuthor = Omit<ChangeMeta, 'action'>;
 
-const context = new AsyncLocalStorage<ChangeAuthor>();
+/** Who is making changes, and the changes made so far in this context that can be undone (a request's, for its `Jarvis-Change` header). */
+interface ChangeContext {
+    author: ChangeAuthor;
+    made: number[];
+}
+
+const context = new AsyncLocalStorage<ChangeContext>();
 
 /**
  * Runs `work` with every change it makes, and every change made by what it starts, carrying `author`: the authed router
- * sets the owner, the tool loop Jarvis. A query doesn't take who made it; it reads it from here.
+ * sets the owner, the tool loop Jarvis. A query doesn't take who made it; it reads it from here. `made`, when given, is
+ * filled with the ids of the changes made in it that can be undone (docs/undo.md, After a change on a screen); by
+ * default the list of the context it runs in, so a model that sets who makes its changes still adds to the request's.
  */
-export function changesBy<T>(author: ChangeAuthor, work: () => T): T {
-    return context.run(author, work);
+export function changesBy<T>(author: ChangeAuthor, work: () => T, made: number[] = context.getStore()?.made ?? []): T {
+    return context.run({ author, made }, work);
 }
 
 /** Who is making changes now: the server, when nothing set it. */
 export function changeAuthor(): ChangeAuthor {
-    return context.getStore() ?? { by: 'system' };
+    return context.getStore()?.author ?? { by: 'system' };
+}
+
+/** A change that can be undone was made: noted in the context it was made in. */
+export function noteChange(id: number): void {
+    context.getStore()?.made.push(id);
 }

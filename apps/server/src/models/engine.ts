@@ -7,6 +7,7 @@ import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIn
 
 import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
 import type { Database, JsonObject } from '../db/index.ts';
+import { AudioPresets, Presets } from '../db/collections.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
     ENGINE_KIND_INFO,
@@ -278,6 +279,29 @@ export class EngineModel {
         this.debug = ctx.debug ?? null;
         this.keys = ctx.keys ?? null;
         this.settings = ctx.settings ?? null;
+        // An undo, a redo or a version put back changes presets this model didn't save (docs/undo.md, When an undo changes
+        // what a model holds): they are read again, and the files of those that changed written.
+        this.db.change.follow([Presets.name, AudioPresets.name], () => this.reloadPresets());
+    }
+
+    /** Reads every engine's preset again, and writes the file of each that changed (a running engine says Restart, as after a save). */
+    private async reloadPresets(): Promise<void> {
+        for (const engine of this.ai.engines) {
+            if (!engine.preset) continue;
+            const audio = engine.kind === 'audiocpp';
+            const stored = audio ? await this.db.ai.audioPreset.findOne(engine.id) : await this.db.ai.preset.findOne(engine.id);
+            const held = audio ? this.audioPresets.get(engine.id) : this.presets.get(engine.id);
+            if (JSON.stringify(stored ?? null) === JSON.stringify(held ?? null)) continue;
+            if (audio) {
+                if (stored) this.audioPresets.set(engine.id, stored as AudioPreset);
+                else this.audioPresets.delete(engine.id);
+            } else if (stored) this.presets.set(engine.id, stored as LlamaPreset);
+            else this.presets.delete(engine.id);
+            await this.writePreset(engine, this.presetText(engine));
+            const runtime = this.runtimes.get(engine.id);
+            if (runtime) runtime.modelsAt = 0;
+            this.logger.info({ engine: engine.id }, 'A preset changed by an undo was read again.');
+        }
     }
 
     /** Takes back the engines a previous Jarvis started, starts the `autoStart` ones, and starts watching them. */

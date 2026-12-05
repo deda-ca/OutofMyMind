@@ -21,6 +21,7 @@ export const ICONS = {
     log: 'fa-solid fa-scroll',
     debug: 'fa-solid fa-bug',
     config: 'fa-solid fa-sliders',
+    change: 'fa-solid fa-clock-rotate-left',
     database: 'fa-solid fa-database',
     maintenance: 'fa-solid fa-screwdriver-wrench',
     vault: 'fa-solid fa-vault',
