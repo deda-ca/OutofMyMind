@@ -304,6 +304,13 @@ describe('maintenance', () => {
         expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['POST', `${BASE}/system/maintenance/restart`, undefined]]);
     });
 
+    it('reads the memory', async () => {
+        const memory = { machine: { totalBytes: 10 }, history: [] };
+        const seen = withToken(() => json(memory));
+        expect(await client().maintenance.memory()).toEqual(memory);
+        expect(seen.slice(1).map((call) => [call.method, call.url, call.body])).toEqual([['GET', `${BASE}/system/maintenance/memory`, undefined]]);
+    });
+
     it('throws a backup already running as its key', async () => {
         withToken(() => json({ statusCode: 409, key: 'api.backup.running' }, 409));
         await expect(client().maintenance.backup()).rejects.toMatchObject({ statusCode: 409, key: 'api.backup.running' });

@@ -62,6 +62,7 @@ import {
     type LlamaPresetView,
     type RestartStarted,
     type MaintenanceView,
+    type MemoryUsageView,
     type MonitorView,
     type PasswordChange,
     type ReplyAudio,
@@ -469,7 +470,9 @@ export default class ApiClient {
          * server would not start with the config file as it is (nothing happens), `409 api.maintenance.restarting` while
          * one is under way. Wait for `/health` to report a `startedAt` other than the one returned.
          */
-        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart')
+        restart: (): Promise<RestartStarted> => this.fetch<RestartStarted>('POST', '/system/maintenance/restart'),
+        /** The memory: the machine's, the server's, its engines' and other processes' (Linux), and the database's estimate. */
+        memory: (): Promise<MemoryUsageView> => this.fetch<MemoryUsageView>('GET', '/system/maintenance/memory')
     };
 
     /** The machine now (docs/monitor.md): CPU, memory, disk and graphics cards. Read it every couple of seconds. */

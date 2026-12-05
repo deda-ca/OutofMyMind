@@ -181,6 +181,81 @@ export interface MaintenanceView {
     };
 }
 
+/** One of Jarvis's processes, or a group of them, by resident memory (Linux). */
+export interface MemoryUsageProcess {
+    /** An engine (its whole process group), or Jarvis's other children by command name (MCP servers, scripts, a browser). */
+    kind: 'engine' | 'other';
+    /** The engine's id; null for the others. */
+    id: string | null;
+    name: string;
+    /** How many processes it is. */
+    count: number;
+    /** VmRSS, summed: pages shared between them are counted in each. */
+    rssBytes: number;
+    /** The part of it that is files mapped in (RssFile): a model loaded with mmap. */
+    fileBytes: number;
+}
+
+/** One collection's share of the database in memory. */
+export interface MemoryUsageCollection {
+    name: string;
+    load: 'start' | 'demand';
+    records: number;
+    /** Held decoded in memory (a collection loaded at start); 0 for one read when asked for. */
+    held: number;
+    /** Those held records' size in the file, exactly; decoded they take about 2–3 times that. */
+    heldBodyBytes: number;
+}
+
+/** A sample of the memory over time, held in the server's memory only. */
+export interface MemoryUsageSample {
+    at: string;
+    /** The machine's memory in use (total less available). */
+    machineUsedBytes: number;
+    /** Jarvis's server and its processes (resident). */
+    jarvisBytes: number;
+}
+
+/** `GET /system/maintenance/memory`: the machine's memory, Jarvis's share, and the database's estimate. */
+export interface MemoryUsageView {
+    machine: {
+        totalBytes: number;
+        availableBytes: number;
+        /** Total less available. */
+        usedBytes: number;
+        /** True: the kernel's `MemAvailable` (Linux); false: only the free memory, which counts the page cache as used. */
+        availableExact: boolean;
+        swap: { totalBytes: number; usedBytes: number } | null;
+    };
+    /** The server's own process (`process.memoryUsage()`). */
+    server: {
+        pid: number;
+        rssBytes: number;
+        heapUsedBytes: number;
+        heapTotalBytes: number;
+        externalBytes: number;
+        arrayBuffersBytes: number;
+    };
+    /** The engines and the other processes Jarvis started; null where the host has no `/proc` (not Linux). */
+    processes: MemoryUsageProcess[] | null;
+    /** The server and its processes, resident: the sum of their RSS. */
+    jarvisBytes: number;
+    /** The Ledger DB's share of the server's heap. */
+    database: {
+        fileBytes: number;
+        records: number;
+        versions: number;
+        changes: number;
+        changeBodies: number;
+        /** An estimate: the index's entries times a per-entry figure measured once. */
+        indexBytes: number;
+        collections: MemoryUsageCollection[];
+    };
+    /** Samples, oldest first, one every `sampleSeconds`, for as long as the server has run (up to an hour). */
+    history: MemoryUsageSample[];
+    sampleSeconds: number;
+}
+
 // --- Monitor (docs/monitor.md) -----------------------------------------------
 
 /** One graphics card. A figure the card or its driver doesn't report is null. */

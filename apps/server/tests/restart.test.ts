@@ -77,7 +77,9 @@ function maintenance(server: TestServer['server'], options: { problem?: string |
         backup: server.model.backup,
         system: server.model.system,
         restart: (mode) => void restarts.push(mode),
-        checkStart: () => options.problem ?? null
+        checkStart: () => options.problem ?? null,
+        engines: () => [],
+        database: server.db
     });
     return { model, restarts };
 }

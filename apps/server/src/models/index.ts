@@ -674,7 +674,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         log: new LogModel({ logger: rootLogger, log: config.log }),
         debug,
         backup,
-        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system }),
+        maintenance: new MaintenanceModel({ logger: log('Maintenance'), config, backup, system, engines: () => engine.processes(), database: db }),
         monitor: new MonitorModel({ logger: log('Monitor'), diskPath: config.dataDir }),
         config: configModel,
         conversation,

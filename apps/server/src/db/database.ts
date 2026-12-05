@@ -5,6 +5,7 @@ import {
     type ChangeScope,
     type Collection,
     type CollectionDeclaration,
+    type LedgerMemoryStats,
     type LedgerReader,
     type ListChangesOptions,
     type UndoableTest,
@@ -299,6 +300,11 @@ export class Database {
     stats(): { size: number; wanted: number } {
         const { size, wanted } = this.ledger.stats();
         return { size, wanted };
+    }
+
+    /** What the ledger holds in memory, from its index (Maintenance → Memory): counts, and an estimate of the index's bytes. */
+    memoryStats(): LedgerMemoryStats {
+        return this.ledger.memoryStats();
     }
 
     /** Compacts the file when over a third of it is no longer wanted (old versions let go, deleted records): each night. `true` when it did. */
