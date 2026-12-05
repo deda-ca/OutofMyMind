@@ -1,6 +1,6 @@
 # A2UI: forms in a conversation, and views over your data
 
-> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** Jarvis adopts Google's [A2UI](https://a2ui.org) (Agent-to-User Interface) **v1.0**, an open protocol (Apache 2.0) in which an agent describes a screen as JSON data and the app draws it with its own components. Two uses: **forms in a conversation** (the model asks with one form instead of many questions; "set up my email" is one box), and **saved views** (the AI builds a screen over a collection once, from a conversation; it is stored, versioned and undoable, opens at once, and its buttons act without the model). Jarvis writes its own Vue renderer, in Bootstrap 6, in a package of its own, `@jarvis/a2ui`. So a skill becomes a small app without a plugin.
+> **Status: steps 1 to 4 built (2026-12-05): `@jarvis/a2ui`, forms in a conversation, code-built forms with a password box, and System → A2UI; for the owner to try ([What to try](#what-to-try)). Saved views (steps 5 to 9) follow Records. Designed and reviewed by the owner 2026-12-05 ([Decided](#decided)); what was decided while building is in [Built: notes](#built-notes).** Jarvis adopts Google's [A2UI](https://a2ui.org) (Agent-to-User Interface) **v1.0**, an open protocol (Apache 2.0) in which an agent describes a screen as JSON data and the app draws it with its own components. Two uses: **forms in a conversation** (the model asks with one form instead of many questions; "set up my email" is one box), and **saved views** (the AI builds a screen over a collection once, from a conversation; it is stored, versioned and undoable, opens at once, and its buttons act without the model). Jarvis writes its own Vue renderer, in Bootstrap 6, in a package of its own, `@jarvis/a2ui`. So a skill becomes a small app without a plugin.
 
 The name of this page is the protocol's and the package's, as [Ledger DB](ledger-db.md) and [Ledger Viewer](ledger-viewer.md) are named for theirs: forms and views are its two uses, each a domain of its own (`form`, `view`), and `views.md` would hide the forms that [Setting up by talking](setup-by-talking.md) builds on.
 
@@ -646,6 +646,39 @@ Each step tested before the next; server, then API, then client, as always. Form
 7. **The API client, Assistant → Views** (the view components: `Table`, `Stat`, `Chart`, `List`, `Tabs`), the place for `screen__open`, the bubble's screen and actions.
 8. **The conversion** of the three logs, with their views written by hand, **a change of its own**, not in A2UI's: the renderer tried on the owner's real data before any model makes a view.
 9. **The `view__` tools** and the skill's `collections` and `views`; the three skills rewritten with Jarvis. **Tried by the owner**: making and changing views by voice with the local models; each undone.
+
+## What to try
+
+**System → A2UI** draws every component of Jarvis's catalog from fixed examples: a model's form (every kind of input, with Submit and Cancel), a tool's form with a password box, the Meals view (a figure, a box to add a meal, the meals by day with each day's total and a grand total, a row's Change and Delete), a view with tabs (figures, a line chart, a list drawn from the data, a button that opens the to-do), and charts (bars by day, a pie). Nothing is sent: what a button would send (a form's answer, a record function, a place to open) is listed under them, and a password typed is only counted. Try a required field left empty, a wrong email, a long note, the dark theme.
+
+**Forms by voice or by typing, with the local model.** Any agent has 📝 Form (turn it off on the Tools screen to compare). Ask, in Conversations or the bubble:
+
+- **"Log a workout"**: a form with the exercise, sets and weight; fill it in and press the button, and the model reads your answer as the call's result.
+- **"How did you sleep?"**: times, a quality, perhaps chips; Cancel, and the model is told nothing was entered.
+- **"Set up my email"**: the model should ask for the address and what it's for in one form, never the password (a form asking for one is refused; the password box comes with setup by talking's `vault__add_account`, which this builds the box for).
+- Leave a form for 10 minutes: the reply goes on ("fill it in when you're ready"), and the form stays with **Send**; sending it is your next message, which the model reads with a `<form>` block.
+- Stop a reply while its form waits: the form is kept as stopped.
+
+What to look at, per model ([Local models](#local-models)): whether the first `form__ask` is valid (Debug shows the call and any `VALIDATION_FAILED` result), how many tries it took, whether the inputs fit the question, and whether it asks for one thing in words rather than a form of one field. On a phone the reply says "I've put a form on your screen"; on Telegram, "📝 A form is waiting on a Jarvis screen: …".
+
+## Built: notes
+
+Decided while building steps 1 to 4 (2026-12-05), each where the design left a choice:
+
+1. **The package's text** is mounted as it ships under `a2ui` in `en.ts` (as `ledgerViewer` is); a surface's own words (labels, titles, a model's or a tool's) are data, shown as written, never through `t()`. System → A2UI's examples are such surfaces: their words are sample data in `pages/system/a2ui-examples.ts`, the page's own text is in `en.ts`.
+2. **`SurfaceMessage`** (a `createSurface` whose surface is whole) is what `buildForm` returns and what Jarvis stores and passes; `CreateSurfaceMessage` stays the wire's, its components optional.
+3. **The stored form**: `ToolCallRecord.form = { title, surface, answer?, outcome, late? }`. The surface is stored as JSON (`z.record`), checked when it was made; the answer with the package's `ActionSchema`. `late`: answered after it expired, as a message. `approval.secret: true` when passwords were typed in a tool's form. A user's message carries `form: { callId, title, action }`. `assistant.message` is raised to **version 3** with its snapshot; every field is optional, so no migration step.
+4. **A form's title** is an argument of `form__ask` (`title`, at most 120 characters), shown above the form and in the messenger's and phone's words.
+5. **The tool loop shows a form while the tool runs**: `ToolContext.form(form)` is called with no outcome (the loop yields the call `waiting` with `form`), then with its outcome (kept on the done call). `form__ask` doesn't ask first: the form is its question.
+6. **A tool's ask with a form** goes through the approval: `CallApproval.form`, checked against the `code` profile (a form that fails is the tool's bug: the call asks plainly, with no form). The answer comes on the approval route, `{ allow, always?, action?, secrets? }`: an Allow needs the form's answer (`400 api.conversation.formRequired`), which the form must take (`422 formInvalid`), a secret for each of its `SecretField`s (`422 secretMissing`) and none else (`400 secretNotAsked`); Cancel is a Deny, its action kept. The form's data replace the model's arguments of the same name (the tool's zod checks them again), so `args` keeps what ran. It waits 10 minutes, as `form__ask` does.
+7. **Secrets**: the filter learns each before the run, labelled `[from a form: <slot>]` (`SecretFilter.set` takes where a secret came from); the latest `FORM_SECRETS_KEPT` (50) are kept while the server runs. As for the Vault's, a secret under 6 characters isn't replaced. The route's body is never logged; the approval's log line has no answer.
+8. **Three tries**: `ToolContext.attempt` is the number of earlier failed calls of the tool in the reply (the `Toolset` counts them); `form__ask` says "Ask in words instead" from the fourth. A form not answered in time isn't a failure.
+9. **Answered later**: the late answer is `POST …/message` with `form: { callId, action }` (empty text: the button's `userMessage`). Only a `form__ask` call whose form expired takes one (a tool's ask that expired wasn't done, and is asked again); a late Cancel is refused (`422 formInvalid`: there is nothing to cancel). The call's form becomes `answered`, `late`, and the message is saved, **in one change** (`appendMessages` takes the earlier message changed). A new conversation can't start with one (`404 formNotFound`).
+10. **On the screens**: the box under a waiting call (`ToolApproval.vue`) draws its form in place of Allow and Deny; `ToolCallList.vue` draws a done call's form read-only (its data the answer's), or a model's expired form live with **Send** in place of Submit and no Cancel, with a line saying it goes as the next message. The bubble draws waiting forms as it draws approvals. A user's late answer shows "📝 <title>" in its card.
+11. **A Text's Markdown** is the client's `renderMarkdown` with links dropped to their text (images and HTML are already refused). A Chart is drawn by the client's Mermaid (`drawing(source, theme)`).
+12. **Phones and messengers**: the phone says "I've put a form on your screen: <title>." once and doesn't ask aloud; a messenger is sent "📝 A form is waiting on a Jarvis screen: <title>: <fields>" once, no buttons. A tool's ask with a form is the same: words only, answered on a screen.
+13. **📝 Form is every agent's**, as the History tools are, and can be turned off on the Tools screen.
+14. **The form's answer for the model** is the action's `context` (every input's value by its top key), in the call's result and in the `<form>` block alike.
 
 ## Decided
 
