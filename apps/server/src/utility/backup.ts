@@ -98,14 +98,15 @@ export interface DataFile extends ZipEntry {
 /**
  * The files of the data folder that go in the zip, read once: everything under `dataDir` except the excluded paths
  * (absolute; a folder excludes what's in it), the backup folder, the database (the run reads it on its own, see
- * `runBackup`), and a `manifest.json` at the root (an older backup's, left by a restore: each zip gets its own).
+ * `runBackup`) with its lock and an unfinished compaction (`db.ledger.lock`, `db.ledger.compact`), and a `manifest.json` at the root (an older backup's, left by a restore: each zip gets its own).
  * Symbolic links and other non-files are left out, and so is a file removed while the folder is read.
  */
 export function dataFolderFiles(options: { dataDir: string; backupDir: string; exclude: readonly string[]; dbFile: string }): DataFile[] {
     const { dataDir, backupDir, exclude, dbFile } = options;
     const database = path.resolve(dbFile);
     const oldManifest = path.join(dataDir, MANIFEST_FILE);
-    const skipped = (file: string) => file === database || file === oldManifest || [backupDir, ...exclude].some((item) => file === item || file.startsWith(item + path.sep));
+    const own = new Set([database, `${database}.lock`, `${database}.compact`, oldManifest]);
+    const skipped = (file: string) => own.has(file) || [backupDir, ...exclude].some((item) => file === item || file.startsWith(item + path.sep));
 
     const files: DataFile[] = [];
     const walk = (folder: string) => {
@@ -340,6 +341,11 @@ export interface RunOptions {
     manual?: boolean;
     /** The free bytes on the disk of a folder. Defaults to the disk's report (tests replace it). */
     freeBytes?: (dir: string) => number;
+    /**
+     * Writes a consistent copy of the open database to a path where there is no file (`Database.snapshot`): the server's
+     * runs. Without it (the command line, the server stopped) the file is read as it is.
+     */
+    snapshot?: (target: string) => Promise<void>;
 }
 
 export interface RunResult {
@@ -355,22 +361,24 @@ export interface RunResult {
  * file, pass or fail. Throws `BackupNoSpaceError` when the disk is short, and the error of whatever else failed; the
  * status file records either.
  *
- * The database is read once, whole, into the zip. `db.ledger` is only ever appended to (or replaced whole by a compaction,
- * renamed over it), so a read while the server runs is every change before it, and at most an unfinished one at the
- * end, which the next open cuts back (docs/backup.md).
+ * The database goes in the zip as `db.ledger`: with `snapshot`, a consistent copy written by the database itself, in
+ * its line of writes, so it is one moment (written beside the zip and removed after). Without it, the file read once,
+ * whole: it is only ever appended to (or replaced whole by a compaction, renamed over it), so a read is every change
+ * before it and at most an unfinished one at the end, which the next open cuts back (docs/backup.md).
  */
 export async function runBackup(options: RunOptions): Promise<RunResult> {
     const started = Date.now();
     const now = options.now ?? new Date();
     try {
-        const db = fs.readFileSync(options.dbFile);
         fs.mkdirSync(options.dir, { recursive: true, mode: 0o700 });
 
         // The data folder is read once: its files' sizes for the room check, then the files themselves for the zip.
         const files = dataFolderFiles({ dataDir: options.dataDir, backupDir: options.dir, exclude: options.exclude, dbFile: options.dbFile });
 
-        // Room: twice the size of what goes in the zip, so a backup never fills the disk to the last byte.
-        const required = 2 * (db.length + files.reduce((total, file) => total + file.bytes, 0));
+        // Room: twice the size of what goes in the zip, so a backup never fills the disk to the last byte. A snapshot
+        // is no bigger than the file, and it is counted too: it sits beside the zip while the zip is written.
+        const dbBytes = fs.statSync(options.dbFile).size;
+        const required = 2 * (dbBytes + files.reduce((total, file) => total + file.bytes, 0)) + (options.snapshot ? dbBytes : 0);
         const available = (options.freeBytes ?? ((dir: string) => diskSpace(dir).free))(options.dir);
         if (available < required) throw new BackupNoSpaceError(required, available);
 
@@ -378,7 +386,14 @@ export async function runBackup(options: RunOptions): Promise<RunResult> {
         // Written beside the final name, then renamed: an interrupted backup never replaces a good one. The process ID
         // keeps two runs (the server's and a command line one) from writing the same partial file.
         const partial = `${archive}.${process.pid}.partial`;
+        const copy = `${archive}.${process.pid}.ledger`;
         try {
+            let db: Buffer;
+            if (options.snapshot) {
+                fs.rmSync(copy, { force: true }); // a crashed run's, if any: a snapshot is written only where there is no file
+                await options.snapshot(copy);
+                db = fs.readFileSync(copy);
+            } else db = fs.readFileSync(options.dbFile);
             const entries: ZipEntry[] = [
                 ...files.map(({ name, source, mtime }) => ({ name, source, mtime })),
                 { name: zipName(options.dataDir, path.resolve(options.dbFile)), source: db, mtime: now }
@@ -388,8 +403,9 @@ export async function runBackup(options: RunOptions): Promise<RunResult> {
             writeZip(partial, [manifestEntry, ...entries], { skipMissing: true });
             fs.renameSync(partial, archive);
         } finally {
-            // Left only when the zip failed.
+            // The partial zip is left only when the zip failed; the snapshot is never kept.
             fs.rmSync(partial, { force: true });
+            fs.rmSync(copy, { force: true });
         }
         const deleted = pruneBackups(options.dir, options.keep);
         const bytes = fs.statSync(archive).size;

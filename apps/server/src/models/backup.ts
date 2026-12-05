@@ -24,6 +24,8 @@ export interface BackupContext {
     freeBytes?: (dir: string) => number;
     /** Run before each backup: the modules write what should be in it (the browser's sign-ins). */
     beforeRun?: () => Promise<void>;
+    /** Writes a consistent copy of the database for the zip (`Database.snapshot`); without it the file is read as it is. */
+    snapshot?: (target: string) => Promise<void>;
 }
 
 /** The zips on disk, summed up for the Maintenance page. */
@@ -54,6 +56,7 @@ export class BackupModel {
     private readonly clock: () => Date;
     private readonly freeBytes?: (dir: string) => number;
     private readonly beforeRun?: () => Promise<void>;
+    private readonly snapshot?: (target: string) => Promise<void>;
     private startedAt: Date;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private stopped = true;
@@ -75,6 +78,7 @@ export class BackupModel {
         this.clock = ctx.now ?? (() => new Date());
         this.freeBytes = ctx.freeBytes;
         this.beforeRun = ctx.beforeRun;
+        if (ctx.snapshot) this.snapshot = ctx.snapshot;
         this.startedAt = this.clock();
         this.lastFailure = lastFailureAt(this.config.dir);
     }
@@ -167,7 +171,8 @@ export class BackupModel {
                     origin: this.origin,
                     now: this.clock(),
                     manual: trigger === 'manual',
-                    freeBytes: this.freeBytes
+                    freeBytes: this.freeBytes,
+                    ...(this.snapshot ? { snapshot: this.snapshot } : {})
                 })
             )
             .then(

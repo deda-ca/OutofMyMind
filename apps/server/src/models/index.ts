@@ -403,7 +403,9 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         beforeRun: async () => {
             await db.compactIfWorthIt().catch((error: unknown) => log('Backup').warn({ err: error }, 'The database could not be compacted; backing up as it is.'));
             await modules.beforeBackup();
-        }
+        },
+        // The database goes in the zip as one moment, written by the database itself in its line of writes.
+        snapshot: (target) => db.snapshot(target)
     });
     // Replies come from the conversation's agent and model (or the defaults), on its engine.
     const conversation = new ConversationModel({

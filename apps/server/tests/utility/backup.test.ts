@@ -21,6 +21,8 @@ import {
     writeStatus,
     type RunOptions
 } from '../../src/utility/backup.ts';
+import { Database } from '../../src/db/index.ts';
+import { createLogger } from '../../src/utility/index.ts';
 
 const KEEP = { daily: 14, weekly: 8, monthly: 12 };
 const ORIGIN = { env: 'test', domain: 'localhost', address: '10.0.0.5', port: 6080 };
@@ -244,6 +246,58 @@ describe('runBackup', () => {
         fs.rmSync(path.join(dataDir, 'db.ledger'));
         await expect(runBackup(options())).rejects.toThrow();
         expect(readStatus(backupDir)).toMatchObject({ lastRun: { ok: false }, lastSuccess: '2026-11-29T03:30:00.000Z' });
+    });
+
+    it('with a snapshot, zips the database as one moment while it is written to, and keeps no copy', async () => {
+        const dbFile = path.join(dataDir, 'db.ledger');
+        fs.rmSync(dbFile);
+        fs.rmSync(`${dbFile}.lock`);
+        const db = new Database(dbFile, createLogger({ console: false }));
+        await db.connect();
+        try {
+            await db.settings.setSection('memory', { budget: 1000 });
+            // Writes before and after the snapshot is asked for: it is taken in the database's line of writes, so each is whole or not there.
+            const writes = Array.from({ length: 20 }, (_, index) => db.settings.setSection('memory', { budget: 1001 + index }));
+            const run = runBackup(options({ exclude: [], snapshot: (target) => db.snapshot(target) }));
+            const [result] = await Promise.all([run, ...writes]);
+            // The lock and a compaction's file are left out even when `exclude` doesn't name them.
+            fs.writeFileSync(`${dbFile}.compact`, 'unfinished');
+            expect(dataFolderFiles({ dataDir, backupDir, exclude: [], dbFile }).map((file) => file.name)).not.toContain('db.ledger.compact');
+            expect(zipNames(result.archive)).not.toContain('db.ledger.lock');
+            expect(fs.readdirSync(backupDir).filter((name) => !/^data-.*\.zip$|^status\.json$/.test(name))).toEqual([]);
+
+            // The zipped file opens whole, with the changes it holds.
+            const restored = path.join(tmp, 'restored');
+            fs.mkdirSync(restored);
+            execFileSync('unzip', ['-q', result.archive, 'db.ledger', '-d', restored]);
+            const copy = new Database(path.join(restored, 'db.ledger'), createLogger({ console: false }));
+            await copy.connect();
+            try {
+                const budget = ((await copy.settings.findAll()).sections.memory as { budget: number }).budget;
+                expect(budget).toBeGreaterThanOrEqual(1000);
+                expect(budget).toBeLessThanOrEqual(1020);
+            } finally {
+                await copy.disconnect();
+            }
+            expect(JSON.parse(zipFile(result.archive, 'manifest.json')).dbVersion).toBeTypeOf('number');
+        } finally {
+            await db.disconnect();
+        }
+    });
+
+    it('a failed snapshot fails the run, and leaves nothing behind', async () => {
+        await expect(
+            runBackup(
+                options({
+                    snapshot: async (target) => {
+                        fs.writeFileSync(target, 'half');
+                        throw new Error('disk gone');
+                    }
+                })
+            )
+        ).rejects.toThrow('disk gone');
+        expect(fs.readdirSync(backupDir)).toEqual(['status.json']);
+        expect(readStatus(backupDir).lastRun).toMatchObject({ ok: false, error: 'disk gone' });
     });
 
     it('a failed zip leaves nothing behind', async () => {

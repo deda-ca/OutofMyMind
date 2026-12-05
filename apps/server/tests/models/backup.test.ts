@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 /** A model on the temporary data folder, its clock the (fake) system time. */
-function setup(backup: Record<string, unknown> = {}, extra: { freeBytes?: (dir: string) => number } = {}) {
+function setup(backup: Record<string, unknown> = {}, extra: { freeBytes?: (dir: string) => number; snapshot?: (target: string) => Promise<void> } = {}) {
     const config = buildConfig({ env: 'test', log: { output: [] }, backup }, { baseDir: dir });
     const logger = createLogger({ console: false });
     const model = new BackupModel({
@@ -33,13 +33,31 @@ function setup(backup: Record<string, unknown> = {}, extra: { freeBytes?: (dir: 
         dbFile: config.dbFile,
         origin: { env: 'test', domain: 'localhost', address: null, port: 6080 },
         logger,
-        freeBytes: extra.freeBytes ?? (() => Number.MAX_SAFE_INTEGER)
+        freeBytes: extra.freeBytes ?? (() => Number.MAX_SAFE_INTEGER),
+        ...(extra.snapshot ? { snapshot: extra.snapshot } : {})
     });
     models.push(model);
     return { model, config };
 }
 
 describe('runNow', () => {
+    it('zips the database from its snapshot when it has one', async () => {
+        const targets: string[] = [];
+        const { model, config } = setup(
+            {},
+            {
+                snapshot: async (target) => {
+                    targets.push(target);
+                    fs.writeFileSync(target, '{"format":"ledger-db","version":2,"base":1764000000,"k":"snapshot"}\n');
+                }
+            }
+        );
+        await model.runNow();
+        expect(targets).toHaveLength(1);
+        expect(path.dirname(targets[0]!)).toBe(config.backup.dir);
+        expect(fs.existsSync(targets[0]!)).toBe(false);
+    });
+
     it('backs up and reports names, not paths', async () => {
         const { model, config } = setup();
         const run = await model.runNow();
