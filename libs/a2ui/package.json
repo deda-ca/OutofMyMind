@@ -1,0 +1,41 @@
+{
+    "name": "@jarvis/a2ui",
+    "version": "2.0.0",
+    "description": "A2UI 1.0 for Vue: the wire types, a catalog, validation per profile, the data model and functions, and a Vue renderer in Bootstrap 6's markup (docs/a2ui.md). Nothing from Jarvis",
+    "main": "core/index.ts",
+    "exports": {
+        ".": "./core/index.ts",
+        "./vue": "./vue/index.ts",
+        "./i18n": "./i18n/en.ts",
+        "./catalog.json": "./catalog/jarvis.json"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run",
+        "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+    },
+    "peerDependencies": {
+        "vue": "^3.5.45",
+        "zod": "^4.6.7"
+    },
+    "peerDependenciesMeta": {
+        "vue": {
+            "optional": true
+        }
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "@vitejs/plugin-vue": "^6.0.11",
+        "ajv": "^8.20.0",
+        "ajv-formats": "^3.0.1",
+        "jsdom": "^31.0.1",
+        "typescript": "^7.0.2",
+        "vitest": "*",
+        "vue": "^3.5.45",
+        "vue-tsc": "^3.3.14",
+        "zod": "^4.6.7"
+    }
+}
