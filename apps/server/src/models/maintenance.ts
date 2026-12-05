@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import type { LedgerMemoryStats } from '@jarvis/ledger-db';
 
 import type { Config } from '../config.ts';
 import { AppError, StatusCode, build, version, type Logger } from '../utility/index.ts';
 import { checkStart, detectRunner, restartMode, restartProcess, type RestartMode } from '../utility/restart.ts';
 import { diskSpace, hostAddress } from '../utility/backup.ts';
-import type { MaintenanceView, RestartStarted, Size } from '../types/index.ts';
+import { groupProcesses, hasProc, readMachineMemory, readProcesses, readProcessMemory, type EngineProcess } from '../utility/memory-stats.ts';
+import type { MaintenanceView, MemoryUsageSample, MemoryUsageView, RestartStarted, Size } from '../types/index.ts';
 import type { BackupModel } from './backup.ts';
 import type { SystemModel } from './system.ts';
 
@@ -15,6 +17,10 @@ const SIZE_BUDGET_MS = 1500;
 
 /** How long after answering "Restart server" the restart begins, so the answer reaches the browser first. */
 const RESTART_DELAY_MS = 500;
+
+/** How often the memory is sampled for its chart, and how many samples are kept (an hour), in this server's memory only. */
+const MEMORY_SAMPLE_MS = 60_000;
+const MEMORY_SAMPLES = 60;
 
 /** What the maintenance model receives. */
 export interface MaintenanceContext {
@@ -26,9 +32,16 @@ export interface MaintenanceContext {
     restart?: (mode: RestartMode) => void;
     /** Whether the server would start again: the error it would fail with, or null. Tests replace it. */
     checkStart?: () => string | null;
+    /** The engines running under Jarvis, with their process ids (Memory). */
+    engines: () => EngineProcess[];
+    /** What the database holds in memory, from its index (Memory). */
+    database: { memoryStats(): LedgerMemoryStats };
 }
 
-/** The admin Maintenance page's data: the backups, the server, and the storage. Read on request; nothing is kept. */
+/**
+ * The admin Maintenance page's data: the backups, the server, the storage and the memory. Read on request; nothing is
+ * kept but the memory's samples for its chart, in memory, for an hour.
+ */
 export class MaintenanceModel {
     private readonly logger: Logger;
     private readonly config: Config;
@@ -36,8 +49,13 @@ export class MaintenanceModel {
     private readonly system: SystemModel;
     private readonly restartProcess: (mode: RestartMode) => void;
     private readonly checkStart: () => string | null;
+    private readonly engines: () => EngineProcess[];
+    private readonly database: { memoryStats(): LedgerMemoryStats };
     /** The restart about to begin, between the answer and the restart itself. */
     private restartTimer: NodeJS.Timeout | null = null;
+    /** The memory's samples, oldest first (transient: never in the database). */
+    private readonly samples: MemoryUsageSample[] = [];
+    private sampleTimer: NodeJS.Timeout | null = null;
 
     constructor(ctx: MaintenanceContext) {
         this.logger = ctx.logger;
@@ -47,15 +65,83 @@ export class MaintenanceModel {
         const options = { lockFile: ctx.config.lockFile, logFile: ctx.config.restartLog };
         this.restartProcess = ctx.restart ?? ((mode) => restartProcess(mode, options));
         this.checkStart = ctx.checkStart ?? (() => checkStart());
+        this.engines = ctx.engines;
+        this.database = ctx.database;
     }
 
     public start(): void {
+        const sample = () => void this.sample().catch((error: unknown) => this.logger.debug({ err: error }, 'The memory could not be sampled.'));
+        sample();
+        this.sampleTimer = setInterval(sample, MEMORY_SAMPLE_MS);
+        this.sampleTimer.unref();
         this.logger.debug('Maintenance model started.');
     }
 
     public stop(): void {
         if (this.restartTimer) clearTimeout(this.restartTimer);
         this.restartTimer = null;
+        if (this.sampleTimer) clearInterval(this.sampleTimer);
+        this.sampleTimer = null;
+    }
+
+    /**
+     * The memory (Maintenance → Memory): the machine's, the server's own, each engine's and Jarvis's other processes'
+     * (Linux), and the database's share as an estimate from its index. Before the first sample, this reading is the first.
+     */
+    public async memory(): Promise<MemoryUsageView> {
+        const { machine, processes, usage, jarvisBytes } = await this.readMemory();
+        if (this.samples.length === 0) this.keep(machine.usedBytes, jarvisBytes);
+        const { collections, ...counts } = this.database.memoryStats();
+        return {
+            machine,
+            server: {
+                pid: process.pid,
+                rssBytes: usage.rss,
+                heapUsedBytes: usage.heapUsed,
+                heapTotalBytes: usage.heapTotal,
+                externalBytes: usage.external,
+                arrayBuffersBytes: usage.arrayBuffers
+            },
+            processes,
+            jarvisBytes,
+            database: { fileBytes: (await fileSize(this.config.dbFile)).bytes, ...counts, collections },
+            history: this.samples.map((item) => ({ ...item })),
+            sampleSeconds: MEMORY_SAMPLE_MS / 1000
+        };
+    }
+
+    /** Takes one sample for the chart. */
+    private async sample(): Promise<void> {
+        const { machine, jarvisBytes } = await this.readMemory();
+        this.keep(machine.usedBytes, jarvisBytes);
+    }
+
+    /** Keeps a sample; the oldest goes past an hour. */
+    private keep(machineUsedBytes: number, jarvisBytes: number): void {
+        this.samples.push({ at: new Date().toISOString(), machineUsedBytes, jarvisBytes });
+        if (this.samples.length > MEMORY_SAMPLES) this.samples.splice(0, this.samples.length - MEMORY_SAMPLES);
+    }
+
+    /** The machine's memory, the processes', the server's, and Jarvis's whole: the server's RSS and its processes'. */
+    private async readMemory(): Promise<{ machine: MemoryUsageView['machine']; processes: MemoryUsageView['processes']; usage: NodeJS.MemoryUsage; jarvisBytes: number }> {
+        const [read, processes] = await Promise.all([readMachineMemory(), this.processMemory()]);
+        const usage = process.memoryUsage();
+        const jarvisBytes = usage.rss + (processes ?? []).reduce((sum, item) => sum + item.rssBytes, 0);
+        return { machine: { ...read, usedBytes: Math.max(0, read.totalBytes - read.availableBytes) }, processes, usage, jarvisBytes };
+    }
+
+    /** The engines' and the other children's resident memory, biggest first; null without `/proc`. */
+    private async processMemory(): Promise<MemoryUsageView['processes']> {
+        if (!hasProc()) return null;
+        const groups = groupProcesses(await readProcesses(), process.pid, this.engines());
+        const out = await Promise.all(
+            groups.map(async (group) => {
+                const memory = await Promise.all(group.pids.map(readProcessMemory));
+                const sum = (key: 'rssBytes' | 'fileBytes') => memory.reduce((total, item) => total + item[key], 0);
+                return { kind: group.kind, id: group.id, name: group.name, count: group.pids.length, rssBytes: sum('rssBytes'), fileBytes: sum('fileBytes') };
+            })
+        );
+        return out.sort((a, b) => (a.kind === b.kind ? b.rssBytes - a.rssBytes : a.kind === 'engine' ? -1 : 1));
     }
 
     /**

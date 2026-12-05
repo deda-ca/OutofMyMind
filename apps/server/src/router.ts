@@ -253,6 +253,8 @@ export class Routes {
         authed.post('/system/maintenance/backup', this.maintenance.backup);
         // Restart server (docs/restart.md).
         authed.post('/system/maintenance/restart', this.maintenance.restart);
+        // Its Memory card: the machine's, Jarvis's processes', and the database's estimate (docs/backup.md, Memory).
+        authed.get('/system/maintenance/memory', this.maintenance.memory);
         // The Maintenance page's machine cards: CPU, memory, disk and graphics cards.
         authed.get('/system/monitor', this.monitor.get);
         // The config editor (docs/config-editor.md): the server's own config file, checked and saved.
@@ -1737,6 +1739,11 @@ export class Routes {
         /** POST /system/maintenance/restart: checks the server would start again, then restarts it a moment after answering. */
         restart: (_request: Request, response: Response): void => {
             response.json(this.model.maintenance.restart());
+        },
+
+        /** GET /system/maintenance/memory: the machine's memory, the server's, the engines' and the database's estimate. */
+        memory: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.maintenance.memory());
         }
     };
 
