@@ -14,6 +14,8 @@ const TRASH_CHECK_MS = 24 * 60 * 60_000;
 /** The trash's settings (`workspace.trash`, docs/workspace.md, Trash). */
 export interface WorkspaceTrashSettings {
     days: number;
+    /** Whether Empty trash also purges the deleted text files' history. */
+    emptyText: boolean;
 }
 
 /** What the file model receives. */
@@ -49,12 +51,14 @@ export class WorkspaceModel {
      */
     readonly history: WorkspaceHistory;
     private trashDays: number;
+    private trashEmptyText: boolean;
     private trashTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor(ctx: WorkspaceContext) {
         this.logger = ctx.logger;
         this.dir = path.resolve(ctx.dir);
         this.trashDays = ctx.trash?.days ?? 30;
+        this.trashEmptyText = ctx.trash?.emptyText ?? false;
         this.history = new WorkspaceHistory({
             logger: ctx.logger,
             db: ctx.db,
@@ -88,7 +92,10 @@ export class WorkspaceModel {
     /** What the history keeps, and how long the trash keeps a file, from the settings. */
     public applySettings(settings: WorkspaceHistorySettings, trash?: WorkspaceTrashSettings): void {
         this.history.applySettings(settings);
-        if (trash) this.trashDays = trash.days;
+        if (trash) {
+            this.trashDays = trash.days;
+            this.trashEmptyText = trash.emptyText;
+        }
     }
 
     // ── The trash (docs/workspace.md, Trash)
@@ -110,9 +117,9 @@ export class WorkspaceModel {
         return restored;
     }
 
-    /** Empty trash: everything in it deleted for good. How many files went. */
+    /** Empty trash: the moved files deleted for good, and the deleted text files' history too when the setting says so. How many files went. */
     public emptyTrash(): Promise<number> {
-        return this.history.emptyTrash();
+        return this.history.emptyTrash(this.trashEmptyText);
     }
 
     /** The files moved to the trash longer ago than its days, deleted for good (a fixed `now` in tests). */

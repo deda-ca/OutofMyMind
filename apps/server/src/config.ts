@@ -396,7 +396,11 @@ const WorkspaceSettingsSchema = z
             .object({
                 days: int(1, 3650)
                     .default(30)
-                    .meta({ description: 'How long a deleted file its history doesn’t keep (an image, a video) stays in the trash, in days, before it is deleted for good. Checked once a day.' })
+                    .meta({ description: 'How long a deleted file its history doesn’t keep (an image, a video) stays in the trash, in days, before it is deleted for good. Checked once a day.' }),
+                emptyText: z.boolean().default(false).meta({
+                    description:
+                        'Whether Empty trash also forgets the deleted text files, purging their history for good (it can’t be undone). Off: Empty trash deletes the moved files only, and a deleted text file stays restorable until its history lets it go (workspace.history.days).'
+                })
             })
             .strict()
             .prefault({})
@@ -719,7 +723,7 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
         /** The workspace's history (docs/ledger-db.md, The workspace's history): `maxBytes` in bytes. */
         workspace: Object.freeze({
             history: Object.freeze({ types: Object.freeze([...e.workspace.history.types]), maxBytes: parseSize(e.workspace.history.maxBytes), days: e.workspace.history.days }),
-            trash: Object.freeze({ days: e.workspace.trash.days })
+            trash: Object.freeze({ days: e.workspace.trash.days, emptyText: e.workspace.trash.emptyText })
         }),
         /** The to-do lists (docs/todos.md): the stages, in the board's order. */
         todo: Object.freeze({ stages: Object.freeze(e.todo.stages.map((stage) => Object.freeze({ ...stage }))) })

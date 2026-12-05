@@ -345,14 +345,14 @@ describe('the settings', () => {
     });
 
     it('empty the trash by its days, from the settings', async () => {
-        const model = new WorkspaceModel({ logger, db, dir: workspace, trash: { days: 30 }, settings: { types: ['text/*'], maxBytes: 1024 * 1024 }, watch: false });
+        const model = new WorkspaceModel({ logger, db, dir: workspace, trash: { days: 30, emptyText: false }, settings: { types: ['text/*'], maxBytes: 1024 * 1024 }, watch: false });
         await model.start();
         try {
             await as(jarvis, () => model.history.write('cat.png', PNG));
             await as(jarvis, () => model.history.remove('cat.png'));
             const later = new Date(Date.now() + 10 * 24 * 60 * 60_000);
             expect(await model.emptyOldTrash(later)).toBe(0);
-            model.applySettings({ types: ['text/*'], maxBytes: 1024 * 1024 }, { days: 7 });
+            model.applySettings({ types: ['text/*'], maxBytes: 1024 * 1024 }, { days: 7, emptyText: false });
             expect(await model.emptyOldTrash(later)).toBe(1);
             expect(await model.trash()).toEqual([]);
         } finally {
@@ -513,6 +513,22 @@ describe('the trash', () => {
         expect(await db.workspace.file.versions(notes)).toEqual([]);
         expect(text('kept.md')).toBe('Kept.\n');
         expect(await key(as(owner, () => history.restore(notes)))).toBe('api.workspace.notInTrash');
+    });
+
+    it('empties only the moved files when the setting keeps the deleted text files', async () => {
+        await as(jarvis, () => history.write('cat.png', PNG));
+        await as(jarvis, () => history.write('notes.md', 'Notes.\n'));
+        const notes = history.info('notes.md')!.id;
+        await as(jarvis, () => history.remove('cat.png'));
+        await as(jarvis, () => history.remove('notes.md'));
+
+        expect(await as(owner, () => history.emptyTrash(false))).toBe(1);
+        expect(inTrash()).toEqual([]);
+        expect(await db.workspace.trash.findAll()).toEqual([]);
+        expect((await history.trash()).map((item) => item.path)).toEqual(['notes.md']);
+        expect(await db.workspace.file.versions(notes)).not.toEqual([]);
+        await as(owner, () => history.restore(notes));
+        expect(text('notes.md')).toBe('Notes.\n');
     });
 
     it('undoes a delete that moved a file like any change, and redoes it', async () => {

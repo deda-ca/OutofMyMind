@@ -83,7 +83,7 @@ The screen and the Workspace tool share them (`apps/server/src/utility/workspace
 | `GET /assistant/workspace/file/:id/version/:version` |                                        | One version: `{ id, version, path, bytes, type, deleted, text }` (`text` null when not kept, or not text); `404 api.workspace.versionGone`.                                                        |
 | `GET /assistant/workspace/trash`                     |                                        | The [Trash](#trash), newest first: `{ id, path, bytes, type, deletedAt, by, conversationId? }` (`id`: the file's record).                                                                          |
 | `POST /assistant/workspace/trash/:id/restore`        | `{ as? }`                              | `{ success, path }`; `409 api.workspace.pathTaken` (`{ name }`) when another file holds the path, `404 api.workspace.notInTrash`, `400 api.workspace.badPath`.                                     |
-| `DELETE /assistant/workspace/trash`                  |                                        | Empty trash: `{ success, removed }`. Everything in it deleted for good.                                                                                                                            |
+| `DELETE /assistant/workspace/trash`                  |                                        | Empty trash: `{ success, removed }`. The moved files deleted for good; the deleted text files too when `workspace.trash.emptyText` is on.                                                          |
 
 The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 
@@ -127,7 +127,8 @@ A deleted file can come back, whatever its kind. Nothing deleted through Jarvis 
 **Trash** (the bin by the tree's title, beside Reload) shows the trash in place of the file: one list for both kinds, newest first, each with its path, when it was deleted, by whom, its size, and **Restore**. The screen doesn't show which kind each is.
 
 - **Restore** puts it back at its path, and opens it. If another file holds that path now, the row asks for another name (the path offered with " (restored)" before the extension) and restores it there.
-- **Empty trash** asks first, naming how many files go, and then deletes them for good: the moved files, and the deleted text files' history (purged from the ledger, as a purge on History is). It is the one permanent delete.
+- **Empty trash** asks first, and then deletes the moved files for good. **Whether it also forgets the deleted text files is a setting**, `workspace.trash.emptyText` (off by default, decided by the owner 2026-12-05): on, their history is purged from the ledger too (as a purge on History is), so the list is empty after it; off, they stay in the list, restorable, until their history lets them go (`workspace.history.days`, 90 by default). It is the one permanent delete.
+- **How long things stay is set by the owner** on System → Configuration (the Trash's **Trash settings** link): `workspace.trash.days` for moved files (30), `workspace.history.days` for deleted text files (90), and `workspace.trash.emptyText`.
 - The list is read again when a file is deleted or restored meanwhile (the `workspace` event).
 
 ### Emptied by age
@@ -164,7 +165,7 @@ Two Workspace tools, beside `delete`:
 - **A restored file opens** on the screen, and the Trash closes. A file restored keeps its type; a text file restored is versioned by the settings as they are now.
 - **`workspace__trash` lists the 50 newest**, with how many more.
 - **`workspace.trash.days` changed** applies from the next daily check (or the next start), not at once.
-- **Empty trash purges** the deleted text files' records (the ledger's purge: a change of its own, which can't be undone), so the list is empty after it, as it says. Their contents go at the next compaction (`keptBy`).
+- **Empty trash purges** the deleted text files' records only when `workspace.trash.emptyText` is on (the ledger's purge: a change of its own, which can't be undone). Their contents go at the next compaction (`keptBy`).
 - **`workspace__delete` stays `destructive`** (its effect on the Tools screen), though it no longer asks by its own rule: the owner's setting for destructive tools still applies.
 
 ### What to try (the trash)
@@ -174,7 +175,7 @@ Two Workspace tools, beside `delete`:
 3. **A text file**: "delete old-notes.md". It is in the Trash too, beside the image. Restore it: its text is back. Delete a note in your own file manager: it is in the Trash within a second or two, by you.
 4. **A path taken**: delete `pics/cat.jpg`, then save another photo as `pics/cat.jpg`. Restore the first from the Trash: the row says the path is taken and offers `pics/cat (restored).jpg`; **Restore as** puts it there.
 5. **By voice**: "what's in the trash?", then "restore cat.jpg". With its path taken, Jarvis says so and asks for another name.
-6. **Empty trash**: it asks, naming how many files; then the list is empty, `system/trash/` is empty, and those files can't be undone back.
+6. **Empty trash**: it asks; then `system/trash/` is empty and the moved files can't be brought back. Deleted text files stay in the list, restorable, unless `workspace.trash.emptyText` is on, when they go too.
 7. **By age**: on System → Configuration, `workspace.trash.days` (30). Files moved to the trash longer ago than that are deleted at the next start, or the next daily check.
 
 ## Later

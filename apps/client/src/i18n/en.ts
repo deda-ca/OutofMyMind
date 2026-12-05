@@ -1067,7 +1067,9 @@ export default {
             trashClose: 'Close the trash',
             trashEmpty: 'The trash is empty.',
             trashHint:
-                'Files deleted by Jarvis, from here, or (text files) in your own file manager can be restored. Images and other files whose content isn’t versioned are deleted for good after the days set in workspace.trash; text files go with their history.',
+                'Files deleted by Jarvis, from here, or (text files) in your own file manager can be restored. Images and other files whose content isn’t versioned are deleted for good after the trash’s days (30 at first); text files go with their history (90 days at first). Empty trash deletes the moved files, and the deleted text files too only when that is turned on.',
+            trashSettings: 'Trash settings',
+            trashSettingsTitle: 'How long the trash and the history keep files, and what Empty trash removes (System → Configuration)',
             trashLoading: 'Loading…',
             trashDeleted: 'Deleted by {who} · {when} · {size}',
             trashConversation: 'Conversation',
@@ -1078,8 +1080,8 @@ export default {
             restoreCancel: 'Cancel',
             emptyTrash: 'Empty trash',
             emptyTrashTitle: 'Delete everything in the trash for good',
-            emptyTrashConfirm: 'Delete the {count} files in the trash for good? They can’t be restored, and the deleted text files’ history goes with them.',
-            emptyTrashConfirmOne: 'Delete the file in the trash for good? It can’t be restored, and a deleted text file’s history goes with it.'
+            emptyTrashConfirm: 'Empty the trash? The files moved there are deleted for good and can’t be restored; deleted text files go too when Trash settings say so.',
+            emptyTrashConfirmOne: 'Empty the trash? A file moved there is deleted for good and can’t be restored; a deleted text file goes too when Trash settings say so.'
         },
         conversation: {
             listTitle: 'Conversations',

@@ -99,7 +99,10 @@ async function emptyTrash(): Promise<void> {
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
             </button>
         </div>
-        <p class="form-text mt-0 mb-0">{{ t('assistant.workspace.trashHint') }}</p>
+        <p class="form-text mt-0 mb-0">
+            {{ t('assistant.workspace.trashHint') }}
+            <RouterLink :to="{ name: 'system-config', query: { focus: 'workspace' } }" :title="t('assistant.workspace.trashSettingsTitle')">{{ t('assistant.workspace.trashSettings') }}</RouterLink>
+        </p>
         <p v-if="error" class="text-sm fg-danger mb-0" role="alert">{{ error }}</p>
         <p v-if="!loaded" class="text-sm fg-2 mb-0">{{ t('assistant.workspace.trashLoading') }}</p>
         <p v-else-if="!items.length && !error" class="text-sm fg-2 mb-0">{{ t('assistant.workspace.trashEmpty') }}</p>

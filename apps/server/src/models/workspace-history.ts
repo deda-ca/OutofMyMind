@@ -378,15 +378,18 @@ export class WorkspaceHistory {
     }
 
     /**
-     * Empty trash, on the screen only: every file moved there deleted for good, and every deleted text file's history
-     * purged (docs/workspace.md, Trash). The one permanent delete. Answers how many files went.
+     * Empty trash, on the screen only: every file moved there deleted for good, and with `purgeTexts` (the setting
+     * `workspace.trash.emptyText`) every deleted text file's history purged too (docs/workspace.md, Trash). The one
+     * permanent delete. Answers how many files went.
      */
-    public emptyTrash(): Promise<number> {
+    public emptyTrash(purgeTexts = true): Promise<number> {
         return this.serial(async () => {
             const trashed = await this.db.workspace.trash.findAll();
             const moved = new Set(trashed.map((entry) => entry.file));
             const live = new Set([...this.byPath.values()].map((record) => record._id));
-            const texts = (await this.db.workspace.file.deletions()).filter(({ record }) => !moved.has(record._id) && !live.has(record._id) && record.content !== null).map(({ record }) => record._id);
+            const texts = !purgeTexts
+                ? []
+                : (await this.db.workspace.file.deletions()).filter(({ record }) => !moved.has(record._id) && !live.has(record._id) && record.content !== null).map(({ record }) => record._id);
             await this.db.workspace.trash.remove(trashed.map((entry) => entry._id));
             await this.db.workspace.file.purge(texts);
             const purged = new Set(texts);
