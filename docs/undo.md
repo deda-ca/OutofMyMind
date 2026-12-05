@@ -6,13 +6,13 @@ An agent that acts for you will sometimes act wrongly: it ticks the wrong to-do,
 
 ## What it covers
 
-| What                                                                                                       | Undone how                                                                                                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Records in the ledger**: to-dos, schedules, memories, agents, skills, people, settings, conversations... | **This design.** Any change by you or Jarvis, whole, with redo.                                                                                                                                |
-| The workspace's files                                                                                      | Not yet. [Git in `workspace/`](ledger-db.md#the-workspaces-history-git) is step 10; a change record will note its commits, and undo will take both back. Until then a file save is not undone. |
-| A script run's files                                                                                       | The run's own Undo ([Scripts → Undo](scripts.md#undo-and-history)), unchanged. The History screen lists a run's change and links to it.                                                        |
-| Contacts (CardDAV), mail, the browser                                                                      | Outside Jarvis. Contacts keep the card before for their own undo ([Contacts → Undo](contacts.md#undo)); a sent email or a click on a website can't be undone, which is why those ask first.    |
-| Collections with history `none` (sessions, keys, notifications, transcript rows...)                        | Never: the ledger skips them ([Ledger DB](ledger-db.md#changes-undo-and-redo)).                                                                                                                |
+| What                                                                                                       | Undone how                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Records in the ledger**: to-dos, schedules, memories, agents, skills, people, settings, conversations... | **This design.** Any change by you or Jarvis, whole, with redo.                                                                                                                                                            |
+| The workspace's files                                                                                      | Not yet. [Their versions in the ledger](ledger-db.md#the-workspaces-history) are step 10: each save a version in the same change as the rest of its action, so undo takes both back. Until then a file save is not undone. |
+| A script run's files                                                                                       | The run's own Undo ([Scripts → Undo](scripts.md#undo-and-history)), unchanged. The History screen lists a run's change and links to it.                                                                                    |
+| Contacts (CardDAV), mail, the browser                                                                      | Outside Jarvis. Contacts keep the card before for their own undo ([Contacts → Undo](contacts.md#undo)); a sent email or a click on a website can't be undone, which is why those ask first.                                |
+| Collections with history `none` (sessions, keys, notifications, transcript rows...)                        | Never: the ledger skips them ([Ledger DB](ledger-db.md#changes-undo-and-redo)).                                                                                                                                            |
 
 ## The rules
 
@@ -69,12 +69,12 @@ A record's own history (Memory's dialog today, a person's on AI → People, a tr
 
 A built-in provider, 🕘 **History** (`change`), for every agent:
 
-| Tool             | Effect | Arguments                                         | Does                                                                                                                                               |
-| ---------------- | ------ | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `change__list`   | read   | `kind?`, `id?`, `by?`, `since?`, `limit?`         | Recent changes as they read on the screen, each with its id: "what did you change today?", "who deleted the milk?".                                |
-| `change__undo`   | write  | `change?`, or `kind` and `id`                     | Undoes a change by its id, or with none the latest by [rules 2 to 4](#the-rules) (with `kind` and `id`, the latest of that record: the selection). Returns what it undid, or why it can't, naming the later change. |
-| `change__redo`   | write  | `change?`                                         | Redoes an undo by its id, or with none the latest undo in this conversation, then anywhere.                                                       |
-| `change__revert` | write  | `kind`, `id`, `version` or `at`                   | Puts one record back as it was ("the shopping list as it was this morning"): its version, written as a new one.                                    |
+| Tool             | Effect | Arguments                                 | Does                                                                                                                                                                                                                |
+| ---------------- | ------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `change__list`   | read   | `kind?`, `id?`, `by?`, `since?`, `limit?` | Recent changes as they read on the screen, each with its id: "what did you change today?", "who deleted the milk?".                                                                                                 |
+| `change__undo`   | write  | `change?`, or `kind` and `id`             | Undoes a change by its id, or with none the latest by [rules 2 to 4](#the-rules) (with `kind` and `id`, the latest of that record: the selection). Returns what it undid, or why it can't, naming the later change. |
+| `change__redo`   | write  | `change?`                                 | Redoes an undo by its id, or with none the latest undo in this conversation, then anywhere.                                                                                                                         |
+| `change__revert` | write  | `kind`, `id`, `version` or `at`           | Puts one record back as it was ("the shopping list as it was this morning"): its version, written as a new one.                                                                                                     |
 
 `kind` is a record's noun (`todo`, `todoList`, `memory`...) or its collection's name; `by` is `user`, `jarvis` or `server`. The tools' answers are English sentences built on the server (`ChangeModel.sentence`), from the same line the screens put into words.
 
@@ -97,12 +97,12 @@ Nothing new is stored: changes, their meta and the versions are the ledger's. Ja
 - `ChangeModel` (`models/change.ts`): the rules above, the naming, the refusals as `AppError`s (`api.change.changedSince`, `api.change.notUndoable`, `api.change.notFound`, `api.change.purged`, `api.change.undone`, `api.change.nothingToUndo`, `api.change.nothingToRedo`, `api.change.alreadyThat`).
 - Routes, on the `authed` router:
 
-| Route                                  | Body                             | Returns                                                                                        |
-| -------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `GET /api/v1/system/change`            | `?collection&id&app&by&since&until&before&limit` | `{ changes: ChangeSummary[], next }`; with `collection` and `id`, each change's `version` of that record |
-| `GET /api/v1/system/change/:id`        |                                  | `ChangeDetail`: each record before and after                                                   |
-| `POST /api/v1/system/change/:id/undo`  |                                  | `ChangeSummary` of the undo. `409 api.change.changedSince` with the later change's summary.    |
-| `POST /api/v1/system/change/revert`    | `{ collection, id, version }`    | `ChangeSummary`                                                                                |
+| Route                                 | Body                                             | Returns                                                                                                  |
+| ------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/system/change`           | `?collection&id&app&by&since&until&before&limit` | `{ changes: ChangeSummary[], next }`; with `collection` and `id`, each change's `version` of that record |
+| `GET /api/v1/system/change/:id`       |                                                  | `ChangeDetail`: each record before and after                                                             |
+| `POST /api/v1/system/change/:id/undo` |                                                  | `ChangeSummary` of the undo. `409 api.change.changedSince` with the later change's summary.              |
+| `POST /api/v1/system/change/revert`   | `{ collection, id, version }`                    | `ChangeSummary`                                                                                          |
 
 Redo is `POST …/:undoId/undo`. `ChangeSummary` is `{ id, at, by, conversationId?, line, records: n, app, undoes?, undoneBy?, undoable, purge, version? }`; `line` is what the change did (`{ verb, noun, title, fields, more, undo? }`), made on the server so the tool and the screen say the same thing: the screens put it into words with `t()` (`undo.*` in `en.ts`), the tools in English on the server. Every route that changed a kept record answers with `Jarvis-Change: <ids>`.
 
@@ -163,7 +163,7 @@ By voice (or typed) in a conversation:
 
 ## Later
 
-- **The workspace's files** in the same undo, once [Git](ledger-db.md#the-workspaces-history-git) is in (step 10).
+- **The workspace's files** in the same undo, once [their versions are in the ledger](ledger-db.md#the-workspaces-history) (step 10).
 - **Undo for script runs and contacts** read from the History screen through the same buttons, each calling its own undo.
 - **Highlighting what an undo put back** on the open screen for a moment ([Bubble → Later](bubble.md#later)).
 - **Ctrl+Z and Ctrl+Shift+Z** on screens, for undo and redo of your own last change.

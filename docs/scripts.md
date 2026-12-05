@@ -429,7 +429,7 @@ Before a run that can write (any script or command; not a one-off), Jarvis takes
 - **Undo a run**: **Undo** on the run (screen), or `scripts__undo { id }` ("undo that"). It says first what it will do ("Deletes sandbox/videos/talk.mp3; brings back nothing; can't restore: none") and **asks** (it deletes). A file changed again since the run (by you or a later run) is left alone and named. Undoing is itself recorded on the run (`undoneAt`).
 - **Kept** for the last 20 writing runs or 7 days, whichever is more (`script.undoKeep`, `script.undoDays`); the screen shows the space held by deleted files still linked. A folder over 20,000 files isn't snapshotted: that run says "no undo (too many files)". How long each snapshot took is kept on the run (`undo.ms`, shown on the run) and logged, to measure on the real folder ([Decided](#decided)).
 - **Not in the backups**: `script/undo/` and `script/runs/` are left out of [Backup](backup.md)'s zips.
-- **Later, exact before-images**: bubblewrap's overlay (a run writes into a layer that is applied after it ends, so every replaced byte is kept) would undo in-place changes too; and the workspace's [Git history](ledger-db.md#the-workspaces-history-git) for text. Both [Later](#later).
+- **Later, exact before-images**: bubblewrap's overlay (a run writes into a layer that is applied after it ends, so every replaced byte is kept) would undo in-place changes too; and the workspace's [file history](ledger-db.md#the-workspaces-history) in the ledger. Both [Later](#later).
 
 ## The tools
 
@@ -682,7 +682,7 @@ None left: both are settled above.
 ## Later
 
 - **More allowed folders** (`~/Videos`, a project folder), added on the screen only, read-only or read-write, never the home folder itself or the data folder; with paths named as `@videos/…` or by their real path, and the undo snapshot per folder.
-- **Exact before-images** with bubblewrap's overlay (in-place changes undone too), and the workspace's **Git history** for text.
+- **Exact before-images** with bubblewrap's overlay (in-place changes undone too), and the workspace's **file history** in the ledger.
 - **Secrets for scripts**: when the Vault keeps API keys, `@secret name`, allowed once, in its environment, filtered from its output.
 - **npm packages** in scripts: a `scripts/package.json` installed from the screen.
 - **The network limited to named hosts**, in place of all or nothing.

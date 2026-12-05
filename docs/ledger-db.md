@@ -69,13 +69,13 @@ The rule: **a record goes in the database; a document goes in the workspace; wha
 
 The workspace and the cache are the two kinds of folder you see:
 
-|           | Workspace                                                    | Cache                                                                                               |
-| --------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| Holds     | Your documents, mostly Markdown                              | Copies of what is elsewhere, and what can be made again                                             |
-| Deleted   | Only by you, or Jarvis when asked                            | By anyone, any time: Jarvis cleans it by age and size                                               |
-| History   | Git ([The workspace's history](#the-workspaces-history-git)) | None                                                                                                |
-| Backed up | Yes                                                          | No (left out of the zips)                                                                           |
-| Searched  | Yes ([Search](search.md))                                    | To decide: useful for "that article you read me last week", but it mustn't crowd out your own files |
+|           | Workspace                                                       | Cache                                                                                               |
+| --------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Holds     | Your documents, mostly Markdown                                 | Copies of what is elsewhere, and what can be made again                                             |
+| Deleted   | Only by you, or Jarvis when asked                               | By anyone, any time: Jarvis cleans it by age and size                                               |
+| History   | The ledger ([The workspace's history](#the-workspaces-history)) | None                                                                                                |
+| Backed up | Yes                                                             | No (left out of the zips)                                                                           |
+| Searched  | Yes ([Search](search.md))                                       | To decide: useful for "that article you read me last week", but it mustn't crowd out your own files |
 
 A record may point into the cache (a research report's sources), but must still make sense when the file is gone.
 
@@ -170,7 +170,7 @@ The log can be cut into several files, `db.ledger.0001`, `db.ledger.0002`, and s
 | Records           | zod is in the package. A collection with a schema has every record checked and converted by it, with migrations when it changes; a collection with none takes any JSON, or bytes, as MongoDB does ([Schemas](#schemas)). Decided 2026-12-04. Vault DB's TypedJson comes back, as readable tags. Every JSON body is written as typed JSON, so a `Date`, a `bigint`, bytes, a `Map` come back as they went in, schema or not ([Values JSON can't hold](#values-json-cant-hold)). |
 | The file's own    | Collection 0 describes every collection (name, history rule, how it loads, parent, JSON Schema); collection 1 holds the changes. The file can be read with nothing but the package ([Collections](#collections)).                                                                                                                                                                                                                                                              |
 | Changes           | Every write belongs to a **change**: one or more records, done whole or not at all, with who, when and why. One write and one sync. The change is the unit of undo.                                                                                                                                                                                                                                                                                                            |
-| Workspace history | Git, local, in the workspace: a commit for each change, with who made it ([The workspace's history](#the-workspaces-history-git)).                                                                                                                                                                                                                                                                                                                                             |
+| Workspace history | In the ledger: each save a version, in the same change as whatever else the action did; the files stay plain files ([The workspace's history](#the-workspaces-history)).                                                                                                                                                                                                                                                                                                       |
 | History           | Kept per collection by a rule written in collection 0 by the code that declares it: for ever, or none, at first ([Versions](#versions)).                                                                                                                                                                                                                                                                                                                                       |
 | Undo              | "Undo" takes back the latest change by you or Jarvis, never the server's (`system`) ([Changes](#changes-undo-and-redo)).                                                                                                                                                                                                                                                                                                                                                       |
 | Purge             | A record can be forgotten for real: every version gone from the file at once ([Purge](#purge)).                                                                                                                                                                                                                                                                                                                                                                                |
@@ -526,19 +526,88 @@ A record that is recalled every week matters more than one nobody has looked at 
 
 Built with whichever needs it first, [Search](search.md) or Memory; until then nothing calls it, and nothing is counted.
 
-## The workspace's history: Git
+## The workspace's history
 
-The database versions records; the workspace's files are versioned by **Git**, a repository in the workspace itself (`workspace/.git`). It is the right tool for this one job: the files are mostly text, Git keeps every version of them small (it stores changes compactly and never twice), shows what changed line by line, and is something you can use yourself (`git log notes/house.md`). It is the safety net Memory's design set aside for later ([Memory → Undo and history](memory.md#undo-and-history)), but for the workspace only: `db.json` was a poor fit for Git (one file holding everything, no who or why), the workspace's files are a good one.
+> **Status: design (2026-12-05), step 10, for review.** Replaces the first design, which kept the files' history in Git (2026-12-02); [why it changed](#why-not-git) is below. Not built: until it is, a file save is not undone.
 
-- **Local only.** Never pushed, no remote. Git is a program on the machine (as on any Linux server), run by the server; the repository is made when there is none.
-- **A commit for every change, with who made it.** A file saved by Jarvis (a tool) is committed at once, its author `Jarvis`, its message the action and the conversation; one saved on Assistant → Workspace, its author you. A file changed outside Jarvis (your editor) is committed when the folder has been quiet for 30 seconds, as "Changed outside Jarvis". Commits queue, one at a time, through the server, so two never collide.
-- **Tied to the database's changes.** A change record notes the commits it made (`files: [{ path, commit }]`). So when one action changes records and files ("add milk to the shopping list and the to-do"), undo takes both back, the files by writing their version from before the change and committing that, as the database does: an undo is itself a commit, and nothing is lost.
-- **History on screen.** Assistant → Workspace gets a file's history (its commits, newest first, who and when), each version to see, compare with the current one, and restore. Jarvis gets the same through its file tools: what changed, and going back.
-- **What isn't kept.** Git keeps every version for ever, and can't let one go without rewriting its history, so large files that change are left out: files over 5 MB (`.gitignore`, written by the server) are not versioned. Text, and small images and PDFs (a receipt, a recipe's photo), are.
-- **Out of sight.** `.git` is hidden from Assistant → Workspace, the folder watcher and search.
-- **Backed up** with the workspace, so the zips hold its history.
+**The files stay plain files** in `workspace/`, where you, your editor and every tool use them as now. **Their versions are kept in the ledger**, beside every other record: each save is a version, in the same change as whatever else the action did, with who made it, undone and redone like any change, and shown on the same History screen.
 
-Why not the database's own versions: the files' history would be a copy of every version of every file inside `db.ledger`, Git's work done again and less well (no line diffs, no compact storage), and the files would no longer be plain files you can use with anything. The database already notes which commit a change made, which is all undo needs.
+### Why not Git
+
+The first design used Git, a repository in `workspace/.git`. Looked at again with the workspace as it is (about 200 KB of notes, recipes, logs and lists, and 507 MB of media in `sandbox/` that Git would have left out anyway), the ledger is the better fit:
+
+- **One history, not two.** With Git, each database change has to note the commits it made (`files: [{ path, commit }]`), and undo has to drive two systems that can fail apart: a record put back and its file not, or the other way round. In the ledger, "add milk to the shopping list and the to-do" is **one change**, written whole or not at all, undone whole, on one History screen and in one [viewer](ledger-viewer.md).
+- **It can let go.** Git keeps every version for ever, and dropping one means rewriting its whole history. The ledger can [purge](#purge) a file's versions for real (a password pasted into a note) and, with a history rule, let old versions go by age; [compaction](#compaction) takes the space back.
+- **Nothing to install, run or hide.** No `git` program on the machine, no repository to make, no commit queue, no `.git` folder to keep out of Assistant → Workspace, the folder watcher, search and the backups.
+- **What the ledger already does is what this needs.** A body can be [bytes](#blocks); the start reads headers only, so a thousand versions of a note cost a thousand headers, not their text; old versions are never loaded until a history or an undo asks ([In memory](#in-memory)); the [undo rule](#changes-undo-and-redo) (refused when the record changed since) is the rule a file needs.
+- **Git's strengths don't count here.** Its compact storage matters for large trees of code, not 200 KB of text; its line diffs are made when looked at, by a small library, as well from whole versions as from Git's; and using `git log` yourself is the one thing given up (an export to a Git repository is [Later](#later), if ever wanted).
+
+### How it works
+
+**Two collections**, both `forever`, both loaded on demand:
+
+| Collection          | A record is                                                                                                                                                      | Its versions                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `workspace.file`    | One file, by path: `{ path, bytes, hash, content }` (`hash` SHA-256 of the bytes, `content` the id of its content record; none when [not kept](#what-isnt-kept)) | The file's history: each save, rename and delete      |
+| `workspace.content` | One file's bytes, as a [bytes body](#blocks), never changed once written                                                                                         | None: a content record is written once, and only read |
+
+- **Content apart from the file**, so the same bytes are stored once: a version whose hash is a content already held points to it. **Undo and Restore write no bytes**: going back to a version points the file at the content it had. A content record no version of any file points to any more (after a purge, or old versions let go) is dropped at the next compaction.
+- **A save on Assistant → Workspace or by a Workspace tool** goes through `WorkspaceModel`, which writes the file to a temporary file, writes the change (the file's new version and its content, beside any other record the action changed, with its meta: `by`, `action`, `conversationId`), then renames the temporary file over the file. A crash between leaves the ledger a version ahead of the disk, found at the next start (below).
+- **A file changed outside Jarvis** (your editor, a script, a copy from the desktop) is seen by the folder watcher that [Search](search.md) already runs, and kept once the file has been quiet for 30 seconds: a version `by: 'owner'`, action "Changed outside Jarvis". Several saves in your editor within the quiet time are one version.
+- **At start**, every file is compared with its record (size and time, then the hash when they differ), as Search does: a file that changed while Jarvis was stopped is a version "Changed outside Jarvis"; a file gone is deleted; a new file is added. After a crash between the change and the rename, the disk is put back to the ledger's version, since the change was written and the save was answered as done.
+- **A delete** is a version with no content (the record deleted), so undo brings the file back. **A rename or a move** is the same record with its new path, so a file's history follows it. A delete and an add of the same bytes within the quiet time, outside Jarvis, are taken as a rename.
+- **Undo** follows the [undo rule](#changes-undo-and-redo): refused when the file changed since, and that includes a change made in your editor, which is a version like any other. Undone, `WorkspaceModel` writes the content back to the disk (it [listens to the database's changes](undo.md#when-an-undo-changes-what-a-model-holds), as the models that hold state do) and tells the open screens (`workspace` event).
+- **History on screen**: Assistant → Workspace gets a file's History, the [per-record history](undo.md#per-record-history) component every app uses: each version with who and when, opened as it was, compared with the current one line by line (the diff made when shown, by a small library; a binary file shows its size), and **Restore** (the ledger's `revert`). Jarvis gets the same through 🕘 History (`change__list`, `change__undo`, `change__revert` on `workspace.file`), so "put the shopping list back as it was this morning" works on a file as on a record.
+- **Naming for Undo**: the noun `file`, the title its path: "Jarvis changed the file 'shopping.md'".
+
+### What isn't kept
+
+- **Files over 5 MB** have a record (path, size, hash, so a change is still seen and listed) and no content: their history says when they changed, and can't go back. Media is the case (the 507 MB in `sandbox/`), and is rarely edited.
+- **What Search leaves out** is left out here too: dot names (hidden in the workspace already), and folders of what can be made again (`node_modules`, `.venv`).
+- **The cache** (`system/cache/`) has no history: it can be made again ([What lives where](#what-lives-where)).
+
+### Size, compression and letting go
+
+- **Whole versions, compressed later.** Each version stores the file whole. For the workspace as it is, that is small: a 4 KB note saved a thousand times is 4 MB, and an unchanged save stores nothing (its hash is already held). When the file grows, **compaction compresses content bodies** as it rewrites the file (a segment, once [segments](#segments) are built; Zstandard or gzip, both in Node, nothing to install): text shrinks three to five times, and a body that doesn't get smaller by a tenth (media, already compressed) is left as it is. The header says so (`t: "bytes"` gains a compressed form), so a body is unpacked when read and nothing else changes. Compressing at compaction keeps the write path as it is, and a body already compressed is copied as it is, so each is compressed once.
+- **Letting go of old versions**: `workspace.file` is `forever` at first. When a file's history grows past what is wanted, the history rule's `{ days: 90 }` shape ([Versions](#versions)) is built for it: versions older than that let go at compaction, the newest of each file always kept. A file's whole history can also be **purged** from its History (the name typed, as [Records](records.md) purges a collection): every version and every content only it pointed to, gone from the file's bytes.
+
+### Why not diffs
+
+Storing each version as a diff from the one before (Git's packs, a video's frames between keyframes) was looked at and left out. It isn't needed, and it would make the ledger's simplest parts hard:
+
+- **Reading a version** would mean finding a whole copy and applying every diff after it, not reading one block.
+- **Purge and compaction** would rebuild chains: purging a version in the middle breaks every diff after it, which must be made again against a whole copy.
+- **Damage spreads.** Today a damaged block loses one version (logged, left out). In a chain it loses every version after it, up to the next whole copy.
+- **Undo** writes an old version back, and with diffs that is a chain rebuilt first.
+- **The gain is small.** Whole versions, the same bytes stored once, compression at compaction and old versions let go keep a text workspace at a few MB after years. Diffs would save part of that, for the most complex code in the package.
+
+### Changes to Ledger DB
+
+1. **A compressed bytes body**, written only by compaction, read back as bytes: a value of the header's `t`, and a test that every body reads the same compressed or not.
+2. **The `{ days }` history rule**, when a file's history first needs it (not in the first build).
+
+Nothing else: bytes bodies, demand loading, purge and the undo rule are built.
+
+### Order of work
+
+1. **The collections and the saves**: `workspace.file` and `workspace.content`, `WorkspaceModel` writing a save as a change (temporary file, change, rename), the Workspace tools through it, the same bytes stored once. Tests: a save is a version with its meta; a save and a record in one change, undone whole; an unchanged save stores nothing; a crash between the change and the rename put right at start.
+2. **Outside changes**: the watcher's versions after 30 quiet seconds, the start's comparison, deletes and renames, what isn't kept. Tests with a fixed clock.
+3. **Undo and Restore**: the file written back, refused when changed since, the screens told; naming for History.
+4. **The API client and the screen**: a file's History on Assistant → Workspace, the line diff, Restore; Jarvis's "as it was this morning" through 🕘 History.
+5. **Compression at compaction**, when the file's size first asks for it.
+6. **Tried by the owner**: edits on the screen, by Jarvis and in an editor, each undone; a file restored; a deleted file brought back.
+
+The workspace's files are not moved or converted: they stay where they are, and the first start with this built records each one as it is, as one change by `system` ("The workspace's files as they were").
+
+### Open questions
+
+Each with a recommendation; "1 yes, 2 no…" answers them.
+
+1. **An outside change is kept after 30 quiet seconds**, several editor saves within that time one version? Recommended: **yes**.
+2. **Files over 5 MB keep no content**, only that they changed? Recommended: **yes**: media, rarely edited, already backed up with the workspace.
+3. **`forever` at first**, the `{ days }` rule built when a history needs it, and a file's purge on its History? Recommended: **yes**.
+4. **Compression at compaction, not at write**? Recommended: **yes**: the write path stays simple, and each body is compressed once.
+5. **A script run's snapshots** ([Scripts → Undo](scripts.md#undo-and-history)) move onto file versions afterwards, so a run's files are undone from History like any change? Recommended: **yes, as its own change after this**: a run's undo works today, and this gives it exact before-images for every file it touched.
 
 ## Collections Jarvis keeps
 
@@ -761,7 +830,7 @@ The review's open items either go with the code they were in (the update's rollb
 7. **Undo** (built 2026-12-05, [Undo](undo.md)): System → History, the Undo toast after a change on a screen, the 🕘 History tools ("undo that", "redo"), one history component for a record (Memory's dialog first), and the models that hold state following an undo or a revert. The package gained one rule for it: an undo is allowed when a record's newest version is the very version the change wrote, the later change having been undone since, so "Undo both" works; and `latestUndoable`'s test is given the change's records as well as its meta.
 8. **Collections Jarvis keeps**: the Records tool. Its own design, for review: [Records](records.md) (the field kinds, making and changing a collection by talking, the query views share, the tools, the screen).
 9. **Contacts**: its own design, on People.
-10. **The workspace's history**: Git in `workspace/`, commits by who changed the file, the change records noting them, and history on Assistant → Workspace.
+10. **The workspace's history**: the files' versions in the ledger, each save in the same change as the rest of its action, undone and restored from History; the files stay plain files ([The workspace's history](#the-workspaces-history), its own order of work and open questions). Replaces Git (2026-12-05).
 
 After step 2, before step 3: **settings into the ledger** (built 2026-12-04, [Settings](settings.md)): the collections `settings.section`, `settings.engine` and `settings.plugin`, the settings model read before the models start and telling each its part, the screens writing records instead of the file (AI → Engines, the plugin switch, System → Configuration's JSON view with export and import), `safeMode`, and the owner's settings carried over by a one-off conversion. The engine records are `settings.engine`, not `ai.engine`: the three are kept together.
 
@@ -790,4 +859,5 @@ Decided since: the file is an append-only log, with no free list, padding or sta
 - **A smaller index**: typed arrays outside the heap, ~50 bytes a version, if millions of versions make it felt.
 - **`check` against the JSON Schema** in collection 0 for collections declared by code, when the code isn't there, if something needs it (the collections kept in the file are already checked by theirs).
 - **History rewritten at today's schema** by compaction, if the chain of migrations grows long: the old functions can then be deleted.
+- **The workspace's history exported to a Git repository**, if the owner ever wants `git log` on it ([Why not Git](#why-not-git)).
 - Search's own: [Search → Later](search.md#later).

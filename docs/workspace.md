@@ -93,7 +93,7 @@ The PUT takes a 1 MB body (a 256 KB file, escaped as JSON).
 
 ## Undo
 
-A save replaces the file: there is no history yet. The change check above keeps an edit here and a write by Jarvis from overwriting each other unseen. When undo is built ([The Jarvis bubble → Later](bubble.md#later)), a save would keep the text it replaced, as Memory does.
+A save replaces the file: there is no history yet. The change check above keeps an edit here and a write by Jarvis from overwriting each other unseen. Designed (2026-12-05), for review: each save a version in the ledger, a file's History on this page with Restore, and undo like any change ([Ledger DB → The workspace's history](ledger-db.md#the-workspaces-history), step 10).
 
 ## Later
 
