@@ -64,7 +64,9 @@ function release(dryRun: boolean): void {
     if (git('status', '--porcelain')) throw new Failure('The working tree has changes: commit or stash them, so the release is only this change.');
     writeChangelog(CHANGELOG, notes);
     run('npm', ['version', version, '--workspaces', '--include-workspace-root', '--no-git-tag-version', '--allow-same-version']);
-    run('git', ['add', 'package.json', 'package-lock.json', 'apps/*/package.json', 'docs/changelog.md']);
+    // The tree was clean above, so every tracked change is the release's: each workspace's package.json (apps, libs,
+    // plugins), the lock file and the changelog.
+    run('git', ['add', '--update']);
     run('git', ['commit', '-q', '-m', `chore(release): ${tag}`]);
     run('git', ['tag', '-a', tag, '-m', tag]);
     console.log(`\n\x1b[32mTagged ${tag} at ${git('rev-parse', '--short', 'HEAD')}.\x1b[0m`);
