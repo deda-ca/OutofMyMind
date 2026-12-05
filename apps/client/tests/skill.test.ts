@@ -51,6 +51,7 @@ const view: ToolListView = {
             notices: [],
             actions: [],
             secrets: [],
+            settings: [],
             tools: [tool('workspace__read'), tool('workspace__write', { effect: 'write' }), tool('workspace__delete', { effect: 'destructive' })]
         },
         {
@@ -66,6 +67,7 @@ const view: ToolListView = {
             notices: [],
             actions: [],
             secrets: [],
+            settings: [],
             tools: [tool('weather__forecast', { external: true, enabled: false })]
         }
     ]

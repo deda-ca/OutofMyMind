@@ -106,6 +106,7 @@ export type {
     ToolNotice,
     ProviderAction,
     ProviderSecretView,
+    ProviderSettingView,
     PluginList,
     ToolReloaded,
     ToolUpdate,

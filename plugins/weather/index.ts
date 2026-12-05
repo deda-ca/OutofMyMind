@@ -11,6 +11,10 @@ export default definePlugin({
     description: 'The weather now and for the coming days, for your home or any place, from Open-Meteo: free, no key; the place’s name and coordinates go to open-meteo.com (docs/weather.md).',
     enabledByDefault: true,
     settings: WeatherSettingsSchema,
+    card: [
+        { key: 'home', label: 'plugin.weather.home', hint: 'plugin.weather.homeHint' },
+        { key: 'units', label: 'plugin.weather.units', hint: 'plugin.weather.unitsHint' }
+    ],
     async create(host) {
         const { WeatherProvider } = await import('./src/provider.ts');
         return { provider: new WeatherProvider({ logger: host.logger, settings: host.settings }) };

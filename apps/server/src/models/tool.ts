@@ -1,6 +1,7 @@
 import type { Database, JsonObject } from '../db/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import type { PluginState, Plugins, PluginsSettings } from '../plugins/index.ts';
+import { describeSettings } from '../config.ts';
 import {
     McpProvider,
     ScreenProvider,
@@ -35,6 +36,7 @@ import {
     type ToolIssue,
     type ToolListView,
     type ToolNature,
+    type ProviderSettingView,
     type ToolProviderView,
     type ToolState,
     type ToolUpdate
@@ -193,7 +195,7 @@ export class ToolModel {
             // A plugin's switch is the plugin on or off: a running one is on.
             ...(this.plugins?.list() ?? []).map((plugin) => {
                 const provider = running.get(plugin.definition.id);
-                return provider ? this.view(provider, states, true) : Promise.resolve(pluginView(plugin));
+                return provider ? this.view(provider, states, true) : Promise.resolve(pluginView(plugin, this.cardSettings(plugin.definition.id)));
             }),
             ...this.servers.map((provider) => this.view(provider, states, !off.has(provider.id)))
         ];
@@ -259,6 +261,39 @@ export class ToolModel {
         if (!provider.act || !(provider.actions?.() ?? []).some((item) => item.id === action)) throw new AppError(StatusCode.NotFound, 'api.tool.actionNotFound', { params: { action } });
         this.logger.info({ provider: id, action }, 'Tool provider action.');
         await provider.act(action);
+    }
+
+    /** A plugin's settings shown on its card (`card` on its definition), with what each is now and its choices, from its schema. */
+    private cardSettings(id: string): ProviderSettingView[] {
+        const definition = this.plugins?.plugins.find((item) => item.id === id);
+        if (!definition?.card?.length) return [];
+        const described = describeSettings(definition.settings);
+        const stored = this.settings?.plugin(id) ?? {};
+        return definition.card.map((field) => {
+            const setting = described.find((item) => item.key === field.key);
+            const value = stored[field.key] ?? setting?.default ?? '';
+            return {
+                key: field.key,
+                label: field.label,
+                hint: field.hint ?? null,
+                value: typeof value === 'string' ? value : JSON.stringify(value),
+                placeholder: typeof setting?.example === 'string' ? setting.example : null,
+                options: setting?.options ?? null
+            };
+        });
+    }
+
+    /**
+     * Sets one of the settings on a plugin's card (Weather's home), applied at once as any settings change. Throws
+     * `api.plugin.notFound`, `api.plugin.settingNotFound` for a key its card doesn't show, `api.plugin.configInvalid`.
+     */
+    public async setPluginSetting(id: string, key: string, value: string): Promise<void> {
+        const definition = this.plugins?.plugins.find((item) => item.id === id);
+        if (!definition) throw new AppError(StatusCode.NotFound, 'api.plugin.notFound', { params: { id } });
+        if (!definition.card?.some((field) => field.key === key)) throw new AppError(StatusCode.NotFound, 'api.plugin.settingNotFound', { params: { key } });
+        if (!this.settings) throw new AppError(StatusCode.NotFound, 'api.settings.none');
+        await this.settings.setPlugin(id, { ...this.settings.plugin(id), [key]: value }, 'api.plugin.configInvalid');
+        this.logger.info({ plugin: id, setting: key }, 'A plugin setting was changed on the Tools screen.');
     }
 
     /**
@@ -465,6 +500,7 @@ export class ToolModel {
             notices: (await provider.notices?.()) ?? [],
             actions: provider.actions?.() ?? [],
             secrets: provider.source === 'plugin' ? ((await this.plugins?.secrets(provider.id)) ?? []) : [],
+            settings: provider.source === 'plugin' ? this.cardSettings(provider.id) : [],
             // By name, so a provider's tools are easy to find on the Tools screen and in the pickers.
             tools: [...provider.tools()]
                 .sort((a, b) => a.name.localeCompare(b.name))
@@ -489,7 +525,7 @@ export class ToolModel {
 }
 
 /** A plugin that isn't running, as its card shows it: off (no tools), or on but failed to start, and why. */
-function pluginView(plugin: PluginState): ToolProviderView {
+function pluginView(plugin: PluginState, settings: ProviderSettingView[]): ToolProviderView {
     const { definition } = plugin;
     return {
         id: definition.id,
@@ -504,6 +540,7 @@ function pluginView(plugin: PluginState): ToolProviderView {
         notices: [],
         actions: [],
         secrets: [],
+        settings,
         tools: []
     };
 }

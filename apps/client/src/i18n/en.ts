@@ -3,6 +3,7 @@ import calendar from '@jarvis/plugin-calendar/i18n';
 import contacts from '@jarvis/plugin-contacts/i18n';
 import mail from '@jarvis/plugin-mail/i18n';
 import telegram from '@jarvis/plugin-telegram/i18n';
+import weather from '@jarvis/plugin-weather/i18n';
 import web from '@jarvis/plugin-web/i18n';
 import ledgerViewer from '@jarvis/ledger-viewer/i18n';
 
@@ -137,6 +138,7 @@ export default {
         },
         plugin: {
             notFound: 'There is no plugin “{id}”. Reload the Tools screen.',
+            settingNotFound: 'That setting can’t be set on the card. Reload the Tools screen.',
             configInvalid: 'Not saved: {reason}'
         },
         conversation: {
@@ -1548,6 +1550,7 @@ export default {
             secretRemove: 'Remove',
             secretKeep: 'Keep the one set',
             secretSave: 'Save',
+            settingSave: 'Save',
             secretPlaceholder: 'Paste it here',
             secretHint: 'Kept in the Vault, never shown again.',
             usedBy: 'Used by',
@@ -2318,6 +2321,7 @@ export default {
         mail,
         calendar,
         contacts,
-        telegram
+        telegram,
+        weather
     }
 } as const;

@@ -124,6 +124,16 @@ export interface PluginInstance {
     accounts?: PluginAccountHooks;
 }
 
+/** One of a plugin's settings on its card: a text box, or a choice for an enum. Checked by its schema when saved. */
+export interface PluginCardSetting {
+    /** The setting: a top-level key of the plugin's `settings`. */
+    key: string;
+    /** An i18n key for its label: `plugin.weather.home`. */
+    label: string;
+    /** An i18n key for the line under it. */
+    hint?: string;
+}
+
 /** A plugin, as Jarvis knows it before starting it. Keep this light: `create` imports the rest when the plugin is on. */
 export interface PluginDefinition<Schema extends z.ZodObject = z.ZodObject> {
     /** A slug: its config section (`plugins.<id>`), its tools' names (`<id>__…`), its text (`plugin.<id>.…`). */
@@ -142,6 +152,8 @@ export interface PluginDefinition<Schema extends z.ZodObject = z.ZodObject> {
     vault?: PluginVaultAccess;
     /** Its own secrets (Telegram's bot token), kept in the Vault, typed on its card on the Tools screen: `host.secrets`. */
     secrets?: readonly PluginSecretDefinition[];
+    /** Its settings shown on its card on the Tools screen, to set there (Weather's home): each a top-level key of `settings`. */
+    card?: readonly PluginCardSetting[];
     create(host: PluginHost<z.infer<Schema>>): Promise<PluginInstance> | PluginInstance;
 }
 

@@ -23,6 +23,7 @@
         "@jarvis/plugin-contacts": "*",
         "@jarvis/plugin-mail": "*",
         "@jarvis/plugin-telegram": "*",
+        "@jarvis/plugin-weather": "*",
         "@jarvis/plugin-web": "*",
         "@jarvis/shared": "*",
         "dompurify": "^3.5.0",

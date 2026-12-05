@@ -750,6 +750,9 @@ export default class ApiClient {
          * once. `404 api.plugin.notFound`, `422 api.plugin.configInvalid`, `409 api.config.changed`.
          */
         update: (id: string, input: PluginUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/plugin/${encodeURIComponent(id)}`, input),
+        /** Sets one of the settings on a plugin's card (Weather's home), applied at once. `404 api.plugin.notFound`, `api.plugin.settingNotFound`; `422 api.plugin.configInvalid`. */
+        setSetting: (id: string, key: string, value: string): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('PUT', `/plugin/${encodeURIComponent(id)}/setting/${encodeURIComponent(key)}`, { value }),
         /**
          * Opens a plugin's socket (the browser's panel). Text messages are JSON the plugin defines; binary ones its own.
          * The access token goes in the protocol list, as dictation's. A plugin that is off, or has none, refuses it.

@@ -4,7 +4,8 @@
     "description": "🌤️ Weather: the weather now and the coming days for any place, from Open-Meteo, free and without a key (docs/weather.md)",
     "main": "index.ts",
     "exports": {
-        ".": "./index.ts"
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
     },
     "type": "module",
     "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",

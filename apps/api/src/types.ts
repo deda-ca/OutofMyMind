@@ -777,7 +777,24 @@ export interface ToolProviderView {
     actions: ProviderAction[];
     /** A plugin's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
     secrets: ProviderSecretView[];
+    /** A plugin's settings set on its card (Weather's home), as they are now. */
+    settings: ProviderSettingView[];
     tools: ToolView[];
+}
+
+/** One of a plugin's settings on its card: a text box, or a choice when it has `options`. */
+export interface ProviderSettingView {
+    key: string;
+    /** An i18n key. */
+    label: string;
+    /** An i18n key, or null. */
+    hint: string | null;
+    /** What it is now, as text: its default when not set. */
+    value: string;
+    /** An example, for an empty text box. */
+    placeholder: string | null;
+    /** For a choice: the values it takes. */
+    options: string[] | null;
 }
 
 /** One of a plugin's secrets on its card. */

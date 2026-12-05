@@ -9,6 +9,7 @@ import {
     type ToolEffects,
     type ToolListView,
     type ProviderSecretView,
+    type ProviderSettingView,
     type ToolNotice,
     type ToolProviderView,
     type ToolView
@@ -150,6 +151,17 @@ async function saveSecret(provider: ToolProviderView, secret: ProviderSecretView
     }
 }
 const removeSecret = (provider: ToolProviderView, secret: ProviderSecretView) => change(() => api.tool.removeSecret(provider.id, secret.name));
+
+/** A plugin's settings on its card (Weather's home): what is typed, by `<provider>/<key>`; absent, the saved value is shown. */
+const settingInput = reactive<Record<string, string>>({});
+const settingKey = (provider: ToolProviderView, setting: ProviderSettingView) => `${provider.id}/${setting.key}`;
+const settingValue = (provider: ToolProviderView, setting: ProviderSettingView) => settingInput[settingKey(provider, setting)] ?? setting.value;
+/** Saves one of the card's settings, applied at once; the box then shows what was saved. */
+async function saveSetting(provider: ToolProviderView, setting: ProviderSettingView): Promise<void> {
+    const key = settingKey(provider, setting);
+    await change(() => api.plugin.setSetting(provider.id, setting.key, settingValue(provider, setting).trim()));
+    if (!state.error) delete settingInput[key];
+}
 
 /** One of a provider's actions (the browser's Open and Close). */
 const act = (provider: ToolProviderView, action: string) => change(() => api.tool.act(provider.id, action));
@@ -321,6 +333,37 @@ function skillsNeeding(tool: ToolView): Skill[] {
                             </button>
                         </template>
                     </div>
+                    <!-- A plugin's settings set here (Weather's home): a text box, or a choice; saved one at a time, applied at once. -->
+                    <form v-for="setting in provider.settings" :key="setting.key" class="mb-3" @submit.prevent="saveSetting(provider, setting)">
+                        <label class="form-label text-sm" :for="`setting-${provider.id}-${setting.key}`">{{ has(setting.label) ? t(setting.label) : setting.key }}</label>
+                        <div class="d-flex flex-wrap gap-2">
+                            <select
+                                v-if="setting.options"
+                                :id="`setting-${provider.id}-${setting.key}`"
+                                class="form-control form-control-sm flex-grow-1 w-auto"
+                                :value="settingValue(provider, setting)"
+                                :disabled="state.busy"
+                                @change="settingInput[settingKey(provider, setting)] = ($event.target as HTMLSelectElement).value"
+                            >
+                                <option v-for="option in setting.options" :key="option" :value="option">{{ option }}</option>
+                            </select>
+                            <input
+                                v-else
+                                :id="`setting-${provider.id}-${setting.key}`"
+                                type="text"
+                                class="form-control form-control-sm flex-grow-1 w-auto"
+                                maxlength="1000"
+                                :value="settingValue(provider, setting)"
+                                :placeholder="setting.placeholder ?? undefined"
+                                :disabled="state.busy"
+                                @input="settingInput[settingKey(provider, setting)] = ($event.target as HTMLInputElement).value"
+                            />
+                            <button type="submit" class="btn-solid theme-primary btn-sm text-nowrap" :disabled="state.busy || settingValue(provider, setting).trim() === setting.value">
+                                {{ t('assistant.tool.settingSave') }}
+                            </button>
+                        </div>
+                        <div v-if="setting.hint && has(setting.hint)" class="form-text text-xs">{{ t(setting.hint) }}</div>
+                    </form>
                     <!-- A plugin's own secrets: typed once, kept in the Vault; afterwards only whether each is set. -->
                     <div v-for="secret in provider.secrets" :key="secret.name" class="mb-3">
                         <label class="form-label text-sm" :for="`secret-${provider.id}-${secret.name}`">{{ has(secret.label) ? t(secret.label) : secret.name }}</label>

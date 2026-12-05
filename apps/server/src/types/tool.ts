@@ -230,7 +230,24 @@ export interface ToolProviderView {
     actions: ProviderAction[];
     /** A plugin's own secrets, typed on its card and kept in the Vault (Telegram's bot token): whether each is set, never the secret. */
     secrets: ProviderSecretView[];
+    /** A plugin's settings set on its card (Weather's home), as they are now. */
+    settings: ProviderSettingView[];
     tools: ToolView[];
+}
+
+/** One of a plugin's settings on its card: a text box, or a choice when it has `options`. */
+export interface ProviderSettingView {
+    key: string;
+    /** An i18n key. */
+    label: string;
+    /** An i18n key, or null. */
+    hint: string | null;
+    /** What it is now, as text: its default when not set. */
+    value: string;
+    /** An example, for an empty text box. */
+    placeholder: string | null;
+    /** For a choice: the values it takes. */
+    options: string[] | null;
 }
 
 /** One of a plugin's secrets on its card. */
@@ -273,6 +290,9 @@ export const ToolProviderUpdateSchema = z.object({ enabled: z.boolean() });
 
 /** `PUT /plugin/:id`: a plugin on or off (`plugins.<id>.enabled` in the config file), from its card on the Tools screen. */
 export const PluginUpdateSchema = z.object({ enabled: z.boolean() }).strict();
+/** PUT /plugin/:id/setting/:key: one of the settings on a plugin's card, as text (its schema checks it). */
+export const PluginSettingParamsSchema = z.object({ id: ProviderIdSchema, key: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,39}$/) });
+export const PluginSettingSetSchema = z.object({ value: z.string().trim().max(1000) }).strict();
 
 /** `PUT /assistant/tool/effects`. */
 export const ToolEffectsUpdateSchema = ToolEffectsSchema.partial();

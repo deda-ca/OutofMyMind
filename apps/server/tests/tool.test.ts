@@ -179,6 +179,31 @@ describe('/assistant/tool', () => {
         expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: true });
     });
 
+    it('shows the settings a plugin puts on its card, and sets one there, checked by its schema and applied at once', async () => {
+        await setup({ plugins: { weather: { home: 'Paris' } } });
+        const weather = async () => (await list()).providers.find((provider) => provider.id === 'weather')!;
+        expect((await weather()).settings).toEqual([
+            { key: 'home', label: 'plugin.weather.home', hint: 'plugin.weather.homeHint', value: 'Paris', placeholder: 'Ottawa, Ontario, Canada', options: null },
+            { key: 'units', label: 'plugin.weather.units', hint: 'plugin.weather.unitsHint', value: 'celsius', placeholder: 'celsius', options: ['celsius', 'fahrenheit'] }
+        ]);
+
+        expect((await api('/plugin/weather/setting/home', 'PUT', { value: 'Kingston, Ontario, Canada' })).status).toBe(200);
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Kingston, Ontario, Canada' });
+        expect((await weather()).settings[0].value).toBe('Kingston, Ontario, Canada');
+
+        // A value its schema refuses, a setting not on its card, a plugin it doesn't know.
+        const invalid = await api('/plugin/weather/setting/units', 'PUT', { value: 'kelvin' });
+        expect(invalid.status).toBe(422);
+        expect(((await invalid.json()) as { key: string }).key).toBe('api.plugin.configInvalid');
+        const hidden = await api('/plugin/weather/setting/enabled', 'PUT', { value: 'false' });
+        expect(hidden.status).toBe(404);
+        expect(((await hidden.json()) as { key: string }).key).toBe('api.plugin.settingNotFound');
+        expect((await api('/plugin/nope/setting/home', 'PUT', { value: 'x' })).status).toBe(404);
+        expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Kingston, Ontario, Canada' });
+        // Other plugins show none.
+        expect((await list()).providers.find((provider) => provider.id === 'web')!.settings).toEqual([]);
+    });
+
     it('refuses a plugin it doesn’t know, a body that isn’t a switch, and the provider switch for a plugin', async () => {
         await setup({});
         const missing = await api('/plugin/nope', 'PUT', { enabled: true });

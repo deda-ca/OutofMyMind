@@ -42,6 +42,8 @@ import {
     ProviderIdSchema,
     ToolNameSchema,
     ToolProviderUpdateSchema,
+    PluginSettingParamsSchema,
+    PluginSettingSetSchema,
     PluginUpdateSchema,
     ProviderActionParamsSchema,
     ProviderSecretParamsSchema,
@@ -297,6 +299,7 @@ export class Routes {
         // The plugins that are on, for the client's screens (docs/plugins.md); a plugin's socket is `upgrade`.
         authed.get('/plugin', this.plugin.list);
         authed.put('/plugin/:id', this.plugin.update);
+        authed.put('/plugin/:id/setting/:key', this.plugin.setSetting);
         authed.post('/assistant/tool/reload', this.tool.reload);
         authed.put('/assistant/tool/:name', this.tool.update);
         // Notifications (docs/notifications.md): the list and the channels, send, test, acknowledge, stop.
@@ -512,6 +515,13 @@ export class Routes {
         /** PUT /plugin/:id: `{ enabled }`, a plugin on or off, written into the config file and applied at once. `404 api.plugin.notFound`. */
         update: async (request: Request, response: Response): Promise<void> => {
             await this.model.tool.setPlugin(ProviderIdSchema.parse(request.params.id), PluginUpdateSchema.parse(request.body).enabled);
+            response.json({ success: true });
+        },
+
+        /** PUT /plugin/:id/setting/:key: `{ value }`, one of the settings on its card (Weather's home), applied at once. `404 api.plugin.notFound`, `api.plugin.settingNotFound`; `422 api.plugin.configInvalid`. */
+        setSetting: async (request: Request, response: Response): Promise<void> => {
+            const { id, key } = PluginSettingParamsSchema.parse(request.params);
+            await this.model.tool.setPluginSetting(id, key, PluginSettingSetSchema.parse(request.body).value);
             response.json({ success: true });
         }
     };
