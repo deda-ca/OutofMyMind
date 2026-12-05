@@ -14,6 +14,7 @@ import {
     type PeopleBackend,
     type TranscriptBackend,
     type AttachmentBackend,
+    type WorkspaceFilesBackend,
     type ScreenBackend,
     type ScriptBackend,
     type ChangeBackend,
@@ -74,6 +75,8 @@ export interface ToolContext {
     attachments?: () => AttachmentBackend;
     /** A file in the workspace was changed by the Workspace tools, by its path there (docs/workspace.md). */
     onFileChange?: (path: string) => void;
+    /** The files' history the Workspace tools write through (docs/ledger-db.md, The workspace's history): a getter. */
+    workspaceFiles?: () => WorkspaceFilesBackend;
     /** The MCP folder: an MCP server per folder (docs/tools.md, The MCP folder). */
     mcpDir: string;
     /** The MCP servers in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
@@ -170,6 +173,7 @@ export class ToolModel {
                 workspaceDir: ctx.workspaceDir,
                 ...(ctx.attachments ? { attachments: ctx.attachments } : {}),
                 ...(ctx.onFileChange ? { onFileChange: ctx.onFileChange } : {}),
+                ...(ctx.workspaceFiles ? { workspaceFiles: ctx.workspaceFiles } : {}),
                 ...(ctx.notify ? { notify: ctx.notify } : {}),
                 ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
                 ...(ctx.todo ? { todo: ctx.todo } : {}),

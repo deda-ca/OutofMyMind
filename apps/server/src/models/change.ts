@@ -61,7 +61,8 @@ const VERB_TEXT: Record<ChangeVerb, string> = {
     turnedOff: 'turned off',
     pinned: 'pinned',
     unpinned: 'unpinned',
-    purged: 'purged'
+    purged: 'purged',
+    renamed: 'renamed'
 };
 const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     todo: ['to-do', 'to-dos'],
@@ -85,8 +86,12 @@ const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     engine: ['engine', 'engines'],
     plugin: ['plugin', 'plugins'],
     record: ['record', 'records'],
-    collection: ['collection', 'collections']
+    collection: ['collection', 'collections'],
+    file: ['file', 'files']
 };
+
+/** A change to the workspace's files seen outside Jarvis (docs/ledger-db.md, When a version is made): its action. */
+const OUTSIDE_ACTION = 'workspace.outside';
 
 /** Who made a change, from its meta: the server when it says nothing. */
 function byOf(change: ChangeInfo): ChangeByName {
@@ -109,11 +114,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 }
 
-/** The fields of a record that changed, quiet ones (`updatedAt`) left out. */
-function changedFields(before: unknown, after: unknown): string[] {
+/** The fields of a record that changed, quiet ones (`updatedAt`, and the collection's own) left out. */
+function changedFields(collection: string, before: unknown, after: unknown): string[] {
     if (!isObject(before) || !isObject(after)) return [];
+    const quiet = namingOf(collection)?.quiet ?? [];
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    return [...keys].filter((key) => !QUIET_FIELDS.has(key) && !same(before[key], after[key])).sort();
+    return [...keys].filter((key) => !QUIET_FIELDS.has(key) && !quiet.includes(key) && !same(before[key], after[key])).sort();
 }
 
 /** What happened to one record, from the version before and the one written. */
@@ -125,7 +131,11 @@ export function verbOf(collection: string, version: number, before: unknown, aft
         const fields = [...(before.name !== after.name ? ['name'] : []), ...(!same(before.schema, after.schema) ? ['fields'] : []), ...(!same(before.info, after.info) ? ['words'] : [])];
         return { verb: 'changed', fields };
     }
-    const fields = changedFields(before, after);
+    const fields = changedFields(collection, before, after);
+    // A field whose change alone is a rename (a file's path, its content the same).
+    const renamed = namingOf(collection)?.renamed;
+    if (renamed && fields.length === 1 && fields[0] === renamed && isObject(before) && isObject(after) && same({ ...before, [renamed]: null }, { ...after, [renamed]: null }))
+        return { verb: 'renamed', fields };
     if (isObject(before) && isObject(after) && fields.includes(DELETED_FIELD)) {
         if (before[DELETED_FIELD] === null && after[DELETED_FIELD] !== null) return { verb: 'deleted', fields };
         if (before[DELETED_FIELD] !== null && after[DELETED_FIELD] === null) return { verb: 'restored', fields };
@@ -385,7 +395,8 @@ export class ChangeModel {
             ...(change.undoes !== undefined ? { undoes: change.undoes } : {}),
             ...(undoneBy ? { undoneBy: { id: undoneBy.id, at: undoneBy.at, by: byOf(undoneBy) } } : {}),
             undoable: by !== 'system' && !purge && kept && !undoneBy,
-            purge
+            purge,
+            ...(change.meta?.action === OUTSIDE_ACTION ? { outside: true as const } : {})
         };
     }
 
@@ -436,7 +447,8 @@ export class ChangeModel {
         const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${nouns(item)[item.count === 1 ? 0 : 1]}`).join(', ')}`;
         const undo = line.undo === 'undid' ? 'undid: ' : line.undo === 'redid' ? 'redid: ' : '';
         const undone = summary.undoneBy ? ` [undone by change ${summary.undoneBy.id}]` : '';
-        return `${who} ${undo}${what}${fields}${more}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
+        const outside = summary.outside ? ', outside Jarvis' : '';
+        return `${who} ${undo}${what}${fields}${more}${outside}, ${summary.at.toISOString()} (change ${summary.id})${undone}`;
     }
 
     // Internals.

@@ -89,8 +89,11 @@ import {
     VoiceUpdateSchema,
     ReadingCreateSchema,
     WorkspaceMediaQuerySchema,
+    WorkspaceFileQuerySchema,
     WorkspaceReadQuerySchema,
     WorkspaceSaveSchema,
+    WorkspaceVersionParamsSchema,
+    WorkspaceVersionSchema,
     ReadingUpdateSchema,
     AttachmentUploadQuerySchema,
     LogStreamQuerySchema,
@@ -461,6 +464,10 @@ export class Routes {
         authed.get('/assistant/workspace/image', this.workspace.image);
         authed.get('/assistant/workspace/media-link', this.workspace.mediaLink);
         authed.put('/assistant/workspace/content', this.workspace.save);
+        // A file's history (docs/ledger-db.md, The workspace's history): a version when the file is left, its record, one version.
+        authed.post('/assistant/workspace/version', this.workspace.version);
+        authed.get('/assistant/workspace/file', this.workspace.file);
+        authed.get('/assistant/workspace/file/:id/version/:version', this.workspace.fileVersion);
 
         return router;
     }
@@ -1397,10 +1404,29 @@ export class Routes {
             });
         },
 
-        /** PUT /assistant/workspace/content: `{ path, text, updatedAt? }`; `409 api.workspace.changed` when it changed since `updatedAt`. */
+        /**
+         * PUT /assistant/workspace/content: `{ path, text, updatedAt?, version? }`; `409 api.workspace.changed` when it changed
+         * since `updatedAt`. With `version` (Ctrl+S), a version in the ledger; without, an autosave.
+         */
         save: async (request: Request, response: Response): Promise<void> => {
             const saved = await this.model.workspace.save(WorkspaceSaveSchema.parse(request.body));
             response.json({ success: true, ...saved });
+        },
+
+        /** POST /assistant/workspace/version: `{ path }`, the file left: what autosave wrote since its last version, made one. `{ versioned }`. */
+        version: async (request: Request, response: Response): Promise<void> => {
+            response.json({ success: true, versioned: await this.model.workspace.version(WorkspaceVersionSchema.parse(request.body).path) });
+        },
+
+        /** GET /assistant/workspace/file?path=: a file's record, for its History. `404 api.workspace.notFound` when it has none. */
+        file: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.workspace.fileInfo(WorkspaceFileQuerySchema.parse(request.query).path));
+        },
+
+        /** GET /assistant/workspace/file/:id/version/:version: one version of a file, its text when it is kept. */
+        fileVersion: async (request: Request, response: Response): Promise<void> => {
+            const { id, version } = WorkspaceVersionParamsSchema.parse(request.params);
+            response.json(await this.model.workspace.fileVersion(id, version));
         }
     };
 

@@ -186,7 +186,7 @@ async function setup(options: Setup) {
     });
     const recordings = path.join(dir, 'recordings');
     // The workspace, as the device's images are read from it: which were looked at and which read.
-    const workspace = new WorkspaceModel({ logger, dir: path.join(dir, 'workspace') });
+    const workspace = new WorkspaceModel({ logger, db, dir: path.join(dir, 'workspace'), watch: false });
     const looked: string[] = [];
     const read: string[] = [];
     const images = {

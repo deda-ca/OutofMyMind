@@ -21,6 +21,7 @@ import TextSizeButtons from '../../components/TextSizeButtons.vue';
 import { useTextSize } from '../../components/text-size.ts';
 import { formatBytes } from '../system/common/maintenance.ts';
 import WorkspaceTree from './WorkspaceTree.vue';
+import WorkspaceFileHistory from './WorkspaceFileHistory.vue';
 import {
     FILE_MAX_BYTES,
     LAST_KEY,
@@ -56,7 +57,12 @@ const router = useRouter();
 const store = createWorkspaceStore(api.workspace);
 const state = store.state;
 const { reader, voice } = useSpeech();
-onUnmounted(() => void store.flush());
+// Leaving the screen, or closing the page, leaves the file: what autosave wrote since its last version is made one
+// (docs/ledger-db.md, When a version is made).
+onUnmounted(() => void store.leave());
+const onPageHide = () => void store.leave();
+onMounted(() => window.addEventListener('pagehide', onPageHide));
+onUnmounted(() => window.removeEventListener('pagehide', onPageHide));
 const images = createFileImages((at) => api.workspace.image(at));
 onUnmounted(images.clear);
 // Jarvis changed a file: the tree, and the open file if it is the one (docs/workspace.md, A change made meanwhile).
@@ -327,6 +333,35 @@ function doneEditing(): void {
     void store.flush();
 }
 
+// Save (Ctrl+S): a version of the file in its history, to go back to; autosave keeps the text safe meanwhile but makes
+// none. Saved shows for a moment after.
+const canSave = computed(() => !!state.file && !state.image && !state.media && !state.other && !state.conflict);
+const savedShown = ref(false);
+let savedTimer: ReturnType<typeof setTimeout> | null = null;
+watch(
+    () => state.versionedAt,
+    () => {
+        savedShown.value = true;
+        if (savedTimer) clearTimeout(savedTimer);
+        savedTimer = setTimeout(() => (savedShown.value = false), 1500);
+    }
+);
+onUnmounted(() => savedTimer && clearTimeout(savedTimer));
+function saveVersion(): void {
+    if (canSave.value) void store.saveVersion();
+}
+/** Ctrl+S (⌘S) saves a version, in the editor too, instead of the browser's Save page. */
+function onSaveKey(event: KeyboardEvent): void {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
+    event.preventDefault();
+    saveVersion();
+}
+onMounted(() => window.addEventListener('keydown', onSaveKey));
+onUnmounted(() => window.removeEventListener('keydown', onSaveKey));
+
+// The file's History, in place of the file: its versions, what each changed, Undo and Restore.
+const historyOpen = ref(false);
+
 // The text size: A− and A+, remembered in this browser (shared with Read aloud and To-do, its own key).
 const { zoom, setZoom } = useTextSize(ZOOM_KEY);
 
@@ -372,6 +407,7 @@ watch(
         if (at !== null && at === path.value) return;
         stopReading();
         editing.value = false;
+        historyOpen.value = false;
         speechError.value = '';
         notice.value = '';
         await store.open(at);
@@ -509,8 +545,23 @@ useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.t
             <span class="text-sm fg-2" role="status">{{ statsText }}</span>
             <span class="flex-grow-1"></span>
             <span v-if="state.file && state.dirty" class="text-sm fg-2">{{ t('assistant.workspace.saving') }}</span>
+            <span v-else-if="savedShown" class="text-sm fg-success" role="status"><i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('assistant.workspace.saved') }}</span>
             <VoiceButton id-prefix="file" placement="bottom-end" />
             <TextSizeButtons :zoom="zoom" @step="setZoom" />
+            <button type="button" class="btn-outline theme-secondary btn-sm" :disabled="!canSave" :title="t('assistant.workspace.saveTitle')" @click="saveVersion">
+                <i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ t('assistant.workspace.save') }}
+            </button>
+            <button
+                type="button"
+                class="btn-outline theme-secondary btn-sm"
+                :class="{ active: historyOpen }"
+                :disabled="!state.file"
+                :aria-pressed="historyOpen"
+                :title="t('assistant.workspace.historyTitle')"
+                @click="historyOpen = !historyOpen"
+            >
+                <i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>{{ t('assistant.workspace.history') }}
+            </button>
             <button v-if="editing" type="button" class="btn-solid theme-primary btn-sm" :title="t('assistant.workspace.doneTitle')" @click="doneEditing">
                 <i class="fa-solid fa-check me-1" aria-hidden="true"></i>{{ t('app.reading.done') }}
             </button>
@@ -539,7 +590,8 @@ useScreen(() => (state.loading ? null : { ...workspaceScreen(state.file, state.t
         <p v-else-if="voice.state.loaded && !canSpeak" class="form-text mt-2 mb-0">{{ t('app.reading.noSpeech') }}</p>
 
         <div class="flex-grow-1 min-h-0 overflow-auto pt-3" :style="{ fontSize: `${zoom}rem` }">
-            <p v-if="state.loading" class="fg-2">{{ t('app.reading.loading') }}</p>
+            <WorkspaceFileHistory v-if="historyOpen && state.file" class="file-text" :path="state.file.path" @close="historyOpen = false" />
+            <p v-else-if="state.loading" class="fg-2">{{ t('app.reading.loading') }}</p>
             <p v-else-if="!state.file && !state.error" class="fg-2">{{ state.entries.length ? t('assistant.workspace.pick') : t('assistant.workspace.noFiles') }}</p>
             <template v-else-if="state.file && editing">
                 <label for="file-text" class="visually-hidden">{{ t('assistant.workspace.textLabel', { name: state.file.path }) }}</label>

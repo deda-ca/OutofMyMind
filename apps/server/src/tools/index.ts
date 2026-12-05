@@ -1,6 +1,6 @@
 import { CalculatorProvider } from './calculator.ts';
 import { ClockProvider } from './clock.ts';
-import { WorkspaceProvider, type AttachmentBackend } from './workspace.ts';
+import { WorkspaceProvider, type AttachmentBackend, type WorkspaceFilesBackend } from './workspace.ts';
 import { NotifyProvider, type NotifyBackend } from './notify.ts';
 import { MemoryProvider, type MemoryBackend } from './memory.ts';
 import { PeopleProvider, type PeopleBackend } from './people.ts';
@@ -47,6 +47,8 @@ export interface BuiltInProviderContext {
     attachments?: () => AttachmentBackend;
     /** A file in the workspace was changed by the Workspace tools, by its path there: told to the open screens. */
     onFileChange?: (path: string) => void;
+    /** The files' history, which the Workspace tools write through (a getter: it is made after the tools); without it, straight to disk (tests). */
+    workspaceFiles?: () => WorkspaceFilesBackend;
     /** The notifications, for the Notify tools; without it there are none (tests). */
     notify?: NotifyBackend;
     /** The schedules, for the Schedule tools: a getter, as they are made after the tools; without it there are none (tests). */
@@ -84,7 +86,7 @@ export interface BuiltInProviderContext {
  */
 export function builtInProviders(ctx: BuiltInProviderContext): ToolProvider[] {
     return [
-        new WorkspaceProvider(ctx.workspaceDir, ctx.attachments, ctx.onFileChange),
+        new WorkspaceProvider(ctx.workspaceDir, ctx.attachments, ctx.onFileChange, ctx.workspaceFiles),
         new CalculatorProvider(),
         new ClockProvider(),
         ...(ctx.notify ? [new NotifyProvider(ctx.notify)] : []),

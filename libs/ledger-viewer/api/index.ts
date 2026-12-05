@@ -73,7 +73,8 @@ export interface CollectionRow {
     name: string;
     /** `system`: collections 0 and 1. */
     kind: 'code' | 'file' | 'none' | 'system';
-    history: 'forever' | 'none';
+    /** Old versions: all kept, none, or those replaced within the days. */
+    history: 'forever' | 'none' | { days: number };
     load: 'start' | 'demand';
     parent: { field: string; collection: string } | null;
     /** The schema's version. */

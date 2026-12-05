@@ -200,7 +200,11 @@ export default {
             notText: 'That is not a text file, so it can’t be shown.',
             notImage: 'That is not an image Jarvis can show (PNG, JPEG, GIF, WebP, AVIF or BMP).',
             notMedia: 'That is not an audio or video file Jarvis can play.',
-            changed: '“{name}” changed since it was opened (Jarvis may have written to it).'
+            changed: '“{name}” changed since it was opened (Jarvis may have written to it).',
+            notKept: 'The content of “{name}” isn’t kept in its history (its type or size), so it can’t be put back.',
+            pathTaken: 'There is another file at “{name}” now: move or rename it first.',
+            noHistory: '“{name}” has no history yet.',
+            versionGone: 'That version of the file is no longer kept.'
         },
         voice: {
             notFound: 'There is no voice “{name}”.',
@@ -376,7 +380,8 @@ export default {
             engine: 'engine',
             plugin: 'plugin',
             record: 'record',
-            collection: 'collection'
+            collection: 'collection',
+            file: 'file'
         },
         nouns: {
             todo: 'to-dos',
@@ -400,7 +405,8 @@ export default {
             engine: 'engines',
             plugin: 'plugins',
             record: 'records',
-            collection: 'collections'
+            collection: 'collections',
+            file: 'files'
         },
         app: {
             record: 'Records'
@@ -416,7 +422,8 @@ export default {
             turnedOff: 'turned off',
             pinned: 'pinned',
             unpinned: 'unpinned',
-            purged: 'purged'
+            purged: 'purged',
+            renamed: 'renamed'
         },
         line: {
             named: '{verb} the {noun} “{title}”',
@@ -426,7 +433,8 @@ export default {
             count: '{count} {nouns}',
             purged: 'purged {count} {nouns}',
             undid: 'undid: {line}',
-            redid: 'redid: {line}'
+            redid: 'redid: {line}',
+            outside: '{line}, outside Jarvis'
         },
         by: { owner: 'You', jarvis: 'Jarvis', system: 'Server' },
         toast: {
@@ -956,7 +964,23 @@ export default {
             mediaFailed: 'This browser can’t play this {type} file. Ask Jarvis to convert it: “make this an MP4”.',
             otherNoType: 'A file',
             otherHint: 'This file isn’t text, so it isn’t shown here. Ask Jarvis to work on it: “extract the audio from this”, “how long is this video”.',
-            linkMissing: 'There is no file “{path}” in the workspace.'
+            linkMissing: 'There is no file “{path}” in the workspace.',
+            save: 'Save',
+            saveTitle: 'Save a version of the file, to go back to (Ctrl+S)',
+            saved: 'Saved',
+            history: 'History',
+            historyTitle: 'The file’s versions: see what changed, and put one back',
+            historyLabel: 'The history of {name}',
+            historyClose: 'Close the history',
+            historyNotKept: 'This file’s content isn’t kept in its history ({type}, {size}): its changes are listed, but can’t be put back.',
+            compare: 'Show',
+            compareTitle: 'Show what this version changed',
+            diffTitle: 'Version {version}: what changed',
+            diffEmpty: 'The text is the same as the version before.',
+            diffNotKept: 'This version’s content isn’t kept, so it can’t be shown.',
+            diffDeleted: 'The file was deleted.',
+            diffLoading: 'Loading…',
+            diffFold: '{count} lines the same'
         },
         conversation: {
             listTitle: 'Conversations',

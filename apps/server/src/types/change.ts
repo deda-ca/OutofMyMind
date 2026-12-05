@@ -6,11 +6,11 @@ import { IdSchema } from './common.ts';
 // interfaces of the same shapes are in `apps/api`.
 
 /** The apps the History screen filters by: each collection belongs to one. */
-export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'] as const;
+export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record', 'workspace'] as const;
 export type ChangeApp = (typeof CHANGE_APPS)[number];
 
 /** What happened to a record: from its versions, and the field that changed when it has a verb of its own. */
-export const CHANGE_VERBS = ['added', 'deleted', 'changed', 'restored', 'ticked', 'unticked', 'turnedOn', 'turnedOff', 'pinned', 'unpinned', 'purged'] as const;
+export const CHANGE_VERBS = ['added', 'deleted', 'changed', 'restored', 'ticked', 'unticked', 'turnedOn', 'turnedOff', 'pinned', 'unpinned', 'purged', 'renamed'] as const;
 export type ChangeVerb = (typeof CHANGE_VERBS)[number];
 
 /** A record's noun: an i18n leaf, `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many), in the client's catalog. */
@@ -36,7 +36,8 @@ export const CHANGE_NOUNS = [
     'engine',
     'plugin',
     'record',
-    'collection'
+    'collection',
+    'file'
 ] as const;
 export type ChangeNoun = (typeof CHANGE_NOUNS)[number];
 
@@ -82,6 +83,8 @@ export interface ChangeSummary {
     purge: boolean;
     /** Listed for one record (`collection` and `id`): the version of it this change wrote, which Restore goes back to. */
     version?: number;
+    /** A change to the workspace's files seen outside Jarvis (your editor, a script, a copy): "outside Jarvis". */
+    outside?: true;
 }
 
 /** One record of a change, before and after, for the History screen's detail (secret fields masked). */

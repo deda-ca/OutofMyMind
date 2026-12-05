@@ -317,6 +317,8 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         attachments: () => attachment,
         // Jarvis changed a file: the Workspace screen showing it shows it again (docs/workspace.md, A change made meanwhile).
         onFileChange: (path) => event.publish({ type: 'workspace', path }),
+        // Each write and delete a version in the ledger, by Jarvis (docs/ledger-db.md, The workspace's history): made below.
+        workspaceFiles: () => workspace.history,
         mcpDir: config.mcpDir,
         mcp: initial.tools.mcp,
         safeMode: config.safeMode,
@@ -468,7 +470,14 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     const voice = new VoiceModel({ logger: log('Voice'), db, dir: config.voiceDir, engines: engine });
     // The files messages carry: sent to the model with them, and deleted with their conversation.
     // The files Jarvis keeps with its Workspace tool, for the Workspace screen: the same folder.
-    const workspace = new WorkspaceModel({ logger: log('Workspace'), dir: config.workspaceDir });
+    // Its files' history is in the ledger (docs/ledger-db.md, The workspace's history): an undo or a change outside Jarvis is told to the screens.
+    const workspace = new WorkspaceModel({
+        logger: log('Workspace'),
+        db,
+        dir: config.workspaceDir,
+        settings: initial.workspace.history,
+        onFileChange: (path) => event.publish({ type: 'workspace', path })
+    });
     const attachment = new AttachmentModel({ logger: log('Attachment'), dir: config.attachmentDir });
     // Hands-free listens with the same speech-to-text model as dictation, and keeps its phrases beside the dictations.
     // Who is speaking: the owner's clips (trained from dictations), and Jarvis's own voice, learned from its speech model.
@@ -635,6 +644,11 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         gateway.applySettings(ai.gateway);
     });
     settings.onChange('memory', (value) => memory.applySettings(value));
+    // The files' history (docs/ledger-db.md, The workspace's history): what is versioned, and the days its collection keeps.
+    settings.onChange('workspace', async (value) => {
+        workspace.applySettings(value.history);
+        await db.workspace.setDays(value.history.days);
+    });
     settings.onChange('listen', (value) => listen.applySettings(value));
     settings.onChange('schedule', (value) => schedule.applySettings(value));
     settings.onChange('script', (value) => script.applySettings(value));

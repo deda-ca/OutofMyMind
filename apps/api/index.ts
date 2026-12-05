@@ -262,6 +262,8 @@ export type {
     WorkspaceContent,
     WorkspaceEntry,
     WorkspaceSave,
+    WorkspaceFileInfo,
+    WorkspaceVersion,
     FileSaved,
     ReplyAgent,
     ReplyAudio,
