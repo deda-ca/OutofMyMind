@@ -79,6 +79,26 @@ describe('schema versions', () => {
         expect(await again.collection(todosV2).get(2)).toEqual({ _id: 2, text: 'second', done: true, due: null });
     });
 
+    it('reads a record through a version with no migration step when the shape only grew: the schema decides', async () => {
+        const storage = new MemoryStorage();
+        const db = await open(storage);
+        await db.as(owner).collection(todos).insertOne(todo(1, 'kept'));
+        await db.close();
+
+        // Version 2 adds an optional field, and gives no step.
+        const grown = defineCollection({ name: 'app.todo', schema: z.object({ _id: z.number(), title: z.string(), due: z.string().nullable(), tag: z.string().optional() }), version: 2 });
+        const reopened = await openWith(storage, [grown]);
+        expect(await reopened.collection(grown).get(1)).toEqual({ _id: 1, title: 'kept', due: null });
+        await reopened.close();
+
+        // Version 3 makes a new field required, and gives no step: the schema refuses the old record, which is left out.
+        const error = vi.fn();
+        const required = defineCollection({ name: 'app.todo', schema: z.object({ _id: z.number(), title: z.string(), due: z.string().nullable(), tag: z.string() }), version: 3 });
+        const refused = await openWith(storage, [required], { error });
+        expect(await refused.collection(required).get(1)).toBeUndefined();
+        expect(error).toHaveBeenCalled();
+    });
+
     it('refuses to open a file whose schema is newer than the code, and writes nothing', async () => {
         const storage = new MemoryStorage();
         await (await openWith(storage, [todosV2])).close();
@@ -162,6 +182,11 @@ describe('a schema with no _id', () => {
 
     it('still refuses a field the strict schema doesn’t have', async () => {
         const db = await openWith(new MemoryStorage(), [keys]);
-        await expect(db.as(owner).collection(keys).insertOne({ name: 'a', at: '2026-12-04T10:00:00.000Z', extra: 1 } as never)).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+            db
+                .as(owner)
+                .collection(keys)
+                .insertOne({ name: 'a', at: '2026-12-04T10:00:00.000Z', extra: 1 } as never)
+        ).rejects.toMatchObject({ code: 'invalid' });
     });
 });

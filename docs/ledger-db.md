@@ -384,7 +384,7 @@ Every write is a change, whole or not at all, and can be undone; a write on its 
 
 Schemas change as Jarvis grows. A record written last year must still be read.
 
-- **Adding a field** needs nothing but a default: `pinned: z.boolean().default(false)`, and the version raised (so the [schema copy](#where-the-schemas-live) matches), with no migration. An older record decodes with the default.
+- **Adding a field** needs nothing but a default: `pinned: z.boolean().default(false)`, and the version raised (so the [schema copy](#where-the-schemas-live) matches), with no migration. An older record decodes with the default. The same for an optional field. A version with no step in `migrations` passes the record on as it is, and today's schema decides: a change that needed a step and was given none fails there, and the record is logged and left out, never rewritten.
 - **Any other change** (a field renamed, split, its type changed) raises the collection's `version` and adds a **migration**, a plain function on the stored JSON from one version to the next: `migrations: { 2: (todo) => ({ ...todo, due: todo.dueAt ?? null }) }`.
 - **The current records are migrated at open**: each becomes a new version at the new schema version, in the same change by `system` as the collection's new record in collection 0, so the schema and the records move together, the migration is in the history, and it can be looked at, or undone by going back to a version.
 - **Old versions are migrated when read**, never rewritten: the file's order says the schema version its body was written with ([What the order says](#what-the-order-says)), and the migrations from there to now run on its JSON, which is then decoded by today's schema. So history always reads as today's type.

@@ -266,8 +266,9 @@ export function decodeDoc(col: Col, id: number, json: unknown, s: number): unkno
     if (col.migrates)
         for (let v = s + 1; v <= col.version; v++) {
             const step = col.migrations[v];
-            if (!step && v === 1) continue; // from no schema to the first: a step only when one was given
-            if (!step) throw new LedgerError('invalid', `${col.name}: no migration to version ${v}`);
+            // No step: the shape only grew (a field with a default, an optional one), so the record goes on as it is
+            // and the schema below decides; one that needed a step fails there, and is left out as any record it refuses.
+            if (!step) continue;
             doc = step(doc);
             if (!isPlain(doc)) throw new LedgerError('invalid', `${col.name} ${id}: the migration to version ${v} didn't give an object`);
         }
