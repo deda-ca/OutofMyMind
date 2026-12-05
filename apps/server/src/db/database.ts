@@ -856,7 +856,13 @@ export class Database {
                 }),
 
             /** Deletes the list and its to-dos; `false` when there is no such list. */
-            deleteOne: async (id: Id): Promise<boolean> => this.write('assistant.todoList.deleteOne', (tx) => tx.collection(TodoLists).deleteOne(id))
+            deleteOne: async (id: Id): Promise<boolean> => this.write('assistant.todoList.deleteOne', (tx) => tx.collection(TodoLists).deleteOne(id)),
+
+            /** Sets lists' places in the panel (`order`), in one change: the one moved first, so the change reads as it. */
+            setOrder: async (orders: { id: Id; order: number }[], at: Date): Promise<void> =>
+                this.write('assistant.todoList.setOrder', async (tx) => {
+                    for (const { id, order } of orders) await tx.collection(TodoLists).updateOne(id, { order, updatedAt: at });
+                })
         },
 
         /** The to-dos of every list (docs/todos.md). */
@@ -886,7 +892,21 @@ export class Database {
             deleteMany: async (ids: Id[]): Promise<number> => {
                 const gone = new Set(ids);
                 return this.write('assistant.todo.deleteMany', (tx) => tx.collection(Todos).deleteMany((todo) => gone.has(todo._id)));
-            }
+            },
+
+            /**
+             * The stages changed on the Now board (docs/todos.md, Stages), in one change: the `todo` settings section as
+             * written, and the to-dos of the stages removed, back in their lists (`todos`, as they are after).
+             */
+            setStages: async (section: JsonObject | null, todos: Todo[]): Promise<void> =>
+                this.write('assistant.todo.setStages', async (tx) => {
+                    await this.putSection(tx, 'todo', section);
+                    const collection = tx.collection(Todos);
+                    for (const todo of todos) {
+                        const stored = await collection.get(todo._id);
+                        if (stored) await collection.replaceOne(todo._id, { ...todo, createdAt: stored.createdAt });
+                    }
+                })
         },
 
         /** The instructions every agent shares; null until first set. */

@@ -121,7 +121,13 @@ export default {
             listTaken: 'There is already a list named “{name}”.',
             headingTaken: 'The list already has a heading named “{name}”.',
             tooMany: 'There are too many already (at most {max}).',
-            importEmpty: 'No to-dos or headings were found in that file: it should be a v1 to-do file (“## Heading”, “- [ ] To-do”).'
+            importEmpty: 'No to-dos or headings were found in that file: it should be a v1 to-do file (“## Heading”, “- [ ] To-do”).',
+            stageNotFound: 'That stage no longer exists.',
+            stageDone: 'A done to-do can’t go in a stage: open it again first.',
+            notInStage: 'That to-do is in no stage.',
+            stageTaken: 'There is already a stage named “{name}”.',
+            stageInUse: '“{name}” holds {count} to-dos: they go back to their lists if it is removed.',
+            stagesInvalid: 'The stages couldn’t be saved: {reason}'
         },
         schedule: {
             notFound: 'That timer, alarm, reminder or task no longer exists.',
@@ -416,12 +422,15 @@ export default {
             turnedOff: 'turned off',
             pinned: 'pinned',
             unpinned: 'unpinned',
-            purged: 'purged'
+            purged: 'purged',
+            moved: 'moved',
+            reordered: 'reordered'
         },
         line: {
             named: '{verb} the {noun} “{title}”',
             unnamed: '{verb} the {noun}',
             fields: '{line} ({fields})',
+            to: '{line} to {to}',
             more: '{line} and {more}',
             count: '{count} {nouns}',
             purged: 'purged {count} {nouns}',

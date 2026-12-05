@@ -1,7 +1,9 @@
 import { LedgerError, type ChangeInfo, type ChangeEvent } from '@jarvis/ledger-db';
 import type { Mask } from '@jarvis/ledger-viewer';
+import { TODO_DEFAULT_STAGES } from '@jarvis/shared';
 
 import { CHILD_COLLECTIONS, DELETED_FIELD, KEPT_COLLECTIONS, QUIET_FIELDS, SYSTEM_COLLECTION, isKept, isUserCollection, namingOf, togglesOf, undoableByLatest, type Database } from '../db/index.ts';
+import { Todos } from '../db/collections.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import {
     CHANGE_NOUNS,
@@ -61,7 +63,9 @@ const VERB_TEXT: Record<ChangeVerb, string> = {
     turnedOff: 'turned off',
     pinned: 'pinned',
     unpinned: 'unpinned',
-    purged: 'purged'
+    purged: 'purged',
+    moved: 'moved',
+    reordered: 'reordered'
 };
 const NOUN_TEXT: Record<ChangeNoun, [string, string]> = {
     todo: ['to-do', 'to-dos'],
@@ -138,7 +142,7 @@ export function verbOf(collection: string, version: number, before: unknown, aft
     const field = fields.find((name) => own[name] && typeof after[name] === 'boolean') ?? (alone.length === 1 && typeof after[alone[0]!] === 'boolean' ? alone[0] : undefined);
     const toggle = field === undefined ? undefined : togglesOf(collection)[field];
     if (field !== undefined && toggle) return { verb: after[field] ? toggle[0] : toggle[1], fields };
-    return { verb: 'changed', fields };
+    return { verb: namingOf(collection)?.verbs?.(fields) ?? 'changed', fields };
 }
 
 /** A collection's noun, and its own words for it (a `user.*` collection's); `record` for one with none. */
@@ -422,7 +426,8 @@ export class ChangeModel {
             };
         const { before, after } = await this.versionsOf(first);
         const { verb, fields } = verbOf(first.collection, first.v, before, after);
-        return { verb, ...nounOf(first.collection), title: this.titleOf(first.collection, after ?? before), fields, more: moreOf(rest) };
+        const to = verb === 'moved' ? await this.placeOf(first.collection, after, fields) : null;
+        return { verb, ...nounOf(first.collection), title: this.titleOf(first.collection, after ?? before), fields, more: moreOf(rest), ...(to ? { to } : {}) };
     }
 
     /** A change in English, for the model: "Jarvis ticked the to-do 'Buy milk' (change 123)". The screens say it through `t()`. */
@@ -431,7 +436,10 @@ export class ChangeModel {
         const who = summary.by === 'owner' ? 'The user' : summary.by === 'jarvis' ? 'Jarvis' : 'The server';
         const nouns = (item: { noun: ChangeNoun; nounText?: [string, string] }): [string, string] => item.nounText ?? NOUN_TEXT[item.noun];
         const noun = nouns(line)[0];
-        const what = line.verb === 'purged' ? `purged ${summary.records} ${nouns(line)[summary.records === 1 ? 0 : 1]}` : `${VERB_TEXT[line.verb]} the ${noun}${line.title ? ` "${line.title}"` : ''}`;
+        const what =
+            line.verb === 'purged'
+                ? `purged ${summary.records} ${nouns(line)[summary.records === 1 ? 0 : 1]}`
+                : `${VERB_TEXT[line.verb]} the ${noun}${line.title ? ` "${line.title}"` : ''}${line.to ? ` to ${line.to}` : ''}`;
         const fields = line.verb === 'changed' && line.fields.length ? ` (${line.fields.join(', ')})` : '';
         const more = line.verb === 'purged' || !line.more.length ? '' : ` and ${line.more.map((item) => `${item.count} ${nouns(item)[item.count === 1 ? 0 : 1]}`).join(', ')}`;
         const undo = line.undo === 'undid' ? 'undid: ' : line.undo === 'redid' ? 'redid: ' : '';
@@ -467,6 +475,28 @@ export class ChangeModel {
         const after = (await this.db.change.version(record.collection, record.id, record.v)) ?? null;
         const before = record.v > 1 ? ((await this.db.change.version(record.collection, record.id, record.v - 1)) ?? null) : null;
         return { before, after };
+    }
+
+    /**
+     * Where a record moved, by name (docs/todos.md, Stages): a to-do into a stage, the stage's name as it is now; out of
+     * its stage, or to another list or heading, "List › Heading". null when it can't be named (the list is gone).
+     */
+    private async placeOf(collection: string, after: unknown, fields: readonly string[]): Promise<string | null> {
+        if (collection !== Todos.name || !isObject(after)) return null;
+        try {
+            if (fields.includes('stage') && typeof after.stage === 'string') {
+                const stored = (await this.db.settings.findAll()).sections.todo?.stages;
+                const stages = Array.isArray(stored) ? (stored as { id?: unknown; name?: unknown }[]) : TODO_DEFAULT_STAGES;
+                const stage = stages.find((item) => item.id === after.stage);
+                return typeof stage?.name === 'string' ? stage.name : after.stage;
+            }
+            const list = typeof after.listId === 'number' ? await this.db.assistant.todoList.findOne(after.listId) : null;
+            if (!list) return null;
+            const heading = list.headings.find((item) => item._id === after.headingId);
+            return heading ? `${list.name} › ${heading.name}` : list.name;
+        } catch {
+            return null;
+        }
     }
 
     private titleOf(collection: string, record: unknown): string {

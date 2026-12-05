@@ -44,6 +44,8 @@ export interface CollectionNaming<T = unknown> {
     title: (record: T) => string;
     /** A boolean field whose change reads as a verb: `[when true, when false]` (a to-do's `done`: ticked, unticked). */
     toggles?: Record<string, readonly [ChangeVerb, ChangeVerb]>;
+    /** A verb of the collection's own, from the fields that changed (a to-do's `stage`: moved); null: the usual ones. */
+    verbs?: (fields: readonly string[]) => ChangeVerb | null;
     /**
      * `false`: "undo" with nothing named passes over a change made only of these (docs/undo.md, The rules, 3): the
      * messages of a conversation, its title or pin, a transcript. Still undone by name, on the History screen.
@@ -67,8 +69,18 @@ function named<T>(declaration: CollectionDeclaration<T>, entry: CollectionNaming
     naming.set(declaration.name, entry as CollectionNaming);
 }
 
-named(Todos, { noun: 'todo', app: 'todo', title: (todo) => todo.title, toggles: { done: ['ticked', 'unticked'] } });
-named(TodoLists, { noun: 'todoList', app: 'todo', title: (list) => list.name });
+/** A to-do's fields that place it (moved), and those that only order it (reordered: docs/todos.md, Dragging). */
+const TODO_PLACE = new Set(['stage', 'listId', 'headingId']);
+const TODO_ORDER = new Set(['order', 'stageOrder']);
+
+named(Todos, {
+    noun: 'todo',
+    app: 'todo',
+    title: (todo) => todo.title,
+    toggles: { done: ['ticked', 'unticked'] },
+    verbs: (fields) => (fields.some((field) => TODO_PLACE.has(field)) ? 'moved' : fields.length && fields.every((field) => TODO_ORDER.has(field)) ? 'reordered' : null)
+});
+named(TodoLists, { noun: 'todoList', app: 'todo', title: (list) => list.name, verbs: (fields) => (fields.length && fields.every((field) => field === 'order') ? 'reordered' : null) });
 named(Schedules, { noun: 'schedule', app: 'schedule', title: (schedule) => schedule.title || schedule.script });
 named(Memories, { noun: 'memory', app: 'memory', title: (memory) => memory.text });
 named(Agents, { noun: 'agent', app: 'agent', title: (agent) => agent.name });

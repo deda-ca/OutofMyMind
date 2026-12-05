@@ -568,7 +568,13 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
     });
     // Timers and alarms ring through the notifications; a task runs as a reply in its conversation.
     // Every change is told to the open screens, which reload.
-    const todo = new TodoModel({ logger: log('Todo'), db, onChange: () => event.publish({ type: 'todo' }) });
+    const todo = new TodoModel({
+        logger: log('Todo'),
+        db,
+        onChange: () => event.publish({ type: 'todo' }),
+        // The stages are a setting (docs/todos.md, Stages): checked by the settings, written with the to-dos they held.
+        saveSettings: (section, todos) => settings.setSection('todo', section, 'api.todo.stagesInvalid', (value) => db.assistant.todo.setStages(value, todos))
+    });
     // Records keeps no state: the change events name its collections, and the screens reload (docs/records.md).
     const record = new RecordModel({ logger: log('Record'), db });
     const schedule = new ScheduleModel({
@@ -635,6 +641,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         gateway.applySettings(ai.gateway);
     });
     settings.onChange('memory', (value) => memory.applySettings(value));
+    settings.onChange('todo', (value) => todo.applySettings(value));
     settings.onChange('listen', (value) => listen.applySettings(value));
     settings.onChange('schedule', (value) => schedule.applySettings(value));
     settings.onChange('script', (value) => script.applySettings(value));

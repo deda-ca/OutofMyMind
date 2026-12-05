@@ -12,6 +12,7 @@ import { parseDuration } from './utility/duration.ts';
 import { DEFAULT_PHRASES, phraseProblem } from './utility/wake.ts';
 import { LISTEN_MODES } from './types/listen.ts';
 import { EngineEntrySchema, ModelRefSchema, VoiceSettingsSchema, checkAiRules } from './types/engine.ts';
+import { TodoSettingsSchema } from './types/todo.ts';
 import { ToolsSchema } from './types/tool.ts';
 import { PluginsSchema, pluginsBackupExclude, type PluginsSettings } from './plugins/index.ts';
 import { DATA_PATHS } from './utility/data-layout.ts';
@@ -620,6 +621,10 @@ export const SettingsSchema = z
         }),
         accounts: AccountsSchema.prefault({}).meta({
             description: 'Sign in with Google for the Vault’s accounts: the OAuth client (docs/accounts.md). Applied on save.'
+        }),
+        todo: TodoSettingsSchema.prefault({}).meta({
+            description: 'The to-do lists: the stages of the Now board (docs/todos.md, Stages and the Now board). Applied on save.',
+            setup: 'A stage is { id, name, icon, limit? }; set todo.stages whole, in the board’s order, keeping each stage’s id as it is (a to-do holds it). A new stage gets an id from its name in lower case ("review"). "Add a Review stage after Doing" puts it second. Removing a stage that holds to-dos leaves them off the board: say so first.'
         })
     })
     .strict();
@@ -662,7 +667,9 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
         /** Memory (docs/memory.md). */
         memory: Object.freeze({ ...e.memory }),
         /** Hands-free (docs/hands-free.md): durations in milliseconds. */
-        listen: Object.freeze({ ...e.listen })
+        listen: Object.freeze({ ...e.listen }),
+        /** The to-do lists (docs/todos.md): the stages, in the board's order. */
+        todo: Object.freeze({ stages: Object.freeze(e.todo.stages.map((stage) => Object.freeze({ ...stage }))) })
     });
 }
 

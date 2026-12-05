@@ -44,7 +44,11 @@ import {
     NamePhrasesSchema,
     PersonMergeSchema,
     PersonUpdateSchema,
+    TodoListMoveSchema,
     TodoListUpdateSchema,
+    TodoMoveSchema,
+    TodoStageMoveSchema,
+    TodoStagesUpdateSchema,
     TodoUpdateSchema,
     ToolEffectsUpdateSchema,
     ProviderIdSchema,
@@ -363,10 +367,16 @@ export class Routes {
         authed.put('/assistant/todo/list/:id', this.todo.updateList);
         authed.delete('/assistant/todo/list/:id', this.todo.deleteList);
         authed.delete('/assistant/todo/list/:id/done', this.todo.clearDone);
+        authed.post('/assistant/todo/list/:id/move', this.todo.moveList);
         authed.get('/assistant/todo/master', this.todo.master);
+        authed.get('/assistant/todo/now', this.todo.board);
+        authed.get('/assistant/todo/stages', this.todo.stages);
+        authed.put('/assistant/todo/stages', this.todo.setStages);
         authed.post('/assistant/todo/item', this.todo.create);
         authed.put('/assistant/todo/item/:id', this.todo.update);
         authed.delete('/assistant/todo/item/:id', this.todo.delete);
+        authed.post('/assistant/todo/item/:id/move', this.todo.move);
+        authed.post('/assistant/todo/item/:id/stage', this.todo.moveStage);
         // Records (docs/records.md): the collections the owner keeps by talking, to look at and tidy. No route makes or
         // changes a collection: that is by talking. Each write answers with Jarvis-Change, for the Undo toast.
         authed.get('/assistant/record', this.record.collections);
@@ -1057,6 +1067,39 @@ export class Routes {
         delete: async (request: Request, response: Response): Promise<void> => {
             await this.model.todo.delete(IdParamSchema.parse(request.params.id));
             response.json({ success: true });
+        },
+
+        /** POST /assistant/todo/item/:id/move: dragged in a list, `{ listId?, headingId?, index? }` (docs/todos.md, Dragging). */
+        move: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.move(IdParamSchema.parse(request.params.id), TodoMoveSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/todo/item/:id/stage: moved on the board, `{ stage, index?, note? }`. `404 stageNotFound`, `400 stageDone`. */
+        moveStage: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.moveStage(IdParamSchema.parse(request.params.id), TodoStageMoveSchema.parse(request.body));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/todo/list/:id/move: a list dragged in the panel, `{ index }`. */
+        moveList: async (request: Request, response: Response): Promise<void> => {
+            await this.model.todo.moveList(IdParamSchema.parse(request.params.id), TodoListMoveSchema.parse(request.body).index);
+            response.json({ success: true });
+        },
+
+        /** GET /assistant/todo/now: the Now board, `{ columns, lists }`. */
+        board: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.board());
+        },
+
+        /** GET /assistant/todo/stages: `{ stages }`, each with how many open to-dos it holds. */
+        stages: async (_request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.todo.stagesView());
+        },
+
+        /** PUT /assistant/todo/stages: `{ stages, confirm? }`, all of them in order → `{ stages }`. `409 stageInUse`, `409 stageTaken`. */
+        setStages: async (request: Request, response: Response): Promise<void> => {
+            response.json({ stages: await this.model.todo.setStages(TodoStagesUpdateSchema.parse(request.body)) });
         }
     };
 

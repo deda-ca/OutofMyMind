@@ -10,7 +10,7 @@ export const CHANGE_APPS = ['todo', 'schedule', 'memory', 'agent', 'skill', 'per
 export type ChangeApp = (typeof CHANGE_APPS)[number];
 
 /** What happened to a record: from its versions, and the field that changed when it has a verb of its own. */
-export const CHANGE_VERBS = ['added', 'deleted', 'changed', 'restored', 'ticked', 'unticked', 'turnedOn', 'turnedOff', 'pinned', 'unpinned', 'purged'] as const;
+export const CHANGE_VERBS = ['added', 'deleted', 'changed', 'restored', 'ticked', 'unticked', 'turnedOn', 'turnedOff', 'pinned', 'unpinned', 'purged', 'moved', 'reordered'] as const;
 export type ChangeVerb = (typeof CHANGE_VERBS)[number];
 
 /** A record's noun: an i18n leaf, `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many), in the client's catalog. */
@@ -60,6 +60,8 @@ export interface ChangeLine {
     /** The fields that changed, for `changed`. */
     fields: string[];
     more: { noun: ChangeNoun; nounText?: [string, string]; count: number }[];
+    /** Where a record `moved` went, by name: a to-do's stage ("Doing"), or its list and heading ("Home › Repairs"). */
+    to?: string;
     undo?: 'undid' | 'redid';
 }
 

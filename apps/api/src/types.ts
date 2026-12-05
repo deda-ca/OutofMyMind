@@ -2704,7 +2704,7 @@ export type ChangeApp = 'todo' | 'schedule' | 'memory' | 'agent' | 'skill' | 'pe
 export const CHANGE_APPS: readonly ChangeApp[] = ['todo', 'schedule', 'memory', 'agent', 'skill', 'person', 'engine', 'tool', 'script', 'conversation', 'transcript', 'reading', 'settings', 'record'];
 
 /** What happened to a record. */
-export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged';
+export type ChangeVerb = 'added' | 'deleted' | 'changed' | 'restored' | 'ticked' | 'unticked' | 'turnedOn' | 'turnedOff' | 'pinned' | 'unpinned' | 'purged' | 'moved' | 'reordered';
 
 /** A record's noun: `undo.noun.<noun>` (one) and `undo.nouns.<noun>` (many) in the client's catalog. */
 export type ChangeNoun =
@@ -2743,6 +2743,8 @@ export interface ChangeLine {
     more: { noun: ChangeNoun; nounText?: [string, string]; count: number }[];
     /** A `user.*` collection's own noun, one and many ("oil change", "oil changes"), in place of `noun`'s words (docs/records.md). */
     nounText?: [string, string];
+    /** Where a record `moved` went, by name: a to-do's stage ("Doing"), or its list and heading ("Home › Repairs"). */
+    to?: string;
     /** The change is an undo (or a redo) of the one described. */
     undo?: 'undid' | 'redid';
 }

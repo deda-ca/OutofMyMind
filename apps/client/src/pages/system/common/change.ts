@@ -48,6 +48,7 @@ export function changeText(change: Pick<ChangeSummary, 'line' | 'records'>): str
         const title = cut(line.title, TITLE_MAX);
         text = title ? t('undo.line.named', { verb, noun, title }) : t('undo.line.unnamed', { verb, noun });
         if (line.verb === 'changed' && line.fields.length) text = t('undo.line.fields', { line: text, fields: line.fields.join(', ') });
+        if (line.to) text = t('undo.line.to', { line: text, to: cut(line.to, TITLE_MAX) });
         if (line.more.length) text = t('undo.line.more', { line: text, more: line.more.map((item) => t('undo.line.count', { count: item.count, nouns: nounText(item, item.count) })).join(', ') });
     }
     if (line.undo) text = t(line.undo === 'undid' ? 'undo.line.undid' : 'undo.line.redid', { line: text });
