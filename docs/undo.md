@@ -1,6 +1,6 @@
 # Undo: every change, taken back
 
-> **Status: design (2026-12-05), not built; reviewed by the owner, the open questions answered 2026-12-05.** Step 7 of [Ledger DB's order of work](ledger-db.md#order-of-work). The database already keeps every change with who made it, and undoes and redoes them ([Ledger DB → Changes: undo and redo](ledger-db.md#changes-undo-and-redo)); this is what you see and say: a History screen, "undo that" by voice, an Undo button after a change on a screen, and a tool. The owner's answers are under [Decided](#decided).
+> **Status: built (2026-12-05), steps 1 to 4; to be tried by the owner ([What to try](#what-to-try)).** Designed and reviewed by the owner 2026-12-05; what the build settled that the design didn't is under [Built](#built). Step 7 of [Ledger DB's order of work](ledger-db.md#order-of-work). The database already keeps every change with who made it, and undoes and redoes them ([Ledger DB → Changes: undo and redo](ledger-db.md#changes-undo-and-redo)); this is what you see and say: a History screen, "undo that" by voice, an Undo button after a change on a screen, and a tool. The owner's answers are under [Decided](#decided).
 
 An agent that acts for you will sometimes act wrongly: it ticks the wrong to-do, deletes the wrong list, mishears a memory. Today each app has its own answer or none ([Bubble → Later](bubble.md#later)): Memory keeps a history array, Scripts a snapshot per run, Contacts the card before, the to-dos nothing. Since step 2 every record Jarvis keeps is versioned in one place, so one undo can serve every app.
 
@@ -71,10 +71,12 @@ A built-in provider, 🕘 **History** (`change`), for every agent:
 
 | Tool             | Effect | Arguments                                         | Does                                                                                                                                               |
 | ---------------- | ------ | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `change__list`   | read   | `collection?`, `id?`, `by?`, `since?`, `limit?`   | Recent changes as they read on the screen, each with its id: "what did you change today?", "who deleted the milk?".                                |
-| `change__undo`   | write  | `id?`                                             | Undoes a change by its id, or with none the latest by [rules 2 to 4](#the-rules). Returns what it undid, or why it can't, naming the later change. |
-| `change__redo`   | write  | `id?`                                             | Redoes an undo by its id, or with none the latest undo in this conversation, then anywhere.                                                       |
-| `change__revert` | write  | `collection`, `id`, `version` or `at`             | Puts one record back as it was ("the shopping list as it was this morning"): its version, written as a new one.                                    |
+| `change__list`   | read   | `kind?`, `id?`, `by?`, `since?`, `limit?`         | Recent changes as they read on the screen, each with its id: "what did you change today?", "who deleted the milk?".                                |
+| `change__undo`   | write  | `change?`, or `kind` and `id`                     | Undoes a change by its id, or with none the latest by [rules 2 to 4](#the-rules) (with `kind` and `id`, the latest of that record: the selection). Returns what it undid, or why it can't, naming the later change. |
+| `change__redo`   | write  | `change?`                                         | Redoes an undo by its id, or with none the latest undo in this conversation, then anywhere.                                                       |
+| `change__revert` | write  | `kind`, `id`, `version` or `at`                   | Puts one record back as it was ("the shopping list as it was this morning"): its version, written as a new one.                                    |
+
+`kind` is a record's noun (`todo`, `todoList`, `memory`...) or its collection's name; `by` is `user`, `jarvis` or `server`. The tools' answers are English sentences built on the server (`ChangeModel.sentence`), from the same line the screens put into words.
 
 `write`, not `destructive`: each can be taken back by the next. The toolset sets `by: 'jarvis'` and the conversation, as for any tool, so an undo by Jarvis is itself in the history, by Jarvis.
 
@@ -82,27 +84,27 @@ A built-in provider, 🕘 **History** (`change`), for every agent:
 
 The ledger puts the records back, but some models hold state of their own that a record's change must reach: a schedule's timer, the settings each model was told, an engine started, a module turned on, the conversation list's summaries. Today they learn of a change because they made it. An undo is a change no model made.
 
-- **The database tells its listeners** (the ledger's `onChange`, one event per record, after the change is written).
-- **A model that holds state for a collection listens to it** and brings itself in step: `ScheduleModel` re-arms or clears the timer, `SettingsModel` tells the part that changed (it already does this for its own writes), the conversation summaries re-read the conversation. Most models hold nothing (they read the database each time) and need nothing.
-- **The client hears it on the socket** (`change` events: collection and ids), so an open screen re-reads what changed: undo from the History screen or by voice updates the to-do list already open.
+- **The database tells its followers** after an undo or a revert (`db.change.follow(collections, follower)`), and awaits them, so the undo's answer comes once the models are in step. Only undo and revert: a model's own writes it already follows.
+- **A model that holds state for a collection follows it** and brings itself in step: `ScheduleModel` re-arms the timer and stops a schedule ringing that is now gone or off; `SettingsModel` reloads and tells the parts that changed (engines, modules, listening...), as it does for its own writes; `EngineModel` reloads its presets and writes their files again; `PersonModel` rebuilds the voices it knows; the database re-reads a conversation's thread and summary, and the readings' summaries. Most models hold nothing (they read the database each time) and need nothing: tools, voices, agents, memory, to-dos, skills, transcripts, scripts.
+- **The client hears it on the socket** (a `change` event with the change and its collections; after an undo or a revert also the app's own event, `todo`, `memory`...), so an open screen re-reads what changed: undo from the History screen or by voice updates the to-do list already open.
 - **A test per such model**: change its collection through `db.undo`, not the model, and check the model followed. This is the risky part of the build, and the reason it is one step on its own.
 
 ## Data and routes
 
 Nothing new is stored: changes, their meta and the versions are the ledger's. Jarvis's layer adds the reading of them:
 
-- `apps/server/src/db/`: `db.change.list(filter)`, `db.change.get(id)` (each record before and after), `db.change.undo(id)`, `db.change.latestUndoable(conversationId?)`, `db.change.revert(collection, id, v)`, over the ledger's `listChanges`, `history`, `undo`, `latestUndoable` and `revert`.
-- `ChangeModel` (`models/change.ts`): the rules above, the naming, the refusals as `AppError`s (`api.change.changedSince`, `api.change.notUndoable`, `api.change.notFound`, `api.change.purged`).
+- `apps/server/src/db/`: `db.change.list(filter)`, `findOne(id)`, `versions` and `version` (a record's), `undo(id)`, `latestUndoable(test)`, `revert(collection, id, v)`, `watch` and `follow`, over the ledger's `listChanges`, `versions`, `undo`, `latestUndoable`, `revert` and `watch`. The naming is `db/naming.ts`.
+- `ChangeModel` (`models/change.ts`): the rules above, the naming, the refusals as `AppError`s (`api.change.changedSince`, `api.change.notUndoable`, `api.change.notFound`, `api.change.purged`, `api.change.undone`, `api.change.nothingToUndo`, `api.change.nothingToRedo`, `api.change.alreadyThat`).
 - Routes, on the `authed` router:
 
 | Route                                  | Body                             | Returns                                                                                        |
 | -------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `GET /api/v1/system/change`            | `?collection&id&by&since&limit` | `{ changes: ChangeSummary[], next }`                                                           |
+| `GET /api/v1/system/change`            | `?collection&id&app&by&since&until&before&limit` | `{ changes: ChangeSummary[], next }`; with `collection` and `id`, each change's `version` of that record |
 | `GET /api/v1/system/change/:id`        |                                  | `ChangeDetail`: each record before and after                                                   |
 | `POST /api/v1/system/change/:id/undo`  |                                  | `ChangeSummary` of the undo. `409 api.change.changedSince` with the later change's summary.    |
 | `POST /api/v1/system/change/revert`    | `{ collection, id, version }`    | `ChangeSummary`                                                                                |
 
-Redo is `POST …/:undoId/undo`. `ChangeSummary` is `{ id, at, by, conversationId?, text, records: n, undoes?, undoneBy?, undoable }`; `text` is the line the screen shows, built on the server so the tool and the screen say the same thing.
+Redo is `POST …/:undoId/undo`. `ChangeSummary` is `{ id, at, by, conversationId?, line, records: n, app, undoes?, undoneBy?, undoable, purge, version? }`; `line` is what the change did (`{ verb, noun, title, fields, more, undo? }`), made on the server so the tool and the screen say the same thing: the screens put it into words with `t()` (`undo.*` in `en.ts`), the tools in English on the server. Every route that changed a kept record answers with `Jarvis-Change: <ids>`.
 
 ## Order of work
 
@@ -122,6 +124,42 @@ By the owner, 2026-12-05:
 4. **Ctrl+Z / Ctrl+Shift+Z** are [Later](#later).
 
 None open.
+
+## Built
+
+Steps 1 to 4, 2026-12-05. Where the design left a choice open, the build chose:
+
+- **`line`, not `text`.** A change's summary carries what it did as parts (verb, noun, title, fields, how many more), not a sentence: the screens put it into words through `t()` like any text, and the tools in English on the server. Both read the same line.
+- **The naming and `undoLatest: false` live in Jarvis's layer** (`apps/server/src/db/naming.ts`), not in the ledger's collection declarations: the package keeps no word of them. Conversations, messages and transcripts are the `undoLatest: false` ones.
+- **Verbs:** a collection's own toggle wins (a to-do's `done`: ticked, unticked); the common ones (`enabled`: turned on/off, `pinned`) only when nothing else changed but times; `deletedAt` set reads deleted, cleared restored.
+- **The models follow through `db.change.follow`**, awaited after an undo or a revert, rather than every model hearing the ledger's raw events: an undo's answer comes when the models are in step, and their own writes don't run twice.
+- **Undo both needed one rule in the ledger:** an undo is allowed when the record's newest version is the very version the change wrote (the later change was undone since). Before, a record with any later version refused.
+- **A refused undo, when the later change is the server's,** has no Undo both: the server's changes are never undone.
+- **The refusals have four more keys:** `api.change.undone` (already undone), `nothingToUndo`, `nothingToRedo`, and `alreadyThat` (a revert to how it is now).
+- **The selection reaches `change__undo` as `kind` and `id`**: "undo that" with a to-do selected undoes the latest change of that to-do.
+- **Memory's dialog uses `ChangeHistory`**, with Restore going through Memory's own restore (its rules: the agents, the limit). The server's `GET /assistant/memory/:id/history` stays, for Memory's tools.
+- **The toast** shows the call's last change for 6 seconds (12 after a refusal), stays while the pointer is on it, and has a link to the change on History. No screen turns it off yet: none makes a change too small to want it.
+
+Tested: the naming and every verb (a to-do ticked, a list deleted with its to-dos, a setting, a purge), listing with paging and filters, undo and redo, the refusal naming the later change and Undo both, the server's changes refused, the latest rules (passing over conversation records, the conversation first, the selection), revert, the screen events; a test per model that holds state, each changing its collection through `db.change.undo` and checking the model followed (schedules, settings, engine presets, people, and the database's threads and readings), the first four each seen failing without its follower; the routes and the `Jarvis-Change` header over HTTP; the tools by voice's path; the API client's calls and header; the client's words, days, fields, Undo both and the toast.
+
+### What to try
+
+On the screens:
+
+1. Tick a to-do on Assistant → To-do: the toast says "Ticked the to-do “…”" with **Undo**. Undo: the to-do is unticked, and the toast says "Undid: ticked…" with **Redo**.
+2. Delete a list with to-dos, then Undo from the toast: the list and all its to-dos come back as one.
+3. Open System → History: today's changes, newest first, by you and Jarvis. Tick **Server** to see the server's own (no Undo on them). Filter by app and by day. Open a change to see its records before and after; **Raw** opens it on System → Database.
+4. Rename a to-do, then rename it again; on History, Undo the first rename: refused, naming the later one, with **Undo both**. Undo both: back to the first name.
+5. Set an alarm a few minutes ahead, then Undo it (the toast, or History): it doesn't ring. Change a setting on System → Configuration, then Undo: the setting is back, and what it drives follows (an engine's model, a module turned on or off).
+6. Open a memory on AI → Memory: its History lists each change with Undo, and Restore on the older ones.
+
+By voice (or typed) in a conversation:
+
+1. "Add milk to my shopping list", then "undo that": Jarvis says what it undid ("Done. Jarvis undid: added the to-do "milk", ... Say redo to put it back."), and "redo" puts it back.
+2. Ask Jarvis to change something, change something else on a screen yourself, then say "undo that" in the conversation: Jarvis undoes its own change, not yours.
+3. "What did you change today?": Jarvis lists the changes, each with its id. "Undo change 42" undoes that one.
+4. "Put the shopping list back as it was this morning": a revert of that record to its version then.
+5. With a to-do selected in the bubble, "undo that": Jarvis may name the to-do (`kind` and `id`), and undoes the latest change of it.
 
 ## Later
 
