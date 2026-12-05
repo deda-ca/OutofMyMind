@@ -50,7 +50,7 @@ Done 2026-12-05, but for the MCP merge (the last row), which waits for the Plugi
 
 After the merge, one folder per plugin, whatever its kind: `system/plugins/<id>/` holds an MCP plugin's code and every plugin's `data/`. Removing a plugin is removing one folder (or keeping its `data/`, an open question below).
 
-The rename was mechanical, with no behaviour change, and its tests pass renamed where they name things. The Vault's own name for a plugin's secret stays `module-<id>-<name>`: the id is sealed with the secret, so it can't change without the passphrase. The owner's data is carried over once, by hand, with the server stopped: `node apps/server/src/cli/convert-plugins.ts --env .data/.env` renames the collections (and their records' `module` field), history kept, the file as it was kept as `db.ledger.pre-plugins`, and moves the MCP servers to `system/mcp/` before the plugins' folders to `system/plugins/<id>/data/`; the script goes once it has run.
+The rename was mechanical, with no behaviour change, and its tests pass renamed where they name things. The Vault's own name for a plugin's secret stays `module-<id>-<name>`: the id is sealed with the secret, so it can't change without the passphrase. The owner's data is carried over once, by hand, with the server stopped: `node apps/server/src/cli/convert-plugins.ts --env .data/.env` renames the collections (and their records' `module` field), history kept, the file as it was kept as `db.ledger.pre-plugins`, and moves the MCP servers to `system/mcp/` before the plugins' folders to `system/plugins/<id>/data/`; the script ran on 2026-12-05 and was removed.
 
 ## What becomes a plugin
 
