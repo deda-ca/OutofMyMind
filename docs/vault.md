@@ -106,6 +106,8 @@ What is never in the Vault: the key that opens it (the key file, and the passphr
 
 Changing an account later is the same page; a changed password is tried the same way.
 
+**By talking** (built 2026-12-05): `vault__add_account` does the same from a conversation, the password typed in a box on the ask that never reaches the model ([Setting up by talking](setup-by-talking.md#set-up-my-email-end-to-end)).
+
 ### Finding the servers
 
 From the address's domain, in order, stopping at the first that answers:

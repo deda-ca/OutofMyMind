@@ -1,13 +1,26 @@
 import z from 'zod';
 import type { PluginDefinition } from '@jarvis/plugin';
 
-import { AiSchema, SettingsSchema, checkAgainst, formatPath, resolveReferences, settingsValues, type Settings, type SettingsData, type SettingsInput } from '../config.ts';
+import {
+    AiSchema,
+    SettingsSchema,
+    checkAgainst,
+    describeSettings,
+    formatPath,
+    resolveReferences,
+    settingsValues,
+    type Setting,
+    type Settings,
+    type SettingsData,
+    type SettingsInput
+} from '../config.ts';
 import { EngineSettings, PluginSettings, SETTING_SECTIONS, SettingSections, type SettingSection } from '../db/collections.ts';
 import type { Database, JsonObject, StoredSettings } from '../db/index.ts';
 import { EngineEntrySchema } from '../types/engine.ts';
 import { PLUGINS, pluginsSchema } from '../plugins/index.ts';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { checkConfigValue, type ConfigIssue } from '../utility/config-editor.ts';
+import type { SettingChange } from '../utility/settings-diff.ts';
 
 /** A part of the settings a model listens to: a section, or the plugins. */
 export type SettingsPart = keyof Settings;
@@ -27,6 +40,21 @@ export interface SettingsContext {
     env?: NodeJS.ProcessEnv;
     /** Its own plugins instead of the registry's (tests). */
     plugins?: readonly PluginDefinition[];
+}
+
+/** One setting a change by path makes (`SettingsModel.apply`): as written before and after, and what it is. */
+export interface AppliedSetting {
+    /** The path as given, tidied: `listen.pause`, `plugins.weather.home`, `ai.engines.llama.enabled`. */
+    path: string;
+    /** Where it is: a section (`listen`), a plugin (`plugins.weather`) or an engine (`ai.engines.llama`). */
+    part: string;
+    /** The path within its part (`pause`, `autoSleep.after`); empty when the part itself was set whole. */
+    field: string;
+    /** As written before and after; `undefined`: not written (its default). */
+    before: unknown;
+    after: unknown;
+    /** What the schema says of it: its description, kind, default, limits. */
+    setting: Setting;
 }
 
 /** What a JSON object is, for the settings' sections. */
@@ -58,6 +86,8 @@ export class SettingsModel {
     private readonly listeners = new Map<SettingsPart, SettingsListener<SettingsPart>[]>();
     /** One change at a time, so two close together both apply. */
     private queue: Promise<unknown> = Promise.resolve();
+    /** The settings described from the schema, once. */
+    private described: Setting[] | null = null;
 
     constructor(ctx: SettingsContext) {
         this.db = ctx.db;
@@ -146,6 +176,127 @@ export class SettingsModel {
         return issues.filter((issue) => issue.level === 'warning');
     }
 
+    /** Every setting, described from the schema with these plugins (descriptions, kinds, defaults, `ownerOnly`, `setup`). */
+    public describe(): Setting[] {
+        this.described ??= describeSettings(this.schema);
+        return this.described;
+    }
+
+    /**
+     * What setting these paths would change, without writing (setting up by talking's ask, docs/setup-by-talking.md): each
+     * setting as written before and after, and the errors the whole would have (only new ones). Throws `404
+     * api.settings.pathNotFound` for a path that isn't a setting.
+     */
+    public preview(changes: readonly SettingChange[]): { applied: AppliedSetting[]; errors: ConfigIssue[] } {
+        const { next, applied } = this.resolve(this.stored, changes);
+        return { applied, errors: this.newErrors(next) };
+    }
+
+    /**
+     * Sets settings by their paths, as written (`"1s"`, not 1000): `listen.pause`, `plugins.weather.home`,
+     * `plugins.mail.enabled`, `ai.engines.llama.enabled`; `null` puts one back to its default. A path ending in an object
+     * sets it whole; a list is set whole. All of them are **one change**, checked whole as any other (`422
+     * api.settings.invalid`), then applied at once (a plugin turned on is started before this resolves). Throws `404
+     * api.settings.pathNotFound`. Who may set what is the caller's business: this is the owner's power too.
+     */
+    public async apply(changes: readonly SettingChange[]): Promise<AppliedSetting[]> {
+        let applied: AppliedSetting[] = [];
+        await this.change(
+            (current) => {
+                const resolved = this.resolve(current, changes);
+                applied = resolved.applied;
+                return resolved.next;
+            },
+            (next) => this.db.settings.replaceAll(next)
+        );
+        this.logger.info({ paths: applied.map((item) => item.path) }, 'Settings were changed by path.');
+        return applied;
+    }
+
+    /** The settings with these changes made, in turn, and what each made. */
+    private resolve(current: StoredSettings, changes: readonly SettingChange[]): { next: StoredSettings; applied: AppliedSetting[] } {
+        const next: StoredSettings = structuredClone(current);
+        const applied: AppliedSetting[] = [];
+        for (const change of changes) {
+            const parts = change.path
+                .split('.')
+                .map((part) => part.trim())
+                .filter(Boolean);
+            const setting = this.settingAt(parts, next);
+            const value = change.value === null ? undefined : (structuredClone(change.value) as unknown);
+            const [top, second] = parts;
+            let part: string;
+            let rest: string[];
+            let before: unknown;
+            if (top === 'plugins') {
+                const id = second!;
+                part = `plugins.${id}`;
+                rest = parts.slice(2);
+                const { result, old } = setAt(next.plugins[id], rest, value);
+                before = old;
+                if (result === undefined || (isObject(result) && Object.keys(result).length === 0)) delete next.plugins[id];
+                else if (isObject(result)) next.plugins[id] = result;
+                else throw notFound(change.path);
+            } else if (top === 'ai' && second === 'engines') {
+                const id = parts[2];
+                if (!id) throw notFound(change.path);
+                part = `ai.engines.${id}`;
+                rest = parts.slice(3);
+                const index = next.engines.findIndex((entry) => entry.id === id);
+                const { result, old } = setAt(index < 0 ? undefined : next.engines[index], rest, value);
+                before = old;
+                if (result === undefined) {
+                    if (index >= 0) next.engines.splice(index, 1);
+                } else if (!isObject(result)) throw notFound(change.path);
+                else if (index < 0) next.engines.push({ ...result, id });
+                else next.engines[index] = { ...result, id };
+            } else {
+                const key = top as SettingSection;
+                part = key;
+                rest = parts.slice(1);
+                const { result, old } = setAt(next.sections[key], rest, value);
+                before = old;
+                if (result === undefined || (isObject(result) && Object.keys(result).length === 0)) delete next.sections[key];
+                else if (isObject(result)) next.sections[key] = result;
+                else throw notFound(change.path);
+            }
+            applied.push({ path: parts.join('.'), part, field: rest.join('.'), before, after: value, setting });
+        }
+        return { next, applied };
+    }
+
+    /**
+     * The setting a path names, from the schema: a section's key, a plugin's (`plugins.<id>…`), an engine's by its id
+     * (`ai.engines.<id>…`, an engine there already unless it is set whole); a list or a JSON value ends a path.
+     */
+    private settingAt(parts: readonly string[], stored: StoredSettings): Setting {
+        const path = parts.join('.');
+        if (parts.length === 0 || (parts[0] === 'plugins' && parts.length < 2)) throw notFound(path);
+        let fields = this.describe();
+        let setting: Setting | undefined;
+        for (let index = 0; index < parts.length; index++) {
+            const key = parts[index]!;
+            if (setting && setting.kind === 'list' && setting.path.join('.') === 'ai.engines') {
+                // An engine by its id: the fields of one, for the rest of the path.
+                if (!stored.engines.some((entry) => entry.id === key) && index < parts.length - 1) throw notFound(path);
+                setting = { key, path: [...setting.path, key], kind: 'section', description: `The engine ${key}.`, fields: setting.fields ?? [] };
+                fields = setting.fields!;
+                continue;
+            }
+            if (setting && setting.kind !== 'section') throw notFound(path);
+            setting = fields.find((field) => field.key === key);
+            if (!setting) throw notFound(path);
+            fields = setting.fields ?? [];
+        }
+        return setting!;
+    }
+
+    /** The errors these settings would have that the stored ones haven't. An unknown key too: the whole section would be read without it. */
+    private newErrors(next: StoredSettings): ConfigIssue[] {
+        const before = new Set(this.check(documentOf(this.stored)).map((issue) => `${issue.level} ${issue.path} ${issue.message}`));
+        return this.check(documentOf(next)).filter((issue) => !before.has(`${issue.level} ${issue.path} ${issue.message}`));
+    }
+
     /** A section as written; `undefined` when it isn't set (its defaults). The engines aren't in `ai`'s: see `engines()`. */
     public section(key: SettingSection): JsonObject | undefined {
         const value = this.stored.sections[key];
@@ -202,9 +353,7 @@ export class SettingsModel {
     private change(next: StoredSettings | ((current: StoredSettings) => StoredSettings), write: (next: StoredSettings) => Promise<void>, invalidKey = 'api.settings.invalid'): Promise<void> {
         return this.serial(async () => {
             const after = typeof next === 'function' ? next(this.stored) : next;
-            // An unknown key too: a screen never writes one, and the whole section would be read without it.
-            const before = new Set(this.check(documentOf(this.stored)).map((issue) => `${issue.level} ${issue.path} ${issue.message}`));
-            const errors = this.check(documentOf(after)).filter((issue) => !before.has(`${issue.level} ${issue.path} ${issue.message}`));
+            const errors = this.newErrors(after);
             if (errors.length > 0) throw invalid(invalidKey, errors[0]!, errors.length);
             await write(after);
             this.stored = await this.db.settings.findAll();
@@ -345,6 +494,30 @@ function withEntry<K extends string>(record: Partial<Record<K, JsonObject>>, key
     if (value === null) delete next[key];
     else next[key] = value;
     return next;
+}
+
+/**
+ * A value with the one at `path` set (`undefined`: removed), copied; and what was there. An empty path sets it whole. A
+ * step through something that isn't an object makes one.
+ */
+function setAt(target: JsonObject | undefined, path: readonly string[], value: unknown): { result: unknown; old: unknown } {
+    if (path.length === 0) return { result: value, old: target === undefined ? undefined : structuredClone(target) };
+    const root: JsonObject = isObject(target) ? structuredClone(target) : {};
+    let node: JsonObject = root;
+    for (const key of path.slice(0, -1)) {
+        if (!isObject(node[key])) node[key] = {};
+        node = node[key] as JsonObject;
+    }
+    const last = path.at(-1)!;
+    const old = node[last] === undefined ? undefined : structuredClone(node[last]);
+    if (value === undefined) delete node[last];
+    else node[last] = value as JsonObject[string];
+    return { result: root, old };
+}
+
+/** `404 api.settings.pathNotFound`: no such setting. */
+function notFound(path: string): AppError {
+    return new AppError(StatusCode.NotFound, 'api.settings.pathNotFound', { params: { path } });
 }
 
 /** `422`, saying what is wrong first. */

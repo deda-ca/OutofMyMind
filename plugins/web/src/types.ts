@@ -33,7 +33,7 @@ export type Recency = (typeof RECENCIES)[number];
 export const WebProviderEntrySchema = z
     .object({
         id: z.enum(SEARCH_PROVIDERS).meta({ kind: 'text', description: 'Which one: brave, tavily, exa, parallel, firecrawl or serper.', example: 'tavily' }),
-        apiKey: z.string().trim().min(1).max(500).meta({ kind: 'text', description: 'Its API key, written as ${NAME} from .env.', example: '${TAVILY_API_KEY}' }),
+        apiKey: z.string().trim().min(1).max(500).meta({ kind: 'text', ownerOnly: true, description: 'Its API key, written as ${NAME} from .env.', example: '${TAVILY_API_KEY}' }),
         monthly: z
             .int()
             .min(1)
@@ -56,6 +56,8 @@ export const WebSettingsSchema = z
             .refine((list) => new Set(list.map((entry) => entry.id)).size === list.length, 'A provider is listed twice')
             .meta({
                 kind: 'json',
+                // Their keys: set on System → Configuration, never by Jarvis (docs/setup-by-talking.md).
+                ownerOnly: true,
                 description:
                     'The search APIs web__search uses, taking turns: [{ "id": "tavily", "apiKey": "${TAVILY_API_KEY}" }, …]. Each stops at its free searches a month unless "monthly" says otherwise.',
                 example: [{ id: 'tavily', apiKey: '${TAVILY_API_KEY}' }]

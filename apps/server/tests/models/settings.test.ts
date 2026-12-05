@@ -221,3 +221,86 @@ describe('the settings model', () => {
         expect(told).toEqual(['recall']);
     });
 });
+
+describe('settings by path (docs/setup-by-talking.md)', () => {
+    it('sets several paths as one change, by who made it, with what each was and is', async () => {
+        await db.settings.setEngine('llama', engine('llama'));
+        const settings = await make();
+        const heard: unknown[] = [];
+        settings.onChange('listen', (listen) => void heard.push(listen.pause));
+        const applied = await changesBy({ by: 'jarvis', conversationId: 7 }, () =>
+            settings.apply([
+                { path: 'listen.pause', value: '1s' },
+                { path: 'listen.followUp', value: '1min' },
+                { path: 'plugins.weather.home', value: 'Ottawa, Ontario, Canada' },
+                { path: 'ai.engines.llama.enabled', value: false }
+            ])
+        );
+        expect(applied.map(({ path, part, field, before, after }) => ({ path, part, field, before, after }))).toEqual([
+            { path: 'listen.pause', part: 'listen', field: 'pause', before: undefined, after: '1s' },
+            { path: 'listen.followUp', part: 'listen', field: 'followUp', before: undefined, after: '1min' },
+            { path: 'plugins.weather.home', part: 'plugins.weather', field: 'home', before: undefined, after: 'Ottawa, Ontario, Canada' },
+            { path: 'ai.engines.llama.enabled', part: 'ai.engines.llama', field: 'enabled', before: undefined, after: false }
+        ]);
+        expect(applied[0]!.setting).toMatchObject({ kind: 'duration', default: '700ms' });
+        expect(settings.current.listen.pause).toBe(1000);
+        expect(settings.current.listen.followUp).toBe(60_000);
+        expect(settings.current.ai.engines[0]!.enabled).toBe(false);
+        expect(heard).toEqual([1000]);
+        const metas = (await changes()).filter((meta) => meta.action === 'settings.replaceAll');
+        expect(metas).toHaveLength(1);
+        expect(metas[0]).toMatchObject({ by: 'jarvis', conversationId: 7 });
+    });
+
+    it('puts a setting back to its default with null, and previews without writing', async () => {
+        const settings = await make();
+        await settings.apply([{ path: 'listen.pause', value: '1s' }]);
+        const preview = settings.preview([{ path: 'listen.pause', value: null }]);
+        expect(preview.applied[0]).toMatchObject({ before: '1s', after: undefined });
+        expect(preview.errors).toEqual([]);
+        expect(settings.current.listen.pause).toBe(1000);
+        expect(settings.preview([{ path: 'listen.pause', value: '10s' }]).errors[0]).toMatchObject({ path: 'listen.pause', level: 'error' });
+        await settings.apply([{ path: 'listen.pause', value: null }]);
+        expect(settings.document().listen).toBeUndefined();
+        expect(settings.current.listen.pause).toBe(700);
+    });
+
+    it('refuses a path that isn’t a setting, and a value that isn’t valid, changing nothing', async () => {
+        const settings = await make();
+        for (const path of ['listen.nope', 'nope', 'plugins', 'plugins.nope.home', 'listen.pause.more', 'ai.engines.ghost.enabled'])
+            expect(await refused(settings.apply([{ path, value: 1 }])), path).toMatchObject({ key: 'api.settings.pathNotFound' });
+        expect(
+            await refused(
+                settings.apply([
+                    { path: 'listen.pause', value: '1s' },
+                    { path: 'listen.followUp', value: '1h' }
+                ])
+            )
+        ).toMatchObject({ key: 'api.settings.invalid' });
+        expect(settings.document()).toEqual({});
+    });
+
+    it('turns a plugin on by its enabled, the plugins’ listeners told before it resolves', async () => {
+        const settings = await make();
+        const told: boolean[] = [];
+        settings.onChange('plugins', async (plugins) => {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            told.push(plugins.mail!.enabled);
+        });
+        told.length = 0;
+        await settings.apply([{ path: 'plugins.mail.enabled', value: true }]);
+        expect(told).toEqual([true]);
+        expect(settings.plugin('mail')).toEqual({ enabled: true });
+    });
+
+    it('describes ownerOnly and setup from the schemas', async () => {
+        const settings = await make();
+        const listen = settings.describe().find((setting) => setting.key === 'listen')!;
+        expect(listen.setup).toContain('voice');
+        expect(listen.fields!.find((setting) => setting.key === 'speakerThreshold')!.ownerOnly).toBe(true);
+        const plugins = settings.describe().find((setting) => setting.key === 'plugins')!;
+        expect(plugins.fields!.find((setting) => setting.key === 'mail')!.setup).toContain('vault__add_account');
+        const web = plugins.fields!.find((setting) => setting.key === 'web')!;
+        expect(web.fields!.find((setting) => setting.key === 'providers')!.ownerOnly).toBe(true);
+    });
+});

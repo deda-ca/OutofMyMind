@@ -12,6 +12,7 @@ export default definePlugin({
     description:
         'Your calendars over CalDAV, from the accounts on System → Vault (Google, iCloud, Fastmail, any server): what’s on, finding an event, free time, adding, moving and deleting events (deleting asks), and reminders before events (docs/calendar.md).',
     enabledByDefault: false,
+    setup: 'Needs an account in the Vault with Calendar ticked (often the mail account: add calendar to its uses when adding it): turn Calendar on first (plugins.calendar.enabled), then vault__add_account. default names the calendar new events go in; reminders come before events as their defaults. It works when settings__check plugins.calendar lists the calendars.',
     settings: CalendarSettingsSchema,
     // Its accounts, and a password or a Google token for them (docs/vault.md).
     vault: { uses: ['calendar'], scopes: ['calendar'] },

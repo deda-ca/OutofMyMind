@@ -506,7 +506,9 @@ export const ListenSettingsSchema = z
         pauseMid: duration('1500ms').meta({
             description: 'The pause that ends your turn when the words so far stop mid-sentence ("and", "um", a comma), so a pause to think doesn’t send (at least pause, up to 6s). Applied on save.'
         }),
+        // Lower, and someone else's voice gives commands: the owner's own (docs/setup-by-talking.md, What Jarvis never sets).
         speakerThreshold: num(0.2, 0.9).default(0.43).meta({
+            ownerOnly: true,
             description:
                 'How close a phrase must be to your voice clips (0.2 to 0.9) to be yours, and to Jarvis’s voice to be its own. Higher lets fewer others through and may miss you. v1 measured 0.43. Applied on save.'
         }),
@@ -604,7 +606,8 @@ export const SettingsSchema = z
         }),
         memory: MemorySettingsSchema.prefault({}).meta({ description: 'What Jarvis is told to remember: how much goes in the prompt and how (docs/memory.md). Applied on save.' }),
         listen: ListenSettingsSchema.prefault({}).meta({
-            description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.'
+            description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.',
+            setup: 'Hands-free needs a listening model (ai.voice.stt, an engine on AI → Engines) and the owner’s voice trained on AI → People: open them with screen__open; Jarvis can’t train the voice. Then choose the mode (wake: say "Jarvis…"; button or hold: the key or the bubble’s ear) and the key. "Make the pause longer" is pause (and pauseMid, which must stay at least pause); "listen for follow-ups longer" is followUp.'
         }),
         tools: ToolsSchema.prefault({}).meta({
             description: 'What Jarvis can do while it replies: MCP servers kept elsewhere than the MCP folder, <dataDir>/system/mcp (docs/tools.md). Applied on save.'
@@ -698,6 +701,10 @@ export interface Setting {
     required?: boolean;
     /** For `section`: its settings. For `list`: the fields of one item. */
     fields?: Setting[];
+    /** Only the owner sets it, on a screen: Jarvis's settings tools never write it (docs/setup-by-talking.md). */
+    ownerOnly?: boolean;
+    /** How the part is set up, for the model (`meta({ setup })`, docs/setup-by-talking.md, Setup notes). */
+    setup?: string;
 }
 
 /** The zod internals the walk reads. */
@@ -741,6 +748,8 @@ function describeSetting(schema: ZodNode, key: string, path: string[]): Setting 
     if (typeof meta.kind === 'string') setting.kind = meta.kind as SettingKind;
 
     if (typeof meta.description === 'string') setting.description = meta.description;
+    if (meta.ownerOnly === true) setting.ownerOnly = true;
+    if (typeof meta.setup === 'string') setting.setup = meta.setup;
     const value = 'default' in meta ? meta.default : fallback;
     if (value !== undefined && setting.kind !== 'section') setting.default = value;
     if (meta.example !== undefined) setting.example = meta.example;

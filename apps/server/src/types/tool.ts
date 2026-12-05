@@ -38,7 +38,9 @@ export const BUILTIN_PROVIDER_IDS: readonly string[] = [
     SCREEN_PROVIDER_ID,
     'scripts',
     'change',
-    'form'
+    'form',
+    'settings',
+    'vault'
 ];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
@@ -52,6 +54,10 @@ export { SCREEN_PROVIDER_ID };
 export const CHANGE_PROVIDER_ID = 'change';
 /** The Form tool (docs/a2ui.md, Forms in a conversation): every agent's, as the History tools are. */
 export const FORM_PROVIDER_ID = 'form';
+/** The Settings tools (docs/setup-by-talking.md): only for agents that list them, and never given to a new agent by themselves. */
+export const SETTINGS_PROVIDER_ID = 'settings';
+/** The Vault tools (docs/setup-by-talking.md): as the Settings tools. */
+export const VAULT_PROVIDER_ID = 'vault';
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no MCP server can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids an MCP server can't take: the built-in providers', the plugins' (docs/plugins.md), and `skill`. */

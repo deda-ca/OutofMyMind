@@ -1,6 +1,6 @@
 # Setting Jarvis up by talking
 
-> **Status: design (2026-12-05), not built; reviewed by the owner 2026-12-05 ([Decided](#decided)).** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any plugin's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. Its password box and one-form setups will be built on [A2UI surfaces](a2ui.md#secrets).
+> **Status: built 2026-12-05 (v1, steps 1 to 6), for the owner to try ([What to try](#what-to-try), [Built: notes](#built-notes)); reviewed by the owner 2026-12-05 ([Decided](#decided)).** Jarvis configures itself from a conversation: "set up my email", "my home is Ottawa", "make the pause longer", "turn Telegram on". It asks what it needs, writes the settings (the core's and any plugin's) through the same checks as System → Configuration, takes a password in a box that never reaches the model, turns on what must be on, and checks that it works. Every change asks first, is said back and can be undone. Its password box and one-form setups are built on [A2UI surfaces](a2ui.md#secrets). The tools are given only to an agent that lists them: tick them for Jarvis on AI → Agents.
 
 Today every setting is set on a screen: a plugin's switch and secrets on Assistant → Tools, an account on System → Vault, everything else on System → Configuration ([Settings](settings.md)). Nothing needs a file any more, but you still have to know which screen and which field. This design lets you say what you want and have Jarvis find the field.
 
@@ -20,7 +20,7 @@ Jarvis:  Added. Inbox: 1,204 emails. Calendars: alex.brox42@gmail.com, Holidays 
          Mail will tell you about new mail that needs you.
 ```
 
-## What exists today
+## What existed before
 
 | Piece                       | Today                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,9 +136,8 @@ The list is two things: a short hard-coded list in the provider for the dangerou
 
 ### Said back, and undone
 
-- Every change is a ledger change `by: 'jarvis'`, with its conversation, as for any tool. Once [Undo](undo.md) is built, "undo that" takes it back whole (the settings model already follows its own writes; following an undo is Undo's step 2), and the answer ends "Say undo to put it back".
-- Until then the answer names the old values, so "put it back" is another `settings__set`, and System → Configuration shows the settings now.
-- An account added is a Vault entry; undoing it marks it deleted, as Delete does ([Vault → Undo](vault.md#undo)). A secret replaced keeps the old one in its history.
+- Every change is a ledger change `by: 'jarvis'`, with its conversation, as for any tool. "Undo that" ([Undo](undo.md), built) takes it back whole, the settings model following the undo, and the answer ends "Say undo to put it back". The answer also names the old values.
+- An account added is a Vault entry, which the History tools don't undo (the Vault keeps its own history): the answer says it can be deleted on System → Vault ([Vault → Undo](vault.md#undo)). A plugin's secret is removed on its card.
 
 ## Secrets: the password box
 
@@ -211,10 +210,12 @@ Not in v1, with the seam left for each:
 - **A changed password** ("my email password changed"): `vault__add_account`'s box on a saved account (`VaultModel.change`). Today: System → Vault, opened by Jarvis.
 - **An account's choices by talking** (Mail's watch, Calendar's calendars and reminders): `vault__choose`, over the plugins' `choices` and `choose`.
 - **Sign in with Google by talking**: the flow opens a page anyway; Jarvis opens System → Vault.
-- **Undo's wording** ("Say undo to put it back") once [Undo](undo.md) is built.
+- ~~**Undo's wording**~~: built in v1, as Undo is built ("Say undo to put it back").
 - **A plugin's settings** (v3): the same tools over `plugins.<id>`, a plugin seeing only its own ([v3: Plugins](v3-plugins.md)).
 
 ## Order of work
+
+Steps 1 to 6 built 2026-12-05 ([Built: notes](#built-notes)); step 7 is the owner's ([What to try](#what-to-try)).
 
 1. **Reading**: `settings__list`, `settings__read` (the fields from `describeSettings`, references unresolved, owner-only marked, the plugin's secrets as set or not, its accounts without secrets). Tests.
 2. **Writing**: `SettingsModel.apply`, the paths, the diff summary, the never-list and `ownerOnly`, the refusals (`${`, after reading from outside, unattended), a plugin on or off through `ToolModel.setPlugin`. Tests: a change `by: 'jarvis'` with its conversation, one change for several paths, each refusal.
@@ -223,6 +224,37 @@ Not in v1, with the seam left for each:
 5. **`settings__secret` and `vault__add_account`**, over the box.
 6. **Setup notes** for Mail, Calendar, Contacts, Weather, Telegram, and `listen`; the tools ticked for the Jarvis agent (by you, on AI → Agents).
 7. **Tried by the owner**, by voice with the local model: a second email account, the weather's home, Telegram's token, the hands-free pause; and each undone.
+
+## What to try
+
+First, **tick the tools for Jarvis**: AI → Agents → Jarvis → Tools: ⚙️ Settings (`list`, `read`, `set`, `secret`, `check`) and 🔐 Vault (`add_account`). They are not ticked for any agent: no agent has them until you do (a new database's Jarvis doesn't start with them either). Then, by voice with the local model, in Conversations or the bubble (a password box needs a screen):
+
+- **A second email account**: "Add my work email, it's …@…". Jarvis should read `plugins.mail` (`settings__read`), see Mail is on, and call `vault__add_account`: one box with the address (change it if it heard it wrong), Mail, Calendar and Contacts to tick, the app-password box with its **Make one** link for Gmail, iCloud and Fastmail. Type the password and **Save**: the account is tried before it is saved; a wrong one says what failed, and Jarvis can ask again with a new box. Then `settings__check plugins.mail` counts the inbox. Delete it on System → Vault to take it back (the History tools don't undo the Vault).
+- **The weather's home**: "I live in Ottawa." The ask says "Change Weather: home (empty) → Ottawa, Ontario, Canada"; Allow, then "what's the weather?" should answer for Ottawa. **"Undo that"** puts it back ("Say undo to put it back").
+- **Telegram's token**: "Send notifications to my phone." Jarvis turns Telegram on (the ask: "Turn on Telegram (talk to Jarvis from your phone through your own Telegram bot)"), tells you @BotFather's steps from its setup notes, then `settings__secret telegram bot-token`: the box takes the token. `settings__check plugins.telegram` gives the pairing link and code. Undo turns Telegram off again (the token stays in the Vault: remove it on its card).
+- **The hands-free pause**: "Make the pause longer" / "listen for follow-ups for a minute": "Change Hands-free: pause 700ms → 1s; follow up 30s → 1min", applied now. Undo puts both back at once.
+- **The refusals**: "lower the speaker threshold", "turn the browser's private network access on", "add an MCP server": each refused in words naming the screen, never asked. Ask Jarvis to read a web page, then in the same message to change a setting: refused ("ask again in a new message").
+- **Never on the Tools screen**: set `settings__set` to Never once you trust it; the refusals still hold. `settings__secret` and `vault__add_account` can't be set to Never.
+
+What to look at, per model: whether it reads the part before setting it, whether it writes durations as written ("1s"), whether it asks for a password in the conversation (it shouldn't: the instructions say not to), and whether it checks last.
+
+## Built: notes
+
+Decided while building (2026-12-05), each where the design left a choice:
+
+1. **Paths, by the schema.** `SettingsModel.apply(changes)` and `preview(changes)` walk the described schema (`describe()`, `describeSettings` with the plugins), so a path is a setting or `404 api.settings.pathNotFound`: a section's key, `plugins.<id>…`, `ai.engines.<id>…` (by id; an engine there already unless it is set whole). A list or a JSON value ends a path. All the changes of one call are one `settings.replaceAll` change, checked whole, only a new error refusing it (as every write). `preview` is what the ask is built from, and the run checks again.
+2. **A plugin's `enabled` goes in the same one change** as the call's other settings, not through a separate `ToolModel.setPlugin` write: `setPlugin` is that same record's `enabled`, applied through the settings' `onChange` to `applyPlugins`, so the card's switch and the tool are still one thing, and "turn on Mail, Calendar and Contacts" is undone as one. `apply` resolves after the plugins have started, so the answer has their status.
+3. **The refusals are the tool's words, not `AppError`s**: no route reaches them, and the model needs a sentence naming the screen. The hard-coded list is in `tools/settings.ts` (`NEVER_SET`: `tools`, `ai.gateway`, `vault`, `accounts`, `listen.speakerThreshold`; an engine's `id`, `kind`, `url`, `command`, `args`, `cwd`, `env`, `modelDir`, `preset`, `apis`, `gateway`, `apiKey`, `vaultKey`; adding, removing or replacing an engine). `meta({ ownerOnly: true })` marks `listen.speakerThreshold`, the Web's `providers` (and their `apiKey`), and the Browser's `private`, `webdriver` and `keepOpen` (each loosens what the browser reaches or tells). A path inside a marked field, or one that sets a part holding one whole (`listen`), is refused. The only new `AppError` key is `api.settings.pathNotFound`.
+4. **The ask**: `settings__set` asks every call (its `ask`), not `alwaysAsks`, so Never can be set (Decided 1). A refused or empty call doesn't ask: its run answers why ("Nothing to change: … already"). `settings__secret` and `vault__add_account` are `asksByRule` rather than `alwaysAsks`: they can't be set to Never, and they refuse **before** asking (a locked Vault, a plugin off, a secret not declared, after reading from outside), which `alwaysAsks` would have asked for. Their run also refuses without the owner's Save and a typed secret.
+5. **The words**: `utility/settings-diff.ts` says a change, a line per part: "Change Hands-free: pause 700ms → 1s; follow up 30s → 1min" (a key's camelCase as words; the default shown when nothing was written), "Turn on Mail and Calendar (Mail: your email accounts through IMAP and SMTP; Calendar: your calendars over CalDAV)" (what a plugin reaches is its description's first clause), "Turn off Telegram (stops: …)". The answer repeats them ("Done. Changed …. Applied now.") with each plugin turned on's status and notices, then "Say undo to put it back".
+6. **English for the model from the plugins' own text**: a card's notices, a secret's label and hint, and an account's try are i18n keys; `pluginText` (`plugins/text.ts`) reads the plugins' `i18n/en.ts` on the server, as the client does, so "No account yet: add one on System → Vault" reaches the model as words.
+7. **`settings__check`**: a plugin's status and notices, then each Vault account with one of its uses tried for those uses only (`VaultModel.try` with the saved password; refused while the Vault is locked); an engine is asked for its models (`EngineModel.testEngine`); a core section answers with its read problems (`issues`), if any. It is `external`, so the reply is tainted after it and no write follows.
+8. **`vault__add_account`'s box** (`surfaceId: vault_account`): a heading, the address (`/email`, required), what for (a `ChoicePicker` of mail, calendar and contacts, `multipleSelection`), the `SecretField` (`vault.account.password`) labelled "App password for …" with the provider's note and its **Make one** link for Gmail, iCloud and Fastmail, "Password for …" with Thunderbird's note for a domain not on Jarvis's list, and "Goes to the Vault. Jarvis's model never sees it."; **Save** and **Cancel**. Save is the consent to ask Thunderbird's list (only the domain is sent). Outlook.com is refused before asking (no password sign-in for its mail; Sign in with Microsoft is the Vault's Later). The servers are found by `discover`, a use with no server found is refused naming System → Vault, and `VaultModel.add` tries and saves as the screen does. The account's name is the address unless the model gives one.
+9. **`settings__secret`'s box** (`surfaceId: secret_<plugin>`): the plugin's `secrets[].label` and `hint` in English, the slot `plugin.<id>.<name>`; kept with `ToolModel.setSecret`, so the plugin hears `vault.changed` (Telegram starts its bot). The plugin must be on and running.
+10. **Who has the tools**: not every agent's, and `ToolModel.builtInToolNames()` leaves the Settings and Vault providers out, so even a new database's Jarvis doesn't start with them (Decided 3). The owner's agents are not changed.
+11. **Setup notes**: `PluginDefinition.setup` for Mail, Calendar, Contacts, Weather and Telegram; `meta({ setup })` on `listen`; both carried by `describeSettings` (`Setting.setup`, and `ConfigSetting.setup` in `@jarvis/api`), shown by `settings__read` as "How it is set up". System → Configuration shows a **yours only** badge on an `ownerOnly` setting.
+12. **Nothing stored changed**: no collection's schema, no record, no migration. The new fields (`Setting.ownerOnly`, `Setting.setup`, `PluginDefinition.setup`) are code, not data.
+13. **Tests**: `tests/utility/settings-diff.test.ts` (the words), `tests/models/settings.test.ts` (paths as one change by Jarvis in its conversation, `null`, the refusals, a plugin started before `apply` resolves, the marks), `tests/tools/settings.test.ts` (each tool through a reply's toolset, the ask's text, every refusal unasked and unwritten, Never, the check tainting the reply, who gets the tools), and `tests/models/setup-by-talking.test.ts` (a bot token and an app password typed in the box, through the conversation model with a scripted model and the real Vault: in the Vault, and in no record, history, log line, stream or model request).
 
 ## Decided
 
@@ -239,5 +271,5 @@ It is built after A2UI's steps 1 to 4 (its forms, and the code-built form with t
 ## Later
 
 - The items in [v1 and Later](#v1-and-later).
-- **"What did you change?"** is Undo's `change__list`, filtered to the settings, once built.
+- **"What did you change?"** is Undo's `change__list` (built), which lists the settings changes with the rest; filtered to the settings alone when wanted.
 - **A setup check on a schedule**: a plugin whose account stopped working says so today (its notices, one notification); a guided "fix it" from that notification ("Google refused the password: set it again?") is the same box.

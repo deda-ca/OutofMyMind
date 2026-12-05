@@ -3,7 +3,7 @@ import type { LogModule } from '@jarvis/shared';
 import { publicAddress, type Config } from '../config.ts';
 import type { Logger } from '../utility/index.ts';
 import type { Database, JsonObject } from '../db/index.ts';
-import { Plugins } from '../plugins/index.ts';
+import { Plugins, pluginText } from '../plugins/index.ts';
 import { SystemModel } from './system.ts';
 import { AuthModel } from './auth.ts';
 import { LogModel } from './log.ts';
@@ -379,6 +379,74 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         change: () => change,
         // The Form tool (docs/a2ui.md): the conversation model's wait for a form's answer.
         form: () => ({ awaitForm: (conversationId, callId, form, signal) => conversation.awaitForm(conversationId, callId, form, signal) }),
+        // The Settings tools (docs/setup-by-talking.md): the settings model, the plugins as the Tools screen sees them (their
+        // text in English, from their own catalogs), the Vault's accounts tried, and the engines asked for their models.
+        settingsTools: () => ({
+            document: () => settings.document() as Record<string, unknown>,
+            engines: () => settings.engines(),
+            describe: () => settings.describe(),
+            issues: () => settings.issues,
+            preview: (changes) => settings.preview(changes),
+            apply: (changes) => settings.apply(changes),
+            plugins: async () => {
+                const views = new Map((await tool.list()).providers.filter((provider) => provider.source === 'plugin').map((provider) => [provider.id, provider]));
+                return plugins.list().map(({ definition, on }) => {
+                    const view = views.get(definition.id);
+                    return {
+                        id: definition.id,
+                        name: definition.name,
+                        icon: definition.icon,
+                        description: definition.description,
+                        setup: definition.setup ?? null,
+                        on,
+                        status: view?.status ?? (on ? 'failed' : 'off'),
+                        error: view?.error ?? null,
+                        notices: (view?.notices ?? []).map((notice) => pluginText(notice.key, notice.params) ?? `${notice.key} ${JSON.stringify(notice.params)}`),
+                        secrets: (definition.secrets ?? []).map((secret) => {
+                            const shown = view?.secrets.find((item) => item.name === secret.name);
+                            return {
+                                name: secret.name,
+                                label: pluginText(secret.label) ?? secret.name,
+                                hint: secret.hint ? pluginText(secret.hint) : null,
+                                set: shown ? shown.set : null
+                            };
+                        }),
+                        uses: [...(definition.vault?.uses ?? [])]
+                    };
+                });
+            },
+            accounts: async () =>
+                (await vaultModel.view()).accounts.map((account) => ({
+                    name: account.name,
+                    email: account.email,
+                    uses: account.uses,
+                    signIn: account.signIn,
+                    needsReconnect: account.needsReconnect
+                })),
+            vaultLocked: () => vault.locked,
+            setSecret: (plugin, name, value) => tool.setSecret(plugin, name, value),
+            tryAccounts: async (uses) => {
+                const tried = [];
+                for (const account of (await vaultModel.view()).accounts) {
+                    const own = account.uses.filter((use) => uses.includes(use));
+                    if (!own.length) continue;
+                    const { id, name, email, fromName, user, provider, servers } = account;
+                    tried.push({ name, email, tried: await vaultModel.try({ id, name, email, fromName, user, provider, servers, uses: own }) });
+                }
+                return tried;
+            },
+            testEngine: async (id) => {
+                const entry = settings.engines().find((item) => item.id === id);
+                if (!entry || typeof entry.url !== 'string') return null;
+                return engine.testEngine({ settings: { id, kind: entry.kind as never, url: entry.url } });
+            }
+        }),
+        // The Vault tools (docs/setup-by-talking.md): Add account, as System → Vault's, with the servers found by discovery.
+        vault: () => ({
+            locked: () => vault.locked,
+            discover: (email, ispdb) => vaultModel.discover({ email, ispdb }),
+            add: (input) => vaultModel.add(input)
+        }),
         // The Skill editor tools: the skills, and which tools a skill may need.
         skill: () => ({
             all: () => skill.all(),

@@ -142,6 +142,11 @@ export interface PluginDefinition<Schema extends z.ZodObject = z.ZodObject> {
     icon: string;
     /** For the config file and the Tools screen. */
     description: string;
+    /**
+     * How it is set up, for the model (docs/setup-by-talking.md, Setup notes): what to ask, in what order, and how to see it
+     * works. English, a few lines; optional, when its settings' descriptions say enough.
+     */
+    setup?: string;
     /** Whether it is on when the config file doesn't say. */
     enabledByDefault: boolean;
     /** Its settings, without `enabled` (the host adds it). Every field needs a default, so an empty section is valid. */

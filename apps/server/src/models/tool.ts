@@ -18,6 +18,8 @@ import {
     type ScriptBackend,
     type ChangeBackend,
     type FormBackend,
+    type SettingsBackend,
+    type VaultBackend,
     builtInProviders,
     findMcpServers,
     toolName,
@@ -34,6 +36,8 @@ import {
     PEOPLE_PROVIDER_ID,
     CHANGE_PROVIDER_ID,
     FORM_PROVIDER_ID,
+    SETTINGS_PROVIDER_ID,
+    VAULT_PROVIDER_ID,
     TRANSCRIPT_PROVIDER_ID,
     SCREEN_PROVIDER_ID,
     type ToolEffects,
@@ -101,6 +105,10 @@ export interface ToolContext {
     change?: () => ChangeBackend;
     /** The wait for a form's answer, for the Form tool (docs/a2ui.md): a getter, as the conversation model is made after the tools. */
     form?: () => FormBackend;
+    /** The settings, the plugins, the Vault's accounts and the engines, for the Settings tools (docs/setup-by-talking.md): a getter, as they are made after the tools. */
+    settingsTools?: () => SettingsBackend;
+    /** The Vault's Add account, for the Vault tools (docs/setup-by-talking.md): a getter too. */
+    vault?: () => VaultBackend;
     /** The plugins (docs/plugins.md): started and stopped with the tools, given their sections again when the config file is saved. */
     plugins?: Plugins;
     /** The settings, for a plugin's switch on the Tools screen. Absent (tests): it answers `api.settings.none`. */
@@ -169,7 +177,9 @@ export class ToolModel {
                 ...(ctx.script ? { script: ctx.script } : {}),
                 ...(ctx.scriptWait ? { scriptWait: ctx.scriptWait } : {}),
                 ...(ctx.change ? { change: ctx.change } : {}),
-                ...(ctx.form ? { form: ctx.form } : {})
+                ...(ctx.form ? { form: ctx.form } : {}),
+                ...(ctx.settingsTools ? { settings: ctx.settingsTools } : {}),
+                ...(ctx.vault ? { vault: ctx.vault } : {})
             });
         this.mcpEntries = ctx.mcp;
     }
@@ -360,9 +370,14 @@ export class ToolModel {
         else this.plugins.setSettings(settings);
     }
 
-    /** Every built-in tool's full name, the plugins' too: what the built-in agent starts with (docs/agents.md, Tools and skills). */
+    /**
+     * Every built-in tool's full name, the plugins' too: what the built-in agent starts with (docs/agents.md, Tools and
+     * skills). Not the Settings and Vault tools: the owner ticks those for an agent (docs/setup-by-talking.md, Decided 3).
+     */
     public builtInToolNames(): string[] {
-        return [...this.builtIn, ...(this.plugins?.providers() ?? [])].flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
+        return [...this.builtIn, ...(this.plugins?.providers() ?? [])]
+            .filter((provider) => provider.id !== SETTINGS_PROVIDER_ID && provider.id !== VAULT_PROVIDER_ID)
+            .flatMap((provider) => provider.tools().map((tool) => toolName(provider.id, tool.name)));
     }
 
     /**
