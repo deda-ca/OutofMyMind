@@ -78,7 +78,7 @@ interface Todo {
 ```
 
 - **Due "this week"** is stored as the week's last day with `within: 'week'`. It shows as "this week", and becomes **overdue** only once the week is over. "This month" the same. A day ("friday", "Dec 24") is overdue the day after.
-- **Order within a heading** is worked out, not dragged, by the list's **sort**: **by due date** (the soonest first, then priority) or **by priority** (then the soonest due). Pinned to-dos are always first; then the oldest first when all else is equal. Done to-dos go under **Done (n)**, folded, newest first. (Dragging: [Later](#later).)
+- **Order within a heading** is worked out by the list's **sort**: **by due date** (the soonest first, then priority) or **by priority** (then the soonest due). Pinned to-dos are always first; then the order they were dragged into when all else is equal ([Dragging](#dragging)). Done to-dos go under **Done (n)**, folded, newest first.
 - **The priorities** are one list, `TODO_PRIORITIES` in `apps/shared/src/todo.ts`, most important first (`high`, `normal`, `low`). Adding or renaming one is that list and its text in `en.ts`: the server's checks, the order and the screen follow. The first counts as urgent (no date: the master's This week).
 - **A heading is made when first used**: "add X to Home under Garden" makes _Garden_ if Home has none (v1's rule). A list is made only when asked ("make a list for the cottage"), so a typo doesn't make a new list.
 - **Deleting a heading** moves its to-dos to the top of the list (no heading); deleting a list deletes its to-dos, and asks first.
@@ -101,7 +101,7 @@ This month       due this month
 Later            the rest: normal or low, no date or further off
 ```
 
-Within a part: high before normal before low, then by due day, then oldest first.
+Within a part: high before normal before low, then by due day, then the order they were dragged into.
 
 **Hiding and showing parts**: each part folds (Later folded by default), and chips at the top show or hide each list ("hide Work at the weekend"). The chips are `inMaster` on the list, so the screen and Jarvis change the same thing.
 
@@ -167,7 +167,7 @@ A built-in provider, **📝 To-do** (`todo`):
 
 ## Stages and the Now board
 
-> **Status: design (2026-12-05), for review.** The owner's answers so far are under [Decided → Stages](#stages-decided); what is left is under [Open questions](#stages-open-questions).
+> **Status: design reviewed, being built (2026-12-05).** The owner's answers are under [Decided → Stages](#stages-decided).
 
 A list grows, and some of its to-dos are being worked on: not done, so they can't be ticked, and finding them means reading the whole list. **Stages** say where a to-do is between open and done, and the **Now board** shows only those in a stage: a [Kanban](https://en.wikipedia.org/wiki/Kanban_board) board across every list, a column per stage, a card per to-do.
 
@@ -184,7 +184,7 @@ A list grows, and some of its to-dos are being worked on: not done, so they can'
 ### Stages, defined by the owner
 
 - **A stage** is a step between open and done. Jarvis starts with three: **Doing** (being worked on), **Next** (to pick up after, in order) and **Waiting** (blocked on someone or something). The owner renames them, adds more ("Review", "Someday"), reorders, removes them.
-- **Kept in the settings** (`todo.stages`, a record like any [setting](settings.md), so a change is undone like any other): each stage `{ id, name, icon, limit?, nudgeDays? }`, in the board's order. The `id` is made once and never changes, so renaming a stage doesn't touch a to-do. Edited on the Now board's ⚙, and by talking through [setting up by talking](setup-by-talking.md) ("add a Review stage after Doing").
+- **Kept in the settings** (`todo.stages`, a record like any [setting](settings.md), so a change is undone like any other): each stage `{ id, name, icon, limit? }`, in the board's order. The `id` is made once and never changes, so renaming a stage doesn't touch a to-do. Edited on the Now board's ⚙, and by talking through [setting up by talking](setup-by-talking.md) ("add a Review stage after Doing").
 - **Removing a stage** that holds to-dos asks first, and puts them back in their lists with no stage.
 - **No stage is the backlog**: a to-do in no stage is an open to-do in its list, as today. **Done is not a stage**: ticking a to-do off (from any stage) is done, as today, and it leaves the board.
 
@@ -194,11 +194,14 @@ Added to `Todo`, each optional, so existing to-dos read as they are (no stage, n
 
 ```ts
 stage: string | null; // a stage's id; null: the backlog
-stageAt: Date | null; // when it entered its stage: "Doing since Tuesday", and the nudge
+stageAt: Date | null; // when it entered its stage: "Doing since Tuesday"
 stageNote: string; // what it waits on, or where it got to: "on Service Canada"
 stageOrder: number; // its place in its column (Next's 1, 2, 3)
 estimate: number | null; // minutes: "about 2 hours" → 120
+order: number; // its place among to-dos the sort can't tell apart (dragged)
 ```
+
+And `order: number` on `TodoList`, its place in the right-hand panel.
 
 - **Moving it to a stage** sets `stageAt` to now and puts it last in that column; moving it back to no stage clears the four stage fields. Ticking it done keeps them (History shows where it was), and the board leaves it out.
 - **Time spent** is shown for free from `stageAt` ("Doing · 2 d"). Tracking time properly (a timer, hours logged) is [Later](#later).
@@ -208,14 +211,28 @@ estimate: number | null; // minutes: "about 2 hours" → 120
 
 - **A new tab in the panel**, ▦ **Now**, under ★ Master: `/assistant/todo/now`. A column per stage, in the settings' order; the backlog and done aren't on it.
 - **A card**: the title, `List › Heading`, the estimate, how long it has been in its stage, its stage note, its due day and priority marks as in a list. A click selects it for the [bubble](bubble.md#selecting); a double click opens it.
-- **Moving cards**: dragged between columns and within one (its order), or from a card's menu (**Move to…**, **Back to the list**, **Done**). Dragging is Later for the lists; on a board it is what a board is for.
-- **Filter by list**: the master's chips at the top, so "Work only" is a board for Work. No separate board per list ([Decided](#stages-decided), 3).
+- **Moving cards**: dragged between columns and within one (its order), or from a card's menu (**Move to…**, **Back to the list**, **Done**).
+- **Filter by list**: the master's chips at the top, so "Work only" is a board for Work. There is one board for all the lists: a **Board** button in a list's header opens the Now board filtered to that list ([Decided](#stages-decided), 3).
 - **In a list and the master**: a to-do in a stage shows its stage as a small badge, and the to-do's dialog gets a **Stage** picker, its note and the estimate.
 - **A limit**, when a stage has one (`limit`): its column header turns amber past it ("Doing 4 / 3"). A warning only, never refused ([Decided](#stages-decided), 5).
 
-### The nudge
+### Dragging
 
-A stage with `nudgeDays` (Waiting: 7 by default) nudges about a to-do that has been in it longer: **once a day, one notification** listing them ("Still waiting? Passport renewal, on Service Canada, 12 days"), with **Open the board**. The card shows ⚠ meanwhile. When the [daily summary](#later) is built, the nudge goes into it instead of its own notification.
+Dragging works on the board and in the lists ([Decided](#stages-decided), 6):
+
+- **To-dos** within a heading, to another heading, and onto another list in the panel;
+- **headings** within a list;
+- **the lists** in the right-hand panel;
+- **cards** on the board, between columns and within one.
+
+Every drag has a way without the mouse: a to-do's and a card's **Move to…** menu, the list's ⚙ for headings, so dragging is never the only way.
+
+**Manual order is the tie-breaker.** A list is still sorted by due date or by priority, and pinned is still first. Among to-dos the sort can't tell apart (the same priority, or the same due day), the order they were dragged into wins, in place of "oldest first". The master uses the same order as its last tie-breaker. The order is a field, `order`, on the to-do; headings are already in order on their list; and `order` on the list is its place in the panel.
+
+**Dropping where the sort disagrees:**
+
+- **By priority**: dropping a to-do among to-dos of another priority gives it that priority. That is what the drop says.
+- **By due date**: dropping it among to-dos due another day does **not** change its due date (a date is too important to change by a slip of the mouse). It lands at the nearest place its own due day allows: just after the last to-do due before it, or just before the first due after it. The screen never fights the drop: the to-do stays where it lands, as near as it can be to where it was dropped.
 
 ### By voice
 
@@ -235,8 +252,8 @@ Stages are named by their names, matched as lists are ("doing" finds _Doing_); t
 
 ### Order of work
 
-1. **Server**: the fields, `todo.stages` in the settings with the three to start, moving and ordering, the nudge (a daily check, one notification), the tools. Tests.
-2. **API client**, then **the screen**: the ▦ Now tab, cards, dragging, the stage badge and the dialog's fields, the stages' editor.
+1. **Server**: the fields, `todo.stages` in the settings with the three to start, moving and ordering (stages, headings, lists, and the manual order), the tools. Tests.
+2. **API client**, then **the screen**: the ▦ Now tab, cards, dragging on the board and in the lists, the stage badge and the dialog's fields, the stages' editor.
 3. **Tried by the owner**: by voice and on the board.
 
 <a id="stages-decided"></a>
@@ -247,18 +264,11 @@ By the owner, 2026-12-05:
 
 1. **Stages are the owner's**: start with Doing, Next and Waiting; renamed, added and removed by the owner.
 2. **The board is a new tab**, ▦ Now.
-3. **No board per list**: the Now board filtered by the master's chips does it (the owner was unsure; this is the recommendation, to confirm).
+3. **One board for all the lists, filtered by list** (the master's chips). No board per list: a **Board** button in a list's header opens the Now board filtered to that list.
 4. **Estimates now; time tracking Later.**
 5. **No limit by default**; a limit per stage is a setting, a warning only.
-6. **Waiting nudges**, after a number of days set per stage.
-
-<a id="stages-open-questions"></a>
-
-### Open questions
-
-1. **No board per list** (Decided 3): confirm?
-2. **The nudge** as its own notification once a day until the daily summary exists, then inside it? Recommended: **yes**.
-3. **Dragging** on the board (and only there, for now)? Recommended: **yes**.
+6. **No nudge for now**: no daily check, no notification of its own. The Waiting nudge comes with the daily summary ([Later](#later)).
+7. **Dragging on the board and in the lists**: to-dos (within a heading, to another heading, to another list), headings, the lists in the panel, and cards. Manual order is the tie-breaker after the list's sort; a drop into another priority group sets that priority; a drop among another due day never changes the due date ([Dragging](#dragging)).
 
 ## Bringing v1's lists over
 
@@ -314,14 +324,14 @@ In review (2026-12-01):
 3. **Priorities**: high, normal, low, kept in one place (`TODO_PRIORITIES`) so they are easy to add to or change.
 4. **Steps**: yes, one level, as in v1.
 5. **v1's lists**: imported with their stamps, through **Import** on the screen.
-6. **Order**: no dragging; pin, and sort each list by due date or by priority.
+6. **Order**: pin, and sort each list by due date or by priority. (Dragging came with [Stages](#stages-decided), 7: the dragged order breaks ties.)
 
 ## Later
 
 - **Time tracking** for a to-do in a stage: a timer, hours logged, an estimate against what it took ([Stages](#stages-and-the-now-board)).
 - **Reminders for a to-do**: "remind me about the passports on Friday" makes a [schedule](schedules.md) linked to the to-do (`source: { kind: 'todo', id }`), shown on the to-do, and **Done** on its notification ticks it off.
 - **Repeating to-dos**: "pay the rent every 1st", back to open each time it's due (reusing `Repeat` from Schedules).
-- **Dragging** to reorder to-dos and headings, and between lists.
-- **A daily summary**: a scheduled task that reads the master each morning and sends today's and the overdue on Telegram (possible already with a task once the tools exist; a ready-made one later).
+- **A daily summary**: a scheduled task that reads the master each morning and sends today's and the overdue on Telegram (possible already with a task once the tools exist; a ready-made one later). It also carries the Waiting nudge (below).
+- **The Waiting nudge** (a stage's `nudgeDays`: to-dos in it longer, listed in the daily summary), built with the daily summary, not as a notification of its own.
 - **Jarvis's own order** for the master ("what matters most this week"), if the fixed rules aren't enough: the model ranks, the rules stay the fallback.
 - **The master on the timer board** or a tablet view, and to-dos over Telegram with ✓ buttons.
