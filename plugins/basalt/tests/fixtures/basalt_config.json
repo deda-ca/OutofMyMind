@@ -1,0 +1,34 @@
+{
+    "version": 2,
+    "models": [
+        {
+            "model": "/opt/basalt/models/Qwen3.8-FN-UD-IQ4_XS.basalt",
+            "alias": "Qwen3.8-Flash-Next",
+            "gpu": "3,2,1",
+            "gpu-mode": "split",
+            "kv": "k8v4",
+            "reasoning-effort": "none",
+            "max-context": 262144,
+            "parallel": 2,
+            "resident-experts": true,
+            "vision": 0,
+            "ple-io": "ram",
+            "vram-reserve-mib": 256,
+            "peer-reserve-mib": 256
+        },
+        {
+            "model": "models/Inkling-2-Mini-NVFP4-MX8.basalt",
+            "gpu": "2,3",
+            "gpu-mode": "split",
+            "kv": "fp8",
+            "reasoning-effort": "low",
+            "max-context": 262144
+        }
+    ],
+    "engine": {
+        "ple-io": "ram",
+        "vram-reserve-mib": 256,
+        "peer-reserve-mib": 256
+    },
+    "server": { "port": 5554 }
+}

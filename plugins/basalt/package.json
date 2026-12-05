@@ -1,0 +1,27 @@
+{
+    "name": "@jarvis/plugin-basalt",
+    "version": "2.1.0",
+    "description": "🪨 Basalt: the basalt engine kind, a Basalt server Jarvis starts and talks to on AI → Engines (docs/engine-plugins.md)",
+    "main": "index.ts",
+    "exports": {
+        ".": "./index.ts",
+        "./i18n": "./i18n/en.ts"
+    },
+    "type": "module",
+    "author": "Charbel Choueiri <charbel.choueiri@gmail.com>",
+    "license": "ISC",
+    "scripts": {
+        "test": "vitest",
+        "test:run": "vitest run --passWithNoTests",
+        "typecheck": "tsc -p tsconfig.json"
+    },
+    "dependencies": {
+        "@jarvis/plugin": "*",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.5",
+        "typescript": "^7.0.2",
+        "vitest": "*"
+    }
+}

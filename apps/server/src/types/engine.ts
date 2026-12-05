@@ -2,14 +2,25 @@ import z from 'zod';
 import { PRESET_FIELD_KEYS, aliasList } from '@jarvis/shared';
 import { IsoDate } from './common.ts';
 import { parseDuration } from '../utility/duration.ts';
+import { ENGINE_KINDS, ENGINE_KIND_PATTERN } from '../utility/engine-kinds.ts';
 
 // The AI engines (docs/engines.md): the engines in the `ai` section of the config file, what Jarvis records about the
 // engines it started (in the database), and what the Engines screen sees. Every config field carries its description as
 // metadata: the Configuration page draws its form from it (docs/config-editor.md).
 
-/** What an engine is, which says what to expect from it beyond plain OpenAI. Jarvis never builds arguments from it. */
-export const ENGINE_KINDS = ['openai', 'llamacpp', 'basalt', 'audiocpp', 'anthropic'] as const;
-export const EngineKindSchema = z.enum(ENGINE_KINDS);
+/**
+ * What an engine is, which says what to expect from it beyond plain OpenAI: one of the core's kinds or a plugin's
+ * (docs/engine-plugins.md). A plugin's is known while the plugin is in the registry, on or off.
+ */
+export const EngineKindSchema = z
+    .string()
+    .regex(ENGINE_KIND_PATTERN, 'Expected a kind: lower-case letters, digits and -')
+    .refine((kind) => ENGINE_KINDS.has(kind), {
+        error: (issue) =>
+            `No engine kind "${String(issue.input)}": one of ${ENGINE_KINDS.list()
+                .map((kind) => kind.kind)
+                .join(', ')}`
+    });
 export type EngineKind = z.infer<typeof EngineKindSchema>;
 
 /** The API dialects an engine serves. */
@@ -112,7 +123,7 @@ export const EngineEntrySchema = z
         name: z.string().trim().min(1).max(80).meta({ kind: 'text', description: 'The name shown for it.', example: 'llama.cpp' }),
         kind: EngineKindSchema.meta({
             description:
-                'What it is, which says what to expect from it: basalt, llamacpp, audiocpp, openai (anything else that serves the OpenAI API, a cloud service included), or anthropic (Anthropic’s Messages API).',
+                'What it is, which says what to expect from it: llamacpp, audiocpp, openai (anything else that serves the OpenAI API, a cloud service included), anthropic (Anthropic’s Messages API), or a kind a plugin brings (basalt, with the Basalt plugin on).',
             example: 'llamacpp'
         }),
         url: z
@@ -217,14 +228,18 @@ export const VoiceSettingsSchema = z
 
 export type VoiceSettings = z.infer<typeof VoiceSettingsSchema>;
 
-/** The rules across the `ai` settings: engine ids are unique, and a preset needs a llama.cpp or audio.cpp engine with a command. */
+/** The rules across the `ai` settings: engine ids are unique, and a preset needs an engine whose kind sets up models, with a command. */
 export function checkAiRules(ai: { engines: EngineEntry[] }, context: z.RefinementCtx): void {
     const seen = new Set<string>();
     ai.engines.forEach((engine, index) => {
         if (seen.has(engine.id)) context.addIssue({ code: 'custom', path: ['engines', index, 'id'], message: `Another engine is "${engine.id}" already` });
         seen.add(engine.id);
-        if (engine.preset && engine.kind !== 'llamacpp' && engine.kind !== 'audiocpp')
-            context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'Only a llamacpp or audiocpp engine has a preset' });
+        if (engine.preset && engine.kind !== 'audiocpp' && !ENGINE_KINDS.get(engine.kind)?.models)
+            context.addIssue({
+                code: 'custom',
+                path: ['engines', index, 'preset'],
+                message: 'Only an engine whose kind sets up models has a preset: llamacpp, audiocpp, or a plugin’s kind that does'
+            });
         if (engine.preset && !engine.command) context.addIssue({ code: 'custom', path: ['engines', index, 'preset'], message: 'A preset needs a command: Jarvis passes it when it starts the engine' });
     });
 }
@@ -306,6 +321,11 @@ export interface EngineView {
     managed: boolean;
     /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
     enabled: boolean;
+    /**
+     * The plugin its kind needs (docs/engine-plugins.md), and whether it is on; null for a kind of the core's. Its plugin
+     * off: held back as an engine turned off is, and its card says to turn the plugin on.
+     */
+    plugin: { id: string; name: string; on: boolean } | null;
     autoStart: boolean;
     /** llama.cpp and audio.cpp: its models are set up on AI → Engines (a file Jarvis writes). */
     preset: boolean;
@@ -324,6 +344,20 @@ export interface EngineView {
     /** The engine's own base URLs. */
     directUrls: EngineUrls;
     models: EngineModelInfo[];
+}
+
+/** An engine kind, as the Add engine form sees it (`GET /ai/engine/kinds`, docs/engine-plugins.md). */
+export interface EngineKindView {
+    kind: string;
+    /** The plugin that brings it, and whether it is on; null for a kind of the core's. */
+    plugin: { id: string; name: string; on: boolean } | null;
+    apis: EngineApi[];
+    /** What the form fills in for it (a plugin's kind); null for the core's, whose presets are the client's. */
+    preset: { url: string; args: string[] } | null;
+    /** Its models can be set up on AI → Engines → Models, as rows (llama.cpp's, a plugin's kind that says how) or audio.cpp's own. */
+    models: boolean;
+    /** Its Models dialog can import the engine's own file. */
+    import: boolean;
 }
 
 /** The gateway while it listens (docs/engines.md, The gateway). */
@@ -562,6 +596,19 @@ export function normalizePreset(stored: LlamaPresetStored): LlamaPreset {
             return { ...named, mmproj: '', params: has ? named.params : [{ key: 'mmproj', value: named.mmproj.trim(), enabled: true }, ...named.params] };
         })
     };
+}
+
+/** `POST /ai/engine/:id/preset/import`: the engine's own file to read, a path on the machine Jarvis runs on. */
+export const PresetImportSchema = z.object({
+    file: z.string().trim().min(1).max(1000)
+});
+
+/** `POST /ai/engine/:id/preset/import`: what the engine's own file holds, to look at and save in the dialog. Nothing is saved yet. */
+export interface LlamaPresetImported {
+    global: LlamaParam[];
+    models: LlamaModel[];
+    /** What was left out or changed on the way in, and what a save would refuse. */
+    warnings: string[];
 }
 
 /** `GET /ai/engine/:id/preset`: the preset, and the INI it writes. */

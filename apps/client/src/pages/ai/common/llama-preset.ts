@@ -95,7 +95,7 @@ export function copyModel(model: LlamaModel, models: readonly LlamaModel[]): Lla
 /** The name a model file suggests: its file name without the folder and `.gguf`. */
 export function nameFromFile(file: string): string {
     const name = file.trim().split('/').pop() ?? '';
-    return name.replace(/\.gguf$/i, '');
+    return name.replace(/\.(gguf|basalt)$/i, '');
 }
 
 /** The index of the model a name (or an alias) points at; -1 when none does. The name wins over an alias. */
@@ -160,4 +160,20 @@ export function applyParamsIni(params: LlamaParam[], text: string): ParamsIniEdi
 export function isAbsolutePath(value: string): boolean {
     const path = value.trim();
     return path === '' || path.startsWith('/') || path.startsWith('~/');
+}
+
+/**
+ * Adds the models read from an engine's own file (`api.engine.importPreset`) after the ones here, each renamed if the name
+ * is taken, and the shared settings whose name isn't here yet. The names added, in order.
+ */
+export function mergeImportedModels(into: { global: LlamaParam[]; models: LlamaModel[] }, imported: { global: readonly LlamaParam[]; models: readonly LlamaModel[] }): string[] {
+    const names: string[] = [];
+    for (const model of imported.models) {
+        const added = { ...model, name: newName(into.models, model.name) };
+        into.models.push(added);
+        names.push(added.name);
+    }
+    const have = new Set(into.global.map((param) => param.key));
+    for (const param of imported.global) if (param.header || !have.has(param.key)) into.global.push(param);
+    return names;
 }

@@ -5,14 +5,15 @@ import { api } from '../../api/index.ts';
 import { errorMessage } from '../../api/errors.ts';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import AudioModelsDialog from './AudioModelsDialog.vue';
-import LlamaModelsDialog from './LlamaModelsDialog.vue';
+import EngineModelsDialog from './EngineModelsDialog.vue';
 import { isEngineCollapsed, toggleEngineCollapsed } from './common/engine-collapse.ts';
 import { engineBaseUrl, engineErrorText } from './common/engine-form.ts';
 import { LOG_POLL_MS, MODEL_STATE_LABELS, STATUS_LABELS, STATUS_THEMES, STATE_ICONS, TASK_ICONS, TASK_LABELS, appendLog, canStart, canStop, logLines, runningFor } from './common/engine.ts';
 
 // One engine on AI → Engines (docs/engines.md): its On/Off switch (off: dimmed, "Disabled"), its status, Start and Stop (or Test, for one Jarvis doesn't run), Edit and
 // Delete, the URLs to open or copy, its models (a llama.cpp or audio.cpp preset's can be opened to edit and turned On or
-// Off, and a llama.cpp one set to load at startup, here), and its log. It collapses to its header line, remembered here.
+// Off, and a llama.cpp one set to load at startup, here), and its log. An engine of a plugin's kind whose plugin is off says
+// so, with a link to turn it on (docs/engine-plugins.md). It collapses to its header line, remembered here.
 
 const props = defineProps<{
     engine: EngineView;
@@ -37,7 +38,7 @@ const testResult = ref<{ ok: boolean; text: string } | null>(null);
 const busy = ref<'start' | 'stop' | null>(null);
 /** The On/Off switch was pressed, until the answer. */
 const switching = ref(false);
-const modelsDialog = ref<InstanceType<typeof LlamaModelsDialog> | InstanceType<typeof AudioModelsDialog> | null>(null);
+const modelsDialog = ref<InstanceType<typeof EngineModelsDialog> | InstanceType<typeof AudioModelsDialog> | null>(null);
 /** The model whose On/Off or Startup button was just pressed, until the answer. */
 const modelBusy = ref<string | null>(null);
 const error = ref('');
@@ -102,7 +103,7 @@ async function setModel(model: EngineModelInfo) {
     modelBusy.value = model.id;
     error.value = '';
     try {
-        await api.engine.setModelEnabled(props.engine.id, model.id, !model.enabled);
+        await api.engine.setModelEnabled(props.engine.id, model.name, !model.enabled);
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -117,7 +118,7 @@ async function setStartup(model: EngineModelInfo) {
     modelBusy.value = model.id;
     error.value = '';
     try {
-        await api.engine.setModelStartup(props.engine.id, model.id, !model.loadOnStartup);
+        await api.engine.setModelStartup(props.engine.id, model.name, !model.loadOnStartup);
     } catch (e) {
         error.value = errorMessage(e);
     } finally {
@@ -319,6 +320,10 @@ onUnmounted(() => {
         </div>
         <div v-if="!collapsed" :id="`engine-body-${engine.id}`" class="card-body engine-dim">
             <div v-if="error" class="alert theme-danger" role="alert">{{ error }}</div>
+            <div v-if="engine.plugin && !engine.plugin.on" class="alert theme-warning d-flex align-items-center flex-wrap gap-2" role="status">
+                <span class="me-auto">{{ t('ai.engine.pluginOff', { plugin: engine.plugin.name }) }}</span>
+                <RouterLink :to="{ name: 'ai-tool' }" class="btn-outline theme-warning btn-sm text-nowrap">{{ t('ai.engine.turnOnPlugin', { plugin: engine.plugin.name }) }}</RouterLink>
+            </div>
             <div v-if="statusError" class="alert" :class="engine.status === 'failed' ? 'theme-danger' : 'theme-warning'" role="alert">
                 {{ statusError }}<span v-if="engine.exitCode !== null"> ({{ t('ai.engine.exitCode', { code: engine.exitCode }) }})</span>
             </div>
@@ -432,7 +437,7 @@ onUnmounted(() => {
                                     class="btn-icon btn-sm fg-2"
                                     :title="t('ai.engine.editModel')"
                                     :aria-label="t('ai.engine.editModel')"
-                                    @click="modelsDialog?.open(model.id)"
+                                    @click="modelsDialog?.open(model.name)"
                                 >
                                     <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
                                 </button>
@@ -464,7 +469,15 @@ onUnmounted(() => {
             </template>
         </div>
         <AudioModelsDialog v-if="engine.preset && engine.kind === 'audiocpp'" ref="modelsDialog" :engine-id="engine.id" :engine-name="engine.name" @saved="emit('changed')" />
-        <LlamaModelsDialog v-else-if="engine.preset" ref="modelsDialog" :engine-id="engine.id" :engine-name="engine.name" @saved="emit('changed')" />
+        <EngineModelsDialog
+            v-else-if="engine.preset"
+            ref="modelsDialog"
+            :engine-id="engine.id"
+            :engine-name="engine.name"
+            :kind="engine.kind"
+            :plugin="engine.plugin?.id ?? null"
+            @saved="emit('changed')"
+        />
     </section>
 </template>
 

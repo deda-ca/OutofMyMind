@@ -86,6 +86,7 @@ import {
     AudioImportSchema,
     AudioPresetUpdateSchema,
     LlamaPresetUpdateSchema,
+    PresetImportSchema,
     LogQuerySchema,
     VoiceChoiceUpdateSchema,
     VoiceCreateSchema,
@@ -428,6 +429,7 @@ export class Routes {
         // The AI engines (docs/engines.md).
         authed.get('/ai/engine', this.engine.list);
         authed.post('/ai/engine/reload', this.engine.reload);
+        authed.get('/ai/engine/kinds', this.engine.kinds);
         // Adding and editing engines on the screen (docs/engines.md, Adding and editing engines on the screen).
         authed.post('/ai/engine', this.engine.add);
         authed.post('/ai/engine/test', this.engine.test);
@@ -441,6 +443,7 @@ export class Routes {
         authed.get('/ai/engine/:id/preset', this.engine.preset);
         authed.put('/ai/engine/:id/preset', this.engine.savePreset);
         authed.post('/ai/engine/:id/preset/enabled', this.engine.setModelEnabled);
+        authed.post('/ai/engine/:id/preset/import', this.engine.importPreset);
         authed.post('/ai/engine/:id/preset/startup', this.engine.setModelStartup);
         authed.get('/ai/engine/:id/audio', this.engine.audioPreset);
         authed.put('/ai/engine/:id/audio', this.engine.saveAudioPreset);
@@ -642,6 +645,11 @@ export class Routes {
             response.json(await this.model.engine.list());
         },
 
+        /** GET /ai/engine/kinds: the engine kinds, the core's and the plugins', for the Add engine form (docs/engine-plugins.md). */
+        kinds: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ kinds: this.model.engine.kindList() });
+        },
+
         /** POST /ai/engine/reload: reads the engines file again. */
         reload: async (_request: Request, response: Response): Promise<void> => {
             const issues = await this.model.engine.reload();
@@ -698,7 +706,7 @@ export class Routes {
             response.json(await this.model.engine.log(EngineIdParamSchema.parse(request.params.id), after));
         },
 
-        /** GET /ai/engine/:id/preset: a llama.cpp engine's models (its router preset), and the INI it writes. */
+        /** GET /ai/engine/:id/preset: the models set up on AI → Engines (llama.cpp's router preset, or a plugin's kind's), and the file they make. */
         preset: async (request: Request, response: Response): Promise<void> => {
             response.json(await this.model.engine.preset(EngineIdParamSchema.parse(request.params.id)));
         },
@@ -719,6 +727,12 @@ export class Routes {
         savePreset: async (request: Request, response: Response): Promise<void> => {
             const id = EngineIdParamSchema.parse(request.params.id);
             response.json(await this.model.engine.savePreset(id, LlamaPresetUpdateSchema.parse(request.body)));
+        },
+
+        /** POST /ai/engine/:id/preset/import: `{ file }`. Reads the engine's own file (Basalt's basalt_config.json) into models to look at; nothing is saved. */
+        importPreset: async (request: Request, response: Response): Promise<void> => {
+            const { file } = PresetImportSchema.parse(request.body);
+            response.json(await this.model.engine.importPreset(EngineIdParamSchema.parse(request.params.id), file));
         },
 
         /** GET /ai/engine/:id/audio: an audio.cpp engine's models, and the JSON file it is started with. */

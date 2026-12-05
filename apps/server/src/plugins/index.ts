@@ -52,6 +52,11 @@ export function pluginsBackupExclude(plugins: readonly PluginDefinition[] = PLUG
 /** The `plugins` section as read: by plugin id, its settings with `enabled`. */
 export type PluginsSettings = Record<string, Record<string, unknown> & { enabled: boolean }>;
 
+/** The plugins the settings turn on (or leave on by default): their ids. Whether they started is another matter. */
+export function pluginsOn(settings: PluginsSettings, plugins: readonly PluginDefinition[] = PLUGINS): Set<string> {
+    return new Set(plugins.filter((plugin) => settings[plugin.id]?.enabled ?? plugin.enabledByDefault).map((plugin) => plugin.id));
+}
+
 /** What the host is made of on the server's side. */
 export interface PluginsContext {
     logger: (plugin: PluginDefinition) => Logger;
@@ -267,7 +272,7 @@ export class Plugins {
     }
 
     private isOn(definition: PluginDefinition): boolean {
-        return this.settings[definition.id]?.enabled ?? definition.enabledByDefault;
+        return pluginsOn(this.settings, [definition]).has(definition.id);
     }
 
     private async apply(): Promise<void> {

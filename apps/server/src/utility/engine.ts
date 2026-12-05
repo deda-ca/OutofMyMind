@@ -7,26 +7,11 @@ import { AUDIO_PATH_KEYS, PRESET_PATH_KEYS, extrasObject, isModelRelative, type 
 import { type AiSettings, type ThinkingBudgets } from '../config.ts';
 import type { Effort, EngineApi, EngineEntry, EngineFileIssue, EngineKind, EngineUrls, ModelTask } from '../types/index.ts';
 import type { ProcessSpec } from './process.ts';
+import { ENGINE_KINDS, kindInfo } from './engine-kinds.ts';
 
 // The engine settings and the engine kinds (docs/engines.md): plain functions, kept apart from the model so they are easy to test.
 
-/** What a kind says about an engine. Jarvis never builds arguments from it. */
-export interface EngineKindInfo {
-    /** The dialects it serves, unless the engine's `apis` says otherwise. */
-    apis: EngineApi[];
-    /** What its models are for, unless the engine reports it: chat engines chat; audio.cpp's models each say. */
-    task: ModelTask | null;
-    /** What answers 200 once it is up. */
-    healthPath: string;
-}
-
-export const ENGINE_KIND_INFO: Record<EngineKind, EngineKindInfo> = {
-    openai: { apis: ['openai'], task: 'chat', healthPath: '/v1/models' },
-    llamacpp: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    basalt: { apis: ['openai', 'anthropic'], task: 'chat', healthPath: '/health' },
-    audiocpp: { apis: ['openai'], task: null, healthPath: '/health' },
-    anthropic: { apis: ['anthropic'], task: 'chat', healthPath: '/v1/models' }
-};
+// The kinds are in engine-kinds.ts: the core's and the plugins' (docs/engine-plugins.md).
 
 // Cloud engines (docs/engines.md, Cloud engines): an engine Jarvis doesn't run, whose URL isn't this machine or the local
 // network. Worked out from the settings, never set, so a hand-written one is marked too.
@@ -127,7 +112,7 @@ export function splitModelRef(ref: string): { engine: string; model: string } {
 
 /** The dialects an engine serves. */
 export function engineApis(engine: EngineEntry): EngineApi[] {
-    return engine.apis ?? ENGINE_KIND_INFO[engine.kind].apis;
+    return engine.apis ?? [...kindInfo(engine.kind).apis];
 }
 
 /** The base URLs a client uses for an engine at `base` (no trailing `/`). */
@@ -137,18 +122,19 @@ export function engineUrls(base: string, apis: readonly EngineApi[]): EngineUrls
 
 /**
  * What to run for a managed engine. The working folder defaults to the command's folder when the command is a path. An
- * engine with a preset gets its file after its own arguments: `--models-preset <file>` for llama.cpp, `--config <file>` for
- * audio.cpp.
+ * engine with a preset gets its file after its own arguments, as its kind says: `--models-preset <file>` for llama.cpp,
+ * `--config <file>` for audio.cpp and Basalt.
  */
 export function engineSpec(engine: EngineEntry, presetFile?: string): ProcessSpec {
     const command = engine.command!;
     const cwd = engine.cwd ?? (path.isAbsolute(command) ? path.dirname(command) : undefined);
-    const flag = engine.kind === 'audiocpp' ? '--config' : '--models-preset';
-    const args = engine.preset && presetFile ? [...engine.args, flag, presetFile] : engine.args;
+    const fileArgs = engine.kind === 'audiocpp' ? ['--config', presetFile] : ENGINE_KINDS.get(engine.kind)?.models?.args(presetFile ?? '');
+    const args = engine.preset && presetFile && fileArgs ? [...engine.args, ...(fileArgs as string[])] : engine.args;
     return { command, args, cwd, env: engine.env };
 }
 
-// llama.cpp preset paths (docs/engines.md, Paths). The preset keeps paths as typed; the INI gets them absolute.
+// Preset paths (docs/engines.md, Paths), for llama.cpp and the kinds whose models are set up the same way. The preset keeps
+// paths as typed; the file gets them absolute.
 
 /**
  * The folder a preset's relative paths start from: the engine's `modelDir`, else the folder it runs in (what llama.cpp
@@ -168,8 +154,8 @@ function absolute(value: string, base: string): string {
  * A setting's value with its path made absolute, when it is a file setting (`mmproj`, `model-draft`, …). `./` and `../`
  * start from the model file's folder (`modelFolder`); anything else relative from `base`. Any other setting is unchanged.
  */
-function resolveParam(param: PresetParam, base: string, modelFolder: string): PresetParam {
-    if (param.header || !PRESET_PATH_KEYS.has(param.key) || param.value === '') return param;
+function resolveParam(param: PresetParam, base: string, modelFolder: string, fileKeys: ReadonlySet<string>): PresetParam {
+    if (param.header || !fileKeys.has(param.key) || param.value === '') return param;
     return { ...param, value: isModelRelative(param.value) ? path.resolve(modelFolder, param.value) : absolute(param.value, base) };
 }
 
@@ -177,17 +163,17 @@ function resolveParam(param: PresetParam, base: string, modelFolder: string): Pr
  * A preset with every path absolute, as the INI is written: a model's file from `base`, its file settings (`./x`) from
  * the model file's folder. Shared settings have no model file, so their `./` starts from `base` too.
  */
-export function resolvePresetPaths<T extends PresetData>(preset: T, base: string): T {
+export function resolvePresetPaths<T extends PresetData>(preset: T, base: string, fileKeys: ReadonlySet<string> = PRESET_PATH_KEYS): T {
     return {
         ...preset,
-        global: preset.global.map((param) => resolveParam(param, base, base)),
+        global: preset.global.map((param) => resolveParam(param, base, base, fileKeys)),
         models: preset.models.map((model) => {
             const file = model.model === '' ? '' : absolute(model.model, base);
             return {
                 ...model,
                 model: file,
                 mmproj: model.mmproj === '' ? '' : absolute(model.mmproj, base),
-                params: model.params.map((param) => resolveParam(param, base, path.dirname(file || base)))
+                params: model.params.map((param) => resolveParam(param, base, path.dirname(file || base), fileKeys))
             };
         })
     };
@@ -202,12 +188,12 @@ export interface PresetFileRef {
     used: boolean;
 }
 
-/** The files a preset (already resolved) names: each model's .gguf, and every file setting. */
-export function presetFiles(preset: PresetData): PresetFileRef[] {
+/** The files a preset (already resolved) names: each model's file, and every file setting (`fileKeys`: its kind's). */
+export function presetFiles(preset: PresetData, fileKeys: ReadonlySet<string> = PRESET_PATH_KEYS): PresetFileRef[] {
     const refs: PresetFileRef[] = [];
     const params = (list: readonly PresetParam[], where: string, model: string | null, on: boolean) =>
         list.forEach((param, index) => {
-            if (!param.header && PRESET_PATH_KEYS.has(param.key) && param.value !== '') refs.push({ path: `${where}[${index}].value`, model, file: param.value, used: on && param.enabled });
+            if (!param.header && fileKeys.has(param.key) && param.value !== '') refs.push({ path: `${where}[${index}].value`, model, file: param.value, used: on && param.enabled });
         });
     params(preset.global, 'global', null, true);
     preset.models.forEach((model, index) => {

@@ -3,14 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
-import { aliasList, audioConfigText, parseAudioConfig, presetEffective, presetIni } from '@jarvis/shared';
+import { PRESET_PATH_KEYS, aliasList, audioConfigText, parseAudioConfig, type PresetData, type PresetModel } from '@jarvis/shared';
+import type { EngineModelsDefinition } from '@jarvis/plugin';
 
 import { ThinkingBudgetsSchema, type AiSettings, type Config, type ThinkingBudgets } from '../config.ts';
 import type { Database, JsonObject } from '../db/index.ts';
 import { AudioPresets, Presets } from '../db/collections.ts';
 import { AppError, StatusCode, isSameProcess, portInUse, spawnDetached, stopGroup, type Logger } from '../utility/index.ts';
 import {
-    ENGINE_KIND_INFO,
     cloudProvider,
     cloudTask,
     engineHeaders,
@@ -46,6 +46,7 @@ import {
 import type { ProcessSpec } from '../utility/index.ts';
 import { AnthropicReply, AnthropicStreamError, anthropicRequest, isAnthropicApi, refusedSetting } from '../utility/anthropic.ts';
 import { ENGINE_FORM_FIELDS, cleanBlock, mergeBlock, type EngineBlock } from '../utility/engine-settings.ts';
+import { ENGINE_KINDS, LLAMA_MODELS, type EngineKinds } from '../utility/engine-kinds.ts';
 import type { ChatTool } from '../tools/toolset.ts';
 import { debugCopy, type DebugExchange, type DebugTap } from './debug.ts';
 import { parseWav, type PcmAudio } from '../utility/speech.ts';
@@ -77,6 +78,8 @@ import type {
     GatewayView,
     LlamaModelToggled,
     LlamaPreset,
+    LlamaPresetImported,
+    EngineKindView,
     LlamaPresetSaved,
     LlamaPresetUpdate,
     LlamaPresetView,
@@ -180,6 +183,8 @@ export interface EngineContext {
     keys?: EngineKeys;
     /** The settings, for AI → Engines to add, change and delete engines. Absent (tests): those answer `api.settings.none`. */
     settings?: EngineSettingsStore;
+    /** The engine kinds, the core's and the plugins' (docs/engine-plugins.md). Absent: this Jarvis's. */
+    kinds?: EngineKinds;
 }
 
 /** What Jarvis knows about one engine while it runs. */
@@ -242,6 +247,9 @@ export class EngineModel {
     private readonly debug: DebugTap | null;
     private readonly keys: EngineKeys | null;
     private readonly settings: EngineSettingsStore | null;
+    private readonly kinds: EngineKinds;
+    /** The plugins that are on (`applyPlugins`); null until told: every plugin's kind is taken as on. */
+    private pluginsOn: ReadonlySet<string> | null = null;
     /** Whether `start()` ran: settings given before it are only kept. */
     private started = false;
     /** One reload at a time: a change to the settings and Reload both apply them. */
@@ -279,6 +287,7 @@ export class EngineModel {
         this.debug = ctx.debug ?? null;
         this.keys = ctx.keys ?? null;
         this.settings = ctx.settings ?? null;
+        this.kinds = ctx.kinds ?? ENGINE_KINDS;
         // An undo, a redo or a version put back changes presets this model didn't save (docs/undo.md, When an undo changes
         // what a model holds): they are read again, and the files of those that changed written.
         this.db.change.follow([Presets.name, AudioPresets.name], () => this.reloadPresets());
@@ -311,7 +320,7 @@ export class EngineModel {
         await this.loadPresets();
         await this.claimRuns();
         for (const engine of this.ai.engines) {
-            if (!engine.enabled || !engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
+            if (!this.usable(engine) || !engine.autoStart || !engine.command || this.isUp(engine.id)) continue;
             await this.startEngine(engine.id).catch((error: unknown) => this.logger.warn({ engine: engine.id, err: error }, 'An autoStart engine did not start.'));
         }
         this.timer = setInterval(() => void this.tick(), TICK_MS);
@@ -368,6 +377,16 @@ export class EngineModel {
     }
 
     /**
+     * The plugins that are on changed (docs/engine-plugins.md), or were read at start: an engine whose kind a plugin
+     * brings is used only while that plugin is on. Once started, one whose plugin was turned off is stopped.
+     */
+    public applyPlugins(on: ReadonlySet<string>): Promise<EngineFileIssue[]> {
+        this.pluginsOn = new Set(on);
+        if (!this.started) return Promise.resolve(this.issues.map((issue) => ({ ...issue })));
+        return this.reload();
+    }
+
+    /**
      * Applies the engines as the settings say (Reload on AI → Engines, and each change): an engine no longer there, or
      * turned off, is stopped; the presets are read again, and runs of engines now known are taken back.
      */
@@ -391,12 +410,13 @@ export class EngineModel {
             }
             this.runtimes.delete(id);
         }
-        // An engine turned off while it runs is stopped, as one removed is (docs/engines.md, Turning an engine off).
+        // An engine turned off while it runs is stopped, as one removed is (docs/engines.md, Turning an engine off); so is
+        // one whose kind's plugin was turned off (docs/engine-plugins.md).
         for (const engine of this.ai.engines) {
-            if (engine.enabled) continue;
+            if (this.usable(engine)) continue;
             const runtime = this.runtimes.get(engine.id);
             if (runtime?.pid != null && (runtime.status === 'starting' || runtime.status === 'running')) {
-                this.logger.info({ engine: engine.id }, 'The engine was disabled; stopping it.');
+                this.logger.info({ engine: engine.id }, engine.enabled ? 'The plugin of its kind was turned off; stopping the engine.' : 'The engine was disabled; stopping it.');
                 await this.stopRuntime(engine.id, runtime);
             }
         }
@@ -409,7 +429,7 @@ export class EngineModel {
     /** Starts an engine. Returns once its process is running; it is `starting` until its health check answers. */
     public async startEngine(id: string): Promise<void> {
         const engine = this.entry(id);
-        if (!engine.enabled) throw new AppError(StatusCode.Conflict, 'api.engine.disabled', { params: { name: engine.name } });
+        this.mustBeUsable(engine);
         if (!engine.command) throw new AppError(StatusCode.Conflict, 'api.engine.unmanaged', { params: { name: engine.name } });
         const runtime = this.runtime(id);
         if (runtime.status === 'starting' || runtime.status === 'running' || runtime.status === 'stopping') {
@@ -818,7 +838,7 @@ export class EngineModel {
         const { engine: id, model } = splitModelRef(ref);
         const engine = this.ai.engines.find((entry) => entry.id === id);
         if (!engine) throw new AppError(StatusCode.NotFound, 'api.engine.notFound', { params: { id } });
-        if (!engine.enabled) throw new AppError(StatusCode.Conflict, 'api.engine.disabled', { params: { name: engine.name } });
+        this.mustBeUsable(engine);
         const runtime = this.runtime(id);
         if (engine.command && !runtime.elsewhere) {
             if (runtime.status === 'starting') throw new AppError(StatusCode.Conflict, 'api.engine.starting', { params: { name: engine.name } });
@@ -930,8 +950,13 @@ export class EngineModel {
                 this.logger.warn({ engine: run.id, pid: run.pid }, 'A running engine is not in the settings (ai.engines). Left running: add it back to manage it, or stop its process.');
                 continue;
             }
-            if (!engine.enabled) {
-                this.logger.info({ engine: run.id, pid: run.pid }, 'A running engine is disabled (enabled: false in ai.engines): stopping it, not taking it back.');
+            if (!this.usable(engine)) {
+                this.logger.info(
+                    { engine: run.id, pid: run.pid },
+                    engine.enabled
+                        ? 'A running engine’s kind needs a plugin that is off: stopping it, not taking it back.'
+                        : 'A running engine is disabled (enabled: false in ai.engines): stopping it, not taking it back.'
+                );
                 const runtime = this.runtime(engine.id);
                 Object.assign(runtime, newRuntime(), { status: 'running', pid: run.pid, startTime: run.startTime });
                 await this.stopRuntime(engine.id, runtime);
@@ -1034,7 +1059,7 @@ export class EngineModel {
             return { ...asked, models: asked.models && this.cloudModels(engine, asked.models) };
         }
         try {
-            const response = await fetch(engine.url + ENGINE_KIND_INFO[engine.kind].healthPath, { headers: engineHeaders(engine.kind, apiKey), signal: AbortSignal.timeout(timeoutMs) });
+            const response = await fetch(engine.url + this.kinds.info(engine.kind).healthPath, { headers: engineHeaders(engine.kind, apiKey), signal: AbortSignal.timeout(timeoutMs) });
             await response.body?.cancel();
             return { error: response.ok ? null : response.status === 401 || response.status === 403 ? 'api.engine.keyRefused' : 'api.engine.testRefused', models: null, status: response.status };
         } catch {
@@ -1054,8 +1079,8 @@ export class EngineModel {
     private async refresh(engine: EngineEntry): Promise<void> {
         const runtime = this.runtime(engine.id);
         const now = Date.now();
-        // Turned off: never asked anything (a cloud one is not called); its models are only what its preset says.
-        if (!engine.enabled) {
+        // Turned off, or its kind's plugin is: never asked anything (a cloud one is not called); its models are only what its preset says.
+        if (!this.usable(engine)) {
             if (runtime.pid === null) Object.assign(runtime, { status: 'stopped', error: null, elsewhere: false });
             runtime.models = null;
             return;
@@ -1107,6 +1132,7 @@ export class EngineModel {
             key: runtime.key ?? (engine.vaultKey !== undefined ? 'vault' : engine.apiKey !== undefined ? 'config' : 'none'),
             managed: engine.command !== undefined,
             enabled: engine.enabled,
+            plugin: this.kindPlugin(engine),
             autoStart: engine.autoStart,
             preset: engine.preset,
             status: runtime.status,
@@ -1128,7 +1154,7 @@ export class EngineModel {
      * engine lists what it reports while running, and nothing while it isn't: the models are the engine's own.
      */
     private models(engine: EngineEntry, runtime: Runtime): EngineModelInfo[] {
-        const kindTask = ENGINE_KIND_INFO[engine.kind].task;
+        const kindTask = this.kinds.info(engine.kind).task;
 
         if (engine.preset && engine.kind === 'audiocpp') {
             const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
@@ -1173,25 +1199,28 @@ export class EngineModel {
             const reported = new Map((runtime.models ?? []).map((model) => [model.id, model]));
             const global = this.presets.get(engine.id)?.global ?? [];
             const presetModels = this.presets.get(engine.id)?.models ?? [];
+            // The id the engine serves a model by: its name on llama.cpp, its alias on Basalt (docs/engine-plugins.md).
+            const served = this.servedId(engine);
             const list: EngineModelInfo[] = presetModels.map((model) => {
-                // The router serves only the models that are on.
-                const live = model.enabled ? reported.get(model.name) : undefined;
+                // The engine serves only the models that are on.
+                const live = model.enabled ? reported.get(served(model)) : undefined;
                 return {
-                    ref: `${engine.id}/${model.name}`,
-                    id: model.name,
+                    ref: `${engine.id}/${served(model)}`,
+                    id: served(model),
                     name: model.name,
-                    aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias),
+                    aliases: live && live.aliases.length > 0 ? live.aliases : aliasList(model.alias).filter((alias) => alias !== served(model)),
                     task: live?.task ?? kindTask,
                     state: live?.state ?? null,
                     source: live ? ('engine' as const) : ('file' as const),
                     enabled: model.enabled,
-                    loadOnStartup: loadsOnStartup(model, global),
+                    // Only llama.cpp's router loads a model when it starts (its `load-on-startup`).
+                    loadOnStartup: engine.kind === 'llamacpp' ? loadsOnStartup(model, global) : null,
                     listens: live?.listens ?? false,
                     effort: model.effort ?? null
                 };
             });
             for (const live of runtime.models ?? []) {
-                if (presetModels.some((model) => model.name === live.id)) continue;
+                if (presetModels.some((model) => served(model) === live.id)) continue;
                 list.push({
                     ref: `${engine.id}/${live.id}`,
                     id: live.id,
@@ -1360,7 +1389,7 @@ export class EngineModel {
 
     /** An engine's preset (the models set up for llama.cpp's router), and the INI it writes. */
     public async preset(id: string): Promise<LlamaPresetView> {
-        const engine = this.presetEngine(id, 'llamacpp');
+        const engine = this.rowsEngine(id);
         const preset = this.presets.get(engine.id);
         const content = { global: preset?.global ?? [], models: preset?.models ?? [] };
         return {
@@ -1379,7 +1408,9 @@ export class EngineModel {
      * model that is Off may wait. Starting the engine refuses them.
      */
     public async savePreset(id: string, input: LlamaPresetUpdate): Promise<LlamaPresetSaved> {
-        const engine = this.presetEngine(id, 'llamacpp');
+        const engine = this.rowsEngine(id);
+        const problem = this.kindProblems(engine, input)[0];
+        if (problem) throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.presetInvalid', { params: { name: engine.name, reason: problem } });
         const preset: LlamaPreset = { engine: engine.id, global: input.global, models: input.models, updatedAt: new Date() };
         await this.db.ai.preset.replaceOne(preset);
         this.presets.set(engine.id, structuredClone(preset));
@@ -1391,7 +1422,7 @@ export class EngineModel {
         const restart = this.isUp(engine.id) && runtime?.spec !== this.runHash(engine);
         // Its models are now different: ask again.
         if (runtime) runtime.modelsAt = 0;
-        this.logger.info({ engine: engine.id, models: input.models.length }, 'llama.cpp preset saved.');
+        this.logger.info({ engine: engine.id, kind: engine.kind, models: input.models.length }, 'Models saved.');
         return { success: true, text, warnings, restart };
     }
 
@@ -1407,9 +1438,36 @@ export class EngineModel {
         if (!preset || !model) throw new AppError(StatusCode.NotFound, 'api.engine.modelNotFound', { params: { name } });
         const next = { global: preset.global, models: preset.models.map((item) => (item === model ? { ...item, enabled } : item)) };
         const checked = LlamaPresetUpdateSchema.safeParse(next);
-        if (!checked.success) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason: checked.error.issues[0]?.message ?? '' } });
+        const reason = checked.success ? this.kindProblems(engine, checked.data)[0] : (checked.error.issues[0]?.message ?? '');
+        if (!checked.success || reason) throw new AppError(StatusCode.Conflict, 'api.engine.presetInvalid', { params: { name, reason } });
         const saved = await this.savePreset(id, checked.data);
         return { success: true, restart: saved.restart };
+    }
+
+    /**
+     * Reads the engine's own file (a path on this machine) into models to look at, as its kind reads it (Basalt's
+     * `basalt_config.json`); nothing is saved. What a save wouldn't accept is said as warnings. `api.engine.noImport` for a
+     * kind that reads none, `api.engine.importFailed` when it can't be read.
+     */
+    public async importPreset(id: string, file: string): Promise<LlamaPresetImported> {
+        const engine = this.rowsEngine(id);
+        const reader = this.modelsOf(engine)?.import;
+        if (!reader) throw new AppError(StatusCode.Conflict, 'api.engine.noImport', { params: { name: engine.name } });
+        const where = path.resolve(file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file);
+        let read: ReturnType<typeof reader>;
+        try {
+            read = reader(await fs.promises.readFile(where, 'utf8'), where);
+        } catch (error) {
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.engine.importFailed', { params: { file, reason: (error as Error).message } });
+        }
+        const parsed = { global: read.global, models: read.models };
+        const warnings = [...read.warnings];
+        // What was read must be what a save accepts: say what it wouldn't, rather than fail later.
+        const checked = LlamaPresetUpdateSchema.safeParse(parsed);
+        if (!checked.success) warnings.push(...checked.error.issues.slice(0, 5).map((issue) => `${issue.path.join('.')}: ${issue.message}`));
+        else warnings.push(...this.kindProblems(engine, checked.data));
+        this.logger.info({ engine: engine.id, file: where, models: parsed.models.length }, 'Models read for an import.');
+        return { ...structuredClone(parsed), warnings };
     }
 
     /**
@@ -1504,8 +1562,9 @@ export class EngineModel {
             return audioFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
         }
         const preset = this.presets.get(engine.id);
-        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine));
-        return presetFiles(resolved).filter((ref) => !fs.existsSync(ref.file));
+        const keys = this.fileKeys(engine);
+        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine), keys);
+        return presetFiles(resolved, keys).filter((ref) => !fs.existsSync(ref.file));
     }
 
     /** The file an engine's preset writes: llama.cpp's INI, or audio.cpp's JSON. Every path made absolute (relative ones start from `modelDir`, or the model file's folder). */
@@ -1515,18 +1574,55 @@ export class EngineModel {
             return audioConfigText(resolveAudioPaths({ global: preset?.global ?? [], extras: preset?.extras ?? '', models: preset?.models ?? [] }, presetBase(engine)));
         }
         const preset = this.presets.get(engine.id);
-        return presetIni(resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine)));
+        const resolved = resolvePresetPaths({ global: preset?.global ?? [], models: preset?.models ?? [] }, presetBase(engine), this.fileKeys(engine));
+        return (this.modelsOf(engine) ?? LLAMA_MODELS).file(resolved);
     }
 
     /** The engine, when it has a preset (and is of `kind`, when one is given); `api.engine.noPreset` otherwise. */
     private presetEngine(id: string, kind?: EngineEntry['kind']): EngineEntry {
         const engine = this.entry(id);
         if (!engine.preset || (kind !== undefined && engine.kind !== kind)) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        const plugin = this.kindOff(engine);
+        if (plugin) throw new AppError(StatusCode.Conflict, 'api.engine.kindOff', { params: { name: engine.name, plugin: plugin.name } });
         return engine;
     }
 
+    /** The engine, when its models are set up as rows (llama.cpp's, or a plugin's kind that does: docs/engine-plugins.md); `api.engine.noPreset` otherwise. */
+    private rowsEngine(id: string): EngineEntry {
+        const engine = this.presetEngine(id);
+        if (!this.modelsOf(engine)) throw new AppError(StatusCode.Conflict, 'api.engine.noPreset', { params: { name: engine.name } });
+        return engine;
+    }
+
+    /** How an engine's models become its file: its kind's (llama.cpp's INI, or a plugin's); null for audio.cpp, whose models are its own. */
+    private modelsOf(engine: EngineEntry): EngineModelsDefinition | null {
+        return engine.kind === 'audiocpp' ? null : (this.kinds.get(engine.kind)?.models ?? null);
+    }
+
+    /** The settings whose value is a file, for this engine's kind. */
+    private fileKeys(engine: EngineEntry): ReadonlySet<string> {
+        return new Set(this.modelsOf(engine)?.fileKeys ?? PRESET_PATH_KEYS);
+    }
+
+    /** The id an engine serves each of its models by: its name, unless its kind says otherwise (Basalt: its alias). */
+    private servedId(engine: EngineEntry): (model: PresetModel) => string {
+        const served = this.modelsOf(engine)?.served;
+        return (model) => served?.(model) ?? model.name;
+    }
+
+    /** What the kind refuses in the models, beyond the rules every kind has: one alias only (Basalt), and its own checks. */
+    private kindProblems(engine: EngineEntry, models: PresetData): string[] {
+        const kind = this.modelsOf(engine);
+        if (!kind) return [];
+        const problems: string[] = [];
+        if (kind.aliases === 'one') {
+            for (const model of models.models) if (aliasList(model.alias).length > 1) problems.push(`${model.name}: one alias only`);
+        }
+        return [...problems, ...(kind.check?.(models) ?? [])];
+    }
+
     private presetFile(engine: EngineEntry): string {
-        return path.join(this.config.presetDir, `${engine.id}.${engine.kind === 'audiocpp' ? 'json' : 'ini'}`);
+        return path.join(this.config.presetDir, `${engine.id}.${engine.kind === 'audiocpp' ? 'json' : (this.modelsOf(engine)?.extension ?? 'ini')}`);
     }
 
     private async writePreset(engine: EngineEntry, text: string): Promise<void> {
@@ -1550,7 +1646,9 @@ export class EngineModel {
 
     /** What an engine reads from its file: llama.cpp's INI without its comments, audio.cpp's JSON as it is. */
     private effective(engine: EngineEntry, text: string): string {
-        return engine.kind === 'audiocpp' ? text : presetEffective(text);
+        if (engine.kind === 'audiocpp') return text;
+        const effective = this.modelsOf(engine)?.effective;
+        return effective ? effective(text) : text;
     }
 
     /** The engine in the config, or `api.engine.notFound`. */
@@ -1564,7 +1662,7 @@ export class EngineModel {
      * its key is never lent (docs/engines.md, Cloud engines).
      */
     private onGateway(engine: EngineEntry): boolean {
-        return engine.enabled && engine.gateway && cloudProvider(engine) === null;
+        return this.usable(engine) && engine.gateway && cloudProvider(engine) === null;
     }
 
     /**
@@ -1588,6 +1686,42 @@ export class EngineModel {
                 status: this.runtime(engine.id).status,
                 urls: this.gatewayUrls(engine) ?? engineUrls(engine.url, engineApis(engine))
             }));
+    }
+
+    /** The engine kinds, the core's and the plugins', with whether each plugin is on (the Add engine form). */
+    public kindList(): EngineKindView[] {
+        return this.kinds.list().map((kind) => ({
+            kind: kind.kind,
+            plugin: kind.plugin && { ...kind.plugin, on: this.pluginsOn === null || this.pluginsOn.has(kind.plugin.id) },
+            apis: [...kind.apis],
+            preset: kind.preset && { url: kind.preset.url, args: [...(kind.preset.args ?? [])] },
+            models: kind.kind === 'audiocpp' || kind.models !== null,
+            import: kind.kind === 'audiocpp' || kind.models?.import !== undefined
+        }));
+    }
+
+    /** The plugin an engine's kind needs, when it is off (docs/engine-plugins.md); null when its kind needs none or it is on. */
+    private kindOff(engine: EngineEntry): { id: string; name: string } | null {
+        const plugin = this.kinds.get(engine.kind)?.plugin ?? null;
+        return plugin && this.pluginsOn && !this.pluginsOn.has(plugin.id) ? plugin : null;
+    }
+
+    /** The plugin an engine's kind needs, and whether it is on; null for a kind of the core's. */
+    private kindPlugin(engine: EngineEntry): EngineView['plugin'] {
+        const plugin = this.kinds.get(engine.kind)?.plugin ?? null;
+        return plugin && { ...plugin, on: this.kindOff(engine) === null };
+    }
+
+    /** Whether an engine may be used: turned on, and its kind's plugin on. */
+    private usable(engine: EngineEntry): boolean {
+        return engine.enabled && this.kindOff(engine) === null;
+    }
+
+    /** Throws `api.engine.disabled` for an engine turned off, and `api.engine.kindOff` for one whose kind's plugin is off. */
+    private mustBeUsable(engine: EngineEntry): void {
+        if (!engine.enabled) throw new AppError(StatusCode.Conflict, 'api.engine.disabled', { params: { name: engine.name } });
+        const plugin = this.kindOff(engine);
+        if (plugin) throw new AppError(StatusCode.Conflict, 'api.engine.kindOff', { params: { name: engine.name, plugin: plugin.name } });
     }
 
     private entry(id: string): EngineEntry {
@@ -1631,7 +1765,7 @@ function formSettings(block: EngineBlock): EngineSettings {
     const settings: EngineSettings = {
         id: text('id') ?? '',
         name: text('name') ?? '',
-        kind: (ENGINE_KIND_INFO as Record<string, unknown>)[kind ?? ''] ? (kind as EngineSettings['kind']) : 'openai',
+        kind: kind !== undefined && ENGINE_KINDS.has(kind) ? kind : 'openai',
         url: text('url') ?? ''
     };
     const optional: Partial<EngineSettings> = {

@@ -107,6 +107,7 @@ describe('/assistant/tool', () => {
             ['calendar', 'plugin', null, 'off'],
             ['contacts', 'plugin', null, 'off'],
             ['telegram', 'plugin', null, 'off'],
+            ['basalt', 'plugin', null, 'ready'],
             ['fake', 'mcp', 'settings', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
@@ -148,7 +149,7 @@ describe('/assistant/tool', () => {
 
     it('lists the plugins that are on, and refuses a socket to one that is off or has none', async () => {
         await setup({});
-        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather', 'basalt'] });
         const status = (id: string) =>
             new Promise<number>((resolve) => {
                 const socket = new WebSocket(`${t.url.replace(/^http/, 'ws')}/plugin/${id}/socket`, ['jarvis', `bearer.${jwt}`]);
@@ -172,13 +173,13 @@ describe('/assistant/tool', () => {
 
         // Off: kept in its settings (the others stay), stopped at once; its card stays, Off, with no tools.
         expect((await api('/plugin/weather', 'PUT', { enabled: false })).status).toBe(200);
-        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web'] });
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'basalt'] });
         expect(await weather()).toMatchObject({ name: 'Weather', icon: expect.any(String), description: expect.any(String), status: 'off', enabled: false, error: null, tools: [] });
         expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: false });
 
         // On again: started, its tools back.
         expect((await api('/plugin/weather', 'PUT', { enabled: true })).status).toBe(200);
-        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather'] });
+        expect(await (await api('/plugin')).json()).toEqual({ plugins: ['web', 'weather', 'basalt'] });
         expect(await weather()).toMatchObject({ status: 'ready', enabled: true });
         expect((await weather()).tools.length).toBeGreaterThan(0);
         expect(t.server.model.settings.plugin('weather')).toEqual({ home: 'Paris', enabled: true });
@@ -278,6 +279,7 @@ describe('/assistant/tool', () => {
             ['calendar', 'Calendar', null, 'off'],
             ['contacts', 'Contacts', null, 'off'],
             ['telegram', 'Telegram', null, 'off'],
+            ['basalt', 'Basalt', null, 'ready'],
             ['bare', 'bare', 'mcp/bare', 'ready'],
             ['echoes', 'Echoes', 'mcp/echoes', 'ready']
         ]);

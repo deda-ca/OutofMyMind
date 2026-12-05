@@ -52,7 +52,7 @@ describe('phrases', () => {
 
     it('cuts a phrase at its length limit and goes on at once', () => {
         const phrases = make();
-        const events = feed(phrases, Math.ceil((MAX_PHRASE_MS / 1000) * 16_000 / FRAME) + 2, 0.9);
+        const events = feed(phrases, Math.ceil(((MAX_PHRASE_MS / 1000) * 16_000) / FRAME) + 2, 0.9);
         const ends = events.filter((event) => event.type === 'end');
         expect(ends).toHaveLength(1);
         expect(ends[0]).toMatchObject({ reason: 'length' });

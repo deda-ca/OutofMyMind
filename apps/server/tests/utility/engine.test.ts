@@ -78,9 +78,11 @@ describe('the ai settings', () => {
         ]);
     });
 
-    it('allow a preset only on a llamacpp engine with a command', () => {
+    it('allow a preset only on an engine whose kind sets up models, with a command', () => {
         const read = (engine: Record<string, unknown>) => readAi({ engines: [{ id: 'e', name: 'E', url: 'http://x', ...engine }] }).issues.map((issue) => issue.path);
-        expect(read({ kind: 'basalt', command: '/b', preset: true })).toEqual(['ai.engines.0.preset']);
+        expect(read({ kind: 'openai', command: '/o', preset: true })).toEqual(['ai.engines.0.preset']);
+        // Basalt's plugin sets its models up as rows (docs/engine-plugins.md).
+        expect(read({ kind: 'basalt', command: '/b', preset: true })).toEqual([]);
         expect(read({ kind: 'llamacpp', preset: true })).toEqual(['ai.engines.0.preset']);
         expect(read({ kind: 'llamacpp', command: '/l', preset: true })).toEqual([]);
     });

@@ -245,6 +245,8 @@ export type {
     LlamaPresetSaved,
     LlamaPresetUpdate,
     LlamaPresetView,
+    LlamaPresetImported,
+    EngineKindView,
     LogLevel,
     LogQuery,
     LogRecord,

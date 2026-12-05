@@ -2173,8 +2173,25 @@ export interface ReplyEnd {
     error: ApiError | null;
 }
 
-/** What an engine is (docs/engines.md, Kinds). */
-export type EngineKind = 'openai' | 'llamacpp' | 'basalt' | 'audiocpp' | 'anthropic';
+/**
+ * What an engine is (docs/engines.md, Kinds): one of the core's (`openai`, `anthropic`, `llamacpp`, `audiocpp`) or a kind
+ * a plugin brings (`basalt`; docs/engine-plugins.md). `GET /ai/engine/kinds` lists them.
+ */
+export type EngineKind = string;
+
+/** An engine kind, as the Add engine form sees it (`GET /ai/engine/kinds`). */
+export interface EngineKindView {
+    kind: string;
+    /** The plugin that brings it, and whether it is on; null for a kind of the core's. */
+    plugin: { id: string; name: string; on: boolean } | null;
+    apis: ('openai' | 'anthropic')[];
+    /** What the form fills in for it (a plugin's kind); null for the core's, whose presets are the client's. */
+    preset: { url: string; args: string[] } | null;
+    /** Its models can be set up on AI → Engines → Models. */
+    models: boolean;
+    /** Its Models dialog can import the engine's own file. */
+    import: boolean;
+}
 
 /** How an engine's API key is kept: in the Vault, named there but missing, in the config file (`apiKey`), or none. Never the key. */
 export type EngineKeyState = 'vault' | 'missing' | 'config' | 'none';
@@ -2227,6 +2244,11 @@ export interface EngineView {
     managed: boolean;
     /** On (`enabled` in its settings). Off: never started, its models can't be chosen, not on the gateway. */
     enabled: boolean;
+    /**
+     * The plugin its kind needs (docs/engine-plugins.md), and whether it is on; null for a kind of the core's. Its plugin
+     * off: held back as an engine turned off is, and its card says to turn the plugin on.
+     */
+    plugin: { id: string; name: string; on: boolean } | null;
     autoStart: boolean;
     /** llama.cpp: its models are set up on AI → Engines (a preset Jarvis writes). */
     preset: boolean;
@@ -2365,7 +2387,7 @@ export interface LlamaModel {
     effort?: Effort;
 }
 
-/** `GET /ai/engine/:id/preset`: a llama.cpp engine's models, and the INI they make. `updatedAt` is an ISO string. */
+/** `GET /ai/engine/:id/preset`: the models set up on AI → Engines (llama.cpp's, or a plugin's kind's), and the file they make. `updatedAt` is an ISO string. */
 export interface LlamaPresetView {
     engine: string;
     file: string;
@@ -2375,6 +2397,14 @@ export interface LlamaPresetView {
     models: LlamaModel[];
     text: string;
     updatedAt: string | null;
+}
+
+/** `POST /ai/engine/:id/preset/import`: what the engine's own file holds, to look at and save in the dialog. Nothing is saved yet. */
+export interface LlamaPresetImported {
+    global: LlamaParam[];
+    models: LlamaModel[];
+    /** What was left out or changed on the way in, and what a save would refuse. */
+    warnings: string[];
 }
 
 /** Body of `PUT /ai/engine/:id/preset`. */

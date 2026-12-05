@@ -96,7 +96,7 @@ async function open(target?: string) {
 }
 
 function close() {
-    if (changed.value && !window.confirm(t('ai.llama.discard'))) return;
+    if (changed.value && !window.confirm(t('ai.models.discard'))) return;
     dialog.value?.close();
 }
 
@@ -121,7 +121,7 @@ function duplicate() {
 
 function removeModel() {
     if (typeof picked.value !== 'number' || !current.value) return;
-    if (!window.confirm(t('ai.llama.removeConfirm', { name: current.value.name }))) return;
+    if (!window.confirm(t('ai.models.removeConfirm', { name: current.value.name }))) return;
     models.value.splice(picked.value, 1);
     issues.value = {};
     warnings.value = [];
@@ -175,7 +175,7 @@ async function save() {
     } catch (e) {
         if (e instanceof ApiError && e.key === 'api.error.validation') {
             issues.value = issuesByPath(e.issues);
-            error.value = t('ai.llama.invalid');
+            error.value = t('ai.models.invalid');
             // Show the first model with a problem.
             const first = models.value.findIndex((_, index) => hasIssueUnder(issues.value, `models.${index}`));
             if (first >= 0 && !hasIssueUnder(issues.value, typeof picked.value === 'number' ? `models.${picked.value}` : 'global')) pick(first);
@@ -200,12 +200,12 @@ defineExpose({ open });
     <dialog ref="dialog" class="dialog dialog-xl dialog-scrollable audio-dialog" aria-labelledby="audio-models-title" @cancel.prevent="close">
         <div class="dialog-header">
             <div class="min-w-0">
-                <h2 id="audio-models-title" class="dialog-title h5"><i class="fa-solid fa-layer-group me-2" aria-hidden="true"></i>{{ t('ai.llama.title', { name: engineName }) }}</h2>
+                <h2 id="audio-models-title" class="dialog-title h5"><i class="fa-solid fa-layer-group me-2" aria-hidden="true"></i>{{ t('ai.models.title', { name: engineName }) }}</h2>
                 <div class="text-sm fg-2 text-truncate">
-                    {{ t('ai.llama.file') }} <span class="font-monospace">{{ file }}</span>
+                    {{ t('ai.models.file') }} <span class="font-monospace">{{ file }}</span>
                 </div>
             </div>
-            <button type="button" class="btn-close" :aria-label="t('ai.llama.close')" @click="close"></button>
+            <button type="button" class="btn-close" :aria-label="t('ai.models.close')" @click="close"></button>
         </div>
 
         <div ref="body" class="dialog-body">
@@ -213,7 +213,7 @@ defineExpose({ open });
             <template v-else>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <!-- The models, and the server's settings. -->
-                    <nav :aria-label="t('ai.llama.listLabel')">
+                    <nav :aria-label="t('ai.models.listLabel')">
                         <div class="list-group mb-2">
                             <button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" :class="{ active: picked === 'global' }" @click="pick('global')">
                                 <i class="fa-solid fa-sliders" aria-hidden="true"></i>
@@ -230,7 +230,7 @@ defineExpose({ open });
                                 draggable="true"
                                 class="list-group-item list-group-item-action d-flex align-items-center gap-2 model-row"
                                 :class="[{ active: picked === index, 'fg-3': !model.enabled && picked !== index }, rowClass(index)]"
-                                :title="t('ai.llama.dragModel')"
+                                :title="t('ai.models.dragModel')"
                                 @click="pick(index)"
                                 @keydown.enter.self.prevent="pick(index)"
                                 @keydown.space.self.prevent="pick(index)"
@@ -242,17 +242,17 @@ defineExpose({ open });
                             >
                                 <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
                                 <span class="me-auto min-w-0">
-                                    <span class="d-block text-truncate font-monospace text-sm">{{ model.name || t('ai.llama.unnamed') }}</span>
+                                    <span class="d-block text-truncate font-monospace text-sm">{{ model.name || t('ai.models.unnamed') }}</span>
                                     <span v-if="model.task || model.family" class="d-block text-truncate text-xs opacity-75">{{ [model.task, model.family].filter(Boolean).join(' · ') }}</span>
                                 </span>
-                                <span v-if="!model.enabled" class="badge theme-secondary">{{ t('ai.llama.off') }}</span>
+                                <span v-if="!model.enabled" class="badge theme-secondary">{{ t('ai.models.off') }}</span>
                                 <i v-if="hasIssueUnder(issues, `models.${index}`)" class="fa-solid fa-circle-exclamation fg-danger" aria-hidden="true"></i>
-                                <i v-else-if="hasIssueUnder(missing, `models.${index}`)" class="fa-solid fa-triangle-exclamation fg-warning" :title="t('ai.llama.hasMissing')" aria-hidden="true"></i>
+                                <i v-else-if="hasIssueUnder(missing, `models.${index}`)" class="fa-solid fa-triangle-exclamation fg-warning" :title="t('ai.models.hasMissing')" aria-hidden="true"></i>
                             </div>
                         </div>
                         <div class="d-flex flex-column gap-2">
                             <button type="button" class="btn-outline theme-primary btn-sm w-100" @click="addModel">
-                                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.llama.addModel') }}
+                                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>{{ t('ai.models.addModel') }}
                             </button>
                             <button type="button" class="btn-outline theme-secondary btn-sm w-100" :aria-expanded="importOpen" @click="importOpen = !importOpen">
                                 <i class="fa-solid fa-file-import me-1" aria-hidden="true"></i>{{ t('ai.audio.import') }}
@@ -294,7 +294,7 @@ defineExpose({ open });
                                     @click="view = option"
                                 >
                                     <i class="fa-solid me-1" :class="option === 'rows' ? 'fa-table-list' : 'fa-file-code'" aria-hidden="true"></i
-                                    >{{ option === 'rows' ? t('ai.llama.viewRows') : t('ai.audio.viewJson') }}
+                                    >{{ option === 'rows' ? t('ai.models.viewRows') : t('ai.audio.viewJson') }}
                                 </button>
                             </div>
                         </div>
@@ -330,19 +330,19 @@ defineExpose({ open });
                                 :aria-pressed="current.enabled"
                                 @click="current.enabled = !current.enabled"
                             >
-                                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ current.enabled ? t('ai.llama.toggleOn') : t('ai.llama.toggleOff') }}
+                                <i class="fa-solid fa-power-off me-1" aria-hidden="true"></i>{{ current.enabled ? t('ai.models.toggleOn') : t('ai.models.toggleOff') }}
                             </button>
                             <span class="me-auto" :class="{ 'fg-2': !current.enabled }">{{ t('ai.audio.enabled') }}</span>
                             <button type="button" class="btn-outline theme-secondary btn-sm" @click="duplicate">
-                                <i class="fa-solid fa-clone me-1" aria-hidden="true"></i>{{ t('ai.llama.duplicate') }}
+                                <i class="fa-solid fa-clone me-1" aria-hidden="true"></i>{{ t('ai.models.duplicate') }}
                             </button>
                             <button type="button" class="btn-outline theme-danger btn-sm" @click="removeModel">
-                                <i class="fa-solid fa-trash me-1" aria-hidden="true"></i>{{ t('ai.llama.remove') }}
+                                <i class="fa-solid fa-trash me-1" aria-hidden="true"></i>{{ t('ai.models.remove') }}
                             </button>
                         </div>
 
                         <div class="mb-2">
-                            <label class="form-label text-sm" for="audio-name">{{ t('ai.llama.name') }}</label>
+                            <label class="form-label text-sm" for="audio-name">{{ t('ai.models.name') }}</label>
                             <input id="audio-name" v-model="current.name" type="text" class="form-control font-monospace" :class="{ 'is-invalid': at('name') }" spellcheck="false" />
                             <div class="text-xs" :class="at('name') ? 'fg-danger' : 'fg-2'">{{ at('name') ?? t('ai.audio.nameHint') }}</div>
                         </div>
@@ -405,13 +405,13 @@ defineExpose({ open });
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-sm" for="audio-notes">{{ t('ai.llama.notes') }}</label>
+                            <label class="form-label text-sm" for="audio-notes">{{ t('ai.models.notes') }}</label>
                             <textarea id="audio-notes" v-model="current.notes" class="form-control text-sm" rows="2"></textarea>
                             <div class="fg-2 text-xs">{{ t('ai.audio.notesHint') }}</div>
                         </div>
 
                         <div class="d-flex align-items-center mb-1">
-                            <h3 class="h6 me-auto mb-0">{{ t('ai.llama.settings') }}</h3>
+                            <h3 class="h6 me-auto mb-0">{{ t('ai.models.settings') }}</h3>
                             <div class="btn-group" role="group" :aria-label="t('ai.audio.viewLabel')">
                                 <button
                                     v-for="option in ['rows', 'json'] as const"
@@ -423,7 +423,7 @@ defineExpose({ open });
                                     @click="view = option"
                                 >
                                     <i class="fa-solid me-1" :class="option === 'rows' ? 'fa-table-list' : 'fa-file-code'" aria-hidden="true"></i
-                                    >{{ option === 'rows' ? t('ai.llama.viewRows') : t('ai.audio.viewJson') }}
+                                    >{{ option === 'rows' ? t('ai.models.viewRows') : t('ai.audio.viewJson') }}
                                 </button>
                             </div>
                         </div>
@@ -466,15 +466,15 @@ defineExpose({ open });
                 <span v-if="error" class="fg-danger">{{ error }}</span>
                 <span v-else-if="badExtras" class="fg-danger">{{ t('ai.audio.extrasNotSaved') }}</span>
                 <template v-else-if="savedOk">
-                    <span class="fg-success">{{ t('ai.llama.saved') }}</span>
+                    <span class="fg-success">{{ t('ai.models.saved') }}</span>
                     <span v-if="restart" class="fg-warning"> {{ t('ai.audio.restart', { name: engineName }) }}</span>
-                    <span v-if="warnings.length > 0" class="fg-warning"> {{ t('ai.llama.missingFiles', { count: warnings.length }) }}</span>
+                    <span v-if="warnings.length > 0" class="fg-warning"> {{ t('ai.models.missingFiles', { count: warnings.length }) }}</span>
                 </template>
-                <span v-else-if="changed" class="fg-2">{{ t('ai.llama.unsaved') }}</span>
+                <span v-else-if="changed" class="fg-2">{{ t('ai.models.unsaved') }}</span>
             </div>
-            <button type="button" class="btn-outline theme-secondary" @click="close">{{ t('ai.llama.close') }}</button>
+            <button type="button" class="btn-outline theme-secondary" @click="close">{{ t('ai.models.close') }}</button>
             <button type="button" class="btn-solid theme-primary" :disabled="!canSave" @click="save">
-                <i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ saving ? t('ai.llama.saving') : t('ai.llama.save') }}
+                <i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>{{ saving ? t('ai.models.saving') : t('ai.models.save') }}
             </button>
         </div>
     </dialog>

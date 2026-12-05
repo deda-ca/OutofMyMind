@@ -1,4 +1,4 @@
-import type { EngineKind, EngineSettings } from '@jarvis/api';
+import type { EngineKind, EngineKindView, EngineSettings } from '@jarvis/api';
 import { has, t, type TranslationKey } from '../../../i18n/index.ts';
 
 // The engine dialog on AI → Engines (docs/engines.md, Adding and editing engines on the screen): its presets, and the form
@@ -29,12 +29,14 @@ export interface EngineForm {
     apis: EngineApiName[];
 }
 
-export type EnginePresetId = 'openai' | 'anthropic' | 'compatible' | 'llamacpp' | 'basalt' | 'audiocpp' | 'other';
+/** A preset's id: the client's own (`openai`, `compatible`, `other`, …), or a plugin's kind (`basalt`). */
+export type EnginePresetId = string;
 
 /** A preset of the Add dialog: it only fills the form. */
 export interface EnginePreset {
     id: EnginePresetId;
-    label: TranslationKey;
+    /** Its label: an i18n key, or (a plugin's kind) its plugin's name, as written. */
+    label: TranslationKey | { text: string };
     /** A cloud service: no command, and the privacy line. */
     cloud: boolean;
     form: Partial<EngineForm>;
@@ -50,7 +52,6 @@ export const ENGINE_PRESETS: readonly EnginePreset[] = [
         cloud: false,
         form: { name: 'llama.cpp', kind: 'llamacpp', url: 'http://127.0.0.1:7001', local: true, args: '--host\n127.0.0.1\n--port\n7001' }
     },
-    { id: 'basalt', label: 'ai.engine.presetBasalt', cloud: false, form: { name: 'Basalt', kind: 'basalt', url: 'http://127.0.0.1:5554', local: true, args: '--port\n5554' } },
     { id: 'audiocpp', label: 'ai.engine.presetAudiocpp', cloud: false, form: { name: 'audio.cpp', kind: 'audiocpp', url: 'http://127.0.0.1:5455', local: true, args: '--port\n5455' } },
     { id: 'other', label: 'ai.engine.presetOther', cloud: false, form: {} }
 ];
@@ -64,13 +65,50 @@ export const COMPATIBLE_URLS: readonly { name: string; url: string }[] = [
     { name: 'Mistral', url: 'https://api.mistral.ai' }
 ];
 
+/** The core's kinds (docs/engines.md, Kinds), with their labels. The plugins' come from the server (`GET /ai/engine/kinds`). */
 export const ENGINE_KINDS: readonly { kind: EngineKind; label: TranslationKey }[] = [
     { kind: 'openai', label: 'ai.engine.kindOpenai' },
     { kind: 'anthropic', label: 'ai.engine.kindAnthropic' },
     { kind: 'llamacpp', label: 'ai.engine.kindLlamacpp' },
-    { kind: 'basalt', label: 'ai.engine.kindBasalt' },
     { kind: 'audiocpp', label: 'ai.engine.kindAudiocpp' }
 ];
+
+/**
+ * The presets of the Add dialog: the client's own, with a preset for each kind a plugin that is on brings (docs/engine-
+ * plugins.md) before Other. Its plugin's name is its label and the engine's name; it runs here, at the URL and with the
+ * arguments the plugin gives.
+ */
+export function enginePresets(kinds: readonly EngineKindView[]): EnginePreset[] {
+    const plugins = kinds
+        .filter((kind) => kind.plugin?.on && kind.preset)
+        .map((kind): EnginePreset => ({
+            id: kind.kind,
+            label: { text: kind.plugin!.name },
+            cloud: false,
+            form: { name: kind.plugin!.name, kind: kind.kind, url: kind.preset!.url, local: true, args: kind.preset!.args.join('\n') }
+        }));
+    const other = ENGINE_PRESETS.findIndex((preset) => preset.id === 'other');
+    return [...ENGINE_PRESETS.slice(0, other), ...plugins, ...ENGINE_PRESETS.slice(other)];
+}
+
+/** A preset's label, as shown. */
+export function presetLabel(preset: EnginePreset): string {
+    return typeof preset.label === 'string' ? t(preset.label) : preset.label.text;
+}
+
+/**
+ * The kinds the dialog offers, labelled: the core's, then the plugins' (`basalt: Basalt`, said when its plugin is off). A
+ * kind the server doesn't list but the engine has (a hand edit) is kept, as it is, so editing doesn't change it.
+ */
+export function kindOptions(kinds: readonly EngineKindView[], current?: EngineKind): { kind: EngineKind; label: string }[] {
+    const options = ENGINE_KINDS.map((item) => ({ kind: item.kind, label: t(item.label) }));
+    for (const kind of kinds) {
+        if (!kind.plugin) continue;
+        options.push({ kind: kind.kind, label: t(kind.plugin.on ? 'ai.engine.kindPlugin' : 'ai.engine.kindPluginOff', { kind: kind.kind, plugin: kind.plugin.name }) });
+    }
+    if (current && !options.some((option) => option.kind === current)) options.push({ kind: current, label: current });
+    return options;
+}
 
 /** An engine id: the server's rule. */
 export const ENGINE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -175,7 +213,7 @@ export function formFromSettings(settings: EngineSettings): EngineForm {
  * The settings to save from the form. An engine that doesn't run here has no command, so what only goes with one
  * (arguments, folder, environment, its models file, starting) is left out, and the server removes it from the block.
  */
-export function settingsFromForm(form: EngineForm): EngineSettings {
+export function settingsFromForm(form: EngineForm, kinds: readonly EngineKindView[] = []): EngineSettings {
     const settings: EngineSettings = { id: form.id.trim(), name: form.name.trim(), kind: form.kind, url: form.url.trim(), enabled: form.enabled, gateway: form.gateway };
     if (form.apis.length > 0) settings.apis = [...form.apis];
     if (form.modelDir.trim()) settings.modelDir = form.modelDir.trim();
@@ -185,15 +223,20 @@ export function settingsFromForm(form: EngineForm): EngineSettings {
     if (form.cwd.trim()) settings.cwd = form.cwd.trim();
     const { env } = parseEnv(form.env);
     if (Object.keys(env).length > 0) settings.env = env;
-    settings.preset = hasPresetField(form.kind) ? form.preset : false;
+    settings.preset = hasPresetField(form.kind, kinds) ? form.preset : false;
     settings.autoStart = form.autoStart;
     if (form.startTimeout.trim()) settings.startTimeout = form.startTimeout.trim();
     return settings;
 }
 
-/** Whether the kind can have its models set up on the screen (`preset`). */
-export function hasPresetField(kind: EngineKind): boolean {
-    return kind === 'llamacpp' || kind === 'audiocpp';
+/** Whether the kind can have its models set up on the screen (`preset`): llama.cpp, audio.cpp, and a plugin's kind that says so. */
+export function hasPresetField(kind: EngineKind, kinds: readonly EngineKindView[] = []): boolean {
+    return kind === 'llamacpp' || kind === 'audiocpp' || kinds.some((item) => item.kind === kind && item.models);
+}
+
+/** Whether the kind's models are set up as rows, with model files (llama.cpp's and the plugins' kinds that do): it has a model folder. */
+export function hasModelRows(kind: EngineKind, kinds: readonly EngineKindView[] = []): boolean {
+    return kind !== 'audiocpp' && hasPresetField(kind, kinds);
 }
 
 /** What is wrong with the form before it is sent, as i18n keys with their params; empty when it can be saved. */
