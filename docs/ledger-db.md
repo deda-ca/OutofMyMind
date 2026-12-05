@@ -159,7 +159,7 @@ The log can be cut into several files, `db.ledger.0001`, `db.ledger.0002`, and s
 
 | Topic             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Where it lives    | A package of its own, `@jarvis/ledger-db`: `apps/ledger-db/`, laid out as a package (`src/`, `test/`), zod its one dependency, nothing from Jarvis ([The package](#the-package)). The server is its first user; other projects are meant to be.                                                                                                                                                                                                                                |
+| Where it lives    | A package of its own, `@jarvis/ledger-db`: `libs/ledger-db/`, laid out as a package (`src/`, `test/`), zod its one dependency, nothing from Jarvis ([The package](#the-package)). The server is its first user; other projects are meant to be.                                                                                                                                                                                                                                |
 | The file          | `<data>/system/data/db.ledger`, mode `600` (it holds the password hash and the signing key).                                                                                                                                                                                                                                                                                                                                                                                   |
 | The shape         | An append-only log: every write goes at the end, nothing is written over, compaction takes space back. No free list, no padding, no state in the header.                                                                                                                                                                                                                                                                                                                       |
 | Blocks            | A JSON header line (with the body's length, the body's CRC-32 and its own), then the body: JSON or bytes ([Blocks](#blocks)). The start reads headers and jumps over bodies. Decided 2026-12-04, replacing JSON lines (a block one line), so the file holds large data sets and binary.                                                                                                                                                                                        |
@@ -622,10 +622,10 @@ The conversion is removed once it has run; nothing at start knows the old files.
 
 ## The package
 
-`@jarvis/ledger-db`, in `apps/ledger-db/`, laid out as a package that stands on its own (decided 2026-12-04), so that it can be read, tested and taken to another project as one thing:
+`@jarvis/ledger-db`, in `libs/ledger-db/`, laid out as a package that stands on its own (decided 2026-12-04), so that it can be read, tested and taken to another project as one thing:
 
 ```text
-apps/ledger-db/
+libs/ledger-db/
 ├── index.ts            what the package exports, and nothing else
 ├── package.json        zod a peer dependency
 ├── README.md           the database's own design, its calls and its reasoning, for any project that uses it

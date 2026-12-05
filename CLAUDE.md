@@ -1,6 +1,6 @@
 # Jarvis
 
-A private, fully local voice assistant. An npm-workspaces monorepo (`apps/shared`, `apps/module`, `apps/server`, `apps/api`, `apps/client`, and the modules in `modules/*`), all TypeScript.
+A private, fully local voice assistant. An npm-workspaces monorepo (`apps/shared`, `apps/module`, `apps/server`, `apps/api`, `apps/client`; standalone libraries in `libs/*` (`ledger-db`, `ledger-viewer`), which never import from `apps/` or `modules/`; and the modules in `modules/*`), all TypeScript.
 
 ## Read first
 

@@ -1,6 +1,6 @@
 # Database
 
-How the server stores data: one [Ledger DB](ledger-db.md) file, `db.ledger`, in the data folder's `system/data/`, alone there since step 4 ([The data folder](config.md#the-data-folder)), behind one class, `Database` (`apps/server/src/db/database.ts`). The ledger is the package `@jarvis/ledger-db` (`apps/ledger-db/`): its design, its format and its calls are in [Ledger DB](ledger-db.md). This page is how Jarvis uses it.
+How the server stores data: one [Ledger DB](ledger-db.md) file, `db.ledger`, in the data folder's `system/data/`, alone there since step 4 ([The data folder](config.md#the-data-folder)), behind one class, `Database` (`apps/server/src/db/database.ts`). The ledger is the package `@jarvis/ledger-db` (`libs/ledger-db/`): its design, its format and its calls are in [Ledger DB](ledger-db.md). This page is how Jarvis uses it.
 
 ```mermaid
 flowchart LR

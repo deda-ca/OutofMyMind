@@ -64,8 +64,8 @@ function list(): void {
 const LOCAL_PACKAGES: Record<string, { from: string; to: string }> = {
     '@jarvis/shared': { from: 'apps/shared', to: 'shared' },
     '@jarvis/module': { from: 'apps/module', to: 'module' },
-    '@jarvis/ledger-db': { from: 'apps/ledger-db', to: 'ledger-db' },
-    '@jarvis/ledger-viewer': { from: 'apps/ledger-viewer', to: 'ledger-viewer' },
+    '@jarvis/ledger-db': { from: 'libs/ledger-db', to: 'ledger-db' },
+    '@jarvis/ledger-viewer': { from: 'libs/ledger-viewer', to: 'ledger-viewer' },
     '@jarvis/module-web': { from: 'modules/web', to: 'modules/web' },
     '@jarvis/module-browser': { from: 'modules/browser', to: 'modules/browser' },
     '@jarvis/module-weather': { from: 'modules/weather', to: 'modules/weather' },
