@@ -34,6 +34,12 @@ import {
     TodoCreateSchema,
     TodoImportSchema,
     TodoListCreateSchema,
+    RecordAddSchema,
+    RecordChangeSchema,
+    RecordCollectionParamsSchema,
+    RecordDeleteSchema,
+    RecordFindSchema,
+    RecordPurgeSchema,
     TrainClipSchema,
     NamePhrasesSchema,
     PersonMergeSchema,
@@ -361,6 +367,16 @@ export class Routes {
         authed.post('/assistant/todo/item', this.todo.create);
         authed.put('/assistant/todo/item/:id', this.todo.update);
         authed.delete('/assistant/todo/item/:id', this.todo.delete);
+        // Records (docs/records.md): the collections the owner keeps by talking, to look at and tidy. No route makes or
+        // changes a collection: that is by talking. Each write answers with Jarvis-Change, for the Undo toast.
+        authed.get('/assistant/record', this.record.collections);
+        authed.get('/assistant/record/:collection', this.record.collection);
+        authed.post('/assistant/record/:collection/find', this.record.find);
+        authed.post('/assistant/record/:collection/delete', this.record.delete);
+        authed.post('/assistant/record/:collection/purge', this.record.purge);
+        authed.post('/assistant/record/:collection', this.record.add);
+        authed.patch('/assistant/record/:collection', this.record.change);
+        authed.delete('/assistant/record/:collection', this.record.deleteCollection);
         // Skills (docs/skills.md).
         authed.get('/assistant/skill', this.skill.list);
         authed.post('/assistant/skill', this.skill.create);
@@ -1043,6 +1059,68 @@ export class Routes {
             response.json({ success: true });
         }
     };
+
+    /**
+     * Records' handlers (docs/records.md, Routes): `:collection` is the whole name, `user.meal`; one that isn't `user.*`
+     * is answered as one that isn't there (`404 api.record.collectionNotFound`), so nothing can be probed.
+     */
+    private readonly record = {
+        /** GET /assistant/record: `{ collections }`, in the order made. */
+        collections: async (_request: Request, response: Response): Promise<void> => {
+            response.json({ collections: await this.model.record.collections() });
+        },
+
+        /** GET /assistant/record/:collection: its fields, count, last record, views and skills. */
+        collection: async (request: Request, response: Response): Promise<void> => {
+            response.json(await this.model.record.collection(this.recordCollection(request)));
+        },
+
+        /** POST /assistant/record/:collection/find: a query, less its collection → `RecordQueryResult`. `400 queryInvalid`. */
+        find: async (request: Request, response: Response): Promise<void> => {
+            const collection = this.recordCollection(request);
+            const { result } = await this.model.record.find({ ...RecordFindSchema.parse(request.body), collection }, 'view');
+            response.json(result);
+        },
+
+        /** POST /assistant/record/:collection: `{ records }` → `{ records }` as added. `422 invalid`. */
+        add: async (request: Request, response: Response): Promise<void> => {
+            const collection = this.recordCollection(request);
+            response.json({ records: await this.model.record.add(collection, RecordAddSchema.parse(request.body).records) });
+        },
+
+        /** PATCH /assistant/record/:collection: `{ changes }` → `{ records }` as they are now. `404 notFound`. */
+        change: async (request: Request, response: Response): Promise<void> => {
+            const collection = this.recordCollection(request);
+            response.json({ records: await this.model.record.change(collection, RecordChangeSchema.parse(request.body).changes) });
+        },
+
+        /** POST /assistant/record/:collection/delete: `{ ids }`, deleted in one change (a `POST`: a `DELETE` carries no body). */
+        delete: async (request: Request, response: Response): Promise<void> => {
+            const collection = this.recordCollection(request);
+            await this.model.record.delete(collection, RecordDeleteSchema.parse(request.body).ids);
+            response.json({ success: true });
+        },
+
+        /** DELETE /assistant/record/:collection: the collection with its records, in one change (undone with undo). */
+        deleteCollection: async (request: Request, response: Response): Promise<void> => {
+            await this.model.record.deleteCollection(this.recordCollection(request));
+            response.json({ success: true });
+        },
+
+        /** POST /assistant/record/:collection/purge: `{ confirm }`, its whole name typed → gone from the file. `400 purgeConfirm`. */
+        purge: async (request: Request, response: Response): Promise<void> => {
+            const collection = this.recordCollection(request);
+            await this.model.record.purgeCollection(collection, RecordPurgeSchema.parse(request.body).confirm);
+            response.json({ success: true });
+        }
+    };
+
+    /** A Records route's collection: `user.*`, or 404 as one that isn't there. */
+    private recordCollection(request: Request): string {
+        const parsed = RecordCollectionParamsSchema.safeParse(request.params);
+        if (!parsed.success) throw new AppError(StatusCode.NotFound, 'api.record.collectionNotFound', { params: { name: String(request.params.collection ?? '') } });
+        return parsed.data.collection;
+    }
 
     /** The notifications' handlers (docs/notifications.md). */
     private readonly notification = {

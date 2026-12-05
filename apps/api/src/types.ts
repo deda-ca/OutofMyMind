@@ -2616,6 +2616,87 @@ export interface PersonMatches {
     more: boolean;
 }
 
+// Records (docs/records.md): the collections the owner keeps by talking. The server's zod schemas are in
+// apps/server/src/types/record.ts.
+
+/** What a field holds. */
+export type RecordFieldKind = 'text' | 'number' | 'yesNo' | 'choice' | 'date' | 'datetime';
+
+/** A value of a field: a date is a string (`"2026-12-05"`, or an instant in UTC). */
+export type RecordValue = string | number | boolean;
+
+/** A collection's field, as Records reads it. */
+export interface RecordField {
+    name: string;
+    kind: RecordFieldKind;
+    required: boolean;
+    description?: string;
+    default?: RecordValue;
+    unit?: string;
+    options?: string[];
+    min?: number;
+    max?: number;
+    integer?: boolean;
+}
+
+/** A collection, with its fields, count, last record, and what uses it. */
+export interface RecordCollectionView {
+    /** `user.meal`. */
+    name: string;
+    description: string;
+    noun: [string, string];
+    /** The field naming a record. */
+    title: string | null;
+    icon: string;
+    fields: RecordField[];
+    count: number;
+    /** When the newest record was added (ISO). */
+    last: string | null;
+    /** Empty until Views are built. */
+    views: { id: number; name: string }[];
+    /** Empty until skills have `collections`. */
+    skills: { id: number; name: string }[];
+}
+
+/** What a field must be: every operator given must hold. */
+export interface RecordOperators {
+    eq?: RecordValue;
+    ne?: RecordValue;
+    in?: (string | number)[];
+    contains?: string;
+    gt?: number;
+    gte?: number;
+    lt?: number;
+    lte?: number;
+    /** A date as said: `today`, `-7d`, `startOfMonth`, `2026-12-04`. */
+    on?: string;
+    after?: string;
+    before?: string;
+    empty?: boolean;
+}
+
+/** A query, less its collection (the path's): rows, or one figure. */
+export interface RecordFind {
+    where?: Record<string, RecordValue | RecordOperators>;
+    sort?: [string, 'asc' | 'desc'];
+    limit?: number;
+    skip?: number;
+    sum?: string;
+    avg?: string;
+    min?: string;
+    max?: string;
+    count?: true | string;
+}
+
+/** A record as stored: `_id` and its fields. */
+export type RecordRow = { _id: number } & { [field: string]: RecordValue };
+
+/** Rows, with how many matched; or one figure (a date's `min` or `max`: its string), with the records it is over. */
+export type RecordQueryResult = { kind: 'rows'; rows: RecordRow[]; total: number } | { kind: 'figure'; value: number | string | null; count: number };
+
+/** A record as given: `null` or `""` is none; a one-item list is a choice. */
+export type RecordInput = Record<string, RecordValue | null | string[]>;
+
 // Undo and System → History (docs/undo.md). The server's zod schemas are in apps/server/src/types/change.ts.
 
 /** The apps History filters by: each collection belongs to one. */
