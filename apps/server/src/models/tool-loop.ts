@@ -1,8 +1,10 @@
+import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
+import type { ToolForm } from '@jarvis/plugin';
 import { AppError } from '../utility/index.ts';
 import type { ChatPiece, ChatStats, ChatToolCall } from '../utility/engine.ts';
 import { ToolMarkupFilter } from '../utility/tool-markup.ts';
-import { TOOL_ARGS_MAX, TOOL_CALLS_MAX, TOOL_ROUNDS_MAX, type ConversationMessage, type ToolApprovalDecision, type ToolCallView } from '../types/index.ts';
-import { splitToolName, toolName, type Toolset } from '../tools/index.ts';
+import { TOOL_ARGS_MAX, TOOL_CALLS_MAX, TOOL_ROUNDS_MAX, type ConversationMessage, type ToolApprovalDecision, type ToolCallView, type ToolFormOutcome } from '../types/index.ts';
+import { splitToolName, toolName, type ToolRun, type Toolset } from '../tools/index.ts';
 import type { ChatMessage, ChatOptions } from './engine.ts';
 
 /** One request to the model: its messages and options, streamed back. */
@@ -15,7 +17,24 @@ export type LoopPiece = { text: string } | { thinking: string } | { toolCall: To
  * Asks the owner about a call that asks first (docs/tools.md, Asking before acting) and resolves with their answer.
  * Absent: there is no one to ask (a scheduled task), and such a call isn't done.
  */
-export type AskOwner = (call: { id: string; summary: string; always: string | null }, signal: AbortSignal) => Promise<'allowed' | 'always' | 'denied' | 'expired'>;
+export type AskOwner = (call: OwnerQuestion, signal: AbortSignal) => Promise<OwnerAnswer>;
+
+/** What the owner is asked: the call, what it will do, the Always it offers, and the form it asks with (`ToolAskAnswer.form`). */
+export interface OwnerQuestion {
+    id: string;
+    summary: string;
+    always: string | null;
+    form?: { title: string; surface: SurfaceMessage };
+}
+
+/** The owner's answer: a decision, or with a form, the decision and the form's answer (its data checked, and the secrets typed in it). */
+export type OwnerDecision = 'allowed' | 'always' | 'denied' | 'expired';
+export interface OwnerForm {
+    action: A2uiAction;
+    data?: Record<string, unknown>;
+    secrets?: Record<string, string>;
+}
+export type OwnerAnswer = OwnerDecision | { decision: OwnerDecision; form?: OwnerForm };
 
 /** What the model is told when a call that asked isn't done. */
 const NOT_ALLOWED: Record<Exclude<ToolApprovalDecision, 'allowed'>, string> = {
@@ -134,13 +153,38 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
             // A call that asks the owner first waits for their answer (shown as `waiting`), then runs or isn't done.
             const asked = signal.aborted || broken.has(call.id) ? null : await toolset.approval(name, call.function.arguments);
             let approval: ToolCallView['approval'];
+            /** What was typed in the ask's form's `SecretField`s: for the tool's run only, never in a record. */
+            let secret: Record<string, string> | undefined;
+            let args = call.function.arguments;
             if (asked !== null) {
                 const offer = asked.always ? { alwaysLabel: asked.always } : {};
-                yield { toolCall: { ...base, status: 'waiting', approval: { summary: asked.summary, ...offer } } };
-                const answer = askOwner ? await Promise.race([askOwner({ id: call.id, summary: asked.summary, always: asked.always }, signal), whenAborted(signal)]) : 'unattended';
+                const form = asked.form ? { title: asked.form.title, surface: asked.form.surface } : undefined;
+                yield { toolCall: { ...base, status: 'waiting', approval: { summary: asked.summary, ...offer }, ...(form ? { form } : {}) } };
+                const question = { id: call.id, summary: asked.summary, always: asked.always, ...(form ? { form } : {}) };
+                const raw: OwnerAnswer | 'unattended' = askOwner ? await Promise.race([askOwner(question, signal), whenAborted(signal)]) : 'unattended';
+                const answer: { decision: OwnerDecision | 'unattended'; form?: OwnerForm } = typeof raw === 'string' ? { decision: raw } : raw;
                 // Always is an allow: the tool saves its own rule.
-                const decision: ToolApprovalDecision = answer === 'always' ? 'allowed' : answer;
-                approval = { summary: asked.summary, ...offer, decision: signal.aborted ? 'stopped' : decision, ...(answer === 'always' && !signal.aborted ? { always: true } : {}), at: new Date() };
+                const decision: ToolApprovalDecision = signal.aborted ? 'stopped' : answer.decision === 'always' ? 'allowed' : answer.decision;
+                const answered = answer.form;
+                secret = decision === 'allowed' && answered?.secrets && Object.keys(answered.secrets).length ? answered.secrets : undefined;
+                approval = {
+                    summary: asked.summary,
+                    ...offer,
+                    decision,
+                    ...(answer.decision === 'always' && !signal.aborted ? { always: true } : {}),
+                    at: new Date(),
+                    ...(secret ? { secret: true } : {})
+                };
+                if (form) {
+                    const outcome: ToolFormOutcome =
+                        decision === 'allowed' ? 'answered' : decision === 'denied' ? (answered ? 'cancelled' : 'stopped') : decision === 'expired' ? 'expired' : 'stopped';
+                    base.form = { ...form, ...(answered ? { answer: answered.action } : {}), outcome };
+                }
+                // The form's values replace the model's arguments of the same name (checked again by the tool), so the record keeps what ran.
+                if (decision === 'allowed' && answered?.data) {
+                    args = JSON.stringify({ ...(parseObject(args) ?? {}), ...answered.data });
+                    base.args = args.slice(0, TOOL_ARGS_MAX);
+                }
             }
             if (approval) base.approval = approval;
             if (approval && approval.decision !== 'allowed') {
@@ -152,6 +196,8 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
             }
             yield { toolCall: base };
             const started = performance.now();
+            /** The form the tool showed (`form__ask`), as it last said. */
+            let shown: ToolForm | undefined;
             // Stopped since: not run.
             const outcome = signal.aborted
                 ? { result: 'Stopped before it ran.', isError: true }
@@ -162,8 +208,17 @@ export async function* runToolLoop(chat: ChatRound, messages: ChatMessage[], too
                             : `The arguments were not valid JSON, so nothing was done: ${call.function.arguments.slice(0, 200)}. Send the call again with valid JSON.`,
                         isError: true
                     }
-                  : await toolset.run(name, call.function.arguments, signal, approval?.decision === 'allowed' ? (approval.always ? 'always' : 'once') : false, call.id);
+                  : yield* runShowingForms(
+                        (onForm) =>
+                            toolset.run(name, args, signal, approval?.decision === 'allowed' ? (approval.always ? 'always' : 'once') : false, call.id, { onForm, ...(secret ? { secret } : {}) }),
+                        (form) => {
+                            shown = form;
+                            return { ...base, status: 'waiting', form: { title: form.title, surface: form.surface } };
+                        }
+                    );
+            secret = undefined;
             const done: ToolCallView = { ...base, result: outcome.result, isError: outcome.isError, durationMs: Math.round(performance.now() - started), status: 'done' };
+            if (shown) done.form = { title: shown.title, surface: shown.surface, ...(shown.answer ? { answer: shown.answer } : {}), outcome: shown.outcome ?? 'stopped' };
             yield { toolCall: done };
             transcript.push({ role: 'tool', tool_call_id: call.id, content: outcome.isError ? `Error: ${outcome.result}` : outcome.result });
             if (signal.aborted) return;
@@ -213,6 +268,49 @@ async function* withoutToolsOnRefusal(first: AsyncIterable<ChatPiece>, fallback:
     } catch (error) {
         if (started || !(error instanceof AppError) || error.key !== 'api.engine.replyFailed') throw error;
         for await (const piece of fallback()) if (!('toolCalls' in piece)) yield piece;
+    }
+}
+
+/**
+ * Runs a call whose tool may show a form while it runs (`ToolContext.form`): each form it shows that is still waiting is
+ * yielded as the call `waiting` with it (`view`), as it comes; the run's outcome is returned. A tool's later word on the
+ * form (how it ended) only updates what `view` was given.
+ */
+async function* runShowingForms(run: (onForm: (form: ToolForm) => void) => Promise<ToolRun>, view: (form: ToolForm) => ToolCallView): AsyncGenerator<LoopPiece, { result: string; isError: boolean }> {
+    const waiting: ToolForm[] = [];
+    let wake: (() => void) | null = null;
+    let finished: ToolRun | undefined;
+    const running = run((form) => {
+        view(form);
+        if (form.outcome === undefined) waiting.push(form);
+        wake?.();
+    }).then(
+        (outcome) => (finished = outcome),
+        (error: unknown) => (finished = { provider: null, tool: '', result: `The tool failed: ${(error as Error).message}`, isError: true })
+    );
+    while (finished === undefined) {
+        const form = waiting.shift();
+        if (form) {
+            yield { toolCall: view(form) };
+            continue;
+        }
+        await new Promise<void>((resolve) => {
+            wake = resolve;
+            if (finished !== undefined || waiting.length) resolve();
+            else void running.then(() => resolve());
+        });
+        wake = null;
+    }
+    return { result: finished.result, isError: finished.isError };
+}
+
+/** A JSON object's text parsed, or null. */
+function parseObject(text: string): Record<string, unknown> | null {
+    try {
+        const value: unknown = text.trim() ? JSON.parse(text) : {};
+        return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    } catch {
+        return null;
     }
 }
 

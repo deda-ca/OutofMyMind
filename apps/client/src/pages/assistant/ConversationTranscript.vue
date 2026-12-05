@@ -188,9 +188,10 @@ function statsTitle(message: ShownMessage): string {
                             <MarkdownText v-if="message.text" :text="message.text" />
                             <!-- The card's foot: on the left what the message was sent from (the screen and what was selected), then how close the voice was; at the right, the recording. -->
                             <div
-                                v-if="message.voice || message.device || message.messenger || screenShown(message.screen) || message.dictations?.length"
+                                v-if="message.voice || message.device || message.messenger || message.form || screenShown(message.screen) || message.dictations?.length"
                                 class="d-flex align-items-center gap-3 text-xs fg-2 mt-2"
                             >
+                                <span v-if="message.form" class="min-w-0 text-truncate" :title="t('assistant.form.answeredLate')">📝 {{ message.form.title }}</span>
                                 <span v-if="message.device" class="min-w-0 text-truncate" :title="t('assistant.conversation.deviceTitle')">📱 {{ message.device.name }}</span>
                                 <span v-if="message.messenger" class="min-w-0 text-truncate" :title="t('assistant.conversation.viaMessenger', { name: message.messenger.name })"
                                     >{{ message.messenger.icon ?? '💬' }} {{ message.messenger.name
@@ -224,7 +225,7 @@ function statsTitle(message: ShownMessage): string {
                     <div v-else class="mb-3">
                         <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>
                         <ThinkingBlock v-if="message.thinking" :text="message.thinking" :duration-ms="message.stats?.thinkingMs" />
-                        <ToolCallList v-if="message.tools?.length" :calls="message.tools" />
+                        <ToolCallList v-if="message.tools?.length" :calls="message.tools" :late-forms="!state.sending" @late="(call, action) => store.sendForm(call, action)" />
                         <ReadAloudText :text="message.text" :reader="reader" :read-key="messageKey(message._id)" :seekable="canSpeak" @seek="(word) => emit('read', messageKey(message._id), word)" />
                         <div class="d-flex flex-wrap align-items-center gap-3 text-xs fg-2 mt-1" :title="statsTitle(message)">
                             <button
@@ -276,6 +277,7 @@ function statsTitle(message: ShownMessage): string {
                         :call="call"
                         :answered="state.answered.includes(call.id)"
                         @answer="(allow, always) => store.approve(call, allow, always)"
+                        @form="(action, secrets) => store.answerForm(call, action, secrets)"
                     />
                     <div v-if="state.streaming" class="mb-3">
                         <span class="visually-hidden">{{ t('assistant.conversation.jarvis') }}:</span>

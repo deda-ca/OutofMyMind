@@ -1,4 +1,5 @@
 import z from 'zod';
+import { ActionSchema, type A2uiAction, type SurfaceMessage } from '@jarvis/a2ui';
 import { parseDuration } from '../utility/duration.ts';
 import { IsoDate } from './common.ts';
 import type { ProviderAction, ProviderSource, ProviderStatus, ToolNotice } from '@jarvis/plugin';
@@ -36,7 +37,8 @@ export const BUILTIN_PROVIDER_IDS: readonly string[] = [
     'transcript',
     SCREEN_PROVIDER_ID,
     'scripts',
-    'change'
+    'change',
+    'form'
 ];
 /** The Memory tools' provider (docs/memory.md): every agent has them, whatever tools it lists. */
 export const MEMORY_PROVIDER_ID = 'memory';
@@ -48,6 +50,8 @@ export const TRANSCRIPT_PROVIDER_ID = 'transcript';
 export { SCREEN_PROVIDER_ID };
 /** The History tools (docs/undo.md): every agent's, as the Memory tools are, so "undo that" works whatever the agent. */
 export const CHANGE_PROVIDER_ID = 'change';
+/** The Form tool (docs/a2ui.md, Forms in a conversation): every agent's, as the History tools are. */
+export const FORM_PROVIDER_ID = 'form';
 /** The provider of `skill__load` (docs/skills.md): not a real provider, and no MCP server can take it. */
 export const SKILL_PROVIDER_ID = 'skill';
 /** Ids an MCP server can't take: the built-in providers', the plugins' (docs/plugins.md), and `skill`. */
@@ -57,6 +61,16 @@ export const RESERVED_PROVIDER_IDS: readonly string[] = [...BUILTIN_PROVIDER_IDS
 export const APPROVAL_SUMMARY_MAX = 300;
 /** How long a call waits for the owner's answer: then it is not done. */
 export const APPROVAL_WAIT_MS = 5 * 60_000;
+/** How long `form__ask` and a call that asks with a form wait (docs/a2ui.md): then the form stays, answerable as a message. */
+export const FORM_WAIT_MS = 10 * 60_000;
+/** The longest form title, in characters. */
+export const FORM_TITLE_MAX = 120;
+/** The most bytes of a form's surface, as JSON (the `form` profile's data and components fit well under it). */
+export const FORM_SURFACE_BYTES_MAX = 300_000;
+/** The longest secret typed in a form's `SecretField`, in characters. */
+export const FORM_SECRET_MAX = 4000;
+/** How many secrets typed in forms the filter keeps replacing, the latest (docs/a2ui.md, Secrets). */
+export const FORM_SECRETS_KEPT = 50;
 
 /** How a tool is named for the model: `<provider>__<tool>`. */
 export const TOOL_NAME_SEPARATOR = '__';
@@ -345,26 +359,68 @@ export const ToolCallRecordSchema = z.object({
             always: z.boolean().optional(),
             /** `allowed`, `denied`; `expired`: no answer in time; `unattended`: no one to ask (a scheduled task); `stopped`: the reply was. */
             decision: z.enum(['allowed', 'denied', 'expired', 'unattended', 'stopped']),
-            at: IsoDate
+            at: IsoDate,
+            /** Secrets were typed in its form (`ToolAskAnswer.form`): never the values, which only the tool's run got. */
+            secret: z.boolean().optional()
+        })
+        .optional(),
+    /**
+     * A form shown under the call (docs/a2ui.md, On the message): `form__ask`'s, or a call that asked with one. The
+     * `createSurface` the screens drew, the answer (no secret), and what became of it; `late`: answered after it expired, as
+     * the next message.
+     */
+    form: z
+        .object({
+            title: z.string().max(FORM_TITLE_MAX),
+            surface: z.record(z.string(), z.unknown()),
+            answer: ActionSchema.optional(),
+            outcome: z.enum(['answered', 'cancelled', 'expired', 'stopped']),
+            late: z.boolean().optional()
         })
         .optional()
 });
 
 export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
 
+/** A call's form as the code reads it: its surface and answer typed. */
+export interface ToolCallForm {
+    title: string;
+    surface: SurfaceMessage;
+    answer?: A2uiAction;
+    outcome: ToolFormOutcome;
+    late?: boolean;
+}
+export type ToolFormOutcome = NonNullable<ToolCallRecord['form']>['outcome'];
+
+/** A record's form, typed (it was checked when it was made). */
+export function callForm(call: Pick<ToolCallRecord, 'form'>): ToolCallForm | null {
+    return (call.form as ToolCallForm | undefined) ?? null;
+}
+
 /**
  * A call as the reply's stream sends it: `waiting` when it asks the owner first (with `approval.summary`, no decision
  * yet), `running` when it starts (no result yet), then `done`.
  */
-export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
+export interface ToolCallView extends Omit<ToolCallRecord, 'approval' | 'form'> {
     status: 'waiting' | 'running' | 'done';
-    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: Date };
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: Date; secret?: boolean };
+    /** Its form: no outcome while it waits. */
+    form?: Omit<ToolCallForm, 'outcome'> & { outcome?: ToolFormOutcome };
 }
 
 export type ToolApprovalDecision = NonNullable<ToolCallRecord['approval']>['decision'];
 
 /** `POST /assistant/conversation/:id/tool/:callId/approval`: the owner's answer to a call that asks. */
-export const ToolApprovalSchema = z.object({ allow: z.boolean(), always: z.boolean().optional() });
+export const ToolApprovalSchema = z.object({
+    allow: z.boolean(),
+    always: z.boolean().optional(),
+    /** A call that asked with a form: the answer (an Allow needs it), and what was typed in its `SecretField`s, by slot. Never logged. */
+    action: ActionSchema.optional(),
+    secrets: z.record(z.string().min(1).max(80), z.string().max(FORM_SECRET_MAX)).optional()
+});
+
+/** `POST /assistant/conversation/:id/tool/:callId/form`: the answer to `form__ask`'s form (docs/a2ui.md, End to end). */
+export const ToolFormAnswerSchema = z.object({ action: ActionSchema });
 
 /** A call's id in a route: the model's, as the stream sent it. */
 export const ToolCallIdParamSchema = z.string().min(1).max(200);

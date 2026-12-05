@@ -680,7 +680,14 @@ onUnmounted(() => {
                     <MarkdownText v-else :text="message.text" />
                 </div>
                 <MarkdownText v-if="state.sending && state.streaming" :text="state.streaming" />
-                <ToolApproval v-for="call in waitingCalls" :key="call.id" :call="call" :answered="state.answered.includes(call.id)" @answer="(allow, always) => store.approve(call, allow, always)" />
+                <ToolApproval
+                    v-for="call in waitingCalls"
+                    :key="call.id"
+                    :call="call"
+                    :answered="state.answered.includes(call.id)"
+                    @answer="(allow, always) => store.approve(call, allow, always)"
+                    @form="(action, secrets) => store.answerForm(call, action, secrets)"
+                />
                 <p v-if="toolLine" class="fg-2 mb-0" role="status">{{ toolLine }}</p>
                 <p v-else-if="state.sending && !state.streaming" class="fg-2 mb-0">{{ t('ui.bubble.thinking') }}</p>
             </div>

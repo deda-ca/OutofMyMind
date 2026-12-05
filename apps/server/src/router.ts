@@ -52,6 +52,7 @@ import {
     ProviderSecretSetSchema,
     ToolUpdateSchema,
     ToolApprovalSchema,
+    ToolFormAnswerSchema,
     ToolCallIdParamSchema,
     ScreenActionOutcomeSchema,
     ConfigSaveSchema,
@@ -296,6 +297,7 @@ export class Routes {
         authed.post('/assistant/conversation/:id/reply', this.conversation.retry);
         authed.post('/assistant/conversation/:id/stop', this.conversation.stop);
         authed.post('/assistant/conversation/:id/tool/:callId/approval', this.conversation.approve);
+        authed.post('/assistant/conversation/:id/tool/:callId/form', this.conversation.form);
         authed.post('/assistant/conversation/:id/tool/:callId/action', this.conversation.action);
         authed.post('/assistant/conversation/:id/message/:messageId/speak', this.conversation.speak);
         // The files given in conversations (docs/attachments.md).
@@ -1168,12 +1170,28 @@ export class Routes {
         },
 
         /**
-         * POST /assistant/conversation/:id/tool/:callId/approval: `{ allow }`, the owner's answer to a call waiting for it
-         * (docs/tools.md, Asking before acting). The reply's stream goes on. `404` when no such call is waiting.
+         * POST /assistant/conversation/:id/tool/:callId/approval: `{ allow, always?, action?, secrets? }`, the owner's answer
+         * to a call waiting for it (docs/tools.md, Asking before acting); a call that asked with a form takes its answer and
+         * the secrets typed in it (docs/a2ui.md, Secrets). The body is never logged. The reply's stream goes on. `404` when
+         * no such call is waiting.
          */
         approve: (request: Request, response: Response): void => {
-            const { allow, always } = ToolApprovalSchema.parse(request.body);
-            this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow, always ?? false);
+            const { allow, always, action, secrets } = ToolApprovalSchema.parse(request.body);
+            this.model.conversation.approve(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), allow, always ?? false, {
+                ...(action ? { action } : {}),
+                ...(secrets ? { secrets } : {})
+            });
+            response.json({ success: true });
+        },
+
+        /**
+         * POST /assistant/conversation/:id/tool/:callId/form: `{ action }`, the answer to `form__ask`'s form waiting for it
+         * (docs/a2ui.md, End to end), checked against the form. The reply's stream goes on. `404 formNotFound` when no form
+         * of that call is waiting (one that expired is answered as a message); `422 formInvalid` for an answer it refuses.
+         */
+        form: (request: Request, response: Response): void => {
+            const { action } = ToolFormAnswerSchema.parse(request.body);
+            this.model.conversation.answerForm(IdParamSchema.parse(request.params.id), ToolCallIdParamSchema.parse(request.params.callId), action);
             response.json({ success: true });
         },
 

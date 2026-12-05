@@ -1,3 +1,4 @@
+import { formSummary } from '@jarvis/a2ui';
 import type { Messenger, MessengerAnswer, MessengerHandlers, MessengerMessage, MessengerOutcome } from '@jarvis/plugin';
 import { AppError, StatusCode, type Logger } from '../utility/index.ts';
 import { SentenceCutter, toMono, type PcmAudio } from '../utility/speech.ts';
@@ -23,7 +24,9 @@ export const MESSENGER_WORDS = {
     textOnly: 'I can only read text here.',
     voiceTooLong: 'That voice note is too long for me (5 minutes at most). Could you send a shorter one, or type it?',
     voiceEmpty: 'I couldn’t make out any words in that voice note. Could you type it?',
-    askSuffix: 'Reply yes or no.'
+    askSuffix: 'Reply yes or no.',
+    /** A form waits on the screens (docs/a2ui.md, On a phone, and on messengers): its title and fields follow. */
+    formWaiting: '📝 A form is waiting on a Jarvis screen:'
 } as const;
 
 /** A message written longer ago than this when it arrives (Jarvis was off) isn't acted on: "turn off the oven" an hour late. */
@@ -94,6 +97,8 @@ interface Turn {
     writing: boolean;
     timer: ReturnType<typeof setTimeout> | null;
     question: Question | null;
+    /** The calls whose form was told in the chat already (once each). */
+    forms?: Set<string>;
 }
 
 /** A chat on a messenger: its line of messages and the reply being written. */
@@ -435,6 +440,16 @@ export class MessengerModel {
 
     /** A tool call started, waits or ended: a question asked in the chat, or settled. */
     private toolCall(chat: Chat, turn: Turn, call: ToolCallView): void {
+        // A form can't be filled in here: it is told as text, once, and answered on a screen (or later, as a message there).
+        if (call.status === 'waiting' && call.form) {
+            turn.forms ??= new Set();
+            if (turn.forms.has(call.id)) return;
+            turn.forms.add(call.id);
+            void chat.messenger.send(chat.chat, `${MESSENGER_WORDS.formWaiting} ${formSummary(call.form.title, call.form.surface.createSurface)}`).catch((error: unknown) => {
+                this.logger.warn({ err: error, messenger: chat.messenger.id }, 'A form couldn’t be told on a messenger; it waits on the screens.');
+            });
+            return;
+        }
         if (call.status === 'waiting' && call.approval && turn.conversation !== null && !turn.question) {
             const question: Question = { id: (++this.questionNo).toString(36), conversation: turn.conversation, callId: call.id, chat, refs: null, outcome: null };
             turn.question = question;

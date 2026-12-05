@@ -30,6 +30,7 @@
         "apps/plugin",
         "libs/ledger-db",
         "libs/ledger-viewer",
+        "libs/a2ui",
         "plugins/*",
         "apps/api",
         "apps/server",

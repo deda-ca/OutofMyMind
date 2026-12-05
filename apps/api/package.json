@@ -12,6 +12,7 @@
         "typecheck": "tsc -p tsconfig.json"
     },
     "dependencies": {
+        "@jarvis/a2ui": "*",
         "@jarvis/shared": "*"
     },
     "devDependencies": {

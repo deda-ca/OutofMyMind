@@ -6,6 +6,7 @@ import telegram from '@jarvis/plugin-telegram/i18n';
 import weather from '@jarvis/plugin-weather/i18n';
 import web from '@jarvis/plugin-web/i18n';
 import ledgerViewer from '@jarvis/ledger-viewer/i18n';
+import a2ui from '@jarvis/a2ui/i18n';
 
 /** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A plugin's text is its own, under `plugin.<id>` (docs/plugins.md). */
 export default {
@@ -162,6 +163,11 @@ export default {
             approvalNotFound: 'That action isn’t waiting for an answer any more: it was answered, timed out, or the reply stopped.',
             alwaysNotOffered: 'Always isn’t offered for this action: allow it once, or deny it.',
             actionNotFound: 'That action on the page isn’t waiting for the screen any more: it was answered, timed out, or the reply stopped.',
+            formNotFound: 'That form isn’t waiting for an answer any more: it was answered, or the reply stopped.',
+            formInvalid: 'The form can’t take that answer. Check what you entered and try again.',
+            formRequired: 'Fill in the form to allow this.',
+            secretNotAsked: 'This form didn’t ask for that password.',
+            secretMissing: 'Type the password to go on.',
             emptyMessage: 'Write a message or add a file first.'
         },
         attachment: {
@@ -287,6 +293,7 @@ export default {
             debug: 'Debug',
             config: 'Configuration',
             database: 'Database',
+            a2ui: 'A2UI',
             change: 'History',
             maintenance: 'Maintenance',
             vault: 'Vault',
@@ -314,6 +321,7 @@ export default {
             debug: 'What the models are sent and answer, live, exactly as it goes.',
             config: "The server's settings.",
             database: 'The database as it is stored: every collection, record, version and change, read only, its secrets masked.',
+            a2ui: 'Every part Jarvis can draw for forms and views (A2UI), on fixed examples.',
             change: 'Every change you or Jarvis made, in words: open one to see what it changed, and undo or redo it.',
             maintenance: 'Backups, the server, and its storage.',
             vault: 'Your mail, calendar and contacts accounts and their passwords, kept encrypted, with an optional passphrase.',
@@ -509,6 +517,27 @@ export default {
     },
     system: {
         overview: { title: 'Overview', lead: 'Manage Jarvis from here.' },
+        a2ui: {
+            title: 'A2UI',
+            lead: 'Every part Jarvis can draw from A2UI, the screens a model or a tool describes as data. These are fixed examples: what you press is only shown here, and nothing is changed.',
+            form: 'A model’s form',
+            formHint: 'What form__ask shows in a conversation: every kind of input, with Submit and Cancel added.',
+            ask: 'A tool’s form',
+            askHint: 'A tool’s own ask, built by its code: it may hold a password box, whose text goes only to the tool.',
+            meals: 'A view: meals',
+            mealsHint: 'A figure, a box to add a meal, and the meals by day, each day’s total in its heading. Its buttons would change records.',
+            weight: 'A view with tabs',
+            weightHint: 'Figures, a line chart, and a list drawn from the data; a button that opens a screen.',
+            calories: 'Charts',
+            caloriesHint: 'Bars that add up each day, and a pie.',
+            sent: 'What it would send',
+            sentNone: 'Press a button above: what it would send shows here.',
+            action: 'Answer “{name}” from {surface}',
+            call: 'Would call {name} on {surface}',
+            open: 'Would open {place}',
+            secrets: '{count} password(s) typed, not shown',
+            clear: 'Clear'
+        },
         change: {
             lead: 'Every change you or Jarvis made, newest first. Undo takes a change back whole, and can itself be undone (Redo). The server’s own changes are shown, not undone.',
             who: 'Who',
@@ -1712,6 +1741,20 @@ export default {
             args: 'Arguments',
             result: 'Result',
             error: 'What went wrong'
+        },
+        form: {
+            label: 'Form: {title}',
+            waiting: 'Fill this in to go on',
+            asked: 'Jarvis asks you to fill this in',
+            answered: 'Answered',
+            answeredLate: 'Answered later',
+            cancelled: 'Cancelled',
+            expired: 'Not answered in time',
+            stopped: 'Stopped',
+            lateNote: 'This form wasn’t answered in time, but you can still fill it in: it is sent as your next message.',
+            send: 'Send',
+            sending: 'Sending…',
+            secretNote: 'A password was typed in this form. It went only to the tool, and isn’t kept here.'
         }
     },
     app: {
@@ -2432,6 +2475,8 @@ export default {
     },
     /** The ledger viewer's own text (`@jarvis/ledger-viewer`, docs/ledger-viewer.md), as it ships: `ledgerViewer.<domain>.<leaf>`. */
     ledgerViewer,
+    /** The A2UI renderer's own text (`@jarvis/a2ui`, docs/a2ui.md), as it ships: `a2ui.<domain>.<leaf>`. */
+    a2ui,
     plugin: {
         web,
         browser,

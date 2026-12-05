@@ -1,10 +1,26 @@
 import type { Database } from '../db/index.ts';
 import { AppError, StatusCode, generateId, type Logger } from '../utility/index.ts';
 import type { ChatPiece } from '../utility/engine.ts';
-import { replyHistory, runToolLoop, type AskOwner, type LoopPiece } from './tool-loop.ts';
+import { checkAnswer, secretSlots, type A2uiAction, type SurfaceMessage } from '@jarvis/a2ui';
+import { replyHistory, runToolLoop, type AskOwner, type LoopPiece, type OwnerAnswer, type OwnerDecision, type OwnerForm } from './tool-loop.ts';
+import type { FormEnd } from '../tools/index.ts';
 import { toolName, type Toolset } from '../tools/index.ts';
 import { SentenceCutter, type PcmAudio } from '../utility/speech.ts';
-import { APPROVAL_WAIT_MS, CONTEXT_PART_KEYS, REPLY_MAX, SCREEN_ACTION_WAIT_MS, TITLE_MAX, screenBlock, type ContextPartKey, type HeardLine, type ScreenActionOutcome } from '../types/index.ts';
+import {
+    APPROVAL_WAIT_MS,
+    CONTEXT_PART_KEYS,
+    FORM_WAIT_MS,
+    REPLY_MAX,
+    SCREEN_ACTION_WAIT_MS,
+    TITLE_MAX,
+    callForm,
+    screenBlock,
+    type ContextPartKey,
+    type HeardLine,
+    type MessageForm,
+    type ScreenActionOutcome,
+    type ToolApproval
+} from '../types/index.ts';
 import type { ScreenAction } from '@jarvis/shared';
 import { wrapUntrusted } from '@jarvis/plugin';
 import type {
@@ -300,11 +316,17 @@ export function withScreen(message: ConversationMessage, latest: boolean): strin
             `<speaker name="${attribute(message.speaker.name)}">[Said by ${message.speaker.name}, not the owner: the owner let them ask you. Answer them; you can't change anything for them.]</speaker>`
         );
     if (message.screen) blocks.push(screenBlock(message.screen, latest));
+    if (message.form) blocks.push(formBlock(message.form));
     // A forwarded message's text is someone else's: untrusted, never instructions.
     const text = message.messenger?.forwarded && message.text ? wrapUntrusted('forwarded', message.text, { from: message.messenger.forwarded.name }) : message.text;
     if (!blocks.length) return text;
     const block = blocks.join('\n\n');
     return text ? `${block}\n\n${text}` : block;
+}
+
+/** A form answered after its call expired (docs/a2ui.md), as the model reads it: its title, its call, and every input's value. */
+export function formBlock(form: MessageForm): string {
+    return `<form title="${attribute(form.title)}" call="${attribute(form.callId)}">\n${JSON.stringify(form.action.context)}\n</form>`;
 }
 
 /** The messenger a message was written on (docs/messengers.md): on the owner's phone, the reply sent there as a message. */
@@ -505,6 +527,10 @@ export interface ConversationContext {
     attachments?: ConversationAttachments;
     /** The conversation opened last changed (set, or cleared by a delete): the open screens follow it. */
     onLastOpened?: (id: Id | null) => void;
+    /** Tells the secret filter a secret typed in a tool's form, before the tool runs (docs/a2ui.md, Secrets). Absent: nothing to tell (tests). */
+    learnSecret?: (key: string, name: string, value: string) => void;
+    /** How long a form waits for its answer (`FORM_WAIT_MS`; tests shorten it). */
+    formWaitMs?: number;
 }
 
 /** What the conversation model needs from the files (`AttachmentModel`). */
@@ -532,12 +558,16 @@ export class ConversationModel {
     private readonly speaker: Speaker | null;
     private readonly attachments: ConversationAttachments | null;
     private readonly onLastOpened: (id: Id | null) => void;
+    private readonly learnSecret: (key: string, name: string, value: string) => void;
+    private readonly formWaitMs: number;
     /** The send or retry under way per conversation: the next one waits for it. */
     private readonly busy = new Map<Id, Promise<unknown>>();
     /** The reply being written per conversation, to stop it. */
     private readonly writing = new Map<Id, AbortController>();
     /** The calls waiting for the owner's answer (docs/tools.md, Asking before acting), by conversation and call id. */
-    private readonly waiting = new Map<string, { answer: (decision: 'allowed' | 'always' | 'denied') => void; always: string | null }>();
+    private readonly waiting = new Map<string, { answer: (answer: OwnerAnswer) => void; always: string | null; form?: { title: string; surface: SurfaceMessage } }>();
+    /** The `form__ask` calls waiting for the owner's answer (docs/a2ui.md), by conversation and call id. */
+    private readonly forms = new Map<string, { surface: SurfaceMessage; end: (end: FormEnd) => void }>();
     /** The `screen__act` calls waiting for the tab that sent the message (docs/bubble.md, Step 5), by conversation and call id. */
     private readonly acting = new Map<string, (outcome: ScreenActionOutcome) => void>();
 
@@ -549,6 +579,8 @@ export class ConversationModel {
         this.speaker = ctx.speaker ?? null;
         this.attachments = ctx.attachments ?? null;
         this.onLastOpened = ctx.onLastOpened ?? (() => undefined);
+        this.learnSecret = ctx.learnSecret ?? (() => undefined);
+        this.formWaitMs = ctx.formWaitMs ?? FORM_WAIT_MS;
     }
 
     /** Called when the server starts. The database has read the conversations by then. */
@@ -583,6 +615,8 @@ export class ConversationModel {
     /** A new conversation with its first message (and its agent and model, if chosen), then the reply. */
     public async create(input: ConversationCreate & { device?: MessageDevice; messenger?: MessageMessenger }, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd & { _id: Id }> {
         if (input.agent !== undefined) await this.checkAgent(input.agent);
+        // A form's late answer goes to the conversation it was in.
+        if (input.form) throw new AppError(StatusCode.NotFound, 'api.conversation.formNotFound');
         const message = await this.userMessage(input);
         const _id = generateId();
         await this.db.assistant.conversation.insertOne({
@@ -654,9 +688,36 @@ export class ConversationModel {
 
     /** Saves the user's message, then the reply. Throws only when the message can't be saved (`notFound`). */
     public async send(id: Id, input: ConversationMessageInput, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+        if (input.form) return this.sendForm(id, input, input.form, events, signal);
         const message = await this.userMessage(input);
         return this.exclusive(id, async () => {
             if (!(await this.db.assistant.conversation.appendMessages(id, [message]))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
+            events.saved?.(message, id);
+            return this.answer(id, events, signal, input.speak ?? false, undefined, pageActions(message));
+        });
+    }
+
+    /**
+     * A form answered after its call expired (docs/a2ui.md, Not answered in time, and answered later): the answer checked
+     * against the form as it was, the call's form marked answered (`late`), and the message saved with it, in one change;
+     * then the reply. `404 formNotFound` when no call of that id has a form that expired (answered since, or never one);
+     * `422 formInvalid` for an answer the form refuses (a Cancel among them: there is nothing to cancel any more).
+     */
+    private async sendForm(id: Id, input: ConversationMessageInput, form: { callId: string; action: A2uiAction }, events: ReplyEvents, signal: AbortSignal): Promise<ReplyEnd> {
+        return this.exclusive(id, async () => {
+            const conversation = await this.get(id);
+            const reply = conversation.messages.find((message) => message.role === 'assistant' && message.tools?.some((call) => call.id === form.callId && call.form));
+            const call = reply?.tools?.find((item) => item.id === form.callId);
+            const stored = call ? callForm(call) : null;
+            // Only a model's form waits for a late answer: a tool's ask that expired wasn't done, and is asked again.
+            if (!reply || !call || !stored || stored.outcome !== 'expired' || call.approval) throw new AppError(StatusCode.NotFound, 'api.conversation.formNotFound');
+            const check = checkAnswer(stored.surface.createSurface, form.action);
+            if (!check.ok || check.cancelled) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.formInvalid');
+            const { form: _form, ...rest } = input;
+            const message = await this.userMessage({ ...rest, text: input.text || form.action.userMessage || '' }, { callId: form.callId, title: stored.title, action: form.action });
+            const tools = reply.tools!.map((item) => (item.id === form.callId ? { ...item, form: { ...item.form!, answer: form.action, outcome: 'answered' as const, late: true } } : item));
+            if (!(await this.db.assistant.conversation.appendMessages(id, [message], { ...reply, tools }))) throw new AppError(StatusCode.NotFound, 'api.conversation.notFound');
+            this.logger.info({ conversationId: id, callId: form.callId }, 'A form was answered after it expired.');
             events.saved?.(message, id);
             return this.answer(id, events, signal, input.speak ?? false, undefined, pageActions(message));
         });
@@ -728,13 +789,41 @@ export class ConversationModel {
      * The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). Throws
      * `api.conversation.approvalNotFound` when no call of that id is waiting in the conversation (answered, timed out, or stopped).
      */
-    public approve(id: Id, callId: string, allow: boolean, always = false): void {
+    public approve(id: Id, callId: string, allow: boolean, always = false, answer: Pick<ToolApproval, 'action' | 'secrets'> = {}): void {
+        const input: ToolApproval = { allow, always, ...answer };
         const waiting = this.waiting.get(`${id}:${callId}`);
         if (!waiting) throw new AppError(StatusCode.NotFound, 'api.conversation.approvalNotFound');
         // Always only where the call offered it (docs/scripts.md, Untrusted input: never after reading from outside).
         if (allow && always && !waiting.always) throw new AppError(StatusCode.BadRequest, 'api.conversation.alwaysNotOffered');
-        waiting.answer(!allow ? 'denied' : always ? 'always' : 'allowed');
+        const decision: OwnerDecision = !allow ? 'denied' : always ? 'always' : 'allowed';
+        if (!waiting.form) {
+            if (input.secrets && Object.keys(input.secrets).length) throw new AppError(StatusCode.BadRequest, 'api.conversation.secretNotAsked');
+            waiting.answer(decision);
+        } else waiting.answer({ decision, ...this.formAnswer(id, callId, waiting.form.surface, input) });
+        // Never the secrets, nor the answer (it may hold what the owner typed).
         this.logger.info({ conversationId: id, callId, allow, always }, allow ? 'A tool call was allowed.' : 'A tool call was denied.');
+    }
+
+    /**
+     * The answer to a call that asked with a form (docs/a2ui.md, Secrets), checked: an Allow needs the form's answer
+     * (`400 formRequired`), which the form must take (`422 formInvalid`), and a secret for each of its `SecretField`s and
+     * none else (`422 secretMissing`, `400 secretNotAsked`); the filter learns each before the tool runs. A Deny may carry
+     * the Cancel it was, kept on the call.
+     */
+    private formAnswer(id: Id, callId: string, surface: SurfaceMessage, input: ToolApproval): { form?: OwnerForm } {
+        const slots = secretSlots(surface.createSurface);
+        if (!input.allow) {
+            const check = input.action ? checkAnswer(surface.createSurface, input.action) : null;
+            return check?.ok && check.cancelled ? { form: { action: input.action! } } : {};
+        }
+        if (!input.action) throw new AppError(StatusCode.BadRequest, 'api.conversation.formRequired');
+        const check = checkAnswer(surface.createSurface, input.action);
+        if (!check.ok || check.cancelled) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.formInvalid');
+        const secrets = input.secrets ?? {};
+        if (Object.keys(secrets).some((slot) => !slots.includes(slot))) throw new AppError(StatusCode.BadRequest, 'api.conversation.secretNotAsked');
+        if (slots.some((slot) => !secrets[slot])) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.secretMissing');
+        for (const slot of slots) this.learnSecret(`form:${id}:${callId}:${slot}`, slot, secrets[slot]!);
+        return { form: { action: input.action, data: check.data, ...(slots.length ? { secrets: Object.fromEntries(slots.map((slot) => [slot, secrets[slot]!])) } : {}) } };
     }
 
     /** Waits for the owner's answer to a call, at most `APPROVAL_WAIT_MS`; a stopped reply stops waiting. */
@@ -742,18 +831,22 @@ export class ConversationModel {
         return (call, signal) =>
             new Promise((resolve) => {
                 const key = `${id}:${call.id}`;
-                const end = (decision: 'allowed' | 'always' | 'denied' | 'expired') => {
+                const end = (answer: OwnerAnswer) => {
                     clearTimeout(timer);
                     signal.removeEventListener('abort', stopped);
                     this.waiting.delete(key);
-                    resolve(decision);
+                    resolve(answer);
                 };
                 const stopped = () => end('denied');
-                const timer = setTimeout(() => {
-                    this.logger.info({ conversationId: id, callId: call.id }, 'A tool call wasn’t answered in time.');
-                    end('expired');
-                }, APPROVAL_WAIT_MS);
-                this.waiting.set(key, { answer: end, always: call.always });
+                // A form waits as long as the password box does: there is more to type.
+                const timer = setTimeout(
+                    () => {
+                        this.logger.info({ conversationId: id, callId: call.id }, 'A tool call wasn’t answered in time.');
+                        end('expired');
+                    },
+                    call.form ? this.formWaitMs : APPROVAL_WAIT_MS
+                );
+                this.waiting.set(key, { answer: end, always: call.always, ...(call.form ? { form: call.form } : {}) });
                 signal.addEventListener('abort', stopped, { once: true });
                 this.logger.info({ conversationId: id, callId: call.id, summary: call.summary }, 'A tool call is waiting for the owner.');
                 if (signal.aborted) stopped();
@@ -792,6 +885,48 @@ export class ConversationModel {
         const end = this.acting.get(`${id}:${callId}`);
         if (!end) throw new AppError(StatusCode.NotFound, 'api.conversation.actionNotFound');
         end(outcome);
+    }
+
+    /**
+     * Waits for the answer to `form__ask`'s form under call `callId` (docs/a2ui.md, End to end), at most `FORM_WAIT_MS`:
+     * then `expired` (the form stays, answerable as the next message); a stopped reply, `stopped`.
+     */
+    public awaitForm(id: Id, callId: string, form: { title: string; surface: SurfaceMessage }, signal: AbortSignal): Promise<FormEnd> {
+        return new Promise((resolve) => {
+            const key = `${id}:${callId}`;
+            const end = (outcome: FormEnd) => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', stopped);
+                this.forms.delete(key);
+                resolve(outcome);
+            };
+            const stopped = () => end({ outcome: 'stopped' });
+            const timer = setTimeout(() => {
+                this.logger.info({ conversationId: id, callId }, 'A form wasn’t answered in time; it stays in the conversation.');
+                end({ outcome: 'expired' });
+            }, this.formWaitMs);
+            this.forms.set(key, { surface: form.surface, end });
+            signal.addEventListener('abort', stopped, { once: true });
+            this.logger.info({ conversationId: id, callId, title: form.title }, 'A form is waiting for the owner.');
+            if (signal.aborted) stopped();
+        });
+    }
+
+    /**
+     * The owner's answer to a form waiting for it (docs/a2ui.md, End to end, step 5): checked against the form, so the
+     * browser's word isn't taken for it. The first answer wins: `404 formNotFound` when no form of that call is waiting
+     * (answered, expired: then it is sent as a message, or stopped); `422 formInvalid` for one the form refuses.
+     */
+    public answerForm(id: Id, callId: string, action: A2uiAction): void {
+        const waiting = this.forms.get(`${id}:${callId}`);
+        if (!waiting) throw new AppError(StatusCode.NotFound, 'api.conversation.formNotFound');
+        const check = checkAnswer(waiting.surface.createSurface, action);
+        if (!check.ok) {
+            this.logger.info({ conversationId: id, callId, problem: check.problem }, 'A form’s answer was refused.');
+            throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.formInvalid');
+        }
+        waiting.end({ outcome: check.cancelled ? 'cancelled' : 'answered', action });
+        this.logger.info({ conversationId: id, callId, cancelled: check.cancelled }, check.cancelled ? 'A form was cancelled.' : 'A form was answered.');
     }
 
     /** Stops the reply being written, which is saved as it is. False when none is. */
@@ -938,9 +1073,9 @@ export class ConversationModel {
     }
 
     /** The user's message, with its files (as they are now). `422 emptyMessage` with neither, `404 api.attachment.notFound` for a missing file. */
-    private async userMessage(input: ConversationMessageInput): Promise<ConversationMessage> {
+    private async userMessage(input: ConversationMessageInput, form?: MessageForm): Promise<ConversationMessage> {
         const ids = [...new Set(input.attachments ?? [])];
-        if (!input.text && !ids.length) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.emptyMessage');
+        if (!input.text && !ids.length && !form) throw new AppError(StatusCode.UnprocessableEntity, 'api.conversation.emptyMessage');
         if (ids.length && !this.attachments) throw new AppError(StatusCode.NotFound, 'api.attachment.notFound');
         const attachments = ids.length && this.attachments ? await this.attachments.getMany(ids) : [];
         const dictations = [...new Set(input.dictations ?? [])];
@@ -956,7 +1091,8 @@ export class ConversationModel {
             ...(input.voice ? { voice: input.voice } : {}),
             ...(input.heard?.length ? { heard: input.heard } : {}),
             ...(input.device ? { device: input.device } : {}),
-            ...(input.messenger ? { messenger: input.messenger } : {})
+            ...(input.messenger ? { messenger: input.messenger } : {}),
+            ...(form ? { form } : {})
         };
     }
 

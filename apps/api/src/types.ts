@@ -1,3 +1,4 @@
+import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
 import type { MemoryAction, MemoryBy, MemoryFacts, MemoryKind, MemoryMode, ScreenAction, TodoDue, TodoMasterPart, TodoPriority, TodoSort } from '@jarvis/shared';
 
 export const ApiMethod = {
@@ -672,6 +673,8 @@ export interface ConversationMessage {
     device?: MessageDevice;
     /** The user's, written on a messenger (Telegram, docs/messengers.md), whose reply was sent back there: which. */
     messenger?: MessageMessenger;
+    /** The user's: a form answered after its call expired (docs/a2ui.md). */
+    form?: MessageForm;
     /** A reply: the tools it called, in order (docs/tools.md). */
     tools?: ToolCallRecord[];
 }
@@ -697,8 +700,26 @@ export interface ToolCallRecord {
     providerIcon: string;
     /** When it asked the owner first (docs/tools.md, Asking before acting): what it said it would do, and the answer. */
     /** `alwaysLabel`: the Always it offered ("Always allow ffmpeg"); `always`: that was the answer (docs/scripts.md). */
-    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision: ToolApprovalDecision; at: string };
+    /** `secret`: passwords were typed in its form (never the values). */
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision: ToolApprovalDecision; at: string; secret?: boolean };
+    /** A form under the call (docs/a2ui.md, On the message): `form__ask`'s, or a call that asked with one. */
+    form?: ToolCallForm;
 }
+
+/**
+ * A form shown under a call (docs/a2ui.md): its title, the `createSurface` the screens draw, the answer (no secret), and
+ * what became of it; `late`: answered after it expired, as the next message.
+ */
+export interface ToolCallForm {
+    title: string;
+    surface: SurfaceMessage;
+    answer?: A2uiAction;
+    outcome: ToolFormOutcome;
+    late?: boolean;
+}
+
+/** What became of a form: answered, cancelled, not answered in time (it stays, answerable as a message), or the reply stopped. */
+export type ToolFormOutcome = 'answered' | 'cancelled' | 'expired' | 'stopped';
 
 /**
  * What became of a call that asked: `allowed`, `denied`; `expired`: no answer in time; `unattended`: no one to ask (a
@@ -710,9 +731,18 @@ export type ToolApprovalDecision = 'allowed' | 'denied' | 'expired' | 'unattende
  * A tool call as the reply's stream sends it: `waiting` when it asks the owner first (`approval.summary`, no decision
  * yet), `running` when it starts (no result yet), then `done`.
  */
-export interface ToolCallView extends Omit<ToolCallRecord, 'approval'> {
+export interface ToolCallView extends Omit<ToolCallRecord, 'approval' | 'form'> {
     status: 'waiting' | 'running' | 'done';
-    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: string };
+    approval?: { summary: string; alwaysLabel?: string; always?: boolean; decision?: ToolApprovalDecision; at?: string; secret?: boolean };
+    /** Its form: no outcome while it waits. */
+    form?: Omit<ToolCallForm, 'outcome'> & { outcome?: ToolFormOutcome };
+}
+
+/** A form answered after its call expired (docs/a2ui.md): the call, the form's title, and the answer. */
+export interface MessageForm {
+    callId: string;
+    title: string;
+    action: A2uiAction;
 }
 
 /** Whether a tool's calls ask the owner first, as you set it: every call, or none (docs/tools.md, Asking before acting). */
@@ -1566,6 +1596,8 @@ export interface ConversationMessageCreate {
     speaker?: MessageSpeaker;
     voice?: MessageVoice;
     heard?: HeardLine[];
+    /** A form answered after its call expired (docs/a2ui.md): the call, and the answer. */
+    form?: { callId: string; action: A2uiAction };
     speak?: boolean;
 }
 

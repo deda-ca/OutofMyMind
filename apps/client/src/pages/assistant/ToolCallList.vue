@@ -1,14 +1,32 @@
 <script setup lang="ts">
+import type { A2uiAction } from '@jarvis/a2ui';
 import type { ToolApprovalDecision, ToolCallRecord, ToolCallView } from '@jarvis/api';
 import { t, type TranslationKey } from '../../i18n/index.ts';
 import { shortDuration } from './common/conversation-format.ts';
+import ToolForm from './ToolForm.vue';
 
 /**
  * A reply's tool calls (docs/tools.md, The stream): a line each, in order, with the provider's icon and name, the tool, how it
  * ended and how long it took; opened, its arguments and what the model was given back. A call still running shows a
  * spinner.
  */
-defineProps<{ calls: (ToolCallRecord | ToolCallView)[] }>();
+const props = defineProps<{
+    calls: (ToolCallRecord | ToolCallView)[];
+    /** A form not answered in time may be answered now, as the next message (docs/a2ui.md): not while a reply is written. */
+    lateForms?: boolean;
+    /** A late form's answer is being sent. */
+    sending?: boolean;
+}>();
+const emit = defineEmits<{ late: [call: ToolCallRecord, action: A2uiAction] }>();
+
+/**
+ * How a call's form shows under it (docs/a2ui.md): none while it waits (the box asking for it does); `late` for a model's
+ * form that expired, answerable as a message; otherwise as it ended, read-only.
+ */
+function formMode(call: ToolCallRecord | ToolCallView): 'late' | 'done' | null {
+    if (!call.form || ('status' in call && call.status !== 'done')) return null;
+    return call.form.outcome === 'expired' && !call.approval && props.lateForms ? 'late' : 'done';
+}
 
 /** Not ended yet: running, or waiting for the owner's answer (docs/tools.md, Asking before acting). */
 function running(call: ToolCallRecord | ToolCallView): boolean {
@@ -70,6 +88,15 @@ function prettyArgs(args: string): string {
                     </template>
                 </div>
             </details>
+            <ToolForm
+                v-if="call.form && formMode(call)"
+                class="mt-1"
+                :form="call.form"
+                :mode="formMode(call)!"
+                :busy="sending"
+                :secret="call.approval?.secret"
+                @answer="(action) => emit('late', call as ToolCallRecord, action)"
+            />
         </li>
     </ul>
 </template>

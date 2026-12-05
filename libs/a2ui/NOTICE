@@ -1,0 +1,25 @@
+@jarvis/a2ui
+============
+
+This package includes files from the A2UI project (Agent-to-User Interface), https://a2ui.org,
+repository https://github.com/a2ui-project/a2ui, licensed under the Apache License, Version 2.0
+(see LICENSE-A2UI in this folder).
+
+Vendored unchanged, from commit aaf3b14ece0688a1818bd968cf2991ed85899d8e (2026-12-05), A2UI v1.0:
+
+    spec/v1_0/agent_to_renderer.json          from specification/v1_0/json/agent_to_renderer.json
+    spec/v1_0/renderer_to_agent.json          from specification/v1_0/json/renderer_to_agent.json
+    spec/v1_0/common_types.json               from specification/v1_0/json/common_types.json
+    spec/v1_0/catalog_definition.json         from specification/v1_0/json/catalog_definition.json
+    spec/v1_0/catalogs/basic/v1/catalog.json  from catalogs/basic/v1/catalog.json
+
+They are used by the package's tests only; nothing reads them at run time.
+
+catalog/jarvis.json copies, word for word, the basic catalog's definitions of Text, Row, Column, List,
+Card, Tabs, Divider, Button, TextField, CheckBox, ChoicePicker, Slider and DateTimeInput, of Weight, and
+of the functions required, regex, length, numeric, email, formatString, formatNumber, formatCurrency,
+formatDate, pluralize, and, or and not. Its Icon is the basic catalog's narrowed to the names (no
+svgPath). Its other components (Table, Stat, Chart, SecretField) and functions (addRecord,
+changeRecord, deleteRecord, openPlace) are this package's own.
+
+The rest of the package is not part of the A2UI project.

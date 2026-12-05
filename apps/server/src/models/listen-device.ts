@@ -348,6 +348,12 @@ function cut(text: string): string {
     return text.length > DEVICE_MESSAGE_TEXT_MAX ? `${text.slice(0, DEVICE_MESSAGE_TEXT_MAX - 1)}…` : text;
 }
 
+/** What a device says of a form it can't show: "I've put a form on your screen: Log a workout." */
+export function formOnScreen(title: string): string {
+    const plain = title.replace(/\s+/g, ' ').replace(/[\s.!?…:;,]+$/u, '');
+    return plain ? `I’ve put a form on your screen: ${plain}.` : 'I’ve put a form on your screen.';
+}
+
 /** A tool's summary as a spoken question: "Send the mail to Bob? Say yes or no." */
 export function question(summary: string): string {
     const plain = summary.replace(/\s+/g, ' ').replace(/[\s.!?…:;,]+$/u, '');
@@ -369,6 +375,8 @@ export class DeviceSession {
     private turn: Turn | null = null;
     /** The tool asking first, in which conversation, waiting for an answer. */
     private asked: { conversation: Id; id: string } | null = null;
+    /** The call whose form was said last: said once. */
+    private formSaid: string | null = null;
     /** A `say` begin was sent and the device hasn't played it all yet (nor was it stopped): speaking. */
     private sounding = false;
     /** The activity last told (the rules', and the device's), and the conversation last sent: each only when it changes. */
@@ -753,6 +761,13 @@ export class DeviceSession {
 
     /** A tool call started, waits or ended: a question asked aloud, or settled. */
     private toolCall(turn: Turn, call: ToolCallView): void {
+        // A form waits on the screens: said once, not asked aloud (forms by voice are Later: docs/a2ui.md).
+        if (call.status === 'waiting' && call.form) {
+            if (this.formSaid === call.id) return;
+            this.formSaid = call.id;
+            this.say(formOnScreen(call.form.title), false);
+            return;
+        }
         if (call.status === 'waiting' && call.approval && turn.conversation !== null) {
             this.asked = { conversation: turn.conversation, id: call.id };
             this.ctx.asking(true);

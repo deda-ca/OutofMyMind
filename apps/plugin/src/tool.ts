@@ -1,3 +1,4 @@
+import type { A2uiAction, SurfaceMessage } from '@jarvis/a2ui';
 import z from 'zod';
 
 import type { ProviderAction, ProviderSource, ProviderStatus, ToolEffect, ToolNotice } from './types.ts';
@@ -22,6 +23,25 @@ export interface ToolAskAnswer {
     summary: string;
     /** "Always allow ffmpeg": a third answer, which makes the tool save its own rule. Never offered after reading from outside. */
     always?: { label: string };
+    /**
+     * A form in place of Allow and Deny (docs/a2ui.md, Secrets): a surface the tool's code built with `@jarvis/a2ui`'s
+     * `buildForm` and `ui` (profile `code`, so it may hold a `SecretField`). Its answer's values replace the arguments of the
+     * same name, and what was typed in its `SecretField`s comes to `run` in `ToolContext.secret`, by slot. Cancel is a Deny.
+     */
+    form?: { title: string; surface: SurfaceMessage };
+}
+
+/** What became of a form: answered, cancelled, not answered in time, or the reply stopped. */
+export type ToolFormOutcome = 'answered' | 'cancelled' | 'expired' | 'stopped';
+
+/** A form a tool shows in the conversation (docs/a2ui.md, Forms in a conversation): its surface, and once it ends, the answer. */
+export interface ToolForm {
+    title: string;
+    surface: SurfaceMessage;
+    /** The answer, as the screen sent it (no secret ever: those come apart). */
+    answer?: A2uiAction;
+    /** Absent while it waits. */
+    outcome?: ToolFormOutcome;
 }
 
 /** What `ask` is told about the reply. */
@@ -48,6 +68,15 @@ export interface ToolContext {
     unattended?: boolean;
     /** The call's id, as the model gave it: `screen__act` waits for the tab's answer to this call (docs/bubble.md, Step 5). */
     callId?: string;
+    /**
+     * Shows a form under the call (`form__ask`): called with no `outcome` while it waits (the screens draw it), then once
+     * more with how it ended (the call's record keeps it). Absent: nowhere to show one.
+     */
+    form?: (form: ToolForm) => void;
+    /** What the owner typed in the `SecretField`s of the call's form (`ToolAskAnswer.form`), by slot. Never logged or kept. */
+    secret?: Readonly<Record<string, string>>;
+    /** How many calls of this tool failed earlier in the reply: a tool that makes the model try again can stop it (`form__ask`). */
+    attempt?: number;
 }
 
 /** One tool, as the model is offered it. */
