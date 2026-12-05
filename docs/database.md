@@ -51,7 +51,7 @@ A schema whose shape changes later raises its collection's `version`, with a mig
 
 ## By hand
 
-`npm run db -- dump` prints the current records as JSON (`--history`: every change, in order); `npm run db -- check` reads every block and record and reports damage, an unfinished change, refused records and the space each collection takes; both only read, and are safe while the server runs. `npm run db -- compact` takes back the space of what is no longer wanted; it waits for the server to let go of the file. The server compacts on its own at open when it is worth it, and each night before the backup ([Ledger DB → Compaction](ledger-db.md#compaction)).
+`npm run db -- dump` prints the current records as JSON (`--history`: every change, in order); `npm run db -- check` reads every block and record and reports damage, an unfinished change, refused records and the space each collection takes; both only read, and are safe while the server runs. `npm run db -- compact` takes back the space of what is no longer wanted; it waits for the server to let go of the file. The server compacts on its own at open when it is worth it, and each night before the backup ([Ledger DB → Compaction](ledger-db.md#compaction)). On screen, **System → Database** ([Ledger Viewer](ledger-viewer.md)) shows the collections, records, versions and changes, read only, through `db.reader()`, with the sign-in, the Vault and secret fields masked by `src/db/ledger-viewer.mask.json`.
 
 ## Who made a change
 

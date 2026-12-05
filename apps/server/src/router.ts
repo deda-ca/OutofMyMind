@@ -5,6 +5,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { WebSocketServer, type WebSocket } from 'ws';
 
 import type { ModuleSocket } from '@jarvis/module';
+import type { ViewerErrorCode, ViewerHandler } from '@jarvis/ledger-viewer';
 
 import type { HealthResponse, HealthStatus, LogModule } from '@jarvis/shared';
 import { DEFAULT_RATE_LIMITS, describeSettings, type Config, type RateLimitName } from './config.ts';
@@ -133,6 +134,18 @@ const MODULE_SOCKET_PATH = /^\/api\/v1\/module\/([a-z0-9][a-z0-9-]{0,29})\/socke
 /** The most a screen sends a module at once: clicks, keys and text, not files. */
 const MODULE_MESSAGE_MAX = 64 * 1024;
 
+/** Where the ledger viewer is mounted on the `authed` router. */
+const DATABASE_PREFIX = '/system/database';
+
+/** The ledger viewer's refusals, as Jarvis's errors. */
+const DATABASE_ERRORS: Record<ViewerErrorCode, { status: StatusCode; key: string }> = {
+    'not-found': { status: StatusCode.NotFound, key: 'api.database.notFound' },
+    'bad-request': { status: StatusCode.BadRequest, key: 'api.database.badRequest' },
+    busy: { status: StatusCode.Conflict, key: 'api.database.busy' },
+    'too-large': { status: StatusCode.PayloadTooLarge, key: 'api.database.tooLarge' },
+    masked: { status: StatusCode.Forbidden, key: 'api.database.masked' }
+};
+
 /** The headers of a Server-Sent Events answer. */
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' };
 
@@ -141,6 +154,8 @@ export class Routes {
     private readonly logger: Logger;
     private readonly settings: Config;
     private readonly model: Model;
+    /** The ledger viewer's routes (docs/ledger-viewer.md), in no framework: `this.database.handle` mounts them. */
+    private readonly viewer: ViewerHandler;
 
     // The configuration is `settings` here: `config` is the config editor's handlers.
 
@@ -159,10 +174,11 @@ export class Routes {
     });
 
     /** Creates a new router. */
-    constructor(params: { logger: Logger; config: Config; model: Model }) {
+    constructor(params: { logger: Logger; config: Config; model: Model; database: ViewerHandler }) {
         this.logger = params.logger.child({ module: 'Routes' satisfies LogModule });
         this.settings = params.config;
         this.model = params.model;
+        this.viewer = params.database;
     }
 
     /** Build the router and return it. It is mounted at `/api/v1`. */
@@ -222,6 +238,9 @@ export class Routes {
         authed.get('/system/settings', this.config.settings);
         authed.post('/system/settings/validate', this.config.validateSettings);
         authed.put('/system/settings', this.config.saveSettings);
+        // The database, read only (System → Database, docs/ledger-viewer.md): collections, records, versions, changes, health.
+        // Its secrets are masked by `db/ledger-viewer.mask.json`. GET only: the viewer has no write.
+        authed.get('/system/database/*path', this.database.handle);
         // The Vault (docs/vault.md): the accounts Mail and Calendar use, their secrets, the lock and Sign in with Google.
         // No answer holds a secret.
         authed.get('/system/vault', this.vault.view);
@@ -1698,6 +1717,19 @@ export class Routes {
         /** GET /system/monitor: the CPU, memory, disk and every graphics card, now. */
         get: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.monitor.get());
+        }
+    };
+
+    /** The ledger viewer's handler (docs/ledger-viewer.md): its routes below `/system/database`, its refusals as `api.database.*`. */
+    private readonly database = {
+        /** GET /system/database/*: the viewer's answer, or its refusal as an AppError. */
+        handle: async (request: Request, response: Response): Promise<void> => {
+            const answer = await this.viewer({ method: request.method, path: request.path.slice(DATABASE_PREFIX.length), query: request.query as Record<string, unknown> });
+            if (answer.status !== 200) {
+                const refusal = DATABASE_ERRORS[(answer.body as { error: ViewerErrorCode }).error] ?? DATABASE_ERRORS['bad-request'];
+                throw new AppError(refusal.status, refusal.key);
+            }
+            response.json(answer.body);
         }
     };
 

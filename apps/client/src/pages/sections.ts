@@ -57,6 +57,7 @@ const LOOKS: Record<MenuScreenName, ScreenLook> = {
     'system-log': { label: 'menu.item.log', icon: ICONS.log, description: 'menu.card.log' },
     'system-debug': { label: 'menu.item.debug', icon: ICONS.debug, description: 'menu.card.debug' },
     'system-config': { label: 'menu.item.config', icon: ICONS.config, description: 'menu.card.config' },
+    'system-database': { label: 'menu.item.database', icon: ICONS.database, description: 'menu.card.database' },
     'system-vault': { label: 'menu.item.vault', icon: ICONS.vault, description: 'menu.card.vault' },
     'system-maintenance': { label: 'menu.item.maintenance', icon: ICONS.maintenance, description: 'menu.card.maintenance' }
 };

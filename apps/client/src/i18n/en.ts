@@ -4,6 +4,7 @@ import contacts from '@jarvis/module-contacts/i18n';
 import mail from '@jarvis/module-mail/i18n';
 import telegram from '@jarvis/module-telegram/i18n';
 import web from '@jarvis/module-web/i18n';
+import ledgerViewer from '@jarvis/ledger-viewer/i18n';
 
 /** The English catalog: the source of every key. Keys are `namespace.domain.leaf`. A module's text is its own, under `module.<id>` (docs/modules.md). */
 export default {
@@ -215,6 +216,13 @@ export default {
             invalid: 'Not saved: {reason}',
             none: 'The server keeps no settings here.'
         },
+        database: {
+            notFound: 'There is no such collection, record, version or change.',
+            badRequest: 'The database viewer could not read that request.',
+            busy: 'A check of the database is already running. Wait for it to finish.',
+            tooLarge: 'That is more than the database viewer shows at once.',
+            masked: 'That is masked: the viewer doesn’t search what it hides.'
+        },
         engine: {
             notFound: 'There is no engine "{id}" in the configuration.',
             unmanaged: '{name} has no command in its settings: Jarvis only talks to it, and cannot start or stop it.',
@@ -266,6 +274,7 @@ export default {
             log: 'Logs',
             debug: 'Debug',
             config: 'Configuration',
+            database: 'Database',
             maintenance: 'Maintenance',
             vault: 'Vault',
             engine: 'Engines',
@@ -291,6 +300,7 @@ export default {
             log: 'What the server has been doing.',
             debug: 'What the models are sent and answer, live, exactly as it goes.',
             config: "The server's settings.",
+            database: 'The database as it is stored: every collection, record, version and change, read only, its secrets masked.',
             maintenance: 'Backups, the server, and its storage.',
             vault: 'Your mail, calendar and contacts accounts and their passwords, kept encrypted, with an optional passphrase.',
             engine: 'The AI engines: start and stop them, their models and their output.',
@@ -406,6 +416,12 @@ export default {
     },
     system: {
         overview: { title: 'Overview', lead: 'Manage Jarvis from here.' },
+        database: {
+            title: 'Database',
+            collections: 'Collections',
+            refresh: 'Load it again',
+            lead: 'Read only. The sign-in, the Vault and secret fields are masked.'
+        },
         vault: {
             intro: 'Your mail, calendar and contacts accounts, and their passwords, kept encrypted. Mail, Calendar and Contacts use them; the model never sees a password.',
             loading: 'Loading…',
@@ -2292,6 +2308,8 @@ export default {
             restart: 'Stop and start {name} to use it: audio.cpp reads its models when it starts.'
         }
     },
+    /** The ledger viewer's own text (`@jarvis/ledger-viewer`, docs/ledger-viewer.md), as it ships: `ledgerViewer.<domain>.<leaf>`. */
+    ledgerViewer,
     module: {
         web,
         browser,

@@ -1,4 +1,4 @@
-import { LedgerDB, type ChangeScope, type Collection, type CollectionDeclaration } from '@jarvis/ledger-db';
+import { LedgerDB, type ChangeScope, type Collection, type CollectionDeclaration, type LedgerReader } from '@jarvis/ledger-db';
 import type { MemoryAction } from '@jarvis/shared';
 
 import { generateId, initIdGenerator, type Logger } from '../utility/index.ts';
@@ -261,6 +261,22 @@ export class Database {
         await this.ledger.compact();
         this.logger.info({ before: size, after: this.ledger.stats().size }, 'Database compacted.');
         return true;
+    }
+
+    /**
+     * The database, read only, for the ledger viewer (System → Database, docs/ledger-viewer.md): the ledger's read calls,
+     * typed so no write compiles. Each call goes to the file open at the time, so it can be made before `connect`.
+     */
+    reader(): LedgerReader {
+        return {
+            collection: <T>(name: string) => this.ledger.collection<T>(name),
+            listCollections: () => this.ledger.listCollections(),
+            collectionHistory: (name) => this.ledger.collectionHistory(name),
+            getChange: (id) => this.ledger.getChange(id),
+            listChanges: (options) => this.ledger.listChanges(options),
+            stats: (options) => this.ledger.stats(options),
+            damage: () => this.ledger.damage()
+        };
     }
 
     /** A consistent copy of the database, for a backup. */

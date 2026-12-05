@@ -5,6 +5,8 @@ import https from 'node:https';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 
+import { createViewer, loadMask, viewerHandler } from '@jarvis/ledger-viewer';
+
 import type { LogModule } from '@jarvis/shared';
 import { loadConfig, loadEnvFile, type Config, getOrCreateTlsCredentials } from './config.ts';
 import { type Logger, createLogger, processErrorHandler, expressErrorHandler, InstanceLock, version } from './utility/index.ts';
@@ -13,6 +15,9 @@ import { type Model, createModels } from './models/index.ts';
 import { Database } from './db/index.ts';
 import { SecretFilter } from './secrets/filter.ts';
 import { ATTACHMENT_MAX_BYTES } from './types/index.ts';
+
+/** What the ledger viewer masks in Jarvis's database (docs/ledger-viewer.md, Masking): the sign-in and the Vault whole, and the secret fields. */
+export const LEDGER_VIEWER_MASK = path.join(import.meta.dirname, 'db/ledger-viewer.mask.json');
 
 /** How long `destroy()` waits for requests in progress before cutting their connections. */
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -72,8 +77,21 @@ export class Server {
         this.db = new Database(this.config.dbFile, this.logger.child({ module: 'DB' satisfies LogModule }));
         // Create the models; they start with the server.
         this.model = createModels(this.config, this.logger, this.db, version, this.filter);
+        // The ledger viewer (System → Database, docs/ledger-viewer.md): the database read only, its secrets masked.
+        const viewerLog = this.logger.child({ module: 'DB' satisfies LogModule });
+        const viewer = createViewer({
+            db: this.db.reader(),
+            file: this.config.dbFile,
+            mask: loadMask(LEDGER_VIEWER_MASK),
+            meta: { columns: ['by', 'action'], filters: ['by'] },
+            log: {
+                info: (message, data) => viewerLog.info({ ...data }, message),
+                warn: (message, data) => viewerLog.warn({ ...data }, message),
+                error: (message, data) => viewerLog.error({ ...data }, message)
+            }
+        });
         // Create the routes.
-        this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model });
+        this.routes = new Routes({ logger: this.logger, config: this.config, model: this.model, database: viewerHandler(viewer) });
 
         this.lock = new InstanceLock(this.config.lockFile, this.log);
 

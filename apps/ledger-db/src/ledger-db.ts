@@ -151,7 +151,77 @@ export interface ListChangesOptions {
     id?: number;
     test?: (meta: Meta | undefined) => boolean;
     limit?: number;
+    /** A cursor: only the changes before this one in the file's order (the next page, newest first). */
+    before?: number;
+    /** Only purges. */
+    purges?: boolean;
 }
+
+/** A version as the index has it: where it is, what wrote it, its size. No body is read to give it. */
+export interface VersionEntry {
+    id: number;
+    v: number;
+    /** The version is a delete. */
+    deleted: boolean;
+    parent: number | null;
+    /** The change that wrote it; 0 when it can't be named. */
+    change: number;
+    at: Date | null;
+    /** The body's length in bytes; 0 for a delete. */
+    bytes: number;
+    type: BodyType;
+    /** The schema version its body was written at (0: no schema). */
+    schemaVersion: number;
+    /** Where its block starts in the file. */
+    offset: number;
+}
+
+export interface EntriesOptions {
+    /** Only ids above this one. */
+    after?: number;
+    /** Only ids below this one. */
+    before?: number;
+    limit?: number;
+    /** By id: 1 ascending (the default), -1 descending. */
+    order?: 1 | -1;
+    /** The records whose last version is a delete, instead of the current ones. */
+    deleted?: boolean;
+    /** Only the current records whose parent is this one (`deleted` is then ignored: a delete names no parent). */
+    parent?: number;
+}
+
+/** A collection's space and counts, from the index (`stats({ collections: true })`); the bytes are whole blocks. */
+export interface CollectionStats {
+    n: number;
+    name: string;
+    /** Current records; for collection 1, the changes. */
+    documents: number;
+    deleted: number;
+    versions: number;
+    currentBytes: number;
+    historyBytes: number;
+}
+
+export interface LedgerStats {
+    size: number;
+    wanted: number;
+    purgePending: boolean;
+    /** With `{ collections: true }`: by collection, 0 and 1 included. */
+    collections?: CollectionStats[];
+}
+
+/** One version of a collection's record in collection 0: its rules and schema as a change left them; `null` when dropped. */
+export interface CollectionVersion {
+    v: number;
+    change: number;
+    at: Date | null;
+    record: CollectionRecord | null;
+}
+
+/** The most change bodies kept in memory: past it, the one kept longest goes (it is read again when asked for). */
+const BODY_CACHE = 10_000;
+
+const CHANGES_NAME = 'system.change';
 
 const SYSTEM: CollectionRecord = { name: 'system.collection', kind: 'none', history: 'forever', load: 'start', parent: null, version: 0, schema: null };
 
@@ -271,7 +341,7 @@ export class Engine {
     /** Child collection → parent id → the current children's ids. */
     family = new Map<number, Map<number, Set<number>>>();
     damaged: Damage[] = [];
-    /** Change records' bodies, read once. */
+    /** Change records' bodies, read once; at most `BODY_CACHE` of them, the one kept longest let go first. */
     bodies = new Map<number, ChangeBody>();
     private queue: Promise<unknown> = Promise.resolve();
     private lastId = 0;
@@ -434,7 +504,8 @@ export class Engine {
         if (!damage.some((item) => item.offset === version.offset)) damage.push({ offset: version.offset, reason: `${col.name} ${id} version ${version.v} can't be read: ${message(error)}` });
     }
 
-    async changeBody(id: number): Promise<ChangeBody | undefined> {
+    /** `keep`: false for a listing, which would otherwise fill the cache with every change it passes. */
+    async changeBody(id: number, keep = true): Promise<ChangeBody | undefined> {
         const cached = this.bodies.get(id);
         if (cached) return cached;
         const entry = this.changes.get(id);
@@ -442,7 +513,7 @@ export class Engine {
         try {
             const body = toChangeBody(parseTyped(await this.readBody(entry)));
             if (typeof body === 'string') throw new Error(body);
-            this.bodies.set(id, body);
+            if (keep) this.cacheBody(id, body);
             return body;
         } catch (error) {
             this.log.error?.("Ledger DB: a change record can't be read", { change: id, error: message(error) });
@@ -450,13 +521,59 @@ export class Engine {
         }
     }
 
+    cacheBody(id: number, body: ChangeBody): void {
+        this.bodies.set(id, body);
+        if (this.bodies.size > BODY_CACHE) this.bodies.delete(this.bodies.keys().next().value!);
+    }
+
     at(a: number): Date {
         return new Date((this.base + a) * 1000);
     }
 
-    async changeInfo(id: number): Promise<ChangeInfo | undefined> {
+    /** A version's index entry: no body read. */
+    entryOf(id: number, version: Version): VersionEntry {
+        const change = this.changes.get(version.ch);
+        return {
+            id,
+            v: version.v,
+            deleted: isDeleted(version),
+            parent: version.p,
+            change: version.ch,
+            at: change ? this.at(change.a) : null,
+            bytes: version.n,
+            type: version.t,
+            schemaVersion: version.s,
+            offset: version.offset
+        };
+    }
+
+    /** Space and counts by collection, from the index: 0, 1, then the rest by number. */
+    collectionStats(): CollectionStats[] {
+        const block = (at: { offset: number; bodyAt: number; n: number }) => at.bodyAt + at.n + 1 - at.offset;
+        const out: CollectionStats[] = [];
+        const numbers = [...new Set([COLLECTIONS, ...this.cols.keys(), ...this.records.keys()])].sort((a, b) => a - b);
+        for (const n of numbers) {
+            const name = n === COLLECTIONS ? SYSTEM.name : this.cols.get(n)?.name;
+            if (name === undefined) continue; // a dropped collection's records, in the file until a compaction
+            const item: CollectionStats = { n, name, documents: 0, deleted: 0, versions: 0, currentBytes: 0, historyBytes: 0 };
+            for (const versions of this.records.get(n)?.values() ?? []) {
+                const now = versions.at(-1)!;
+                item.versions += versions.length;
+                if (isDeleted(now)) item.deleted++;
+                else item.documents++;
+                for (const version of versions) item[version === now ? 'currentBytes' : 'historyBytes'] += block(version);
+            }
+            out.push(item);
+        }
+        let changeBytes = 0;
+        for (const change of this.changes.values()) changeBytes += block(change);
+        out.splice(1, 0, { n: CHANGES, name: CHANGES_NAME, documents: this.changes.size, deleted: 0, versions: this.changes.size, currentBytes: changeBytes, historyBytes: 0 });
+        return out;
+    }
+
+    async changeInfo(id: number, keep = true): Promise<ChangeInfo | undefined> {
         const entry = this.changes.get(id);
-        const body = await this.changeBody(id);
+        const body = await this.changeBody(id, keep);
         if (!entry || !body) return undefined;
         const name = (c: number) => (c === COLLECTIONS ? SYSTEM.name : (this.cols.get(c)?.name ?? `(collection ${c})`));
         const info: ChangeInfo = { id, at: this.at(entry.a), records: body.records.map((r) => ({ collection: name(r.c), id: r.i, v: r.v })) };
@@ -564,7 +681,7 @@ export class Engine {
         const changeBlock = blocks.at(-1)!;
         this.changes.set(id, { id, a, x: !!extra.purged?.length, offset, bodyAt: offset + changeBlock.length - changeBody.length - 1, n: changeBody.length, b: crc(changeBody), count: writes.length });
         // Kept as written, not the caller's own `meta`: changed after, it would change what a compaction writes again.
-        this.bodies.set(id, toChangeBody(parseTyped(changeBody)) as ChangeBody);
+        this.cacheBody(id, toChangeBody(parseTyped(changeBody)) as ChangeBody);
         this.order.push(id);
         const events: ChangeEvent[] = writes
             .filter((w) => w.op.col.n !== COLLECTIONS)
@@ -1066,8 +1183,10 @@ export class Engine {
         return size - this.wantedBytes() > size * (this.options.compactRatio ?? 1 / 3);
     }
 
-    stats(): { size: number; wanted: number; purgePending: boolean } {
-        return { size: this.storage.size(), wanted: this.wantedBytes(), purgePending: this.purgePending };
+    stats(options: { collections?: boolean } = {}): LedgerStats {
+        const stats: LedgerStats = { size: this.storage.size(), wanted: this.wantedBytes(), purgePending: this.purgePending };
+        if (options.collections) stats.collections = this.collectionStats();
+        return stats;
     }
 
     /**
@@ -1282,6 +1401,40 @@ export class Collection<T = Document> {
                     ?.find((item) => item.v === v);
             if (!col || !version) return undefined;
             return isDeleted(version) ? null : ((await this.engine.readSafe(col, id, version)) as T | undefined);
+        });
+    }
+
+    /**
+     * The records' index entries, by id, a page at a time: the current ones (or the deleted, or one parent's children),
+     * with their version, change, time and size. No body is read. The file as it is: a change's staged writes aren't seen.
+     */
+    entries(options: EntriesOptions = {}): Promise<VersionEntry[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            const byId = col && this.engine.records.get(col.n);
+            if (!col || !byId) return [];
+            const { after, before } = options;
+            const ids = options.parent !== undefined ? (this.engine.family.get(col.n)?.get(options.parent) ?? []) : byId.keys();
+            const picked: number[] = [];
+            for (const id of ids) {
+                if ((after !== undefined && id <= after) || (before !== undefined && id >= before)) continue;
+                const now = byId.get(id)?.at(-1);
+                if (!now || (options.parent === undefined && isDeleted(now) !== !!options.deleted)) continue;
+                picked.push(id);
+            }
+            // Ids are mostly written in order, which the sort goes through in one pass.
+            const order = options.order ?? 1;
+            picked.sort((a, b) => order * (a - b));
+            return picked.slice(0, options.limit).map((id) => this.engine.entryOf(id, byId.get(id)!.at(-1)!));
+        });
+    }
+
+    /** Every version's index entry, oldest first: no body read. Empty when there is no such record (or it was purged). */
+    versions(id: number): Promise<VersionEntry[]> {
+        return this.reads(async () => {
+            const col = this.col();
+            if (!col) return [];
+            return (this.engine.records.get(col.n)?.get(id) ?? []).map((version) => this.engine.entryOf(id, version));
         });
     }
 
@@ -1509,15 +1662,39 @@ export class LedgerDB {
         return this.engine.reads(() => this.engine.changeInfo(id));
     }
 
-    /** The changes, newest first. */
+    /**
+     * The changes, newest first. Time, `before` and `purges` are answered by the index before any body is read; a
+     * record's changes (`collection` and `id`, in a collection that keeps its history) by its versions. Bodies read for a
+     * listing aren't kept in the cache.
+     */
     listChanges(options: ListChangesOptions = {}): Promise<ChangeInfo[]> {
         return this.engine.reads(async () => {
+            const { order, changes } = this.engine;
+            let start = order.length - 1;
+            let below: number | undefined;
+            if (options.before !== undefined) {
+                const at = order.lastIndexOf(options.before);
+                if (at === -1) below = options.before;
+                else start = at - 1;
+            }
+            let only: Set<number> | null = null;
+            const col = options.collection === undefined ? undefined : this.engine.byName.get(options.collection);
+            if (col && options.id !== undefined && col.history === 'forever') {
+                const versions = this.engine.records.get(col.n)?.get(options.id);
+                if (versions) only = new Set(versions.map((version) => version.ch));
+            }
             const out: ChangeInfo[] = [];
-            for (let k = this.engine.order.length - 1; k >= 0 && (options.limit === undefined || out.length < options.limit); k--) {
-                const info = await this.engine.changeInfo(this.engine.order[k]);
+            for (let k = start; k >= 0 && (options.limit === undefined || out.length < options.limit); k--) {
+                const id = order[k];
+                const entry = changes.get(id)!;
+                if (below !== undefined && id >= below) continue;
+                if (options.purges && !entry.x) continue;
+                if (only && !only.has(id)) continue;
+                const at = this.engine.at(entry.a);
+                if (options.since && at < options.since) continue;
+                if (options.until && at > options.until) continue;
+                const info = await this.engine.changeInfo(id, false);
                 if (!info) continue;
-                if (options.since && info.at < options.since) continue;
-                if (options.until && info.at > options.until) continue;
                 if (options.collection && !info.records.some((r) => r.collection === options.collection && (options.id === undefined || r.id === options.id))) continue;
                 if (options.test && !options.test(info.meta)) continue;
                 out.push(info);
@@ -1548,6 +1725,29 @@ export class LedgerDB {
                 schema: col.stored.schema,
                 documents: this.engine.ids(col).length
             }));
+    }
+
+    /** Every version of a collection's record in collection 0, oldest first: its name, rules and schema as each change left them. */
+    collectionHistory(name: string): Promise<CollectionVersion[]> {
+        return this.engine.reads(async () => {
+            const col = this.engine.byName.get(name);
+            if (!col) return [];
+            const out: CollectionVersion[] = [];
+            for (const version of this.engine.records.get(COLLECTIONS)?.get(col.n) ?? []) {
+                let record: CollectionRecord | null = null;
+                if (!isDeleted(version)) {
+                    try {
+                        record = (await this.engine.readStored(version)) as CollectionRecord;
+                    } catch (error) {
+                        if (!unreadable(error)) throw error;
+                        continue;
+                    }
+                }
+                const change = this.engine.changes.get(version.ch);
+                out.push({ v: version.v, change: version.ch, at: change ? this.engine.at(change.a) : null, record });
+            }
+            return out;
+        });
     }
 
     /** Makes a collection while running; its schema (zod or JSON Schema) kept in the file as JSON Schema. */
@@ -1676,10 +1876,13 @@ export class LedgerDB {
         return this.engine.snapshot(target);
     }
 
-    /** The file's size, and how much of it is still wanted (the rest goes at the next compaction). */
-    /** `purgePending`: a purge's rewrite failed, so purged bytes are still in the file until a compaction finishes. */
-    stats(): { size: number; wanted: number; purgePending: boolean } {
-        return this.engine.stats();
+    /**
+     * The file's size, and how much of it is still wanted (the rest goes at the next compaction). `purgePending`: a
+     * purge's rewrite failed, so purged bytes are still in the file until a compaction finishes. With `collections`, the
+     * space and counts by collection, from the index (no body read).
+     */
+    stats(options: { collections?: boolean } = {}): LedgerStats {
+        return this.engine.stats(options);
     }
 
     /** The damaged blocks found at the last open or compaction. */
@@ -1708,4 +1911,21 @@ function schemaJson(schema: CollectionOptions['schema'], name: string): unknown 
     const json = schema instanceof z.ZodType ? jsonSchemaOf(schema, name) : schema;
     schemaFromJson(json, 'the schema'); // it must be usable
     return json;
+}
+
+/** A collection's read calls only. */
+export type CollectionReader<T = Document> = Pick<Collection<T>, 'get' | 'find' | 'findOne' | 'count' | 'ids' | 'childIds' | 'children' | 'history' | 'version' | 'entries' | 'versions'>;
+
+/**
+ * The database's read calls only, for what must never write (a viewer, a report). A `LedgerDB` is one; given as this
+ * type, a write call doesn't compile.
+ */
+export interface LedgerReader {
+    collection<T = Document>(name: string): CollectionReader<T>;
+    listCollections(): CollectionInfo[];
+    collectionHistory(name: string): Promise<CollectionVersion[]>;
+    getChange(id: number): Promise<ChangeInfo | undefined>;
+    listChanges(options?: ListChangesOptions): Promise<ChangeInfo[]>;
+    stats(options?: { collections?: boolean }): LedgerStats;
+    damage(): Damage[];
 }

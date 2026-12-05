@@ -12,16 +12,23 @@ export {
     type ChangeInfo,
     type ChangeScope,
     type CollectionInfo,
+    type CollectionReader,
+    type CollectionStats,
+    type CollectionVersion,
+    type EntriesOptions,
     type CollectionOptions,
     type FindOptions,
     type HistoryEntry,
     type LedgerLog,
     type LedgerOptions,
+    type LedgerReader,
+    type LedgerStats,
     type ListChangesOptions,
     type Meta,
-    type NewDocument
+    type NewDocument,
+    type VersionEntry
 } from './src/ledger-db.ts';
-export type { Damage, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './src/log.ts';
+export type { CollectionRecord, Damage, HistoryRule, LoadRule, MigrationStep, ParentRule, SchemaKind } from './src/log.ts';
 export { FileStorage, MemoryStorage, type LedgerStorage } from './src/storage.ts';
 export { check, dump, load, type CheckReport, type DumpBlock, type HistoryDump, type LedgerDump, type LoadOptions, type PlainDump } from './src/tools.ts';
 export { fromTyped, toTyped } from './src/typed-json.ts';

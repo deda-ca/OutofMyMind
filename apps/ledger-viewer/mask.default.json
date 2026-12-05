@@ -1,0 +1,4 @@
+{
+    "collections": [],
+    "fields": ["password*", "*secret*", "*token*", "*Hash", "apiKey", "privateKey"]
+}

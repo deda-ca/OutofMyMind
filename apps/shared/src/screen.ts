@@ -40,6 +40,7 @@ export const MENU_SCREENS = [
     { area: 'system', domain: 'log', about: 'the server’s log' },
     { area: 'system', domain: 'debug', about: 'what the models are sent, live' },
     { area: 'system', domain: 'config', about: 'the settings' },
+    { area: 'system', domain: 'database', about: 'the database, raw: collections, records, versions and changes' },
     { area: 'system', domain: 'vault', about: 'accounts and passwords' },
     { area: 'system', domain: 'maintenance', about: 'backups and storage' }
 ] as const satisfies readonly (MenuScreen & { area: MenuArea })[];
