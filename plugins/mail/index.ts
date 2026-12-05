@@ -12,6 +12,7 @@ export default definePlugin({
     description:
         'Your email accounts through IMAP and SMTP, added on System → Vault (an app password, your server’s password, or Sign in with Google): search, read (it stays unread), mark, draft, and send on your yes every time; new mail watched and triaged into notifications (docs/mail.md).',
     enabledByDefault: false,
+    setup: 'Needs an account in the Vault with Mail ticked: turn Mail on first (plugins.mail.enabled), ask for the address (and whether calendar and contacts too: Gmail, iCloud and Fastmail have both), then vault__add_account; its box asks for the password. New mail is watched and triaged by default (the account’s page on System → Vault turns it off). triage takes the owner’s own rules for what needs them. It works when settings__check plugins.mail counts the inbox.',
     settings: MailSettingsSchema,
     // Its accounts, and a password or a Google token for them (docs/vault.md).
     vault: { uses: ['mail'], scopes: ['mail'] },

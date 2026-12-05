@@ -12,6 +12,7 @@ export default definePlugin({
     description:
         'Your address books over CardDAV, from the accounts on System → Vault with Contacts ticked (Google, iCloud, Fastmail, any server): finding a contact by name, email or number, reading one, and adding, changing and deleting contacts, each asked first (docs/contacts.md).',
     enabledByDefault: false,
+    setup: 'Needs an account in the Vault with Contacts ticked (often the mail account: add contacts to its uses when adding it): turn Contacts on first (plugins.contacts.enabled), then vault__add_account. default names the address book new contacts go in. It works when settings__check plugins.contacts finds the address books.',
     settings: ContactsSettingsSchema,
     // Its accounts, and a password or a Google token for them (docs/vault.md).
     vault: { uses: ['contacts'], scopes: ['contacts'] },

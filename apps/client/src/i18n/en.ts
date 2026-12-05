@@ -232,7 +232,8 @@ export default {
         },
         settings: {
             invalid: 'Not saved: {reason}',
-            none: 'The server keeps no settings here.'
+            none: 'The server keeps no settings here.',
+            pathNotFound: 'There is no setting "{path}".'
         },
         database: {
             notFound: 'There is no such collection, record, version or change.',

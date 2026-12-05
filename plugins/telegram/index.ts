@@ -14,6 +14,7 @@ export default definePlugin({
         'Talk to Jarvis from your phone through your own Telegram bot (made with @BotFather), by text or voice note; notifications come there too, with ✓ Got it, ⏹ Stop and Snooze buttons. Their text goes through Telegram (docs/telegram.md).',
     // It needs a bot first.
     enabledByDefault: false,
+    setup: 'Needs the owner’s own bot: in Telegram they open @BotFather, send /newbot, choose a name and a username ending in "bot", and get a token. Turn Telegram on (plugins.telegram.enabled), then settings__secret telegram bot-token: its box takes the token, never the conversation. Then the owner pairs their chat: settings__check plugins.telegram gives the link and the code (also on its card: screen__open ai-tool). voiceReplies says whether it answers a voice note by voice.',
     settings: TelegramSettingsSchema,
     // The bot's token: typed on its card on the Tools screen, kept in the Vault.
     secrets: [{ name: 'bot-token', label: 'plugin.telegram.botToken', hint: 'plugin.telegram.botTokenHint' }],

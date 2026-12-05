@@ -37,7 +37,7 @@ export function pluginsSchema(plugins: readonly PluginDefinition[] = PLUGINS) {
                 .default(plugin.enabledByDefault)
                 .meta({ kind: 'bool', description: `Turn ${plugin.name} on or off.` })
         });
-        shape[plugin.id] = section.prefault({}).meta({ description: plugin.description });
+        shape[plugin.id] = section.prefault({}).meta({ description: plugin.description, ...(plugin.setup ? { setup: plugin.setup } : {}) });
     }
     return z.object(shape).strict();
 }
@@ -351,3 +351,4 @@ function sectionOf(settings: PluginsSettings, definition: PluginDefinition): unk
     const { enabled: _enabled, ...rest } = section as Record<string, unknown>;
     return rest;
 }
+export * from './text.ts';
