@@ -77,6 +77,18 @@ export function onLastConversationEvent(listener: LastConversationListener): () 
     return () => lastConversationListeners.delete(listener);
 }
 
+type ChangeListener = (change: number, collections: string[]) => void;
+const changeListeners = new Set<ChangeListener>();
+
+/**
+ * Calls `listener` when something is changed, by you, Jarvis or an undo (docs/undo.md), with the change and its records'
+ * collections: System → History and a record's history follow. Returns how to stop.
+ */
+export function onChangeEvent(listener: ChangeListener): () => void {
+    changeListeners.add(listener);
+    return () => changeListeners.delete(listener);
+}
+
 type ReplyListener = (reply: LiveReply) => void;
 const replyListeners = new Set<ReplyListener>();
 
@@ -388,7 +400,10 @@ export function startAlerts(): void {
                         transcript: (transcript, item) => {
                             for (const listener of transcriptListeners) listener(transcript, item);
                         },
-                        away: (notifications) => (alerts.away = notifications)
+                        away: (notifications) => (alerts.away = notifications),
+                        change: (change, collections) => {
+                            for (const listener of changeListeners) listener(change, collections);
+                        }
                     },
                     controller.signal
                 );

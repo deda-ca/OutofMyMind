@@ -36,6 +36,7 @@ const PAGES: Record<string, Component | (() => Promise<Component>)> = {
     'system-log': () => import('./pages/system/LogPage.vue'),
     'system-debug': () => import('./pages/system/DebugPage.vue'),
     'system-config': () => import('./pages/system/ConfigPage.vue'),
+    'system-change': () => import('./pages/system/ChangePage.vue'),
     'system-database': () => import('./pages/system/DatabasePage.vue'),
     'system-maintenance': () => import('./pages/system/MaintenancePage.vue'),
     'system-vault': () => import('./pages/system/VaultPage.vue')

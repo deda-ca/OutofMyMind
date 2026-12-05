@@ -22,9 +22,10 @@ const router = useRouter();
 const source = httpSource((path, query) => api.fetch<unknown>('GET', `/system/database${path}`, undefined, { query }));
 /** The package's keys are under `ledgerViewer` in en.ts. */
 const tr: Translate = (key, params) => t(`ledgerViewer.${key}` as TranslationKey, params);
-/** A change's conversation opens on Conversations. */
+/** A change's conversation opens on Conversations; a change, in words with its Undo, on System → History. */
 function link(target: LinkTarget): string | null {
     if ('meta' in target && target.meta === 'conversationId' && typeof target.value === 'number') return router.resolve({ name: 'assistant-conversation', params: { id: String(target.value) } }).href;
+    if ('change' in target) return router.resolve({ name: 'system-change', query: { change: String(target.change) } }).href;
     return null;
 }
 

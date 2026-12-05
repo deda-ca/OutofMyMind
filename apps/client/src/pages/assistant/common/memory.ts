@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import { MEMORY_KINDS, MEMORY_KIND_MODE, MEMORY_MODES, MEMORY_RULE_KINDS, type MemoryKind, type MemoryMode } from '@jarvis/shared';
-import type { ApiClient, Id, Memory, MemoryBudget, MemoryCreate, MemoryVersion, ScreenContext } from '@jarvis/api';
+import type { ApiClient, Id, Memory, MemoryBudget, MemoryCreate, ScreenContext } from '@jarvis/api';
 import { errorMessage } from '../../../api/errors.ts';
 import { t, type TranslationKey } from '../../../i18n/index.ts';
 
@@ -124,18 +124,10 @@ export function budgetPercent(budget: Pick<MemoryBudget, 'used' | 'limit'>): num
     return budget.limit > 0 ? Math.min(100, Math.round((budget.used / budget.limit) * 100)) : 0;
 }
 
-/** A history entry's day and time, as the dialog shows it. */
+/** A day and time, as the Memory screen shows it (a deleted memory's). */
 export function versionTime(at: string): string {
     return new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
-
-/** What a history entry did, in a word for its label. */
-export const ACTION_LABEL: Record<MemoryVersion['action'], TranslationKey> = {
-    created: 'assistant.memory.actionCreated',
-    changed: 'assistant.memory.actionChanged',
-    deleted: 'assistant.memory.actionDeleted',
-    restored: 'assistant.memory.actionRestored'
-};
 
 // ------------------------------------------------------------------ for Jarvis (the bubble, docs/bubble.md)
 
@@ -264,14 +256,5 @@ export function createMemoryStore(api: MemoryScreenApi) {
     /** Goes back to a version (its `version`); without one, the version before the last change. */
     const restore = (id: Id, version?: number): Promise<string> => act(() => api.restore(id, version));
 
-    /** A memory's history, newest first, read when the dialog shows it (it isn't in the list); the error, or ''. */
-    async function history(id: Id): Promise<{ versions: MemoryVersion[]; error: string }> {
-        try {
-            return { versions: (await api.history(id)).versions.reverse(), error: '' };
-        } catch (error) {
-            return { versions: [], error: errorMessage(error) };
-        }
-    }
-
-    return { state, load, save, toggle, remove, restore, history };
+    return { state, load, save, toggle, remove, restore };
 }
