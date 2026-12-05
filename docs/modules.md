@@ -2,16 +2,16 @@
 
 > **Status: built (2026-12-03).** The host, 🌐 Web moved onto it, 🧭 [Browser](browser.md), the first new module, 🌤️ [Weather](weather.md), 📧 [Mail](mail.md), 📅 [Calendar](calendar.md), 📇 [Contacts](contacts.md) and ✈️ [Telegram](telegram.md) (moved out of the core 2026-12-04, with notification channels on the host). Where this is going: [v3: Plugins](v3-plugins.md).
 
-A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off with its switch on Assistant → Tools (kept in its settings, [Settings](settings.md)). It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#plugins)).
+A **module** is a feature that lives in a folder of its own, imports nothing of the server, and is turned on or off with its switch on Assistant → Tools (kept in its settings, [Settings](settings.md)). It runs **in Jarvis's process**, like the built-in tools: it declares its tools' effects in code, can ask the model, and keeps its data in Jarvis's database. That is what sets it apart from a **plugin**, an MCP server in a process of its own, which is for other people's code ([Tools → Plugins](tools.md#mcp-servers)).
 
-|              | Built-in tools           | Module                                    | Plugin                                           |
-| ------------ | ------------------------ | ----------------------------------------- | ------------------------------------------------ |
-| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own   | `<dataDir>/system/plugins/<id>/`, or `tools.mcp` |
-| Imports      | the server               | `@jarvis/module` only                     | nothing of Jarvis                                |
-| Runs         | in Jarvis                | in Jarvis                                 | its own process                                  |
-| Effects      | declared in code         | declared in code                          | hints, which you can change                      |
-| On or off    | always there             | its card's switch: `modules.<id>.enabled` | its folder, or the config entry                  |
-| Its packages | the server's             | its own `package.json`                    | its own                                          |
+|              | Built-in tools           | Module                                    | MCP server                                   |
+| ------------ | ------------------------ | ----------------------------------------- | -------------------------------------------- |
+| Where        | `apps/server/src/tools/` | `modules/<id>/`, a workspace of its own   | `<dataDir>/system/mcp/<id>/`, or `tools.mcp` |
+| Imports      | the server               | `@jarvis/module` only                     | nothing of Jarvis                            |
+| Runs         | in Jarvis                | in Jarvis                                 | its own process                              |
+| Effects      | declared in code         | declared in code                          | hints, which you can change                  |
+| On or off    | always there             | its card's switch: `modules.<id>.enabled` | its folder, or the config entry              |
+| Its packages | the server's             | its own `package.json`                    | its own                                      |
 
 ## The pieces
 
@@ -60,7 +60,7 @@ export default defineModule({
 });
 ```
 
-- **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (its records in `modules.value`). No plugin can take it.
+- **`id`** is a slug. It names the config section (`modules.web`), the provider and its tools (`web__search`), the text (`module.web.…`) and the data (its records in `modules.value`). No MCP server can take it.
 - **`index.ts` stays light**: the definition and its settings schema. `create` imports the rest, so a module that is off loads nothing of its code or its packages.
 - **`create`** returns `{ provider, channels?, stop?, beforeBackup?, reload? }`: a `ModuleProvider` (a built-in provider whose `source` is `module`), what to do at shutdown, and what to write before each backup (the browser's sign-ins). A module that throws in `create` is logged and left out; the others start.
 - **`accounts`**, returned from `create` beside the provider, for a module that uses the [Vault](vault.md)'s accounts: `try(account, secrets, signal)` signs in to the account's servers before it is saved and says what it found (`AccountCheck`s, i18n keys with params; Mail counts the inbox, Calendar lists the calendars, nothing changed); `choices(account)` and `choose(account, values)`, the module's own choices for one account (Mail's watch; Calendar's calendars and remind), shown on the account's page and kept in the module's store by the account's id.

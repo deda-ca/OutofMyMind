@@ -728,7 +728,7 @@ export interface ToolEffects {
 }
 
 /** Where a provider comes from. */
-export type ProviderSource = 'builtin' | 'module' | 'plugin';
+export type ProviderSource = 'builtin' | 'module' | 'mcp';
 
 /** Whether a provider can be used now. A built-in one is always ready. */
 export type ProviderStatus = 'ready' | 'starting' | 'failed';
@@ -755,7 +755,7 @@ export interface ToolView {
     neverRefused: boolean;
 }
 
-/** A group of tools: built in, or a plugin (`GET /assistant/tool`). */
+/** A group of tools: built in, or an MCP server (`GET /assistant/tool`). */
 export interface ToolProviderView {
     id: string;
     name: string;
@@ -763,11 +763,11 @@ export interface ToolProviderView {
     icon: string;
     description: string;
     source: ProviderSource;
-    /** A plugin's: its folder (`plugins/weather`), or `config.jsonc`. */
+    /** An MCP server's: its folder (`mcp/weather`), or `config.jsonc`. */
     from: string | null;
     /** `off`: a module turned off (it has no tools then). */
     status: ProviderStatus | 'off';
-    /** Why it failed, in the plugin's (or the module's) words. */
+    /** Why it failed, in the MCP server's (or the module's) words. */
     error: string | null;
     /** On as a whole: off, none of its tools is offered, whatever their own switches say. A module's is the module itself on or off (`api.module.update`). */
     enabled: boolean;
@@ -983,7 +983,7 @@ export interface ToolNotice {
     since: string | null;
 }
 
-/** A problem with the plugins: by path in the config file (`tools.mcp[0].id`), or a plugin folder (`plugins/weather`). */
+/** A problem with the MCP servers: by path in the config file (`tools.mcp[0].id`), or an MCP server's folder (`mcp/weather`). */
 export interface ToolIssue {
     path: string;
     message: string;
@@ -997,7 +997,7 @@ export interface ToolListView {
     issues: ToolIssue[];
 }
 
-/** Body of `PUT /assistant/tool/:name`: `null` puts a plugin tool's effect or external back to what it declares. */
+/** Body of `PUT /assistant/tool/:name`: `null` puts an MCP tool's effect or external back to what it declares. */
 export interface ToolUpdate {
     enabled?: boolean;
     effect?: ToolEffect | null;

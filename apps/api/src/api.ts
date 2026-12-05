@@ -508,11 +508,11 @@ export default class ApiClient {
         setSharedPrompt: (text: string): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/agent/shared-prompt', { text })
     };
 
-    /** What Jarvis can do while it replies: the built-in tools and the plugins, and the effects (docs/tools.md). */
+    /** What Jarvis can do while it replies: the built-in tools and the MCP servers, and the effects (docs/tools.md). */
     tool = {
-        /** Every provider with its tools (effect, on or off), the effects' switches, and the plugins' problems. */
+        /** Every provider with its tools (effect, on or off), the effects' switches, and the MCP servers' problems. */
         list: (): Promise<ToolListView> => this.fetch<ToolListView>('GET', '/assistant/tool'),
-        /** Changes a tool: on or off; a plugin tool's effect or external (`null` puts it back). `404 api.tool.notFound`, `400 api.tool.builtInEffect`. */
+        /** Changes a tool: on or off; an MCP tool's effect or external (`null` puts it back). `404 api.tool.notFound`, `400 api.tool.builtInEffect`. */
         update: (name: string, input: ToolUpdate): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', `/assistant/tool/${encodeURIComponent(name)}`, input),
         /** Turns effects on or off for every agent. */
         setEffects: (effects: Partial<ToolEffects>): Promise<SuccessResponse> => this.fetch<SuccessResponse>('PUT', '/assistant/tool/effects', effects),
@@ -526,7 +526,7 @@ export default class ApiClient {
         /** Removes a module's own secret from the Vault. `404 api.tool.secretNotFound`, `423 api.tool.secretLocked`. */
         removeSecret: (id: string, name: string): Promise<SuccessResponse> =>
             this.fetch<SuccessResponse>('DELETE', `/assistant/tool/provider/${encodeURIComponent(id)}/secret/${encodeURIComponent(name)}`),
-        /** Finds the plugins again (the plugins folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
+        /** Finds the MCP servers again (the MCP folder and `tools.mcp`), and starts the ones that changed or failed. The issues say what was left out. */
         reload: (): Promise<ToolReloaded> => this.fetch<ToolReloaded>('POST', '/assistant/tool/reload')
     };
 

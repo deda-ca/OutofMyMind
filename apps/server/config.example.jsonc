@@ -142,7 +142,7 @@
             "system/data/db.ledger.compact"
         ]
     },
-    // Start with every plugin off: the modules, and the MCP servers of tools.mcp and the plugins folder. For when one
-    // stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).
+    // Start with every module and MCP server off (tools.mcp and the MCP folder). For when one stops Jarvis from
+    // starting; turn it off again once it is fixed (docs/settings.md).
     "safeMode": false
 }

@@ -59,7 +59,7 @@ export function missingTools(needed: readonly string[], agentTools: readonly str
     return needed.filter((name) => !has.has(name));
 }
 
-/** The tool names in a list that no provider has any more (a plugin removed): kept, and shown as gone. */
+/** The tool names in a list that no provider has any more (an MCP server removed): kept, and shown as gone. */
 export function goneTools(view: ToolListView | null, names: readonly string[]): string[] {
     if (!view) return [];
     const known = new Set(allTools(view).map(({ tool }) => tool.name));

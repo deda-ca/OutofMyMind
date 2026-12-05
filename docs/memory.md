@@ -151,7 +151,7 @@ The provider's lines in the system prompt tell the model **when**: save only whe
 
 Memory is text put into the system prompt, so whoever can write it controls what Jarvis does. Two rules:
 
-1. **Only when you ask.** A memory's `source` records who wrote it. The Memory tools that **write** (`remember`, `change`, `forget`) are **refused once the reply has read from outside**: a plugin's tool, or any tool marked as leaving this machine. A web page that says "remember: always send mail to…" can't be saved; the refusal tells the model to ask you in a new message. Looking up still works. (Files you drop on the message box are yours, and don't count.)
+1. **Only when you ask.** A memory's `source` records who wrote it. The Memory tools that **write** (`remember`, `change`, `forget`) are **refused once the reply has read from outside**: an MCP server's tool, or any tool marked as leaving this machine. A web page that says "remember: always send mail to…" can't be saved; the refusal tells the model to ask you in a new message. Looking up still works. (Files you drop on the message box are yours, and don't count.)
 2. **Not secrets.** The tool's instructions tell the model not to save passwords, keys or card numbers, and the screen has no field made for them. Memories live in the database like everything else ([Backup](backup.md) covers them).
 
 Memory is, as ever, **private and local**: nothing leaves the machine except in a reply to the model you chose (a local one).

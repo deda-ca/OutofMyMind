@@ -74,7 +74,7 @@ Why our own and not Playwright MCP's 24 (or more, with its capabilities):
 
 - **A small model chooses better among few tools**, and eight short tools are a few thousand characters, not 17,700. They may not need loading on demand at all (measured when built).
 - **In-process**, the browser is one object the tools, the live view and the Tools screen all share. Playwright MCP is a process of its own, reached only over a port.
-- **Effects are ours, in code** (read for looking, write for acting), so the taint rule and later **asking before acting** rest on facts, not a plugin's hints.
+- **Effects are ours, in code** (read for looking, write for acting), so the taint rule and later **asking before acting** rest on facts, not an MCP server's hints.
 - **No code-running tool** (`browser_evaluate`, `browser_run_code_unsafe`), **no file uploads** in step 1, no cookie and storage tools.
 
 Details:
@@ -156,7 +156,7 @@ The user's plan for v3 is a Jarvis made of modules you add or leave out ([v3](v3
 
 ### What a module is in v2
 
-**In-process**, like the built-in tools, not an MCP server: it needs to share the browser with the panel, declare its effects, add a screen, and (for the Web) ask the model. MCP plugins stay as they are, for other people's code.
+**In-process**, like the built-in tools, not an MCP server: it needs to share the browser with the panel, declare its effects, add a screen, and (for the Web) ask the model. MCP servers stay as they are, for other people's code.
 
 ```
 modules/

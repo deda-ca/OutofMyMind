@@ -26,7 +26,7 @@ export * from './transcript.ts';
 export * from './screen.ts';
 export * from './scripts.ts';
 export * from './mcp.ts';
-export * from './plugins.ts';
+export * from './mcp-folder.ts';
 export * from './toolset.ts';
 
 /** What the built-in providers need. */

@@ -24,9 +24,9 @@ import { onScreenEvent } from '../../alerts.ts';
 
 /**
  * Assistant → Tools (docs/tools.md, The Tools screen): the effects' switches, then every provider (built in, a module,
- * on or off, or a plugin) with its tools: what each does, who has it, and its On/Off switch. A module's card switch
- * turns the module itself on or off. A plugin tool's effect can be changed. Reload finds
- * the plugins again; Plugin settings opens the configuration at `tools.mcp`.
+ * on or off, or an MCP server) with its tools: what each does, who has it, and its On/Off switch. A module's card switch
+ * turns the module itself on or off. An MCP tool's effect can be changed. Reload finds
+ * the MCP servers again; MCP settings opens the configuration at `tools.mcp`.
  */
 const state = reactive({
     view: null as ToolListView | null,
@@ -404,7 +404,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                                         </option>
                                     </select>
                                 </label>
-                                <details v-if="provider.source === 'plugin'" class="text-xs">
+                                <details v-if="provider.source === 'mcp'" class="text-xs">
                                     <summary class="fg-2">{{ t('assistant.tool.changeEffect') }}</summary>
                                     <p class="fg-2 my-1">
                                         {{
@@ -464,7 +464,7 @@ function skillsNeeding(tool: ToolView): Skill[] {
                 </div>
             </section>
         </div>
-        <p class="form-text text-xs mt-3">{{ t('assistant.tool.pluginsHint') }}</p>
+        <p class="form-text text-xs mt-3">{{ t('assistant.tool.mcpHint') }}</p>
     </template>
 </template>
 

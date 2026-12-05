@@ -580,8 +580,7 @@ export const ConfigFileSchema = z
         log: LogSchema.prefault({}).meta({ description: 'Logging.' }),
         backup: BackupSchema.prefault({}).meta({ description: 'Backups of the data folder (docs/backup.md).' }),
         safeMode: Bool.default(false).meta({
-            description:
-                'Start with every plugin off: the modules, and the MCP servers of tools.mcp and the plugins folder. For when one stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).'
+            description: 'Start with every module and MCP server off (tools.mcp and the MCP folder). For when one stops Jarvis from starting; turn it off again once it is fixed (docs/settings.md).'
         })
     })
     .strict();
@@ -608,7 +607,7 @@ export const SettingsSchema = z
             description: 'Hands-free: talking with Jarvis without a tap. What is kept, when your turn ends, and how long it listens for follow-ups (docs/hands-free.md). Applied on save.'
         }),
         tools: ToolsSchema.prefault({}).meta({
-            description: 'What Jarvis can do while it replies: plugins (MCP servers) kept elsewhere than the plugins folder, <dataDir>/system/plugins (docs/tools.md). Applied on save.'
+            description: 'What Jarvis can do while it replies: MCP servers kept elsewhere than the MCP folder, <dataDir>/system/mcp (docs/tools.md). Applied on save.'
         }),
         modules: ModulesSchema.prefault({}).meta({
             description: 'The modules: features you turn on or off, each with its own settings (docs/modules.md). Applied on save.'
@@ -649,7 +648,7 @@ export function settingsValues(e: SettingsData, env: 'development' | 'production
             android: Object.freeze({ ...e.notification.channels.android }),
             repeat: Object.freeze({ ...e.notification.repeat })
         }),
-        /** The plugins in the settings (docs/tools.md). */
+        /** The MCP servers in the settings (docs/tools.md). */
         tools: Object.freeze({ mcp: e.tools.mcp }),
         /** The modules' sections (docs/modules.md). */
         modules: e.modules as ModulesSettings,
@@ -945,8 +944,8 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
         modelsDir: path.join(dataDir, DATA_PATHS.models),
         /** The workspace: the user's files, kept with the Workspace tools and shown on Assistant → Workspace (docs/workspace.md). */
         workspaceDir: path.join(dataDir, DATA_PATHS.workspace),
-        /** The plugins folder (docs/tools.md, The plugins folder). */
-        pluginsDir: path.join(dataDir, DATA_PATHS.plugins),
+        /** The MCP folder (docs/tools.md, The MCP folder). */
+        mcpDir: path.join(dataDir, DATA_PATHS.mcp),
         /** The modules' folders: each module's own is `<modulesDir>/<id>/` (docs/modules.md). */
         modulesDir: path.join(dataDir, DATA_PATHS.modules),
         /** The Android app the phones download, and its version (docs/devices.md, The APK): `jarvis.apk` and `jarvis.json`. */
@@ -995,7 +994,7 @@ export function buildConfig(settings: Record<string, unknown>, options: { baseDi
             exclude: Object.freeze([...e.backup.exclude, ...modulesBackupExclude(), ...SCRIPT_BACKUP_EXCLUDE].map((item) => path.resolve(dataDir, item)))
         }),
         restart: e.restart,
-        /** Every plugin off (docs/settings.md): the modules, and the MCP servers. */
+        /** Every module and MCP server off (docs/settings.md). */
         safeMode: e.safeMode,
         /** The scripts' folder (docs/scripts.md). */
         scriptDir: path.join(dataDir, DATA_PATHS.scripts),

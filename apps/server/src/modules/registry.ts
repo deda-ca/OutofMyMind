@@ -20,5 +20,5 @@ export const MODULES: readonly ModuleDefinition[] = [
     telegram as unknown as ModuleDefinition
 ];
 
-/** The modules' ids: their config sections, and provider ids no plugin can take. */
+/** The modules' ids: their config sections, and provider ids no MCP server can take. */
 export const MODULE_IDS: readonly string[] = MODULES.map((module) => module.id);

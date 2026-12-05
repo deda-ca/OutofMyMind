@@ -1,4 +1,4 @@
-import { PLUGIN_LABEL, breakTags, wrapPlugin } from '@jarvis/module';
+import { MCP_LABEL, breakTags, wrapMcp } from '@jarvis/module';
 
 import type { Logger } from '../utility/index.ts';
 import { McpClient, McpError, type McpServerInfo, type McpToolHints } from '../utility/mcp.ts';
@@ -9,22 +9,22 @@ import type { Tool, ToolOutcome, ToolProvider } from './tool.ts';
 const RETRY_AFTER_MS = 30_000;
 /** The environment every MCP server gets, from Jarvis's own: enough to run a program, no secrets. */
 const BASE_ENV = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'USER', 'NODE_EXTRA_CA_CERTS'];
-/** The most of a plugin's instructions the model is given (docs/tools.md, What the model sees of a plugin). */
-export const PLUGIN_INSTRUCTIONS_MAX = 2000;
-/** The most of a plugin tool's description the model is offered. */
-export const PLUGIN_DESCRIPTION_MAX = 1000;
+/** The most of an MCP server's instructions the model is given (docs/tools.md, What the model sees of an MCP server). */
+export const MCP_INSTRUCTIONS_MAX = 2000;
+/** The most of an MCP tool's description the model is offered. */
+export const MCP_DESCRIPTION_MAX = 1000;
 /** The most of a result, wrapped and labelled, so the toolset's cut (`TOOL_RESULT_MAX`) never cuts off the wrapper's end. */
 const WRAPPED_MAX = TOOL_RESULT_MAX - 200;
 
 /**
- * A plugin's text as the model is given it (docs/tools.md, What the model sees of a plugin): labelled, and wrapped with the
- * plugin's name as its source, so nothing in it can close the wrapper. A long text is cut inside the wrapper, saying so.
+ * An MCP server's text as the model is given it (docs/tools.md, What the model sees of an MCP server): labelled, and wrapped with the
+ * MCP server's name as its source, so nothing in it can close the wrapper. A long text is cut inside the wrapper, saying so.
  */
-export function pluginText(text: string, plugin: string): string {
-    const wrapped = (inside: string) => `${PLUGIN_LABEL}\n${wrapPlugin(inside, plugin)}`;
+export function mcpText(text: string, server: string): string {
+    const wrapped = (inside: string) => `${MCP_LABEL}\n${wrapMcp(inside, server)}`;
     let inside = text;
     let out = wrapped(inside);
-    // Breaking up a `<plugin` inside adds a character, so cut by what the wrapped text is over: each one cut takes one off.
+    // Breaking up a `<mcp` inside adds a character, so cut by what the wrapped text is over: each one cut takes one off.
     if (out.length > WRAPPED_MAX) {
         inside = inside.slice(0, inside.length - (out.length - WRAPPED_MAX));
         out = wrapped(inside);
@@ -53,7 +53,7 @@ export function natureFromHints(hints: McpToolHints): ToolNature {
 }
 
 /**
- * A plugin (docs/tools.md, Plugins): an MCP server, started with Jarvis, its tools listed when it starts and called
+ * An MCP server (docs/tools.md, MCP servers): started with Jarvis, its tools listed when it starts and called
  * through it. A server that fails (exits, or doesn't start) is `failed` with why; a call after `RETRY_AFTER_MS` starts it
  * again, and so does Reload.
  */
@@ -61,7 +61,7 @@ export class McpProvider implements ToolProvider {
     readonly id: string;
     readonly name: string;
     readonly icon: string;
-    readonly source: ProviderSource = 'plugin';
+    readonly source: ProviderSource = 'mcp';
     readonly entry: McpEntry;
     readonly from: string;
     private readonly logger: Logger;
@@ -73,26 +73,26 @@ export class McpProvider implements ToolProvider {
     private failedAt = 0;
     private starting: Promise<void> | null = null;
 
-    /** `from` says where it came from (`plugins/stocks`); `env` is where the base environment is taken from (Jarvis's own). */
+    /** `from` says where it came from (`mcp/stocks`); `env` is where the base environment is taken from (Jarvis's own). */
     constructor(entry: McpEntry, from: string, logger: Logger, env: NodeJS.ProcessEnv = process.env) {
         this.entry = entry;
         this.from = from;
         this.id = entry.id;
         this.name = entry.name;
         this.icon = entry.icon;
-        this.logger = logger.child({ plugin: entry.id });
+        this.logger = logger.child({ mcp: entry.id });
         this.env = env;
     }
 
-    /** What the config entry or `plugin.json` says, else the name the server gives itself (on one line, short, no tags). */
+    /** What the config entry or `mcp.json` says, else the name the server gives itself (on one line, short, no tags). */
     get description(): string {
         const server = bounded(breakTags((this.info?.name ?? '').replace(/\s+/g, ' ')), 60);
         return breakTags(this.entry.description.replace(/\s+/g, ' ')) || (server ? `The MCP server "${server}".` : 'An MCP server.');
     }
 
-    /** The plugin's own text, cut to `PLUGIN_INSTRUCTIONS_MAX`: the toolset gives it to the model as untrusted (`pluginText`). */
+    /** The MCP server's own text, cut to `MCP_INSTRUCTIONS_MAX`: the toolset gives it to the model as untrusted (`mcpText`). */
     get instructions(): string {
-        return bounded(this.info?.instructions ?? '', PLUGIN_INSTRUCTIONS_MAX);
+        return bounded(this.info?.instructions ?? '', MCP_INSTRUCTIONS_MAX);
     }
 
     public status(): { status: ProviderStatus; error: string | null } {
@@ -102,7 +102,7 @@ export class McpProvider implements ToolProvider {
     public tools(): Tool[] {
         return (this.info?.tools ?? []).map((tool) => ({
             name: tool.name,
-            description: bounded(breakTags(tool.description), PLUGIN_DESCRIPTION_MAX),
+            description: bounded(breakTags(tool.description), MCP_DESCRIPTION_MAX),
             parameters: tamed(tool.inputSchema),
             ...natureFromHints(tool.annotations),
             run: (args, context) => this.call(tool.name, args, context.signal)
@@ -138,7 +138,7 @@ export class McpProvider implements ToolProvider {
             this.info = await client.start();
             if (this.client !== client) return;
             this.state = 'ready';
-            this.logger.info({ server: this.info.name, tools: this.info.tools.length }, 'Plugin started.');
+            this.logger.info({ server: this.info.name, tools: this.info.tools.length }, 'MCP server started.');
         } catch (error) {
             if (this.client !== client) return;
             client.close();
@@ -151,23 +151,23 @@ export class McpProvider implements ToolProvider {
         this.state = 'failed';
         this.error = reason;
         this.failedAt = Date.now();
-        this.logger.warn({ reason }, 'Plugin failed.');
+        this.logger.warn({ reason }, 'MCP server failed.');
     }
 
     /**
-     * A call through the server; a failed one is started again first when it failed long enough ago. Whatever the plugin
-     * said (its result, its error, why it stopped) reaches the model as its untrusted text (`pluginText`).
+     * A call through the server; a failed one is started again first when it failed long enough ago. Whatever the MCP server
+     * said (its result, its error, why it stopped) reaches the model as its untrusted text (`mcpText`).
      */
     private async call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolOutcome> {
         if (this.state === 'failed' && Date.now() - this.failedAt > RETRY_AFTER_MS) await this.start();
         if (this.state === 'starting') await this.starting;
         if (!this.client || this.state !== 'ready')
-            return { text: this.error ? `${this.name} is not available:\n${pluginText(this.error, this.name)}` : `${this.name} is not available: it is starting.`, isError: true };
+            return { text: this.error ? `${this.name} is not available:\n${mcpText(this.error, this.name)}` : `${this.name} is not available: it is starting.`, isError: true };
         try {
             const result = await this.client.call(name, args, signal, this.entry.timeout);
-            return { text: result.text ? pluginText(result.text, this.name) : '(no output)', isError: result.isError };
+            return { text: result.text ? mcpText(result.text, this.name) : '(no output)', isError: result.isError };
         } catch (error) {
-            if (error instanceof McpError) return { text: `${this.name} failed:\n${pluginText(error.message, this.name)}`, isError: true };
+            if (error instanceof McpError) return { text: `${this.name} failed:\n${mcpText(error.message, this.name)}`, isError: true };
             throw error;
         }
     }

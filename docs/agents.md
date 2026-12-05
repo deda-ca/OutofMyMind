@@ -65,7 +65,7 @@ Three layers, each with its own screen ([Tools](tools.md), [Skills](skills.md)):
 - A **skill** says **how** to do a task: instructions (with any templates), and the tools it needs.
 - An **agent** says **who** replies, and **which tools and skills** it has.
 
-An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new plugin gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)). The one exception to "exactly the tools it lists" is the 🧠 [Memory](memory.md) tools: remembering is every agent's, so they are offered to every agent without being listed.
+An agent has **exactly the tools it lists** (`tools`); there is no "every tool", so a new MCP server gives no agent anything until you add it. The built-in Jarvis starts with every built-in tool. A tool is offered only while it is on and its effect is on ([Tools](tools.md#effects)). The one exception to "exactly the tools it lists" is the 🧠 [Memory](memory.md) tools: remembering is every agent's, so they are offered to every agent without being listed.
 
 An agent's **skills** (`skills`) get only the agent's tools: a skill never adds one. A skill that needs a tool the agent doesn't have is still offered, and the model is told which tools it can't use ([Skills → Tools](skills.md#tools)).
 

@@ -122,7 +122,7 @@ export interface Model {
     person: PersonModel;
     /** One entry point to the engines for other programs, by path, on its own port (docs/engines.md, The gateway). */
     gateway: GatewayModel;
-    /** What Jarvis can do while it replies: the built-in tools and the plugins, their effects, and the tools a reply may call (docs/tools.md). */
+    /** What Jarvis can do while it replies: the built-in tools and the MCP servers, their effects, and the tools a reply may call (docs/tools.md). */
     tool: ToolModel;
     /** How to do a task: instructions (templates in them) and the tools it needs, given to agents (docs/skills.md). */
     skill: SkillModel;
@@ -271,7 +271,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         // A module's settings set on its card (Telegram's voice replies): its settings record, the rest of it kept.
         saveSettings: (id, change) => settings.setModule(id, { ...(settings.module(id) ?? {}), ...(change as JsonObject) }, 'api.module.configInvalid')
     });
-    // The tools replies may call: built in, the modules', and the plugins (the plugins folder and the config file).
+    // The tools replies may call: built in, the modules', and the MCP servers (the MCP folder and the config file).
     const tool: ToolModel = new ToolModel({
         logger: log('Tool'),
         db,
@@ -282,7 +282,7 @@ export function createModels(config: Config, rootLogger: Logger, db: Database, v
         attachments: () => attachment,
         // Jarvis changed a file: the Workspace screen showing it shows it again (docs/workspace.md, A change made meanwhile).
         onFileChange: (path) => event.publish({ type: 'workspace', path }),
-        pluginsDir: config.pluginsDir,
+        mcpDir: config.mcpDir,
         mcp: initial.tools.mcp,
         safeMode: config.safeMode,
         // The modules (docs/modules.md): the Web, and those to come.

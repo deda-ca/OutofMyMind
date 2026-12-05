@@ -16,11 +16,11 @@ import {
     type ScreenBackend,
     type ScriptBackend,
     builtInProviders,
-    findPlugins,
+    findMcpServers,
     toolName,
     type ToolProvider,
     type Tool,
-    type FoundPlugin
+    type FoundMcpServer
 } from '../tools/index.ts';
 import {
     ToolsSchema,
@@ -62,13 +62,13 @@ export interface ToolContext {
     attachments?: () => AttachmentBackend;
     /** A file in the workspace was changed by the Workspace tools, by its path there (docs/workspace.md). */
     onFileChange?: (path: string) => void;
-    /** The plugins folder: a plugin per folder (docs/tools.md, The plugins folder). */
-    pluginsDir: string;
-    /** The plugins in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
+    /** The MCP folder: an MCP server per folder (docs/tools.md, The MCP folder). */
+    mcpDir: string;
+    /** The MCP servers in the settings (`tools.mcp`), to start with: `applyMcp` gives them again when they change. */
     mcp: readonly McpEntry[];
-    /** `safeMode` in the config file: no plugin starts, from the settings or the plugins folder (docs/settings.md). */
+    /** `safeMode` in the config file: no MCP server starts, from the settings or the MCP folder (docs/settings.md). */
     safeMode?: boolean;
-    /** Where `${NAME}` in `plugin.json`, and the plugins' base environment, come from. */
+    /** Where `${NAME}` in `mcp.json`, and the MCP servers' base environment, come from. */
     env?: NodeJS.ProcessEnv;
     /** The skills, by id: an agent's are put in its toolset (docs/skills.md). */
     skills: () => Promise<Skill[]>;
@@ -107,8 +107,8 @@ export interface ToolsetAgent {
 }
 
 /**
- * Tools (docs/tools.md): the built-in providers and the plugins (the plugins folder, and `tools.mcp` in the config file),
- * what was changed about each tool, the effects' switches, and the tools a reply may call. Plugins start with Jarvis
+ * Tools (docs/tools.md): the built-in providers and the MCP servers (the MCP folder, and `tools.mcp` in the config file),
+ * what was changed about each tool, the effects' switches, and the tools a reply may call. MCP servers start with Jarvis
  * (without holding up its start) and stop with it.
  */
 export class ToolModel {
@@ -118,17 +118,17 @@ export class ToolModel {
     private readonly env: NodeJS.ProcessEnv;
     private readonly workspaceDir: string;
     private readonly filter: ((text: string) => string) | undefined;
-    private readonly pluginsDir: string;
+    private readonly mcpDir: string;
     private readonly skills: () => Promise<Skill[]>;
     private readonly builtIn: ToolProvider[];
-    /** The settings' plugins as they say now. */
+    /** The settings' MCP servers as they say now. */
     private mcpEntries: readonly McpEntry[];
     private readonly modules: Modules | null;
     private readonly settings: ToolSettingsStore | null;
     private started = false;
-    private plugins: McpProvider[] = [];
+    private servers: McpProvider[] = [];
     private folderIssues: ToolIssue[] = [];
-    /** The plugins being started, from `start()` or a reload. */
+    /** The MCP servers being started, from `start()` or a reload. */
     private launching: Promise<void> = Promise.resolve();
 
     constructor(ctx: ToolContext) {
@@ -138,7 +138,7 @@ export class ToolModel {
         this.env = ctx.env ?? process.env;
         this.workspaceDir = ctx.workspaceDir;
         this.filter = ctx.filter;
-        this.pluginsDir = ctx.pluginsDir;
+        this.mcpDir = ctx.mcpDir;
         this.skills = ctx.skills;
         this.modules = ctx.modules ?? null;
         this.settings = ctx.settings ?? null;
@@ -162,7 +162,7 @@ export class ToolModel {
         this.mcpEntries = ctx.mcp;
     }
 
-    /** Finds the plugins and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
+    /** Finds the MCP servers and starts them, without waiting for them: a slow one doesn't hold up Jarvis. `ready()` waits. */
     public start(): void {
         this.started = true;
         this.launching = (async () => {
@@ -171,18 +171,18 @@ export class ToolModel {
         this.logger.debug({ builtIn: this.builtIn.length }, 'Tool model started.');
     }
 
-    /** Resolves once the plugins being started have started or failed. */
+    /** Resolves once the MCP servers being started have started or failed. */
     public ready(): Promise<void> {
         return this.launching;
     }
 
     public async stop(): Promise<void> {
-        await Promise.all([...this.plugins.map((plugin) => plugin.stop()), this.modules?.stop()]);
+        await Promise.all([...this.servers.map((server) => server.stop()), this.modules?.stop()]);
     }
 
     /**
      * Every provider with its tools, as they are now: the built-in ones, every module (on or off: one that is off has no
-     * tools), and the plugins; the effects' switches; and the problems with the plugins.
+     * tools), and the MCP servers; the effects' switches; and the problems with the MCP servers.
      */
     public async list(): Promise<ToolListView> {
         const states = await this.states();
@@ -195,7 +195,7 @@ export class ToolModel {
                 const provider = running.get(module.definition.id);
                 return provider ? this.view(provider, states, true) : Promise.resolve(moduleView(module));
             }),
-            ...this.plugins.map((provider) => this.view(provider, states, !off.has(provider.id)))
+            ...this.servers.map((provider) => this.view(provider, states, !off.has(provider.id)))
         ];
         return {
             providers: await Promise.all(views),
@@ -205,13 +205,13 @@ export class ToolModel {
     }
 
     /**
-     * Changes a tool: on or off, and a plugin tool's effect or external (`null`: back to what it declares). Throws
+     * Changes a tool: on or off, and an MCP tool's effect or external (`null`: back to what it declares). Throws
      * `api.tool.notFound`, and `api.tool.builtInEffect` for a built-in tool's effect.
      */
     public async update(name: string, change: ToolUpdate): Promise<void> {
         const found = this.find(name);
         if (!found) throw new AppError(StatusCode.NotFound, 'api.tool.notFound', { params: { name } });
-        if (found.provider.source !== 'plugin' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
+        if (found.provider.source !== 'mcp' && (change.effect !== undefined || change.external !== undefined)) throw new AppError(StatusCode.BadRequest, 'api.tool.builtInEffect');
         if (change.ask === 'never' && found.tool.alwaysAsks) throw new AppError(StatusCode.BadRequest, 'api.tool.alwaysAsks');
         if (change.ask === 'never' && found.tool.asksByRule) throw new AppError(StatusCode.BadRequest, 'api.tool.asksByRule');
         const state: ToolState = { ...((await this.states()).get(name) ?? { name }) };
@@ -281,10 +281,10 @@ export class ToolModel {
     }
 
     /**
-     * Finds the plugins again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
-     * plugins folder. A plugin removed or changed is stopped, a new or changed one started, and one that failed is
-     * started again. A config file that isn't valid: its issues are returned and its plugins stay as they were. Waits for
-     * the plugins it starts, and for the start or reload going on before it (one at a time: a module's switch and the
+     * Finds the MCP servers again (Reload, and the config editor's save): reads `tools` from the config file and looks in the
+     * MCP folder. An MCP server removed or changed is stopped, a new or changed one started, and one that failed is
+     * started again. A config file that isn't valid: its issues are returned and its MCP servers stay as they were. Waits for
+     * the MCP servers it starts, and for the start or reload going on before it (one at a time: a module's switch and the
      * save it makes both reload).
      */
     public reload(): Promise<ToolIssue[]> {
@@ -298,11 +298,11 @@ export class ToolModel {
 
     private async reloadNow(): Promise<ToolIssue[]> {
         await this.apply(this.mcpEntries);
-        this.logger.info({ plugins: this.plugins.length }, 'Tools reloaded.');
+        this.logger.info({ servers: this.servers.length }, 'Tools reloaded.');
         return this.issues();
     }
 
-    /** The `tools.mcp` settings changed (docs/settings.md), or were read at start: the plugins are started, stopped or kept. */
+    /** The `tools.mcp` settings changed (docs/settings.md), or were read at start: the MCP servers are started, stopped or kept. */
     public async applyMcp(entries: readonly McpEntry[]): Promise<void> {
         this.mcpEntries = entries;
         if (this.started) await this.reload();
@@ -392,7 +392,7 @@ export class ToolModel {
     }
 
     private all(): ToolProvider[] {
-        return [...this.builtIn, ...(this.modules?.providers() ?? []), ...this.plugins];
+        return [...this.builtIn, ...(this.modules?.providers() ?? []), ...this.servers];
     }
 
     private issues(): ToolIssue[] {
@@ -408,29 +408,29 @@ export class ToolModel {
         return new Map((await this.db.assistant.toolState.findAll()).map((state) => [state.name, state]));
     }
 
-    /** What a tool does: as it declares it, or as you changed it (a plugin's only). */
+    /** What a tool does: as it declares it, or as you changed it (an MCP server's only). */
     private nature(provider: ToolProvider, tool: Tool, state: ToolState | undefined): ToolNature {
-        if (provider.source !== 'plugin' || !state) return { effect: tool.effect, external: tool.external };
+        if (provider.source !== 'mcp' || !state) return { effect: tool.effect, external: tool.external };
         return { effect: state.effect ?? tool.effect, external: state.external ?? tool.external };
     }
 
-    /** Whether a tool is on (default: built in yes, plugin no) and its effect is on. */
+    /** Whether a tool is on (default: built in yes, MCP server no) and its effect is on. */
     private allowed(provider: ToolProvider, tool: Tool, state: ToolState | undefined, effects: ToolEffects): boolean {
-        const enabled = state?.enabled ?? provider.source !== 'plugin';
+        const enabled = state?.enabled ?? provider.source !== 'mcp';
         const { effect, external } = this.nature(provider, tool, state);
         return enabled && effects[effect] && (!external || effects.external);
     }
 
-    /** Runs the plugins from these config entries and the plugins folder: keeps the unchanged, stops the gone, starts the new and the failed. */
+    /** Runs the MCP servers from these config entries and the MCP folder: keeps the unchanged, stops the gone, starts the new and the failed. */
     private async apply(entries: readonly McpEntry[]): Promise<void> {
         this.mcpEntries = entries;
         const found = this.safeMode
-            ? { plugins: [], issues: [{ path: 'safeMode', message: 'Safe mode is on in the config file: no plugin starts.', level: 'warning' as const }] }
-            : findPlugins(this.pluginsDir, new Set(entries.map((entry) => entry.id)), this.env);
+            ? { servers: [], issues: [{ path: 'safeMode', message: 'Safe mode is on in the config file: no MCP server starts.', level: 'warning' as const }] }
+            : findMcpServers(this.mcpDir, new Set(entries.map((entry) => entry.id)), this.env);
         this.folderIssues = found.issues;
-        if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some plugins in the plugins folder were left out.');
-        const wanted: FoundPlugin[] = [...entries.map((entry) => ({ entry, from: 'settings' })), ...found.plugins];
-        const before = new Map(this.plugins.map((plugin) => [plugin.id, plugin]));
+        if (found.issues.length) this.logger.warn({ issues: found.issues }, 'Some MCP servers in the MCP folder were left out.');
+        const wanted: FoundMcpServer[] = [...entries.map((entry) => ({ entry, from: 'settings' })), ...found.servers];
+        const before = new Map(this.servers.map((server) => [server.id, server]));
         const next: McpProvider[] = [];
         const toStart: McpProvider[] = [];
         for (const { entry, from } of wanted) {
@@ -440,14 +440,14 @@ export class ToolModel {
                 before.delete(entry.id);
                 if (old.status().status !== 'ready') toStart.push(old);
             } else {
-                const plugin = new McpProvider(entry, from, this.logger, this.env);
-                next.push(plugin);
-                toStart.push(plugin);
+                const server = new McpProvider(entry, from, this.logger, this.env);
+                next.push(server);
+                toStart.push(server);
             }
         }
-        await Promise.all([...before.values()].map((plugin) => plugin.stop()));
-        this.plugins = next;
-        await Promise.all(toStart.map((plugin) => plugin.start()));
+        await Promise.all([...before.values()].map((server) => server.stop()));
+        this.servers = next;
+        await Promise.all(toStart.map((server) => server.start()));
     }
 
     private async view(provider: ToolProvider, states: Map<string, ToolState>, enabled: boolean): Promise<ToolProviderView> {
@@ -477,7 +477,7 @@ export class ToolModel {
                         description: tool.description,
                         ...this.nature(provider, tool, state),
                         declared: { effect: tool.effect, external: tool.external },
-                        enabled: state?.enabled ?? provider.source !== 'plugin',
+                        enabled: state?.enabled ?? provider.source !== 'mcp',
                         ask: state?.ask ?? null,
                         asksByDefault: tool.ask !== undefined,
                         alwaysAsks: tool.alwaysAsks ?? false,

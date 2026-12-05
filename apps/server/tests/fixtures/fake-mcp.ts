@@ -1,4 +1,4 @@
-// A stand-in MCP server for the plugin tests (docs/tools.md, Plugins): JSON-RPC over stdio, one message per line.
+// A stand-in MCP server for the MCP server tests (docs/tools.md, MCP servers): JSON-RPC over stdio, one message per line.
 // Tools (and their annotations, so their effect: docs/tools.md, Effects):
 //   echo { text }      answers the text (and the env variable FAKE_SECRET, when it is set, and whether HOME_SECRET is). Read-only, not external.
 //   fail {}            answers isError. Not destructive (so write), external by default.

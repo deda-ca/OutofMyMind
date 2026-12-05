@@ -169,7 +169,7 @@ export class Server {
         // The Vault: its key made or read, opened when there is no passphrase, the connected accounts moved in. Before the
         // modules, which read their accounts from it.
         await this.model.vault.start();
-        // Finds the plugins and starts them, without waiting for them.
+        // Finds the MCP servers and starts them, without waiting for them.
         this.model.tool.start();
         this.model.conversation.start();
         // Takes back the engines a previous run left running, and starts the autoStart ones (without waiting for them to load).

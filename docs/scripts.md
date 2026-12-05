@@ -278,7 +278,7 @@ The parser is a small hand-written bash tokenizer (quotes, escapes, `$( )`, back
 
 ## Untrusted input
 
-Memory's rule ([Memory → Safety](memory.md#safety)) is that once a reply has read from outside (a plugin, a tool that leaves the machine, a run with the network), its writing tools are refused. Scripts and commands are code, so the same web page could plant a program or a destructive line. Once the reply has read from outside:
+Memory's rule ([Memory → Safety](memory.md#safety)) is that once a reply has read from outside (an MCP server, a tool that leaves the machine, a run with the network), its writing tools are refused. Scripts and commands are code, so the same web page could plant a program or a destructive line. Once the reply has read from outside:
 
 | Tool                                | After reading from outside                                                                                                  |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |

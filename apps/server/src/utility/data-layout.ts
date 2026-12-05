@@ -22,8 +22,8 @@ export const DATA_PATHS = {
     modules: 'system/modules',
     /** Scripts and commands (docs/scripts.md): the runs' output, the scripts' state and versions, and the undo snapshots. */
     scripts: 'system/scripts',
-    /** The plugins: an MCP server per folder (docs/tools.md, The plugins folder). */
-    plugins: 'system/plugins',
+    /** The MCP servers: an MCP server per folder (docs/tools.md, The MCP folder). */
+    mcp: 'system/mcp',
     /** Model files Jarvis runs itself, kept with the data so they never depend on a download: the voiceprint model (docs/hands-free.md). */
     models: 'system/models',
     /** The files Jarvis writes for the engines: llama.cpp router presets, audio.cpp's config (docs/engines.md). */

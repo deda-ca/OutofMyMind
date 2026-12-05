@@ -3,7 +3,7 @@ import z from 'zod';
 import type { ProviderAction, ProviderSource, ProviderStatus, ToolEffect, ToolNotice } from './types.ts';
 
 // What a tool is (docs/tools.md, Concepts): one function the model may call, with what it does to data. Tools come in
-// groups, a provider each: built-in providers and modules implement `ToolProvider` here; a plugin (an MCP server) is
+// groups, a provider each: built-in providers and modules implement `ToolProvider` here; an MCP server is
 // wrapped in one (`McpProvider`, in the server). The rest of Jarvis sees only `ToolProvider`.
 
 /** What a tool gave back: text for the model, and whether it is a failure (the model is told, and may try again). */
@@ -12,7 +12,7 @@ export interface ToolOutcome {
     isError?: boolean;
     /**
      * This result carries text from outside (a run with the network, though the tool isn't `external` itself): the
-     * reply is tainted from here on, as after a plugin (docs/scripts.md, Untrusted input).
+     * reply is tainted from here on, as after an MCP server (docs/scripts.md, Untrusted input).
      */
     outside?: boolean;
 }
@@ -26,7 +26,7 @@ export interface ToolAskAnswer {
 
 /** What `ask` is told about the reply. */
 export interface ToolAskContext {
-    /** Whether the reply has read from outside so far (a plugin, a tool that leaves the machine, a result marked `outside`). */
+    /** Whether the reply has read from outside so far (an MCP server, a tool that leaves the machine, a result marked `outside`). */
     readOutside: boolean;
 }
 
@@ -91,13 +91,13 @@ export interface ToolProvider {
     readonly icon: string;
     readonly description: string;
     readonly source: ProviderSource;
-    /** A plugin's: where it came from (`plugins/weather`, `config.jsonc`). */
+    /** An MCP server's: where it came from (`mcp/weather`, `config.jsonc`). */
     readonly from: string | null;
     /** For the model, added to the system prompt when any of its tools is offered. One or two lines. `{{user}}` works. */
     readonly instructions: string;
     /** Whether it can be used now, and why not. A built-in provider is always ready. */
     status(): { status: ProviderStatus; error: string | null };
-    /** Its tools now (a plugin's are known once it has started). */
+    /** Its tools now (an MCP server's are known once it has started). */
     tools(): Tool[];
     /** What isn't working as it should while it still is (a search engine refusing), for the Tools screen. */
     notices?(): ToolNotice[] | Promise<ToolNotice[]>;
@@ -105,7 +105,7 @@ export interface ToolProvider {
     actions?(): ProviderAction[];
     /** Does one of `actions()`. A failure it reports in its status or notices; a throw is an unexpected error. */
     act?(action: string): Promise<void>;
-    /** Called when the server starts and stops (a plugin's process). */
+    /** Called when the server starts and stops (an MCP server's process). */
     start?(): Promise<void>;
     stop?(): Promise<void>;
 }

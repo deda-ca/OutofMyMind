@@ -1,6 +1,6 @@
 import { APPROVAL_SUMMARY_MAX, MEMORY_PROVIDER_ID, SKILL_PROVIDER_ID, TOOL_NAME_SEPARATOR, TOOL_RESULT_MAX, type Skill, type ToolAsk } from '../types/index.ts';
 import { changesBy } from '../db/index.ts';
-import { pluginText } from './mcp.ts';
+import { mcpText } from './mcp.ts';
 import type { Tool, ToolProvider } from './tool.ts';
 
 /** A tool as the model is offered it (OpenAI's chat completions `tools`). */
@@ -95,7 +95,7 @@ export class Toolset {
     private readonly filter: (text: string) => string;
     private readonly unattended: boolean;
     /**
-     * Whether this reply has read from outside (a plugin, a tool that leaves the machine, or a result marked `outside`): it
+     * Whether this reply has read from outside (an MCP server, a tool that leaves the machine, or a result marked `outside`): it
      * can't save memories then (docs/memory.md, Safety), and each tool is told (`readOutside`), to decide what it means for it.
      */
     private tainted = false;
@@ -162,12 +162,12 @@ export class Toolset {
         let tools = '';
         if (this.byName.size > 0) {
             const providers = [...new Set([...this.byName.values()].map((item) => item.provider))];
-            // A plugin's instructions are its own text, not Jarvis's: its line is its description, and what it says of
-            // itself follows, labelled and wrapped (docs/tools.md, What the model sees of a plugin).
-            const lines = providers.map((provider) => `- ${provider.name}: ${(provider.source !== 'plugin' && provider.instructions) || provider.description}`);
+            // An MCP server's instructions are its own text, not Jarvis's: its line is its description, and what it says of
+            // itself follows, labelled and wrapped (docs/tools.md, What the model sees of an MCP server).
+            const lines = providers.map((provider) => `- ${provider.name}: ${(provider.source !== 'mcp' && provider.instructions) || provider.description}`);
             tools = ['You have tools. Use them when they help, and never say you did something without calling the tool for it.', ...lines].join('\n');
-            const told = providers.filter((provider) => provider.source === 'plugin' && provider.instructions);
-            if (told.length > 0) tools += `\n\nWhat the plugins say about their tools:\n${told.map((provider) => pluginText(provider.instructions, provider.name)).join('\n')}`;
+            const told = providers.filter((provider) => provider.source === 'mcp' && provider.instructions);
+            if (told.length > 0) tools += `\n\nWhat the MCP servers say about their tools:\n${told.map((provider) => mcpText(provider.instructions, provider.name)).join('\n')}`;
         }
         const blocks: string[] = [];
         const onDemand = this.skills.filter((skill) => !skill.alwaysLoad);
@@ -248,23 +248,25 @@ export class Toolset {
             return {
                 provider,
                 tool,
-                result: `Not done: this reply has read from outside (a plugin, or a tool that reaches out), and what that said must not be saved as a memory. Ask the user in a new message to remember it.`,
+                result: `Not done: this reply has read from outside (an MCP server, or a tool that reaches out), and what that said must not be saved as a memory. Ask the user in a new message to remember it.`,
                 isError: true
             };
         try {
             // What the tool changes in the database is Jarvis's, in this conversation (docs/database.md, Who made a change).
             const author = { by: 'jarvis' as const, ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}) };
-            const outcome = await changesBy(author, () => found.tool.run(parsed as Record<string, unknown>, {
-                signal,
-                ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
-                ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
-                ...(this.model !== undefined ? { model: this.model } : {}),
-                readOutside: this.tainted,
-                ...(approved ? { approval: approved } : {}),
-                ...(this.unattended ? { unattended: true } : {}),
-                ...(callId !== undefined ? { callId } : {})
-            }));
-            if (found.provider.source === 'plugin' || found.tool.external || outcome.outside) this.tainted = true;
+            const outcome = await changesBy(author, () =>
+                found.tool.run(parsed as Record<string, unknown>, {
+                    signal,
+                    ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
+                    ...(this.agentId !== undefined ? { agentId: this.agentId } : {}),
+                    ...(this.model !== undefined ? { model: this.model } : {}),
+                    readOutside: this.tainted,
+                    ...(approved ? { approval: approved } : {}),
+                    ...(this.unattended ? { unattended: true } : {}),
+                    ...(callId !== undefined ? { callId } : {})
+                })
+            );
+            if (found.provider.source === 'mcp' || found.tool.external || outcome.outside) this.tainted = true;
             return { provider, tool, result: cut(outcome.text), isError: outcome.isError ?? false };
         } catch (error) {
             if (signal.aborted) return { provider, tool, result: 'Stopped.', isError: true };

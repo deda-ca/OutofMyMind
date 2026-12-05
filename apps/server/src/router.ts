@@ -695,12 +695,12 @@ export class Routes {
 
     /** The tools' handlers (docs/tools.md). */
     private readonly tool = {
-        /** GET /assistant/tool: every provider with its tools (effect, on or off), the effects' switches, and the plugins' problems. */
+        /** GET /assistant/tool: every provider with its tools (effect, on or off), the effects' switches, and the MCP servers' problems. */
         list: async (_request: Request, response: Response): Promise<void> => {
             response.json(await this.model.tool.list());
         },
 
-        /** PUT /assistant/tool/:name: any of `{ enabled, effect, external }`; `null` puts a plugin tool's effect or external back. */
+        /** PUT /assistant/tool/:name: any of `{ enabled, effect, external }`; `null` puts an MCP tool's effect or external back. */
         update: async (request: Request, response: Response): Promise<void> => {
             await this.model.tool.update(ToolNameSchema.parse(request.params.name), ToolUpdateSchema.parse(request.body));
             response.json({ success: true });
@@ -739,7 +739,7 @@ export class Routes {
             response.json({ success: true });
         },
 
-        /** POST /assistant/tool/reload: finds the plugins again (the plugins folder and `tools.mcp`); starts the ones that changed or failed. */
+        /** POST /assistant/tool/reload: finds the MCP servers again (the MCP folder and `tools.mcp`); starts the ones that changed or failed. */
         reload: async (_request: Request, response: Response): Promise<void> => {
             response.json({ success: true, issues: await this.model.tool.reload() });
         }

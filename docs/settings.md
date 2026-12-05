@@ -2,7 +2,7 @@
 
 > **Status: built** (2026-12-04). Step 2½ of [Ledger DB → Order of work](ledger-db.md#order-of-work); the design is in [Ledger DB → Settings](ledger-db.md#settings).
 
-**Everything set in the app is a record in the database; `config.jsonc` keeps only how Jarvis starts.** The engines, the modules and their settings, the voice, hands-free, notifications, schedules, scripts, memory, the plugins and the Vault's settings are kept in `db.ledger`, each change with who made it, so it has a history and can be undone. They are set on their screens (AI → Engines, a module's switch on Assistant → Tools) and, for everything, on System → Configuration, which shows them as one JSON document.
+**Everything set in the app is a record in the database; `config.jsonc` keeps only how Jarvis starts.** The engines, the modules and their settings, the voice, hands-free, notifications, schedules, scripts, memory, the MCP servers and the Vault's settings are kept in `db.ledger`, each change with who made it, so it has a history and can be undone. They are set on their screens (AI → Engines, a module's switch on Assistant → Tools) and, for everything, on System → Configuration, which shows them as one JSON document.
 
 **The line**: if Jarvis needs it before the database opens, or the owner would need it to fix a Jarvis that won't start, it stays in the file ([Configuration](config.md)). Everything else is a setting here.
 
@@ -36,7 +36,7 @@ Three collections, all with history `forever` ([Database → The collections](da
 
 ## Safe mode
 
-`safeMode: true` in `config.jsonc` starts Jarvis with **every plugin off**: every module, whatever its settings say, and no MCP server, neither `tools.mcp` nor the plugins folder. It is for when one stops Jarvis from starting: turn it on, start, fix or turn off the culprit, turn it off again. The Tools screen and System → Configuration say it is on.
+`safeMode: true` in `config.jsonc` starts Jarvis with **every plugin off**: every module, whatever its settings say, and no MCP server, neither `tools.mcp` nor the MCP folder. It is for when one stops Jarvis from starting: turn it on, start, fix or turn off the culprit, turn it off again. The Tools screen and System → Configuration say it is on.
 
 ## System → Configuration
 

@@ -334,7 +334,7 @@ describe('Modules', () => {
         await running.stop();
     });
 
-    it('reserves the modules’ ids, so no plugin takes one', () => {
+    it('reserves the modules’ ids, so no MCP server takes one', () => {
         expect(MODULE_IDS).toContain('web');
         expect(RESERVED_PROVIDER_IDS).toContain('web');
     });

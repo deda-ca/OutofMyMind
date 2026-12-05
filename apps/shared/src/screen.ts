@@ -32,7 +32,7 @@ export const MENU_SCREENS = [
     { area: 'ai', domain: 'person', about: 'the voices Jarvis knows' },
     { area: 'ai', domain: 'device', about: 'paired phones: add one, rename, remove' },
     { area: 'ai', domain: 'agent', about: 'agents' },
-    { area: 'ai', domain: 'tool', about: 'tools and plugins' },
+    { area: 'ai', domain: 'tool', about: 'tools and MCP servers' },
     { area: 'ai', domain: 'skill', about: 'skills' },
     { area: 'ai', domain: 'engine', about: 'AI engines and models' },
     { area: 'ai', domain: 'voice', about: 'voices' },

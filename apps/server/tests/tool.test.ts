@@ -8,7 +8,7 @@ import { WebSocket } from 'ws';
 import { startTestServer, type TestServer } from './helpers.ts';
 import type { ToolCallView, ToolListView } from '../src/types/index.ts';
 
-// Tools through the API (docs/tools.md): the list, on and off, effects, plugins from the config file and the plugins
+// Tools through the API (docs/tools.md): the list, on and off, effects, MCP servers from the config file and the MCP
 // folder, Reload, and a conversation whose model calls a tool (the fake engine's --tool-call), end to end.
 
 const FAKE_ENGINE = path.join(import.meta.dirname, 'fixtures/fake-engine.ts');
@@ -77,7 +77,7 @@ async function events(response: Response): Promise<{ event: string; data: Record
 }
 
 describe('/assistant/tool', () => {
-    it('lists the built-in tools and the plugins with their effects; built in starts on, a plugin off', async () => {
+    it('lists the built-in tools and the MCP servers with their effects; built in starts on, an MCP server off', async () => {
         await setup({ tools: { mcp: [mcpEntry('fake', ['--instructions', 'Use the fake.'])] } });
         const view = await list();
         expect(view.issues).toEqual([]);
@@ -102,12 +102,12 @@ describe('/assistant/tool', () => {
             ['calendar', 'module', null, 'off'],
             ['contacts', 'module', null, 'off'],
             ['telegram', 'module', null, 'off'],
-            ['fake', 'plugin', 'settings', 'ready']
+            ['fake', 'mcp', 'settings', 'ready']
         ]);
         expect(toolOf(view, 'workspace__delete')).toMatchObject({ tool: 'delete', effect: 'destructive', external: false, enabled: true });
         const fake = view.providers.find((provider) => provider.id === 'fake')!;
         expect(fake).toMatchObject({ name: 'Fake fake', icon: '🧪', description: 'The MCP server "fake-mcp".', error: null });
-        // The effects come from the plugin's hints.
+        // The effects come from the MCP server's hints.
         expect(fake.tools.map((tool) => [tool.name, tool.effect, tool.external, tool.enabled])).toEqual([
             ['fake__crash', 'destructive', false, false],
             ['fake__echo', 'read', false, false],
@@ -116,7 +116,7 @@ describe('/assistant/tool', () => {
         ]);
     });
 
-    it('turns tools on and off, changes a plugin tool’s effect (not a built-in one’s), and switches effects', async () => {
+    it('turns tools on and off, changes an MCP tool’s effect (not a built-in one’s), and switches effects', async () => {
         await setup({ tools: { mcp: [mcpEntry('fake')] } });
         expect((await api('/assistant/tool/clock__now', 'PUT', { enabled: false })).status).toBe(200);
         expect((await api('/assistant/tool/fake__echo', 'PUT', { enabled: true })).status).toBe(200);
@@ -207,21 +207,21 @@ describe('/assistant/tool', () => {
         expect((await api('/assistant/tool/provider/calculator/action/Bad!', 'POST')).status).toBe(400);
     });
 
-    it('finds plugins in the plugins folder on Reload, with the problems by folder, and refuses a built-in id in the settings', async () => {
+    it('finds MCP servers in the MCP folder on Reload, with the problems by folder, and refuses a built-in id in the settings', async () => {
         await setup({});
-        const plugins = path.join(t.dir, 'system', 'plugins');
-        // A plugin.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
-        fs.mkdirSync(path.join(plugins, 'echoes'), { recursive: true });
-        fs.writeFileSync(path.join(plugins, 'echoes/plugin.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
-        fs.mkdirSync(path.join(plugins, 'empty'));
-        fs.mkdirSync(path.join(plugins, 'Bad_Name'));
-        fs.mkdirSync(path.join(plugins, '.aside'));
-        // A server file run with Node, without a plugin.json.
-        fs.mkdirSync(path.join(plugins, 'bare'));
-        fs.writeFileSync(path.join(plugins, 'bare/server.ts'), `await import(${JSON.stringify(FAKE_MCP)});\n`);
+        const servers = path.join(t.dir, 'system', 'mcp');
+        // An mcp.json naming the command, one with nothing to run, one whose name can't be an id, and one put aside.
+        fs.mkdirSync(path.join(servers, 'echoes'), { recursive: true });
+        fs.writeFileSync(path.join(servers, 'echoes/mcp.json'), JSON.stringify({ name: 'Echoes', icon: '🔁', command: process.execPath, args: [FAKE_MCP, '--name', 'echoes'] }));
+        fs.mkdirSync(path.join(servers, 'empty'));
+        fs.mkdirSync(path.join(servers, 'Bad_Name'));
+        fs.mkdirSync(path.join(servers, '.aside'));
+        // A server file run with Node, without an mcp.json.
+        fs.mkdirSync(path.join(servers, 'bare'));
+        fs.writeFileSync(path.join(servers, 'bare/server.ts'), `await import(${JSON.stringify(FAKE_MCP)});\n`);
 
         const reloaded = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(reloaded.issues.map((issue) => issue.path)).toEqual(['plugins/Bad_Name', 'plugins/empty']);
+        expect(reloaded.issues.map((issue) => issue.path)).toEqual(['mcp/Bad_Name', 'mcp/empty']);
         const view = await list();
         expect(view.providers.map((provider) => [provider.id, provider.name, provider.from, provider.status])).toEqual([
             ['workspace', 'Workspace', null, 'ready'],
@@ -243,18 +243,18 @@ describe('/assistant/tool', () => {
             ['calendar', 'Calendar', null, 'off'],
             ['contacts', 'Contacts', null, 'off'],
             ['telegram', 'Telegram', null, 'off'],
-            ['bare', 'bare', 'plugins/bare', 'ready'],
-            ['echoes', 'Echoes', 'plugins/echoes', 'ready']
+            ['bare', 'bare', 'mcp/bare', 'ready'],
+            ['echoes', 'Echoes', 'mcp/echoes', 'ready']
         ]);
         expect(view.providers.find((provider) => provider.id === 'echoes')!.tools.map((tool) => tool.name)).toEqual(['echoes__crash', 'echoes__echo', 'echoes__fail', 'echoes__slow']);
 
-        // The settings: a built-in id is refused, and a plugin that fails to start says why.
+        // The settings: a built-in id is refused, and an MCP server that fails to start says why.
         const refused = await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('workspace')] } } });
         expect(refused.status).toBe(422);
         expect(await refused.json()).toMatchObject({ key: 'api.settings.invalid', params: { reason: 'tools.mcp[0].id: "workspace" is a built-in provider' } });
         expect((await api('/system/settings', 'PUT', { document: { tools: { mcp: [mcpEntry('broken', ['--exit']), mcpEntry('echoes')] } } })).status).toBe(200);
         const clash = (await (await api('/assistant/tool/reload', 'POST')).json()) as { issues: { path: string; message: string }[] };
-        expect(clash.issues).toContainEqual({ path: 'plugins/echoes', message: '"echoes" is a plugin in the settings already (tools.mcp): rename the folder.', level: 'error' });
+        expect(clash.issues).toContainEqual({ path: 'mcp/echoes', message: '"echoes" is an MCP server in the settings already (tools.mcp): rename the folder.', level: 'error' });
         const after = (await list()).providers;
         expect(after.find((provider) => provider.id === 'broken')).toMatchObject({ status: 'failed', error: expect.stringContaining('told to exit'), tools: [] });
         expect(after.find((provider) => provider.id === 'echoes')).toMatchObject({ from: 'settings' });
