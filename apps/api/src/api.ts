@@ -1,3 +1,4 @@
+import type { A2uiAction } from '@jarvis/a2ui';
 import {
     ApiError,
     type Agent,
@@ -526,9 +527,24 @@ export default class ApiClient {
         /** Stops the reply being written: its stream ends with what was written, saved. `stopped` is false when none was. */
         stop: (id: Id): Promise<{ success: true; stopped: boolean }> => this.fetch('POST', `/assistant/conversation/${id}/stop`),
 
-        /** The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). `404` when it isn't waiting any more. */
-        approve: (id: Id, callId: string, allow: boolean, always = false): Promise<SuccessResponse> =>
-            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, { allow, ...(always ? { always: true } : {}) }),
+        /**
+         * The owner's answer to a call waiting for it (docs/tools.md, Asking before acting). `404` when it isn't waiting any
+         * more. A call that asked with a form (docs/a2ui.md, Secrets) takes its answer, and what was typed in its password
+         * boxes, by slot: `400 formRequired`, `422 formInvalid`, `400 secretNotAsked`, `422 secretMissing`.
+         */
+        approve: (id: Id, callId: string, allow: boolean, always = false, form: { action?: A2uiAction; secrets?: Record<string, string> } = {}): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/approval`, {
+                allow,
+                ...(always ? { always: true } : {}),
+                ...(form.action ? { action: form.action } : {}),
+                ...(form.secrets ? { secrets: form.secrets } : {})
+            }),
+        /**
+         * The answer to `form__ask`'s form waiting under a call (docs/a2ui.md, End to end). `404 api.conversation.formNotFound`
+         * when it isn't waiting any more (one that expired is sent as a message: `send` with `form`); `422 formInvalid`.
+         */
+        answerForm: (id: Id, callId: string, action: A2uiAction): Promise<SuccessResponse> =>
+            this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/form`, { action }),
         /** The tab's answer to a `screen__act` call of a reply it sent (docs/bubble.md, Step 5). `404 api.conversation.actionNotFound` when it isn't waiting any more. */
         actionResult: (id: Id, callId: string, outcome: ScreenActionOutcome): Promise<SuccessResponse> =>
             this.fetch<SuccessResponse>('POST', `/assistant/conversation/${id}/tool/${encodeURIComponent(callId)}/action`, outcome)
